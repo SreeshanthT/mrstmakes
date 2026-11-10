@@ -24,7 +24,7 @@ A 3D-printing business from Kerala. This repo holds the brand, the website, the 
 
 Work is tracked on GitHub: **milestones** group **issues**; one issue = one branch = one PR.
 
-1. `/plan-milestones <phase>`: draft milestones and issues from the docs, show them, create them on GitHub **only after the user approves**.
+1. `/plan-milestones <phase>`: the `phase-planner` agent drafts milestones and issues from the docs and code; Claude shows the draft, show them, create them on GitHub **only after the user approves**.
 2. `/next`: pick the next open issue in the earliest open milestone.
 3. `/plan-issue <n>`: post an implementation plan as a comment on the issue, label `status:planned`, then **stop and wait**.
 4. `/implement <n>`: only after approval (label `status:approved` or the user says so). Branch, code, tests, CI, push, open PR.
