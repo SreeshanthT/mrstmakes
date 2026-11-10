@@ -6,3 +6,7 @@ db.sqlite3
 node_modules/
 .DS_Store
 Thumbs.db
+
+# Claude Code: personal overrides and local drafts
+.claude/settings.local.json
+.claude/plans/
