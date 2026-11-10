@@ -1,0 +1,80 @@
+from rest_framework.test import APITestCase
+
+from apps.core.tests.factories import make_printer, make_product, make_spool, make_user
+
+
+class BatchApiTests(APITestCase):
+    def setUp(self):
+        self.owner = make_user("owner", "Owner")
+        self.packing = make_user("packer", "Packing")
+        self.product, self.printer, self.spool = make_product(), make_printer(), make_spool()
+
+    def login(self, username):
+        res = self.client.post("/api/v1/auth/login/", {"username": username, "password": "pw12345"}, format="json")
+        self.assertEqual(res.status_code, 200)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {res.data['token']}")
+        return res.data
+
+    def test_login_returns_role(self):
+        self.assertEqual(self.login("packer")["role"], "Packing")
+
+    def test_bad_login_uses_error_shape(self):
+        res = self.client.post("/api/v1/auth/login/", {"username": "x", "password": "y"}, format="json")
+        self.assertEqual(res.status_code, 401)
+        self.assertEqual(res.data["error"]["code"], "bad_credentials")
+
+    def test_anonymous_refused(self):
+        self.assertEqual(self.client.get("/api/v1/batches/").status_code, 401)
+
+    def test_packing_cannot_touch_production(self):
+        self.login("packer")
+        res = self.client.get("/api/v1/batches/")
+        self.assertEqual(res.status_code, 403)
+
+    def test_full_batch_flow_over_http(self):
+        self.login("owner")
+        res = self.client.post(
+            "/api/v1/batches/", {"printer": self.printer.pk, "product": self.product.pk, "qty_planned": 9}, format="json"
+        )
+        self.assertEqual(res.status_code, 201)
+        bid = res.data["id"]
+        self.assertEqual(self.client.post(f"/api/v1/batches/{bid}/start/").status_code, 200)
+        started = self.client.get(f"/api/v1/batches/{bid}/").data["started_at"]
+        # a second start is refused with the shared error shape
+        again = self.client.post(f"/api/v1/batches/{bid}/start/")
+        self.assertEqual(again.status_code, 409)
+        self.assertEqual(again.data["error"]["code"], "wrong_status")
+        from datetime import timedelta
+        from django.utils.dateparse import parse_datetime
+        ended = (parse_datetime(started) + timedelta(hours=2)).isoformat()
+        res = self.client.post(
+            f"/api/v1/batches/{bid}/finish/",
+            {"ended_at": ended, "spools": [{"spool_id": self.spool.pk, "grams_used": "90.00"}]},
+            format="json",
+        )
+        self.assertEqual(res.status_code, 200, res.data)
+        res = self.client.post(f"/api/v1/batches/{bid}/qc/", {"qty_good": 8, "qty_rejected": 1, "location": "A2"}, format="json")
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(res.data["lot"]["on_hand"], 8)
+        stock = self.client.get("/api/v1/stock/").data
+        self.assertEqual(stock[0]["available"], 8)
+        cost = self.client.get(f"/api/v1/batches/{bid}/cost/").data
+        self.assertEqual(cost["cost_per_good_unit"], "10.33")
+
+    def test_validation_error_shape(self):
+        self.login("owner")
+        res = self.client.post("/api/v1/batches/", {"printer": self.printer.pk}, format="json")
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(res.data["error"]["code"], "validation_error")
+        self.assertIn("product", res.data["error"]["fields"])
+
+    def test_adjust_is_owner_only(self):
+        from apps.core.tests.factories import finished_batch_lot
+        _, lot = finished_batch_lot(self.owner, self.product, self.printer, self.spool)
+        self.login("packer")
+        res = self.client.post(f"/api/v1/lots/{lot.pk}/adjust/", {"qty": -1, "reason": "x"}, format="json")
+        self.assertEqual(res.status_code, 403)
+        self.login("owner")
+        res = self.client.post(f"/api/v1/lots/{lot.pk}/adjust/", {"qty": -1, "reason": "damaged"}, format="json")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.data["on_hand"], 8)

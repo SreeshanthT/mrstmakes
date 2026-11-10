@@ -1,0 +1,352 @@
+# Mr. ST Makes: database design
+
+Detail page for the system architecture plan (`01-system-architecture-plan.md`). It turns the data model there into tables for PostgreSQL, written to map one-to-one onto Django models. Table and column names are proposals to confirm before the first migration.
+
+Live copy: https://claude.ai/artifact/UJbCKpN27NQJTJkHHTA1be
+
+## Conventions and main decisions
+
+- **Keys:** every table has a numeric auto id. Things people read aloud also get a unique code: batch number (e.g. MSM-20261108-P1-01), order number, lithophane unit code.
+- **Money:** stored as numeric(12,2) rupees, never floating point. Each row that depends on a price or cost stores the amount it used at the time (a snapshot), so later changes to a rate do not rewrite old orders or batches.
+- **Time:** all timestamps are stored in UTC and shown in IST.
+- **Status fields:** a short fixed list of values per table (listed below), enforced in the database with a check constraint.
+- **Stock is a ledger:** stock changes are never edited in place. Every change is a new row in a movement table, and the counts on a stock lot are a cached total that can always be rebuilt from the movements.
+- **Tracking level:** each product is marked per batch or per unit. Per-batch products only have batch and lot rows; per-unit products (lithophane and other custom work) also get one row per unit.
+- **Files** (photos, previews, STL files, labels) live in S3. The database stores only the file key.
+- **Soft delete:** products, customers and printers are marked inactive, not deleted, so old batches and orders keep their links.
+- **Staff logins and roles** use Django's own user, group and permission tables; they are not redesigned here (see `03-roles-and-access.md`).
+
+## Entity overview
+
+```mermaid
+flowchart TB
+  subgraph CP[Catalog and production]
+    product; printer; print_batch; batch_spool_usage; filament_spool
+  end
+  subgraph INV[Inventory]
+    stock_lot; stock_movement; stock_reservation
+  end
+  subgraph SAL[Sales]
+    channel; channel_listing; customer; sales_order; order_item
+  end
+  subgraph FUL[Fulfilment]
+    shipment; shipment_event; lithophane_unit
+  end
+  subgraph SYS[System]
+    setting; audit_log; sync_event
+  end
+  CP -->|QC-passed units become a stock lot| INV
+  INV -->|orders reserve units from lots| SAL
+  SAL -->|orders ship; custom items get units| FUL
+```
+
+The diagram groups the tables; the sections below list each table's columns. Foreign keys are named after the table they point to, for example `batch_id` or `order_id`. The product table is referenced from batches, lots, order items and channel listings.
+
+## Catalog, printers and production
+
+Every table also has `id`, `created_at` and `updated_at` (see conventions). Only the columns that matter are listed.
+
+**product**
+
+| Column | Type | Notes |
+|---|---|---|
+| sku | text, unique | Short code, for example `DSK-001` |
+| name | text | |
+| category | text | brain-toy, decor, gadget, toy, lithophane |
+| tracking_level | text | `batch` or `unit`; lithophane and custom items use `unit` |
+| base_price | numeric(12,2) | Default selling price before channel overrides |
+| stl_key | text | S3 key of the print file |
+| weight_g | numeric(8,2) | Filament per good unit |
+| print_minutes | integer | Per unit, used for the cost estimate |
+| active | boolean | Hidden from new listings when false |
+| deleted_at | timestamptz | Soft delete |
+
+**printer**
+
+| Column | Type | Notes |
+|---|---|---|
+| code | text, unique | For example `A1-01` |
+| name, model, serial_no | text | Bambu Lab A1 to start |
+| status | text | `free`, `busy`, `maintenance` |
+| avg_watts | integer | Used for the electricity cost |
+| active | boolean | |
+
+**filament_spool**
+
+| Column | Type | Notes |
+|---|---|---|
+| material, colour, brand | text | PLA, PETG and so on |
+| grams_initial, grams_left | numeric(8,2) | Left is reduced by batch usage |
+| cost_per_kg | numeric(12,2) | Snapshot into the batch cost |
+| opened_at | date | |
+
+**print_batch**
+
+| Column | Type | Notes |
+|---|---|---|
+| batch_no | text, unique | For example `MSM-20261108-P1-01` |
+| printer_id, product_id | FK | One product per batch to start |
+| qty_planned, qty_good, qty_rejected | integer | Good and rejected are set at QC |
+| status | text | `planned`, `printing`, `printed`, `qc_done`, `cancelled` |
+| started_at, ended_at | timestamptz | Set by the Start and End buttons |
+| electricity_rate | numeric(8,2) | Rate per kWh copied from settings at start |
+| filament_cost, electricity_cost | numeric(12,2) | Snapshots, filled when the batch ends |
+
+**batch_spool_usage**
+
+| Column | Type | Notes |
+|---|---|---|
+| batch_id, spool_id | FK | Unique together |
+| grams_used | numeric(8,2) | Entered by Production at the end of the print |
+
+A batch moves to `qc_done` only when `qty_good + qty_rejected` equals the number of units that came off the plate. That step creates the stock lot (next section).
+
+## Inventory and stock ledger
+
+Stock is never edited directly. Every change is a row in `stock_movement`, and the cached numbers on `stock_lot` are updated in the same database transaction.
+
+**stock_lot**
+
+| Column | Type | Notes |
+|---|---|---|
+| product_id | FK | |
+| batch_id | FK, nullable | Source batch; empty for opening stock or adjustments |
+| on_hand | integer | Cached; physical units in the lot |
+| reserved | integer | Cached; units promised to open orders |
+| location | text | Shelf or box label |
+| unit_cost | numeric(12,2) | Cost per good unit from the batch, used for margin reports |
+
+Available stock for a product is the sum of `on_hand - reserved` across its lots.
+
+**stock_movement** (append-only, never updated or deleted)
+
+| Column | Type | Notes |
+|---|---|---|
+| lot_id | FK | |
+| movement_type | text | `batch_in`, `reserve`, `release`, `ship_out`, `return_in`, `adjust` |
+| qty | integer | Signed for adjust; positive for the others |
+| order_item_id | FK, nullable | Set for reserve, release, ship_out, return_in |
+| reason | text | Required for adjust |
+| actor_id | FK | Staff user who caused it |
+| occurred_at | timestamptz | |
+
+**stock_reservation**
+
+| Column | Type | Notes |
+|---|---|---|
+| order_item_id, lot_id | FK | |
+| qty | integer | |
+| status | text | `active`, `shipped`, `released` |
+
+**How the movements change a lot**
+
+| Movement | on_hand | reserved |
+|---|---|---|
+| batch_in | + qty | no change |
+| reserve | no change | + qty |
+| release | no change | - qty |
+| ship_out | - qty | - qty |
+| return_in | + qty | no change |
+| adjust | + or - qty | no change |
+
+A nightly check recomputes each lot from its movements and raises an alert if the cached numbers differ.
+
+## Orders, customers and channels
+
+**channel**
+
+| Column | Type | Notes |
+|---|---|---|
+| code | text, unique | `amazon`, `flipkart`, `whatsapp`, `store` |
+| kind | text | `marketplace`, `store`, `whatsapp` |
+| commission_pct | numeric(5,2) | Used in the cost and price calculation |
+| active | boolean | |
+
+**channel_listing**
+
+| Column | Type | Notes |
+|---|---|---|
+| product_id, channel_id | FK | Unique together |
+| external_id | text | ASIN, FSN or store product id |
+| price | numeric(12,2) | Channel selling price |
+| qty_pushed | integer | Last stock figure sent to the channel |
+| last_synced_at | timestamptz | |
+
+**customer**
+
+| Column | Type | Notes |
+|---|---|---|
+| name | text | |
+| phone, email | text | Optional; marketplaces may give neither |
+| address_json | jsonb | Shipping address as received |
+| source_channel_id | FK | Where we first saw them |
+
+Customers are separate from staff logins. A store account, if added in phase 2, links to this table.
+
+**sales_order**
+
+| Column | Type | Notes |
+|---|---|---|
+| order_no | text, unique | Our number, for example `MST-10231` |
+| channel_id | FK | |
+| channel_order_ref | text | Unique together with channel_id, so imports never duplicate |
+| customer_id | FK | |
+| status | text | `new`, `confirmed`, `in_production`, `ready`, `shipped`, `delivered`, `cancelled`, `returned` |
+| subtotal, shipping_fee, gst_amount, total | numeric(12,2) | |
+| payment_status | text | `pending`, `paid`, `refunded`, `cod` |
+| placed_at | timestamptz | |
+
+**order_item**
+
+| Column | Type | Notes |
+|---|---|---|
+| order_id, product_id | FK | |
+| qty | integer | |
+| unit_price | numeric(12,2) | Snapshot at order time |
+| gst_rate | numeric(5,2) | Snapshot |
+| unit_cost | numeric(12,2) | Snapshot from the lot at ship time, for margin reports |
+
+An order is `ready` when every item is reserved from stock or, for custom items, has an approved lithophane unit that has been printed and passed QC.
+
+## Shipping and lithophane
+
+**shipment**
+
+| Column | Type | Notes |
+|---|---|---|
+| order_id | FK | One order can have more than one shipment |
+| carrier | text | From the aggregator |
+| awb | text, unique | Tracking number |
+| label_key | text | S3 key of the label PDF |
+| status | text | `created`, `picked_up`, `in_transit`, `delivered`, `rto`, `lost` |
+| shipped_at, delivered_at | timestamptz | |
+
+**shipment_event** (append-only)
+
+| Column | Type | Notes |
+|---|---|---|
+| shipment_id | FK | |
+| status, location | text | As reported by the carrier |
+| occurred_at | timestamptz | |
+| raw_json | jsonb | Original webhook payload |
+
+**lithophane_unit** (one row per custom unit)
+
+| Column | Type | Notes |
+|---|---|---|
+| order_item_id | FK | |
+| unit_code | text, unique | Printed on the back, for example `LP-0108` |
+| photo_key | text | S3 key of the customer's photo |
+| consent_at | timestamptz | When the customer agreed to us using the photo for this order |
+| size | text | For example `15x20cm` |
+| preview_key | text | S3 key of the preview image sent on WhatsApp |
+| approved_at | timestamptz | Set when the customer replies OK |
+| status | text | `awaiting_photo`, `preview_sent`, `approved`, `printing`, `qc_done`, `rejected` |
+| batch_id | FK, nullable | Batch that printed it |
+| photo_deleted_at | timestamptz | Photo is deleted after delivery and the return window |
+
+Printing is blocked until `approved_at` is set. A rejected unit goes back to `printing` through a new batch, and the old rejected print is counted in that batch's rejects.
+
+## System tables
+
+**setting**
+
+| Column | Type | Notes |
+|---|---|---|
+| key | text, unique | For example `electricity_rate_per_kwh`, `profit_pct`, `packing_cost`, `own_time_per_unit` |
+| value | text | Parsed by the app; typed per key |
+| updated_by | FK | Staff user |
+
+Changing a setting never rewrites old batches, because batches keep their own snapshots.
+
+**audit_log** (append-only)
+
+| Column | Type | Notes |
+|---|---|---|
+| actor_id | FK, nullable | Empty for system jobs |
+| action | text | `create`, `update`, `delete`, `login`, `adjust_stock` |
+| table_name, row_id | text | What changed |
+| before_json, after_json | jsonb | Changed fields only |
+| occurred_at | timestamptz | |
+
+**sync_event** (marketplace and carrier imports)
+
+| Column | Type | Notes |
+|---|---|---|
+| source | text | `amazon`, `flipkart`, `shiprocket` |
+| external_id | text | Order or shipment id from the source; unique together with source |
+| payload_json | jsonb | Raw data received |
+| status | text | `received`, `applied`, `failed` |
+| error | text | Filled on failure |
+| received_at | timestamptz | |
+
+Before any import is applied, the app looks up (source, external_id). If it exists and is `applied`, the event is skipped, so a retry or a repeated webhook cannot create a duplicate order.
+
+## Cost snapshot and suggested price
+
+The cost of a batch is fixed when the batch ends, using the rate and prices at that moment.
+
+| Step | Formula |
+|---|---|
+| Filament cost | sum over spools of `grams_used / 1000 x cost_per_kg` |
+| Electricity cost | `(ended_at - started_at) in hours x avg_watts / 1000 x electricity_rate` |
+| Batch cost | filament cost + electricity cost |
+| Cost per good unit | batch cost / `qty_good`, so rejects are paid for by the good units |
+| Full unit cost | cost per good unit + wear share + packing + own time |
+| Channel cost | full unit cost + shipping + channel commission + GST handling |
+| Suggested price | channel cost x (1 + `profit_pct`), rounded to a price ending |
+
+`unit_cost` on the stock lot stores the cost per good unit. The suggested price is computed on screen and when a listing is edited; it is not stored, so the number the owner sets in `channel_listing.price` is always the real one.
+
+Example with made-up numbers: a 2-hour batch on a 100 W average printer at 8 per kWh costs 1.60 in electricity. With 90 g of PLA at 900 per kg (81.00) and 9 good units, the cost per good unit is about 9.18 before packing, wear, shipping, commission and profit.
+
+## Constraints and indexes
+
+**Unique**
+
+| Table | Columns |
+|---|---|
+| product | sku |
+| print_batch | batch_no |
+| sales_order | order_no; and (channel_id, channel_order_ref) |
+| channel_listing | (product_id, channel_id) |
+| shipment | awb |
+| lithophane_unit | unit_code |
+| sync_event | (source, external_id) |
+| batch_spool_usage | (batch_id, spool_id) |
+
+**Check constraints**
+
+- `stock_lot`: `on_hand >= 0` and `reserved >= 0` and `reserved <= on_hand`.
+- `print_batch`: `qty_good >= 0`, `qty_rejected >= 0`; `ended_at >= started_at` when both are set.
+- `filament_spool`: `grams_left >= 0`.
+- Every status column has a check listing its allowed values.
+- `lithophane_unit`: status `printing` or later requires `approved_at` to be set.
+
+**Indexes** (beyond primary and foreign keys)
+
+| Table | Index | Used for |
+|---|---|---|
+| stock_lot | product_id | Available stock per product |
+| stock_movement | (lot_id, occurred_at) | Ledger per lot, nightly recompute |
+| sales_order | (status, placed_at) | Order queues on the admin screens |
+| sales_order | customer_id | Customer history |
+| print_batch | (status, printer_id) | What is printing now |
+| shipment | status, partial: not delivered | Tracking refresh job |
+| audit_log | (table_name, row_id) | History of one record |
+
+**Rules enforced in code, not only in the database**
+
+- Stock changes go through one service function that writes the movement and updates the lot in one transaction, with the lot row locked.
+- Only users with the Owner role can post an `adjust` movement or change a setting.
+- Photos and generated files are never stored in the database, only S3 keys.
+
+## Open questions
+
+- **Mixed batches.** The design has one product per batch. If a plate often holds several products, `print_batch` needs a child table of batch items. Decide after the first weeks of real printing.
+- **Bundles and variants.** Colour or size variants and multi-piece sets are not modelled yet. Simplest start: each variant is its own product with its own SKU.
+- **Returns and RTO.** A returned unit comes back as `return_in` only after a check; whether damaged returns become scrap or rework is not decided.
+- **GST detail.** Invoice numbering, HSN codes and the tax split (CGST, SGST, IGST) wait for the GSTIN decision in the plan.
+- **Customer data on marketplaces.** Amazon and Flipkart limit what buyer data may be stored and for how long; check their rules before building the import.
+- **Wear and own time.** Whether these are fixed amounts per unit in settings or calculated from print hours is not decided; fixed amounts are the starting point.
+- **Multiple locations.** One shelf location per lot is enough for now.

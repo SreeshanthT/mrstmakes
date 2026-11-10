@@ -1,0 +1,67 @@
+from rest_framework import mixins, viewsets
+from rest_framework.decorators import action
+from rest_framework.response import Response
+
+from apps.core.permissions import OWNER, PRODUCTION
+from apps.inventory.serializers import LotSerializer
+
+from . import services
+from .models import PrintBatch
+from .serializers import (
+    BatchCreateSerializer, BatchSerializer, FinishSerializer, QcSerializer,
+)
+
+
+class BatchViewSet(
+    mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.CreateModelMixin, viewsets.GenericViewSet
+):
+    queryset = PrintBatch.objects.select_related("printer", "product").order_by("-id")
+    serializer_class = BatchSerializer
+    search_fields = ["batch_no", "product__sku"]
+    roles_by_action = {"*": {OWNER, PRODUCTION}, "cost": {OWNER}}
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        status = self.request.query_params.get("status")
+        return qs.filter(status=status) if status else qs
+
+    def create(self, request, *args, **kwargs):
+        data = BatchCreateSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        batch = services.plan_batch(actor=request.user, **data.validated_data)
+        return Response(BatchSerializer(batch).data, status=201)
+
+    @action(detail=True, methods=["post"])
+    def start(self, request, pk=None):
+        return Response(BatchSerializer(services.start_batch(actor=request.user, batch_id=pk)).data)
+
+    @action(detail=True, methods=["post"])
+    def finish(self, request, pk=None):
+        data = FinishSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        batch = services.finish_batch(actor=request.user, batch_id=pk, **data.validated_data)
+        return Response(BatchSerializer(batch).data)
+
+    @action(detail=True, methods=["post"])
+    def qc(self, request, pk=None):
+        data = QcSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        batch, lot = services.qc_batch(actor=request.user, batch_id=pk, **data.validated_data)
+        return Response({"batch": BatchSerializer(batch).data, "lot": LotSerializer(lot).data if lot else None})
+
+    @action(detail=True, methods=["post"])
+    def cancel(self, request, pk=None):
+        return Response(BatchSerializer(services.cancel_batch(actor=request.user, batch_id=pk)).data)
+
+    @action(detail=True, methods=["get"])
+    def cost(self, request, pk=None):
+        batch = self.get_object()
+        unit = services.cost_per_good_unit(batch)
+        return Response(
+            {
+                "filament_cost": str(batch.filament_cost),
+                "electricity_cost": str(batch.electricity_cost),
+                "batch_cost": str(batch.filament_cost + batch.electricity_cost),
+                "cost_per_good_unit": str(unit) if unit is not None else None,
+            }
+        )

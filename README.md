@@ -1,0 +1,102 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="branding/mr-st-makes-logo-white-transparent.png">
+    <img src="branding/mr-st-makes-logo-black-transparent.png" alt="Mr. ST Makes" width="320">
+  </picture>
+</p>
+
+<h3 align="center">Print. Play. Decor.</h3>
+
+<p align="center">
+  A 3D-printing business from Kerala: brain-development toys, desk decor and miniatures, gadgets, and lithophane gifts.<br>
+  This repository holds the brand, the website, the planning documents and the <b>Ops core</b> that runs the business.
+</p>
+
+<p align="center">
+  <a href="https://github.com/SreeshanthT/mrstmakes/actions/workflows/backend-tests.yml"><img alt="backend tests" src="https://github.com/SreeshanthT/mrstmakes/actions/workflows/backend-tests.yml/badge.svg"></a>
+  <img alt="Django" src="https://img.shields.io/badge/Django-6-092E20?logo=django&logoColor=white">
+  <img alt="PostgreSQL" src="https://img.shields.io/badge/PostgreSQL-ready-4169E1?logo=postgresql&logoColor=white">
+  <img alt="status" src="https://img.shields.io/badge/status-phase%201%20build-black">
+</p>
+
+---
+
+## What this is
+
+One small custom system, the **Ops core**, tracks what the business makes and sells: print batches, filament, stock lots, orders, shipments and made-to-order lithophanes. Everything else (payments, shipping, marketplaces, the online store) is bought or rented and only talks to the Ops core, so stock and orders are never held in two places.
+
+```mermaid
+flowchart LR
+  subgraph Channels
+    AMZ[Amazon India]
+    FK[Flipkart]
+    WA[WhatsApp orders]
+    ST[Own store, phase 2]
+  end
+  subgraph Ops core
+    PROD[Production<br/>batches, spools, printers]
+    INV[Inventory<br/>lots and stock ledger]
+    SAL[Sales<br/>orders, customers, listings]
+    FUL[Fulfilment<br/>shipments, lithophane]
+  end
+  AMZ --> SAL
+  FK --> SAL
+  WA --> SAL
+  ST --> SAL
+  PROD -->|QC-passed units| INV
+  SAL -->|reserve| INV
+  SAL --> FUL
+  FUL -->|label, tracking| SHIP[Shipping aggregator]
+```
+
+## Repository map
+
+| Folder | What is in it |
+|---|---|
+| [`docs/`](docs/README.md) | Architecture plan, tech stack, roles, user flows, database design, API design |
+| [`backend/`](backend/README.md) | Django + DRF Ops core: models, migrations, services, API, tests |
+| [`website/`](website/README.md) | 3D landing page and category explorer |
+| [`branding/`](branding/brand-guide.md) | Logos, avatars, banners, colour palette, brand guide |
+| [`scripts/`](scripts) | CI entry point and helper scripts |
+
+## Documents
+
+1. [System architecture plan](docs/01-system-architecture-plan.md): goal, phases, compliance, open decisions
+2. [Tech stack](docs/02-tech-stack.md)
+3. [Roles and access](docs/03-roles-and-access.md)
+4. [User flows](docs/04-user-flows.md)
+5. [Database design](docs/05-database-design.md)
+6. [API design](docs/06-api-design.md)
+
+## Roadmap
+
+| Phase | Goal |
+|---|---|
+| 1 | Ops core, Amazon and Flipkart orders, lithophane orders through WhatsApp |
+| 2 | Own online store (Shopify or own build, decided then) |
+| 3 | Automation (n8n) and AI chatbot |
+| 4 | Call assistant |
+
+A BIS licence question for kids' toys gates the toy range; desk decor, gadgets and lithophanes can start first. Details in the plan.
+
+## Run the backend
+
+```bash
+cd backend
+python -m venv .venv && . .venv/bin/activate     # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+python manage.py migrate
+python manage.py create_roles
+python manage.py runserver
+python manage.py test
+```
+
+## Working in this repo
+
+- Branch from `main`, open a pull request; tests run on every push (`scripts/ci.sh`).
+- Business rules live in each app's `services.py`; views stay thin. See [API design](docs/06-api-design.md).
+- Stock changes only through `apps/inventory/services.py`.
+
+## Licence
+
+All rights reserved by Mr. ST Makes. No open-source licence has been chosen yet.

@@ -1,0 +1,115 @@
+from django.db import models
+
+from apps.core.models import TimeStamped
+
+
+class Channel(TimeStamped):
+    class Kind(models.TextChoices):
+        MARKETPLACE = "marketplace"
+        STORE = "store"
+        WHATSAPP = "whatsapp"
+
+    code = models.CharField(max_length=30, unique=True)
+    kind = models.CharField(max_length=12, choices=Kind.choices)
+    commission_pct = models.DecimalField(max_digits=5, decimal_places=2, default=0)
+    active = models.BooleanField(default=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(kind__in=["marketplace", "store", "whatsapp"]), name="channel_kind_valid"
+            )
+        ]
+
+    def __str__(self):
+        return self.code
+
+
+class ChannelListing(TimeStamped):
+    product = models.ForeignKey("catalog.Product", on_delete=models.PROTECT, related_name="listings")
+    channel = models.ForeignKey(Channel, on_delete=models.PROTECT, related_name="listings")
+    external_id = models.CharField(max_length=80, blank=True)  # ASIN, FSN, store product id
+    price = models.DecimalField(max_digits=12, decimal_places=2)
+    qty_pushed = models.IntegerField(default=0)
+    last_synced_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["product", "channel"], name="listing_unique_product_channel")
+        ]
+
+
+class Customer(TimeStamped):
+    name = models.CharField(max_length=160)
+    phone = models.CharField(max_length=30, blank=True)
+    email = models.EmailField(blank=True)
+    address_json = models.JSONField(default=dict, blank=True)
+    source_channel = models.ForeignKey(Channel, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    active = models.BooleanField(default=True)
+
+    def __str__(self):
+        return self.name
+
+
+class SalesOrder(TimeStamped):
+    class Status(models.TextChoices):
+        NEW = "new"
+        CONFIRMED = "confirmed"
+        IN_PRODUCTION = "in_production"
+        READY = "ready"
+        SHIPPED = "shipped"
+        DELIVERED = "delivered"
+        CANCELLED = "cancelled"
+        RETURNED = "returned"
+
+    class Payment(models.TextChoices):
+        PENDING = "pending"
+        PAID = "paid"
+        REFUNDED = "refunded"
+        COD = "cod"
+
+    order_no = models.CharField(max_length=30, unique=True)
+    channel = models.ForeignKey(Channel, on_delete=models.PROTECT, related_name="orders")
+    channel_order_ref = models.CharField(max_length=120)
+    customer = models.ForeignKey(Customer, on_delete=models.PROTECT, related_name="orders")
+    status = models.CharField(max_length=14, choices=Status.choices, default=Status.NEW)
+    subtotal = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    shipping_fee = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    gst_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    total = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    payment_status = models.CharField(max_length=10, choices=Payment.choices, default=Payment.PENDING)
+    placed_at = models.DateTimeField()
+
+    class Meta:
+        indexes = [models.Index(fields=["status", "placed_at"])]
+        constraints = [
+            models.UniqueConstraint(fields=["channel", "channel_order_ref"], name="order_unique_channel_ref"),
+            models.CheckConstraint(
+                condition=models.Q(
+                    status__in=[
+                        "new", "confirmed", "in_production", "ready",
+                        "shipped", "delivered", "cancelled", "returned",
+                    ]
+                ),
+                name="order_status_valid",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(payment_status__in=["pending", "paid", "refunded", "cod"]),
+                name="order_payment_valid",
+            ),
+        ]
+
+    def __str__(self):
+        return self.order_no
+
+
+class OrderItem(TimeStamped):
+    order = models.ForeignKey(SalesOrder, on_delete=models.CASCADE, related_name="items")
+    product = models.ForeignKey("catalog.Product", on_delete=models.PROTECT, related_name="order_items")
+    qty = models.PositiveIntegerField()
+    unit_price = models.DecimalField(max_digits=12, decimal_places=2)  # snapshot
+    gst_rate = models.DecimalField(max_digits=5, decimal_places=2, default=0)  # snapshot
+    unit_cost = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)  # set at ship time
+
+    class Meta:
+        constraints = [models.CheckConstraint(condition=models.Q(qty__gt=0), name="order_item_qty_positive")]

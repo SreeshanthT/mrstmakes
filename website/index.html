@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mr. ST Makes | Print. Play. Decor.</title>
+<meta name="description" content="3D-printed brain-development toys for kids, desk decor, miniatures and gadgets, printed layer by layer in Kerala.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
+<link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<meta property="og:title" content="Mr. ST Makes | Print. Play. Decor.">
+<meta property="og:image" content="assets/og-image.png">
+<link rel="stylesheet" href="assets/colors.css">
+<link rel="stylesheet" href="style.css?v=7">
+</head>
+<body>
+
+<header class="nav">
+  <a class="brand" href="#top" aria-label="Mr. ST Makes"><img class="lg-w" src="assets/mr-st-makes-logo-white.svg" alt="Mr. ST Makes" height="64"><img class="lg-b" src="assets/mr-st-makes-logo-black.svg" alt="" height="64" aria-hidden="true"></a>
+  <nav>
+    <a href="#make">What we make</a>
+    <a href="#process">Process</a>
+    <a href="#contact">Contact</a>
+  </nav>
+</header>
+
+<main id="top">
+  <!-- 3D print scroll experience -->
+  <section id="stage" aria-label="A 3D print being built as you scroll">
+    <div class="viewport">
+      <canvas id="gl"></canvas>
+
+      <div id="intro" class="intro on">
+        <img src="assets/mr-st-makes-logo-white.svg" alt="Mr. ST Makes. Print. Play. Decor.">
+      </div>
+      <div id="hint" class="hint on"><span>Scroll to print</span><i></i></div>
+
+      <div class="caps">
+        <article class="cap"><p class="eyebrow">01 &nbsp; Gadgets</p><h2>Print.</h2><p>A spool, a sketch and a nozzle. Every gadget is built one thin layer at a time.</p></article>
+        <article class="cap"><p class="eyebrow">02 &nbsp; Toys</p><h2>Play.</h2><p>Puzzles, stackers and fidget toys that keep young minds busy and little hands moving.</p></article>
+        <article class="cap"><p class="eyebrow">03 &nbsp; Desk decor</p><h2>Decor.</h2><p>Small pieces that make a desk look finished. Clean shapes, visible layers.</p></article>
+      </div>
+
+      <div class="hud" aria-hidden="true">
+        <div class="hud-row"><span id="hud-name">Desk organiser</span><span>Layer <b id="hud-layer">000 / 110</b></span></div>
+        <div class="hud-track"><div id="hud-bar"></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- What we make -->
+  <section id="make" class="light">
+    <div class="wrap">
+      <p class="eyebrow reveal">What we make</p>
+      <h2 class="big reveal">Five things we print.<br>Pick one and watch it build.</h2>
+
+      <div class="explorer reveal" id="explorer">
+        <div class="ex-tabs" role="tablist" aria-label="Product categories">
+          <button role="tab" class="ex-tab on" aria-selected="true" data-i="0"><span>01</span><b>Brain-development toys</b><small>Our main category</small></button>
+          <button role="tab" class="ex-tab" aria-selected="false" data-i="1"><span>02</span><b>Desk decor &amp; miniatures</b><small>Make a desk feel finished</small></button>
+          <button role="tab" class="ex-tab" aria-selected="false" data-i="2"><span>03</span><b>Gadgets</b><small>Useful things, printed to fit</small></button>
+          <button role="tab" class="ex-tab" aria-selected="false" data-i="3"><span>04</span><b>More toys</b><small>Spinners, fidgets, fun</small></button>
+          <button role="tab" class="ex-tab" aria-selected="false" data-i="4"><span>05</span><b>Gifts: lithophane art</b><small>Your photo, printed in light</small></button>
+        </div>
+        <div class="ex-panel" role="tabpanel" aria-live="polite">
+          <div class="ex-art" id="ex-art"></div>
+          <div class="ex-info">
+            <p class="eyebrow" id="ex-eyebrow">Category 01</p>
+            <h3 id="ex-title"></h3>
+            <p id="ex-text"></p>
+            <p class="ex-note">A few things we print. Have something else in mind? We make it to order.</p>
+            <ul class="chips" id="ex-chips"></ul>
+            <a class="ex-cta" id="ex-cta" hidden>Send your photo</a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Process -->
+  <section id="process" class="dark">
+    <div class="wrap">
+      <p class="eyebrow reveal">How it is made</p>
+      <h2 class="big reveal">From idea to object in five steps.</h2>
+      <ol class="steps">
+        <li class="reveal"><span>01</span><h3>Design</h3><p>Modelled in 3D and tuned for printing.</p></li>
+        <li class="reveal"><span>02</span><h3>Slice</h3><p>Cut into 0.2 mm layers.</p></li>
+        <li class="reveal"><span>03</span><h3>Print</h3><p>Filament goes down, layer after layer.</p></li>
+        <li class="reveal"><span>04</span><h3>Finish</h3><p>Cleaned, checked and sanded.</p></li>
+        <li class="reveal"><span>05</span><h3>Ship</h3><p>Packed and sent from Kerala.</p></li>
+      </ol>
+    </div>
+  </section>
+
+  <!-- Custom / contact -->
+  <section id="contact" class="light">
+    <div class="wrap narrow">
+      <p class="eyebrow reveal">Custom prints</p>
+      <h2 class="big reveal">Have an idea?<br>We will print it.</h2>
+      <p class="lead reveal">Tell us what you want to make: a gift, a prop, a desk piece. We will reply with options.</p>
+      <div class="cta reveal">
+        <a class="btn" href="mailto:hello@mrstmakes.com?subject=Custom%20print%20request">Request a print</a>
+        <a class="btn ghost" href="https://instagram.com/mrstmakes" rel="noopener">@mrstmakes</a>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-row">
+    <img src="assets/mr-st-makes-logo-white.svg" alt="Mr. ST Makes" width="260">
+    <p>&copy; 2026 Mr. ST Makes. Made in Kerala, India.</p>
+  </div>
+</footer>
+
+<script src="explorer.js?v=4"></script>
+<script src="app.js?v=4"></script>
+</body>
+</html>

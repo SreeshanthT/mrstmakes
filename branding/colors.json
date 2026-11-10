@@ -1,0 +1,22 @@
+{
+  "brand": "Mr. ST Makes",
+  "tagline": "Print. Play. Decor.",
+  "colors": {
+    "surface-100": {"light": "#ffffff", "dark": "#000000", "usage": "Page background"},
+    "surface-200": {"light": "#f4f4f4", "dark": "#111111", "usage": "Alternate sections, cards"},
+    "surface-300": {"light": "#e8e8e8", "dark": "#1c1c1c", "usage": "Hover, input fills"},
+    "line": {"light": "#cccccc", "dark": "#333333", "usage": "Borders and dividers, not text"},
+    "ink-100": {"light": "#000000", "dark": "#ffffff", "usage": "Headings, logo, primary text"},
+    "ink-200": {"light": "#333333", "dark": "#cccccc", "usage": "Body text"},
+    "muted": {"light": "#555555", "dark": "#a0a0a0", "usage": "Tagline, captions"},
+    "disabled": {"light": "#a0a0a0", "dark": "#555555", "usage": "Disabled controls only"},
+    "surface-inverse": {"light": "#000000", "dark": "#ffffff", "usage": "Footer, hero band, primary button"},
+    "ink-inverse": {"light": "#ffffff", "dark": "#000000", "usage": "Text on surface-inverse"},
+    "focus": {"light": "#000000", "dark": "#ffffff", "usage": "Focus ring"},
+    "error": {"light": "#b00020", "dark": "#ff6b6b", "usage": "Form errors only"},
+    "success": {"light": "#1b6e3a", "dark": "#5ccf8a", "usage": "Form success only"}
+  },
+  "fonts": {"serif": "Playfair Display", "sans": "Inter"},
+  "spacing": {"space-1": "4px", "space-2": "8px", "space-4": "16px", "space-6": "24px", "space-8": "32px", "space-12": "48px", "space-16": "64px", "space-24": "96px"},
+  "radius": {"none": "0", "sm": "2px", "md": "4px", "lg": "8px"}
+}

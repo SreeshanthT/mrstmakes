@@ -1,0 +1,64 @@
+# Mr. ST Makes: tech stack
+
+Nov 9, 2026 · Live version: https://claude.ai/artifact/KF8YmTHsVef4db3i4kJuAN
+
+Detail page for the [system architecture plan](01-system-architecture-plan.md). This is a recommendation to confirm, not a final decision.
+
+## Recommendation: a modular monolith
+
+Start with one Django app split into clean modules, not microservices. For a one-person business, separate services mean harder deployment and debugging with no size benefit to pay for it. Clean module boundaries let us pull one part out later, for example marketplace sync, if it ever needs to run on its own.
+
+## Stack
+
+| Layer | Choice | Why |
+| --- | --- | --- |
+| Backend | Django and Django REST Framework | Your daily stack; groups and permissions are built in |
+| Database | PostgreSQL | Relational data fits batches, lots and orders |
+| Admin panel | React | Dashboard, batch screens, order list |
+| Background jobs | Celery with Redis | Marketplace sync, tracking updates, notifications |
+| Files | S3 | Lithophane photos, STL files, labels |
+| Hosting | AWS | You already know it; a simple VPS is the cheaper alternative |
+
+## Modules inside the one Django project
+
+- **Production:** batch planning, print start and end, QC counts.
+- **Printers:** one record per printer; each batch links to the printer that made it.
+- **Inventory:** filament spools, stock lots, reserved and available stock.
+- **Orders:** one list across website, Amazon and Flipkart.
+- **Shipments:** labels, tracking events, returns.
+- **Lithophane:** photo requests, previews, approvals, per-unit tracking.
+- **Channels:** stock and order sync with the store and marketplaces.
+
+## Store: Shopify or own build (undecided)
+
+The own store is planned for phase 2 and is not decided yet (Shopify or our own build); the choice is made when that phase starts. If we build our own, it becomes an eighth module: orders land in the Ops core directly and lithophane photo upload, preview and approval are easier to build than on a rented platform. If we start on Shopify, the store only sends orders to the Ops core.
+
+- **Own build, first version:** product list, cart, payment through a gateway such as Razorpay, order email. Card details never touch our system.
+- **Own build, later:** GST invoices, refunds, shipping charge calculation. A rented store includes these, so building them takes time and delays first sales.
+- The 3D landing page stays as the brand page, with its Shop button pointing to the store.
+
+## Repositories and running parts
+
+Running parts: the Django backend, the React admin panel, the customer store frontend and the 3D landing page. PostgreSQL, Redis and the Celery worker run alongside as services, not as code we write.
+
+- **Recommendation:** one monorepo with a folder each for backend, admin, store and landing page. One change can touch backend and frontend together, with one CI pipeline and one history. It can be split later if the team grows.
+- **Alternative:** two repositories, one for the backend and one for the frontends.
+
+## CI and source hosting (decided)
+
+Use GitHub with GitHub Actions for now. Moving to GitLab later is possible: code and commit history move as they are, and only the CI files need rewriting.
+
+- Keep the real work (run tests, build Docker images, deploy) in script files in the repo, and let the CI file only call those scripts. The scripts then survive a platform change.
+- One pipeline for the monorepo, running only the parts that changed (backend, admin, store, landing page), which keeps CI minutes low.
+- If free minutes run short, a small machine of our own can run the jobs as a self-hosted runner, at the cost of setting it up and looking after it.
+- Current free-tier limits of GitHub and GitLab were not checked; both change them from time to time.
+
+## Later, not now
+
+- Automatic print status from Bambu Lab A1 printers over the network, as a small separate worker. Details are in the architecture plan.
+- Moving marketplace sync into its own service only if load or release pace demands it.
+
+## Open questions
+
+- [ ] AWS or a simple VPS for hosting?
+- [ ] Do we build the admin panel in React from the start, or use Django admin for the first version?

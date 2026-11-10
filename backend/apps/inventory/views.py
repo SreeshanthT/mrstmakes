@@ -1,0 +1,53 @@
+from django.db.models import Sum
+from rest_framework import viewsets
+from rest_framework.decorators import action
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from apps.catalog.models import Product
+from apps.core.permissions import ANY, OWNER, PACKING, PRODUCTION
+
+from . import services
+from .models import StockLot
+from .serializers import AdjustSerializer, LotSerializer, MovementSerializer
+
+
+class StockView(APIView):
+    """GET /stock/ : available stock per product (on hand minus reserved)."""
+
+    roles_by_action = {"*": ANY}
+
+    def get(self, request):
+        totals = {
+            r["product"]: r
+            for r in StockLot.objects.values("product").annotate(on_hand=Sum("on_hand"), reserved=Sum("reserved"))
+        }
+        rows = []
+        for p in Product.objects.filter(active=True, deleted_at__isnull=True).order_by("sku"):
+            t = totals.get(p.pk, {"on_hand": 0, "reserved": 0})
+            rows.append(
+                {
+                    "product": p.pk, "sku": p.sku, "name": p.name,
+                    "on_hand": t["on_hand"] or 0, "reserved": t["reserved"] or 0,
+                    "available": (t["on_hand"] or 0) - (t["reserved"] or 0),
+                }
+            )
+        return Response(rows)
+
+
+class LotViewSet(viewsets.ReadOnlyModelViewSet):
+    queryset = StockLot.objects.select_related("product").order_by("-id")
+    serializer_class = LotSerializer
+    roles_by_action = {"*": {OWNER, PRODUCTION, PACKING}, "adjust": {OWNER}}
+
+    @action(detail=True, methods=["get"])
+    def movements(self, request, pk=None):
+        lot = self.get_object()
+        return Response(MovementSerializer(lot.movements.order_by("occurred_at", "id"), many=True).data)
+
+    @action(detail=True, methods=["post"])
+    def adjust(self, request, pk=None):
+        data = AdjustSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        lot = services.adjust(actor=request.user, lot=self.get_object(), **data.validated_data)
+        return Response(LotSerializer(lot).data)

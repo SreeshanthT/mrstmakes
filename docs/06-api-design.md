@@ -1,0 +1,212 @@
+# Mr. ST Makes: API design
+
+Detail page for the system architecture plan, on top of the database design (`05-database-design.md`). It lists what the Ops core exposes over HTTP and where each business rule lives in the code. Names and paths are proposals to confirm before the admin screens are built.
+
+Live copy: https://claude.ai/artifact/DBfaGovQ5P1iR7pPut3ngh
+
+## Conventions
+
+- **Style:** JSON over HTTPS, built with Django REST Framework. Resources are plural nouns (`/orders/`); things that are not plain create or update are actions on a resource (`POST /batches/{id}/start/`).
+- **Base path and version:** `/api/v1/`. A breaking change gets `/api/v2/`; adding fields is not breaking.
+- **Auth:** staff send `Authorization: Token <key>` from the login endpoint. The role (Owner, Production, Packing, Support) comes from the user's group; each endpoint declares which roles may call it (see `03-roles-and-access.md`). Integrations (marketplace sync, aggregator webhooks) use their own service tokens or signed webhooks, never a staff login.
+- **Money and time:** money is a string with two decimals (`"149.00"`) so it never turns into a float; times are ISO 8601 in UTC.
+- **Lists:** page-number pagination (`?page=2`, 25 per page), `?search=`, `?ordering=` and simple filters such as `?status=printing`.
+- **Errors:** one shape for every failure, with a stable `code` the admin can show in the right language:
+
+```
+{ "error": { "code": "insufficient_stock", "message": "Only 3 available", "fields": {} } }
+```
+
+| Status | When |
+|---|---|
+| 400 | Validation failed; `fields` lists the bad inputs |
+| 401 / 403 | Not logged in / role not allowed |
+| 404 | Not found, or soft-deleted |
+| 409 | Business rule refused it, for example stock, wrong status |
+
+- **Retries:** action endpoints that create something (reserve, create shipment) accept an `Idempotency-Key` header; the same key within 24 hours returns the first result instead of doing it twice. Imports from outside are deduplicated by `sync_event` (source and external id).
+- **No stock writes through plain updates:** `PATCH` on a lot or order status is not offered. Stock and statuses change only through the actions below, so the ledger and audit log are always written.
+
+## Endpoints
+
+O = Owner, Pr = Production, Pk = Packing, S = Support. Read means GET only. Everything not listed for a role is refused with 403.
+
+**Account**
+
+| Method and path | What it does | Roles |
+|---|---|---|
+| POST `/auth/login/` | Username and password in, token out | all |
+| POST `/auth/logout/` | Deletes the token | all |
+| GET `/me/` | Current user and role | all |
+
+**Catalog and printers**
+
+| Method and path | What it does | Roles |
+|---|---|---|
+| GET, POST `/products/`; GET, PATCH `/products/{id}/` | Product list, create, edit; no delete, set `active` false | read: all; write: O |
+| GET, POST `/printers/`; GET, PATCH `/printers/{id}/` | Printers and their status | read: all; write: O |
+| GET, POST `/spools/`; GET, PATCH `/spools/{id}/` | Filament spools | read: all; write: O, Pr |
+
+**Production**
+
+| Method and path | What it does | Roles |
+|---|---|---|
+| GET, POST `/batches/`; GET `/batches/{id}/` | Plan a batch; the server issues the batch number | O, Pr |
+| POST `/batches/{id}/start/` | Print started; printer becomes busy | O, Pr |
+| POST `/batches/{id}/finish/` | Print ended; takes grams used per spool | O, Pr |
+| POST `/batches/{id}/qc/` | Good and rejected counts; creates the stock lot | O, Pr |
+| POST `/batches/{id}/cancel/` | Cancel before QC | O, Pr |
+| GET `/batches/{id}/cost/` | Cost snapshot and cost per good unit | O |
+
+**Inventory**
+
+| Method and path | What it does | Roles |
+|---|---|---|
+| GET `/stock/` | Available stock per product (on hand minus reserved) | all |
+| GET `/lots/`, `/lots/{id}/movements/` | Lots and their ledger | O, Pr, Pk |
+| POST `/lots/{id}/adjust/` | Correction with a required reason | O |
+
+**Orders and channels**
+
+| Method and path | What it does | Roles |
+|---|---|---|
+| GET, POST `/orders/`; GET `/orders/{id}/` | Orders list; POST is for manual entry (WhatsApp, marketplace by hand) | read: all; create: O, S |
+| POST `/orders/{id}/confirm/` | Confirms and reserves stock | O, S |
+| POST `/orders/{id}/cancel/` | Cancels and releases reservations | O, S |
+| GET, POST `/customers/`; GET, PATCH `/customers/{id}/` | Customers | O, S |
+| GET, POST `/channels/`; GET, PATCH `/channels/{id}/` | Channels and commission | O |
+| GET, POST `/listings/`; PATCH `/listings/{id}/` | Channel listings and prices | O |
+| GET `/listings/price-suggestion/?product=&channel=` | Suggested price from the cost formula | O |
+
+**Shipping**
+
+| Method and path | What it does | Roles |
+|---|---|---|
+| POST `/orders/{id}/ship/` | Creates the shipment through the aggregator and deducts stock | O, Pk |
+| GET `/shipments/`, `/shipments/{id}/` | Shipments with tracking events | all |
+| POST `/shipments/{id}/return/` | Marks return or RTO | O, Pk, S |
+| POST `/shipments/{id}/restock/` | After inspection, return unit goes back to stock | O, Pk |
+
+**Lithophane**
+
+| Method and path | What it does | Roles |
+|---|---|---|
+| GET `/lithophane/`, `/lithophane/{id}/` | Units and their status | O, Pr, S |
+| POST `/lithophane/{id}/photo/` | Upload the customer's photo (consent time required) | O, S |
+| POST `/lithophane/{id}/preview/` | Attach the preview image | O, S |
+| POST `/lithophane/{id}/approve/` | Customer said OK; unlocks printing | O, S |
+| POST `/lithophane/{id}/reject/` | Redo after QC failure | O, Pr |
+
+**System and reports**
+
+| Method and path | What it does | Roles |
+|---|---|---|
+| GET, PATCH `/settings/` | Electricity rate, profit %, packing cost | read: O; write: O |
+| GET `/audit/?table=&row=` | History of one record | O |
+| GET `/dashboard/` | Printing now, orders by status, low stock, rejects per printer | all (fields trimmed by role) |
+
+File uploads (photos, previews, labels) go to S3 with a short-lived signed link; the API only stores and returns the key and a download link that expires.
+
+## Key actions
+
+Each action runs in one database transaction, writes the stock movement and an audit row, and refuses with 409 if the current status does not allow it.
+
+**Finish the print and QC a batch**
+
+`POST /batches/{id}/finish/` (status `printing` to `printed`)
+
+```
+{ "ended_at": "2026-11-10T09:40:00Z",
+  "spools": [ { "spool_id": 4, "grams_used": "92.5" } ] }
+```
+
+The server sets the electricity and filament cost snapshots and reduces `grams_left` on each spool.
+
+`POST /batches/{id}/qc/` (status `printed` to `qc_done`)
+
+```
+{ "qty_good": 8, "qty_rejected": 1, "location": "Shelf A2" }
+```
+
+Response: the batch plus the new lot, for example `{ "lot": { "id": 31, "on_hand": 8, "unit_cost": "9.18" } }`. Refused if `qty_good + qty_rejected` is not what the plate held, or if a lithophane unit in the batch is not approved.
+
+**Confirm an order**
+
+`POST /orders/{id}/confirm/` (status `new` to `confirmed`)
+
+For every item the server reserves from lots, oldest lot first, writing a `reserve` movement. If stock is short, nothing is reserved and the answer is `409 insufficient_stock` with the shortfall per item; the order stays `new` and Production can plan a batch. Custom items skip reservation and create their lithophane units instead.
+
+**Ship an order**
+
+`POST /orders/{id}/ship/` (status `ready` to `shipped`)
+
+```
+{ "weight_g": 380, "dimensions_cm": [20, 15, 8] }
+```
+
+The server asks the aggregator for a courier and label, stores the AWB and label key, writes `ship_out` movements and snapshots `unit_cost` on each order item. If the aggregator call fails, nothing is deducted and the answer is `502 carrier_unavailable`, safe to retry with the same `Idempotency-Key`.
+
+**Approve a lithophane**
+
+`POST /lithophane/{id}/approve/` (status `preview_sent` to `approved`)
+
+Empty body; the server stamps `approved_at`. Until then, a batch containing this unit cannot start.
+
+## Webhooks and integrations
+
+Outside systems never write to the tables directly. Each one has an inbound endpoint that stores the raw message as a `sync_event` first, then applies it.
+
+| Endpoint | From | What it does |
+|---|---|---|
+| POST `/hooks/marketplace/{channel}/` | Marketplace tool or our polling job | Creates or updates an order from the payload; unique on (channel, channel order ref) |
+| POST `/hooks/shipping/` | Shipping aggregator | Adds a `shipment_event` and updates shipment and order status |
+| POST `/hooks/whatsapp/` | WhatsApp Business (phase 3) | Photo and reply messages for lithophane requests; before that, staff enter these by hand |
+| POST `/hooks/store/` | Own store (phase 2) | Order created or paid |
+
+Rules for every inbound hook:
+
+- **Verify first:** check the signature or shared secret before reading the body; a bad one is refused with 401 and not stored.
+- **Store, then apply:** the raw payload goes into `sync_event` with status `received`. If (source, external id) already exists as `applied`, return 200 and do nothing, so repeated webhooks are harmless.
+- **Answer fast:** return 200 as soon as the event is stored; applying runs in a Celery task and sets `applied` or `failed` with the error text. A nightly job retries `failed` events and alerts the Owner if any remain.
+- **Outbound:** stock numbers pushed to channels are available stock minus a small buffer, sent by a scheduled task and after every stock change, and recorded in `channel_listing.qty_pushed`.
+
+## Backend code layout
+
+One Django project (modular monolith, as in the tech stack). Each app owns its tables from the database design.
+
+```
+backend/
+  manage.py
+  mstmakes/            settings, urls, celery
+  apps/
+    core/              setting, audit_log, sync_event, permissions, error format
+    catalog/           product, printer, filament_spool
+    production/        print_batch, batch_spool_usage, cost snapshot
+    inventory/         stock_lot, stock_movement, stock_reservation
+    sales/             channel, channel_listing, customer, sales_order, order_item
+    fulfilment/        shipment, shipment_event, lithophane_unit
+```
+
+Inside each app: `models.py` (tables and check constraints), `services.py` (all business rules), `serializers.py`, `views.py`, `urls.py`, `tests/`.
+
+| Rule | Where it lives |
+|---|---|
+| Stock changes: write movement, update lot, lock the row | `inventory/services.py`; nothing else may touch `stock_lot` counts |
+| Batch start, finish, QC, cost snapshot | `production/services.py` |
+| Reserve on confirm, release on cancel | `sales/services.py`, calling the inventory service |
+| Create shipment, restock after return | `fulfilment/services.py` |
+| Role checks | `core/permissions.py`, one class per role set, set on each view |
+| Audit rows | `core/audit.py`, called from the services, not from views |
+
+Views stay thin: check the role, validate input, call one service function, return the result. The same service functions are used by Celery tasks and the webhook handlers, so a rule is written once.
+
+The first skeleton (models, migrations, the inventory and production services, and the batch and stock endpoints with tests) is in `backend/` in the project folder.
+
+## Open questions
+
+- **Aggregator choice** decides the shipping call and the `/hooks/shipping/` payload; the code keeps it behind one small interface until two are tested.
+- **Marketplace connector:** a rented multichannel tool or manual entry first (see the plan). The `/hooks/marketplace/` shape is a guess until one is chosen.
+- **Admin screens:** React admin on these endpoints, or Django admin for phase 1 with the same services behind it. Not decided.
+- **Token lifetime:** one token per login that never expires is simplest; expiry after some days is safer. Decide with the roles document.
+- **Real-time printer status** (Bambu MQTT) is future scope and would add a worker, not new public endpoints.
+- **Public store API** (phase 2) is a separate, smaller set of endpoints for customers; it is not designed here.

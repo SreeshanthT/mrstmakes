@@ -1,0 +1,78 @@
+from django.conf import settings
+from django.db import models
+
+
+class TimeStamped(models.Model):
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        abstract = True
+
+
+class Setting(TimeStamped):
+    """Owner-editable values: electricity_rate_per_kwh, profit_pct, packing_cost, ..."""
+
+    key = models.CharField(max_length=80, unique=True)
+    value = models.TextField()
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+
+    def __str__(self):
+        return self.key
+
+
+class AuditLog(models.Model):
+    """Append-only. Written by services, never edited."""
+
+    class Action(models.TextChoices):
+        CREATE = "create"
+        UPDATE = "update"
+        DELETE = "delete"
+        LOGIN = "login"
+        ADJUST_STOCK = "adjust_stock"
+
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    action = models.CharField(max_length=20, choices=Action.choices)
+    table_name = models.CharField(max_length=60)
+    row_id = models.CharField(max_length=40)
+    before_json = models.JSONField(default=dict, blank=True)
+    after_json = models.JSONField(default=dict, blank=True)
+    occurred_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["table_name", "row_id"])]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(action__in=["create", "update", "delete", "login", "adjust_stock"]),
+                name="audit_action_valid",
+            )
+        ]
+
+
+class SyncEvent(TimeStamped):
+    """Raw inbound message from a marketplace or carrier; makes imports idempotent."""
+
+    class Status(models.TextChoices):
+        RECEIVED = "received"
+        APPLIED = "applied"
+        FAILED = "failed"
+
+    source = models.CharField(max_length=30)
+    external_id = models.CharField(max_length=120)
+    payload_json = models.JSONField(default=dict)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.RECEIVED)
+    error = models.TextField(blank=True)
+    received_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["source", "external_id"], name="sync_event_unique"),
+            models.CheckConstraint(
+                condition=models.Q(status__in=["received", "applied", "failed"]),
+                name="sync_event_status_valid",
+            ),
+        ]
