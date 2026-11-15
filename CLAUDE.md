@@ -29,13 +29,17 @@ Work is tracked on GitHub: **milestones** group **issues**; one issue = one bran
 3. `/plan-issue <n>`: post an implementation plan as a comment on the issue, label `status:planned`, then **stop and wait**.
 4. `/implement <n>`: only after approval (label `status:approved` or the user says so). Branch, code, tests, CI, push, open PR.
 5. `/self-review [pr]`: the `reviewer` agent reviews the PR diff; fix real findings, push, post a summary comment, label `status:in-review`.
-6. The user reviews and merges. `/status` shows progress at any time.
+6. The PR is merged into `dev` (by the user, or by `/autopilot`). The user merges `dev` → `main`. `/status` shows progress at any time.
+
+`/autopilot <phase>` runs steps 2–6 in a loop for every workable issue of a phase: it self-approves its plans, merges each PR into `dev` once local CI, self-review and the GitHub check are green, closes the issue, and moves on. Blocked, unclear or human-only issues are commented on, labelled `blocked` and skipped.
 
 Hard rules:
 
-- **Never** commit to, push to or merge into `main`. Never run `gh pr merge`. The user merges.
-- Never write code for an issue whose plan is not approved.
-- Branch name: `issue-<n>-<short-slug>` from an up-to-date `main`.
+- **Never** commit to, push to or merge into `main`. Never merge a PR whose base is `main`. The user merges into `main`.
+- Claude may merge PRs into `dev`, and only through `/autopilot`.
+- Never write code for an issue whose plan is not approved (`/autopilot` counts as approval).
+- Branch name: `issue-<n>-<short-slug>` from an up-to-date `dev`. PRs target `dev`.
+- Merging into `dev` does not auto-close issues; close the issue with `gh issue close` after the merge.
 - Commit message: `<area>: <summary> (#<n>)`, e.g. `sales: add order create service (#12)`.
 - PR body: the filled `.github/pull_request_template.md` plus `Closes #<n>`; set the issue's milestone on the PR.
 - Status labels move forward only: `status:planned` → `status:approved` → `status:in-progress` → `status:in-review`. Remove the previous one when adding the next.

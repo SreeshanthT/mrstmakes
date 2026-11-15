@@ -24,4 +24,4 @@ argument-hint: "[PR number, default: PR of current branch]"
    CI: green. Ready for review.
    ```
 6. Labels on the issue (and PR): remove `status:in-progress`, add `status:in-review`.
-7. Tell the user the PR is ready for their review, with the link. Never merge.
+7. Tell the user the PR is ready for their review, with the link. Never merge here; `/autopilot` does the merge into `dev`.

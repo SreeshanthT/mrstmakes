@@ -14,7 +14,7 @@ Implement issue #$ARGUMENTS.
 ## 1. Branch
 ```
 git fetch origin
-git switch main && git pull --ff-only
+git switch dev && git pull --ff-only
 git switch -c issue-$ARGUMENTS-<short-slug>
 gh issue edit $ARGUMENTS --remove-label status:approved --add-label status:in-progress
 ```
@@ -32,9 +32,9 @@ gh issue edit $ARGUMENTS --remove-label status:approved --add-label status:in-pr
 ## 4. Pull request
 ```
 git push -u origin issue-$ARGUMENTS-<short-slug>
-gh pr create --base main --title "<issue title> (#$ARGUMENTS)" --body-file <tmp> --milestone "<issue milestone>" --label <same area/phase labels>
+gh pr create --base dev --title "<issue title> (#$ARGUMENTS)" --body-file <tmp> --milestone "<issue milestone>" --label <same area/phase labels>
 ```
 PR body = `.github/pull_request_template.md` filled in (What and why, checklist ticked honestly) + `Closes #$ARGUMENTS`.
 
 ## 5. Self-review
-Run the `/self-review` steps on the new PR. Then report to the user: PR link, what was built, CI status, self-review result. Do not merge.
+Run the `/self-review` steps on the new PR. Then report to the user: PR link, what was built, CI status, self-review result. Do not merge here; only `/autopilot` merges, and only into `dev`.

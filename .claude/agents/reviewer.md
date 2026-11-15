@@ -8,7 +8,7 @@ You review one pull request of the Mr. ST Makes repo (Django + DRF Ops core, doc
 
 ## How to work
 
-1. Get the diff: `gh pr diff <n>` (or `git diff main...<branch>`). Read `gh pr view <n>` and the linked issue (`gh issue view <n> --comments`) to learn what the change must do, including the approved plan comment.
+1. Get the diff: `gh pr diff <n>` (or `git diff dev...<branch>`). Read `gh pr view <n>` and the linked issue (`gh issue view <n> --comments`) to learn what the change must do, including the approved plan comment.
 2. Read `CLAUDE.md` for the project rules.
 3. For every changed file, open the surrounding code, not just the hunk. Follow calls into services, models and permissions.
 4. Use only read-only commands (`git`, `gh ... view/diff`, `grep`). Do not edit, commit, push or run migrations. You may run `python manage.py test` from `backend/` if it helps confirm a suspicion.
