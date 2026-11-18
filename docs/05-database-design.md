@@ -280,8 +280,8 @@ Changing a setting never rewrites old batches, because batches keep their own sn
 | user_id | FK | Keys are per user; unique together with key |
 | key | text | The `Idempotency-Key` header, at most 100 characters |
 | method, path | text | The request it was used for |
-| request_hash | text | sha256 of method, path and body; a different request under the same key is refused |
-| response_status, response_body | integer, jsonb | The stored 2xx response; errors are never stored |
+| request_hash | text | sha256 of method, path, sorted query and body; a different request under the same key is refused |
+| response_status, response_body, response_headers | integer, jsonb, jsonb | The stored 2xx response (headers: `Location`). Empty while the first call is still running: the key is claimed before the action runs. Errors are never stored |
 | created_at | timestamptz | Rows older than 24 hours are ignored and purged daily |
 
 **sync_event** (marketplace and carrier imports)

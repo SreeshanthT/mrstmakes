@@ -85,9 +85,11 @@ class IdempotencyKey(models.Model):
     key = models.CharField(max_length=100)
     method = models.CharField(max_length=10)
     path = models.CharField(max_length=300)
-    request_hash = models.CharField(max_length=64)  # sha256 of method, path and body
-    response_status = models.PositiveSmallIntegerField()
-    response_body = models.JSONField(default=dict, blank=True)
+    request_hash = models.CharField(max_length=64)  # sha256 of method, path, query and body
+    # Empty while the first call is still running (the key is claimed before the action runs).
+    response_status = models.PositiveSmallIntegerField(null=True, blank=True)
+    response_body = models.JSONField(null=True, blank=True)
+    response_headers = models.JSONField(default=dict, blank=True)  # e.g. Location
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
 
     class Meta:

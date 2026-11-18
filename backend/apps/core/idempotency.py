@@ -5,9 +5,17 @@
         @idempotent
         def confirm(self, request, pk=None): ...
 
-Without the header the action runs as usual. With it, the first 2xx response is stored for 24 hours
-and replayed for a repeat of the same request by the same user; the same key with a different
-request is refused with 409 `idempotency_key_reused`. Errors are not stored, so they can be retried.
+Without the header the action runs as usual. With it:
+
+1. The key is claimed first (a committed row with no response yet), so a retry that arrives while
+   the first call is still running is refused with 409 `idempotency_key_in_progress` instead of
+   running the action (and any carrier call) a second time.
+2. The action runs; its DB work and the stored 2xx response commit together.
+3. A repeat within 24 hours by the same user replays the stored response (header
+   `Idempotent-Replayed: true`). The same key with a different request gets 409
+   `idempotency_key_reused`. Errors are not stored: the claim is released so the call can be retried.
+
+A claim left without a response for STALE_CLAIM (the worker died mid-call) may be taken over.
 """
 import functools
 import hashlib
@@ -25,7 +33,9 @@ from .models import IdempotencyKey
 
 HEADER = "Idempotency-Key"
 REPLAY_HEADER = "Idempotent-Replayed"
+REPLAYED_HEADERS = ("Location",)
 TTL = timedelta(hours=24)
+STALE_CLAIM = timedelta(minutes=5)
 MAX_KEY_LENGTH = IdempotencyKey._meta.get_field("key").max_length
 
 
@@ -33,22 +43,43 @@ def request_hash(request) -> str:
     data = request.data
     if hasattr(data, "lists"):  # QueryDict from a form post
         data = dict(data.lists())
-    body = json.dumps(data, sort_keys=True, default=str)
-    raw = f"{request.method}\n{request.get_full_path()}\n{body}"
+    query = sorted(request.query_params.lists())
+    raw = json.dumps([request.method, request.path, query, data], sort_keys=True, default=str)
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
-def _live(user, key):
-    return IdempotencyKey.objects.filter(user=user, key=key, created_at__gte=timezone.now() - TTL).first()
-
-
-def _replay(stored, digest):
+def _answer_from(stored, digest):
+    """Answer a repeat from an existing row: refuse, report in progress, or replay."""
     if stored.request_hash != digest:
         raise DomainError(
             "idempotency_key_reused", "This Idempotency-Key was already used for a different request",
             {"key": stored.key},
         )
-    return Response(stored.response_body, status=stored.response_status, headers={REPLAY_HEADER: "true"})
+    if stored.response_status is None:
+        raise DomainError(
+            "idempotency_key_in_progress", "The first request with this Idempotency-Key is still running; retry shortly",
+            {"key": stored.key},
+        )
+    headers = {**stored.response_headers, REPLAY_HEADER: "true"}
+    return Response(stored.response_body, status=stored.response_status, headers=headers)
+
+
+def _claim(user, key, digest, request):
+    """Insert the claim row in its own committed transaction. Returns (row, None) or (None, existing)."""
+    now = timezone.now()
+    # Free the key if its row expired, or if a claim was abandoned by a crashed worker.
+    IdempotencyKey.objects.filter(user=user, key=key, created_at__lt=now - TTL).delete()
+    IdempotencyKey.objects.filter(
+        user=user, key=key, response_status__isnull=True, created_at__lt=now - STALE_CLAIM
+    ).delete()
+    try:
+        with transaction.atomic():
+            row = IdempotencyKey.objects.create(
+                user=user, key=key, method=request.method, path=request.path[:300], request_hash=digest
+            )
+        return row, None
+    except IntegrityError:
+        return None, IdempotencyKey.objects.get(user=user, key=key)
 
 
 def idempotent(view_method):
@@ -61,27 +92,25 @@ def idempotent(view_method):
             raise ValidationError({HEADER: [f"At most {MAX_KEY_LENGTH} characters."]})
 
         user, digest = request.user, request_hash(request)
-        stored = _live(user, key)
-        if stored is not None:
-            return _replay(stored, digest)
-        # An expired key may be reused for a new request.
-        IdempotencyKey.objects.filter(user=user, key=key, created_at__lt=timezone.now() - TTL).delete()
+        claim, existing = _claim(user, key, digest, request)
+        if existing is not None:
+            return _answer_from(existing, digest)
 
         try:
-            with transaction.atomic():
+            with transaction.atomic():  # the action's DB work and the stored response commit together
                 response = view_method(self, request, *args, **kwargs)
                 if 200 <= response.status_code < 300:
-                    IdempotencyKey.objects.create(
-                        user=user, key=key, method=request.method, path=request.get_full_path()[:300],
-                        request_hash=digest, response_status=response.status_code,
-                        response_body=json.loads(JSONRenderer().render(response.data) or b"{}"),
+                    claim.response_status = response.status_code
+                    claim.response_body = (
+                        json.loads(JSONRenderer().render(response.data)) if response.data is not None else None
                     )
-        except IntegrityError:
-            # A concurrent request with the same key won; our work was rolled back. Answer as it did.
-            stored = _live(user, key)
-            if stored is None:
-                raise
-            return _replay(stored, digest)
+                    claim.response_headers = {h: response[h] for h in REPLAYED_HEADERS if h in response}
+                    claim.save(update_fields=["response_status", "response_body", "response_headers"])
+        except BaseException:
+            claim.delete()  # not stored: the caller may retry with the same key
+            raise
+        if claim.response_status is None:
+            claim.delete()
         return response
 
     return wrapper

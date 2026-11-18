@@ -1,5 +1,4 @@
 from datetime import timedelta
-from unittest import mock
 
 from django.test import TestCase
 from django.utils import timezone
@@ -27,6 +26,12 @@ class CounterViewSet(viewsets.ViewSet):
             raise DomainError("insufficient_stock", "Only 3 available")
         CALLS.append(request.data.get("qty"))
         return Response({"calls": len(CALLS), "qty": request.data.get("qty"), "price": "149.00"}, status=201)
+
+    @action(detail=True, methods=["post"])
+    @idempotent
+    def empty(self, request, pk=None):
+        CALLS.append("empty")
+        return Response(status=204, headers={"Location": f"/api/v1/things/{pk}/"})
 
 
 view = CounterViewSet.as_view({"post": "bump"})
@@ -97,15 +102,63 @@ class IdempotencyTests(TestCase):
         self.assertEqual(purge_expired_keys(), 0)
         self.assertEqual(purge_expired_keys(now=timezone.now() + timedelta(hours=25)), 1)
 
-    def test_concurrent_repeat_replays_the_winner(self):
-        # Simulate a request that finished between our lookup and our insert.
-        from apps.core import idempotency
+    def test_retry_while_first_call_runs_is_refused_not_rerun(self):
+        # The first call has claimed the key but not finished (e.g. waiting on the carrier).
+        IdempotencyKey.objects.create(
+            user=self.user, key="k1", method="POST", path="/api/v1/things/1/bump/",
+            request_hash=self.hash_of({"qty": 2}),
+        )
+        res = self.post({"qty": 2}, key="k1")
+        self.assertEqual(res.status_code, 409)
+        self.assertEqual(res.data["error"]["code"], "idempotency_key_in_progress")
+        self.assertEqual(CALLS, [])
 
-        real_live = idempotency._live
-        first = self.post({"qty": 2}, key="k1")
-        with mock.patch.object(idempotency, "_live", side_effect=[None, real_live(self.user, "k1")]):
-            res = self.post({"qty": 2}, key="k1")
-        self.assertEqual((res.status_code, res.data), (201, first.data))
-        self.assertEqual(res["Idempotent-Replayed"], "true")
-        # our own run was rolled back with the failed insert, so only one row exists
-        self.assertEqual(IdempotencyKey.objects.count(), 1)
+    def test_abandoned_claim_can_be_taken_over(self):
+        IdempotencyKey.objects.create(
+            user=self.user, key="k1", method="POST", path="/api/v1/things/1/bump/",
+            request_hash=self.hash_of({"qty": 2}),
+        )
+        IdempotencyKey.objects.update(created_at=timezone.now() - timedelta(minutes=6))
+        self.assertEqual(self.post({"qty": 2}, key="k1").status_code, 201)
+        self.assertEqual(CALLS, [2])
+
+    def test_db_work_of_failed_action_rolls_back_and_claim_is_released(self):
+        res = self.post({"qty": 2, "fail": True}, key="k1")
+        self.assertEqual(res.status_code, 409)
+        self.assertFalse(IdempotencyKey.objects.exists())
+
+    def test_empty_body_and_location_are_replayed(self):
+        empty_view = CounterViewSet.as_view({"post": "empty"})
+
+        def call():
+            request = self.factory.post("/api/v1/things/1/empty/", {}, format="json", HTTP_IDEMPOTENCY_KEY="e1")
+            force_authenticate(request, user=self.user)
+            return empty_view(request, pk=1)
+
+        first, again = call(), call()
+        self.assertEqual((first.status_code, again.status_code), (204, 204))
+        self.assertIsNone(again.data)
+        self.assertEqual(again["Location"], "/api/v1/things/1/")
+        self.assertEqual(again["Idempotent-Replayed"], "true")
+        self.assertEqual(len(CALLS), 1)
+
+    def test_query_param_order_does_not_matter(self):
+        def call(query):
+            request = self.factory.post(
+                f"/api/v1/things/1/bump/{query}", {"qty": 2}, format="json", HTTP_IDEMPOTENCY_KEY="q1"
+            )
+            force_authenticate(request, user=self.user)
+            return view(request, pk=1)
+
+        call("?a=1&b=2")
+        self.assertEqual(call("?b=2&a=1").status_code, 201)
+        self.assertEqual(CALLS, [2])
+
+    def hash_of(self, body):
+        from rest_framework.request import Request
+        from rest_framework.parsers import JSONParser
+
+        from apps.core.idempotency import request_hash
+
+        raw = self.factory.post("/api/v1/things/1/bump/", body, format="json")
+        return request_hash(Request(raw, parsers=[JSONParser()]))
