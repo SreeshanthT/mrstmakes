@@ -1,15 +1,9 @@
-from rest_framework import viewsets
-
 from apps.core.permissions import OWNER, SUPPORT
+from apps.core.viewsets import NoDeleteViewSet
 
 from . import services
 from .models import Channel, Customer
 from .serializers import ChannelSerializer, CustomerSerializer
-
-
-class NoDeleteViewSet(viewsets.ModelViewSet):
-    # Rows are made inactive (active=false), never deleted, so old orders keep their links.
-    http_method_names = ["get", "post", "patch", "head", "options"]
 
 
 class ChannelViewSet(NoDeleteViewSet):

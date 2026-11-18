@@ -33,6 +33,36 @@ class ChannelApiTests(ApiTestCase):
         self.assertEqual(log.after_json, {"commission_pct": "12.50"})
         self.assertEqual(log.actor, self.users["Owner"])
 
+    def test_create_audit_records_saved_defaults(self):
+        self.login("Owner")
+        self.client.post("/api/v1/channels/", {"code": "store", "kind": "store"}, format="json")
+        after = AuditLog.objects.get(table_name="sales_channel", action="create").after_json
+        self.assertEqual(after["commission_pct"], "0.00")
+        self.assertIs(after["active"], True)
+
+    def test_commission_must_be_0_to_100(self):
+        self.login("Owner")
+        amazon = Channel.objects.get(code="amazon")
+        for bad in ("-1", "100.01", "150"):
+            res = self.client.patch(f"/api/v1/channels/{amazon.pk}/", {"commission_pct": bad}, format="json")
+            self.assertEqual(res.status_code, 400, bad)
+            self.assertEqual(res.data["error"]["code"], "validation_error")
+            self.assertIn("commission_pct", res.data["error"]["fields"])
+        res = self.client.patch(f"/api/v1/channels/{amazon.pk}/", {"commission_pct": "100"}, format="json")
+        self.assertEqual(res.status_code, 200)
+
+    def test_code_and_kind_fixed_after_create(self):
+        self.login("Owner")
+        amazon = Channel.objects.get(code="amazon")
+        res = self.client.patch(f"/api/v1/channels/{amazon.pk}/", {"code": "amzn", "kind": "store"}, format="json")
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(set(res.data["error"]["fields"]), {"code", "kind"})
+        amazon.refresh_from_db()
+        self.assertEqual((amazon.code, amazon.kind), ("amazon", "marketplace"))
+        # sending the same values is harmless
+        res = self.client.patch(f"/api/v1/channels/{amazon.pk}/", {"code": "amazon", "active": False}, format="json")
+        self.assertEqual(res.status_code, 200)
+
     def test_other_roles_refused(self):
         amazon = Channel.objects.get(code="amazon")
         for role in ("Production", "Packing", "Support"):

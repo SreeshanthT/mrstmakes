@@ -14,7 +14,9 @@ def _snapshot(obj, fields):
 
 def _create(actor, model, table, **data):
     obj = model.objects.create(**data)
-    audit.log(actor, "create", table, obj.pk, after=_snapshot(obj, list(data)))
+    obj.refresh_from_db()  # log the values as saved (e.g. Decimal 0.00, not the raw default 0)
+    fields = [f.name for f in model._meta.concrete_fields if f.editable and not f.primary_key]
+    audit.log(actor, "create", table, obj.pk, after=_snapshot(obj, fields))
     return obj
 
 
