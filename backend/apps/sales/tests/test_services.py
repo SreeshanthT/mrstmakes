@@ -102,3 +102,24 @@ class CreateOrderTests(TestCase):
         with self.assertRaises(DomainError) as ctx:
             self.order(ref="  ")
         self.assertEqual((ctx.exception.code, ctx.exception.status_code), ("channel_order_ref_required", 400))
+
+    def test_inactive_customer_refused(self):
+        self.customer.active = False
+        self.customer.save()
+        with self.assertRaises(DomainError) as ctx:
+            self.order()
+        self.assertEqual(ctx.exception.code, "customer_inactive")
+
+    def test_too_large_total_refused(self):
+        items = [{"product": self.dino, "qty": 10000, "unit_price": Decimal("9999999.00")}]
+        with self.assertRaises(DomainError) as ctx:
+            self.order(items=items)
+        self.assertEqual((ctx.exception.code, ctx.exception.status_code), ("amount_too_large", 400))
+
+    def test_number_skips_hand_typed_whatsapp_ref(self):
+        SalesOrder.objects.create(
+            order_no="MST-OLD-1", channel=self.whatsapp, channel_order_ref="MST-10001", customer=self.customer,
+            placed_at=timezone.now(),
+        )
+        order = self.order(channel=self.whatsapp, ref="")
+        self.assertEqual((order.order_no, order.channel_order_ref), ("MST-10002", "MST-10002"))

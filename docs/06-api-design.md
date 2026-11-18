@@ -70,7 +70,7 @@ O = Owner, Pr = Production, Pk = Packing, S = Support. Read means GET only. Ever
 
 | Method and path | What it does | Roles |
 |---|---|---|
-| GET, POST `/orders/`; GET `/orders/{id}/` | Orders list; POST is for manual entry (WhatsApp, marketplace by hand) | read: all; create: O, S |
+| GET, POST `/orders/`; GET `/orders/{id}/` | Orders list; POST is for manual entry (WhatsApp, marketplace by hand). Errors: 400 `channel_order_ref_required`, `amount_too_large`; 409 `duplicate_order`, `product_inactive`, `channel_inactive`, `customer_inactive`, `order_no_unavailable` (retry) | read: all; create: O, S |
 | POST `/orders/{id}/confirm/` | Confirms and reserves stock | O, S |
 | POST `/orders/{id}/cancel/` | Cancels and releases reservations | O, S |
 | GET, POST `/customers/`; GET, PATCH `/customers/{id}/` | Customers | O, S |

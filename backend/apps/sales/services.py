@@ -16,6 +16,7 @@ TWO = Decimal("0.01")
 ORDER_PREFIX = "MST-"
 FIRST_ORDER_NO = 10001
 ORDER_NO_RETRIES = 5
+MAX_AMOUNT = Decimal("9999999999.99")  # numeric(12,2)
 
 
 def money(value) -> Decimal:
@@ -65,14 +66,17 @@ def update_customer(*, actor, customer_id, **changes) -> Customer:
     return _update(actor, Customer, "sales_customer", customer_id, **changes)
 
 
-def next_order_no() -> str:
-    """MST-<n>: one more than the highest numeric order number so far, starting at 10001."""
+def next_order_no(skip: int = 0) -> str:
+    """MST-<n>: one more than the highest numeric order number so far, starting at 10001.
+
+    `skip` moves further on when the next number is already taken as a WhatsApp ref.
+    """
     highest = (
         SalesOrder.objects.filter(order_no__regex=r"^MST-[0-9]+$")
         .annotate(n=Cast(Substr("order_no", len(ORDER_PREFIX) + 1), IntegerField()))
         .aggregate(m=Max("n"))["m"]
     )
-    return f"{ORDER_PREFIX}{max(highest or 0, FIRST_ORDER_NO - 1) + 1}"
+    return f"{ORDER_PREFIX}{max(highest or 0, FIRST_ORDER_NO - 1) + 1 + skip}"
 
 
 def _check_order_inputs(channel, customer, items):
@@ -132,10 +136,13 @@ def create_order(
     subtotal = sum((i["unit_price"] * i["qty"] for i in priced), Decimal("0"))
     gst_amount = sum((money(i["unit_price"] * i["qty"] * i["gst_rate"] / 100) for i in priced), Decimal("0"))
     shipping_fee = money(shipping_fee)
+    if subtotal + shipping_fee + gst_amount > MAX_AMOUNT:
+        raise DomainError("amount_too_large", "The order total is too large", status_code=400)
 
     order = None
+    skip = 0
     for _ in range(ORDER_NO_RETRIES):
-        order_no = next_order_no()
+        order_no = next_order_no(skip)
         try:
             with transaction.atomic():  # savepoint: a clash rolls back only this attempt
                 order = SalesOrder.objects.create(
@@ -152,15 +159,17 @@ def create_order(
                 )
             break
         except IntegrityError:
-            if SalesOrder.objects.filter(channel=channel, channel_order_ref=channel_order_ref or order_no).exists():
-                if channel_order_ref:
+            if channel_order_ref:
+                if SalesOrder.objects.filter(channel=channel, channel_order_ref=channel_order_ref).exists():
                     raise DomainError(
                         "duplicate_order", f"Order {channel_order_ref} from {channel.code} is already recorded",
                         {"channel_order_ref": channel_order_ref},
                     )
-            continue  # someone took this order number; try the next one
+            elif SalesOrder.objects.filter(channel=channel, channel_order_ref=order_no).exists():
+                skip += 1  # this number is already used as a hand-typed WhatsApp ref; move past it
+            continue  # otherwise someone took this order number meanwhile; read the highest again
     if order is None:
-        raise DomainError("order_no_unavailable", "Could not issue an order number, please retry", status_code=503)
+        raise DomainError("order_no_unavailable", "Could not issue an order number, please retry")
 
     OrderItem.objects.bulk_create(
         [OrderItem(order=order, product=i["product"], qty=i["qty"], unit_price=i["unit_price"],

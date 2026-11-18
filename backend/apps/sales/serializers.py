@@ -36,7 +36,7 @@ class CustomerSerializer(serializers.ModelSerializer):
 
 class OrderItemInputSerializer(serializers.Serializer):
     product = serializers.PrimaryKeyRelatedField(queryset=Product.objects.all())
-    qty = serializers.IntegerField(min_value=1)
+    qty = serializers.IntegerField(min_value=1, max_value=10000)
     # Leave out to use the channel listing price, else the product base price. GST-exclusive.
     unit_price = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=0, required=False)
     gst_rate = serializers.DecimalField(max_digits=5, decimal_places=2, min_value=0, max_value=100, required=False)
@@ -50,6 +50,12 @@ class OrderCreateSerializer(serializers.Serializer):
     shipping_fee = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=0, default=0)
     payment_status = serializers.ChoiceField(choices=SalesOrder.Payment.choices, default=SalesOrder.Payment.PENDING)
     placed_at = serializers.DateTimeField(required=False)
+
+    def validate_items(self, items):
+        products = [i["product"].pk for i in items]
+        if len(products) != len(set(products)):
+            raise serializers.ValidationError("Each product can appear only once; set its qty instead.")
+        return items
 
 
 class OrderItemSerializer(serializers.ModelSerializer):

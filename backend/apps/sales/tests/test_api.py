@@ -188,6 +188,12 @@ class OrderApiTests(ApiTestCase):
         self.assertEqual(res.status_code, 400)
         self.assertEqual(res.data["error"]["code"], "validation_error")
         self.assertIn("items", res.data["error"]["fields"])
+        twice = self.payload(items=[{"product": self.dino.pk, "qty": 1}, {"product": self.dino.pk, "qty": 2}])
+        res = self.client.post("/api/v1/orders/", twice, format="json")
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("items", res.data["error"]["fields"])
+        res = self.client.post("/api/v1/orders/", self.payload(items=[{"product": self.dino.pk, "qty": 10001}]), format="json")
+        self.assertEqual(res.status_code, 400)
         res = self.client.post("/api/v1/orders/", self.payload(ref=""), format="json")
         self.assertEqual(res.status_code, 400)
         self.assertEqual(res.data["error"]["code"], "channel_order_ref_required")
@@ -216,10 +222,11 @@ class OrderApiTests(ApiTestCase):
     def test_no_update_or_delete(self):
         self.login("Owner")
         oid = self.client.post("/api/v1/orders/", self.payload(), format="json").data["id"]
-        # refused (the deny-by-default role check answers before the method check), and nothing changes
+        # the deny-by-default role check refuses undeclared actions with 403, and nothing changes
         for res in (
             self.client.patch(f"/api/v1/orders/{oid}/", {"status": "shipped"}, format="json"),
             self.client.delete(f"/api/v1/orders/{oid}/"),
         ):
-            self.assertIn(res.status_code, (403, 405))
+            self.assertEqual(res.status_code, 403)
+            self.assertEqual(res.data["error"]["code"], "permission_denied")
         self.assertEqual(SalesOrder.objects.get(pk=oid).status, "new")
