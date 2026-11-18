@@ -295,9 +295,10 @@ class SuggestPriceTests(TestCase):
         self.assertEqual(p["cost_per_good_unit"], Decimal("9.18"))
         self.assertEqual(p["full_unit_cost"], Decimal("20.18"))  # 9.18 + 1 wear + 10 packing + 0 own time
         self.assertEqual(p["profit"], Decimal("21.05"))  # 30% of 70.18
-        # (70.18 + 21.05) / (1 - 0.10 x 1.18) = 103.435...
-        self.assertEqual((p["commission"], p["gst_on_commission"]), (Decimal("10.34"), Decimal("1.86")))
+        # (70.18 + 21.05) / (1 - 0.10 x 1.18) = 103.435... -> 109; fees are charged on 109
         self.assertEqual(p["suggested_price"], Decimal("109.00"))
+        self.assertEqual((p["commission"], p["gst_on_commission"]), (Decimal("10.90"), Decimal("1.96")))
+        self.assertEqual(p["rounding"], Decimal("4.91"))  # the real extra over profit after fees
         self.assertEqual(p["batch_no"], self.batch.batch_no)
 
     def test_breakdown_adds_up(self):
@@ -325,6 +326,18 @@ class SuggestPriceTests(TestCase):
         with self.assertRaises(DomainError) as ctx:
             services.suggest_price(make_product("NEW-001"), self.amazon)
         self.assertEqual(ctx.exception.code, "no_cost_data")
+
+    def test_bad_settings_are_409_not_500(self):
+        from apps.core.models import Setting
+
+        for key, value in (("price_ending", "x"), ("price_ending", "9.5"), ("price_ending", "12"),
+                           ("profit_pct", "-5"), ("shipping_cost_per_unit", "NaN")):
+            Setting.objects.filter(key=key).update(value=value)
+            with self.assertRaises(DomainError) as ctx:
+                services.suggest_price(self.dino, self.amazon)
+            self.assertEqual((ctx.exception.code, ctx.exception.fields["key"]), ("invalid_setting", key), value)
+            Setting.objects.filter(key=key).update(value={"price_ending": "9", "profit_pct": "30",
+                                                          "shipping_cost_per_unit": "50.00"}[key])
 
     def test_fees_too_high(self):
         self.amazon.commission_pct = Decimal("90")  # 90% + 18% GST on it > 100%

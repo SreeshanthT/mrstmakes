@@ -76,7 +76,7 @@ O = Owner, Pr = Production, Pk = Packing, S = Support. Read means GET only. Ever
 | GET, POST `/customers/`; GET, PATCH `/customers/{id}/` | Customers | O, S |
 | GET, POST `/channels/`; GET, PATCH `/channels/{id}/` | Channels and commission | O |
 | GET, POST `/listings/`; GET, PATCH `/listings/{id}/` | Channel listings (ASIN/FSN as `external_id`) and prices; `?channel=`, `?product=`, `?search=` on SKU, name and external id. `qty_pushed`, `last_synced_at` are read-only; product and channel are fixed once created. Errors: 409 `duplicate_listing`, `product_inactive`, `channel_inactive` | O |
-| GET `/listings/price-suggestion/?product=&channel=` | Suggested price from the cost formula (`docs/05`), with every step as a two-decimal string; nothing is stored. Errors: 400 missing or unknown id; 409 `no_cost_data`, `fees_too_high` | O |
+| GET `/listings/price-suggestion/?product=&channel=` | Suggested price from the cost formula (`docs/05`), with every step as a two-decimal string; nothing is stored. Errors: 400 missing or unknown id; 409 `no_cost_data`, `fees_too_high`, `invalid_setting` | O |
 
 **Shipping**
 

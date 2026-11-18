@@ -338,6 +338,19 @@ def round_to_ending(value: Decimal, ending: int) -> Decimal:
     return Decimal(whole + (ending - whole % 10) % 10)
 
 
+def _setting(key) -> Decimal:
+    """A numeric setting, or 409 invalid_setting instead of a 500 when the stored value is bad."""
+    from decimal import InvalidOperation
+
+    try:
+        value = get_decimal(key)
+    except (InvalidOperation, ValueError):
+        value = None
+    if value is None or not value.is_finite() or value < 0:
+        raise DomainError("invalid_setting", f"Setting {key} is not a valid non-negative number", {"key": key})
+    return value
+
+
 def suggest_price(product, channel) -> dict:
     """Every step of the suggested price as Decimals; the named steps add up to `suggested_price`."""
     from apps.production.services import cost_per_good_unit
@@ -348,26 +361,30 @@ def suggest_price(product, channel) -> dict:
             "no_cost_data", f"{product.sku} has no QC'd batch with good units yet", {"product": product.pk}
         )
     commission_rate = Decimal(channel.commission_pct) / 100
-    gst_rate = get_decimal("gst_on_fees_pct") / 100
+    gst_rate = _setting("gst_on_fees_pct") / 100
     fee_rate = commission_rate * (1 + gst_rate)
     if fee_rate >= 1:
         raise DomainError("fees_too_high", "Commission plus GST on it take the whole price", {"channel": channel.pk})
-    ending = int(get_decimal("price_ending")) % 10
+    ending = _setting("price_ending")
+    if ending != ending.to_integral_value() or ending > 9:
+        raise DomainError("invalid_setting", "Setting price_ending must be one digit, 0 to 9", {"key": "price_ending"})
+    ending = int(ending)
 
     steps = {
         "cost_per_good_unit": cost_per_good_unit(batch),
-        "wear": money(get_decimal("wear_per_unit")),
-        "packing": money(get_decimal("packing_cost")),
-        "own_time": money(get_decimal("own_time_per_unit")),
+        "wear": money(_setting("wear_per_unit")),
+        "packing": money(_setting("packing_cost")),
+        "own_time": money(_setting("own_time_per_unit")),
     }
     full_unit_cost = sum(steps.values(), Decimal("0"))
-    shipping = money(get_decimal("shipping_cost_per_unit"))
+    shipping = money(_setting("shipping_cost_per_unit"))
     cost_to_cover = full_unit_cost + shipping
-    profit = money(cost_to_cover * get_decimal("profit_pct") / 100)
+    profit = money(cost_to_cover * _setting("profit_pct") / 100)
     raw_price = (cost_to_cover + profit) / (1 - fee_rate)  # commission is a share of the selling price
-    commission = money(raw_price * commission_rate)
-    gst_on_commission = money(commission * gst_rate)
     suggested = round_to_ending(raw_price, ending)
+    # The channel charges its commission on the price the product actually sells at.
+    commission = money(suggested * commission_rate)
+    gst_on_commission = money(commission * gst_rate)
     parts = full_unit_cost + shipping + profit + commission + gst_on_commission
     return {
         "batch_no": batch.batch_no,

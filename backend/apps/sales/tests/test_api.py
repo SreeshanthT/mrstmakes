@@ -421,6 +421,17 @@ class PriceSuggestionApiTests(ApiTestCase):
         self.assertEqual(sum(Decimal(res.data[k]) for k in parts), Decimal(res.data["suggested_price"]))
         self.assertTrue(res.data["suggested_price"].endswith("9.00"))
 
+    def test_anonymous_refused(self):
+        res = self.client.get(self.url, {"product": self.dino.pk, "channel": self.whatsapp.pk})
+        self.assertEqual(res.status_code, 401)
+
+    def test_fees_too_high_is_409(self):
+        self.whatsapp.commission_pct = Decimal("90")
+        self.whatsapp.save()
+        self.login("Owner")
+        res = self.client.get(self.url, {"product": self.dino.pk, "channel": self.whatsapp.pk})
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "fees_too_high"))
+
     def test_only_owner(self):
         for role in ("Production", "Packing", "Support"):
             self.login(role)
