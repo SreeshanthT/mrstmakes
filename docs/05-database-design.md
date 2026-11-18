@@ -273,6 +273,17 @@ Changing a setting never rewrites old batches, because batches keep their own sn
 | before_json, after_json | jsonb | Changed fields only |
 | occurred_at | timestamptz | |
 
+**idempotency_key** (replays of action calls, kept 24 hours)
+
+| Column | Type | Notes |
+|---|---|---|
+| user_id | FK | Keys are per user; unique together with key |
+| key | text | The `Idempotency-Key` header, at most 100 characters |
+| method, path | text | The request it was used for |
+| request_hash | text | sha256 of method, path and body; a different request under the same key is refused |
+| response_status, response_body | integer, jsonb | The stored 2xx response; errors are never stored |
+| created_at | timestamptz | Rows older than 24 hours are ignored and purged daily |
+
 **sync_event** (marketplace and carrier imports)
 
 | Column | Type | Notes |

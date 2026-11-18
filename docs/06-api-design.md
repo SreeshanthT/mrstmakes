@@ -24,7 +24,7 @@ Live copy: https://claude.ai/artifact/DBfaGovQ5P1iR7pPut3ngh
 | 404 | Not found, or soft-deleted |
 | 409 | Business rule refused it, for example stock, wrong status |
 
-- **Retries:** action endpoints that create something (reserve, create shipment) accept an `Idempotency-Key` header; the same key within 24 hours returns the first result instead of doing it twice. Imports from outside are deduplicated by `sync_event` (source and external id).
+- **Retries:** action endpoints that create something (reserve, create shipment) accept an `Idempotency-Key` header; the same key within 24 hours returns the first result instead of doing it twice. The replay carries the header `Idempotent-Replayed: true`; the same key with a different request gets 409 `idempotency_key_reused`; error responses are not stored, so a failed call can be retried with the same key. Imports from outside are deduplicated by `sync_event` (source and external id).
 - **No stock writes through plain updates:** `PATCH` on a lot or order status is not offered. Stock and statuses change only through the actions below, so the ledger and audit log are always written.
 
 ## Endpoints
