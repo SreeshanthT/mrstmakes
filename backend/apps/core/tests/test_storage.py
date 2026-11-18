@@ -1,5 +1,6 @@
 import tempfile
 import time
+from unittest import mock
 from urllib.parse import parse_qs, urlparse
 
 from botocore.stub import Stubber
@@ -28,7 +29,7 @@ class LocalStorageTests(SimpleTestCase):
         self.assertEqual(storage.read_bytes(key), b"\xff\xd8jpeg")
         url = storage.download_url(key)
         self.assertTrue(url.startswith("/media/lithophane/42/photo.jpg?token="))
-        self.assertEqual(storage.LocalStorage().verify_token(self.token(url)), {"key": key, "action": "get", "content_type": ""})
+        self.assertEqual(storage.LocalStorage().verify_token(self.token(url)), {"key": key, "action": "get", "content_type": "", "expires": 600})
         storage.delete(key)
         self.assertFalse(storage.exists(key))
         storage.delete(key)  # deleting twice is harmless
@@ -38,21 +39,31 @@ class LocalStorageTests(SimpleTestCase):
         self.assertEqual(storage.LocalStorage().verify_token(self.token(url))["content_type"], "model/stl")
 
     def test_tampered_or_expired_token_rejected(self):
-        url = storage.download_url("a/b.png")
+        url = storage.download_url("a/b.png", expires=60)
         with self.assertRaises(signing.BadSignature):
             storage.LocalStorage().verify_token(self.token(url) + "x")
-        old = signing.TimestampSigner(salt=storage.LocalStorage.salt)
-        real_time = time.time
-        try:
-            time.time = lambda: real_time() - 3600
-            stale = old.sign_object({"key": "a/b.png", "action": "get", "content_type": ""})
-        finally:
-            time.time = real_time
-        with self.assertRaises(signing.SignatureExpired):
-            storage.LocalStorage().verify_token(stale)
+        with mock.patch("django.core.signing.time.time", return_value=time.time() + 61):
+            with self.assertRaises(signing.SignatureExpired):
+                storage.LocalStorage().verify_token(self.token(url))
+
+    def test_custom_expiry_is_honoured(self):
+        url = storage.download_url("a/b.png", expires=3600)
+        with mock.patch("django.core.signing.time.time", return_value=time.time() + 1800):
+            self.assertEqual(storage.LocalStorage().verify_token(self.token(url))["key"], "a/b.png")
+
+    def test_zero_or_negative_expiry_refused(self):
+        for expires in (0, -5):
+            with self.assertRaises(DomainError) as ctx:
+                storage.download_url("a/b.png", expires=expires)
+            self.assertEqual(ctx.exception.code, "invalid_expiry")
+
+    def test_missing_file_is_file_not_found(self):
+        with self.assertRaises(DomainError) as ctx:
+            storage.read_bytes("nope/missing.jpg")
+        self.assertEqual((ctx.exception.code, ctx.exception.status_code), ("file_not_found", 404))
 
     def test_bad_keys_refused(self):
-        for key in ("", "../etc/passwd", "a/../../b", "/abs/path", "a" + chr(92) + "b", "a/./b", "a//b", "dir/"):
+        for key in ("", "../etc/passwd", "a/../../b", "/abs/path", "a" + chr(92) + "b", "a/./b", "a//b", "dir/", "D:evil.txt", "a/D:x", "sp ace"):
             with self.assertRaises(DomainError, msg=key) as ctx:
                 storage.put_bytes(key, b"x")
             self.assertEqual(ctx.exception.code, "invalid_key")
@@ -93,6 +104,66 @@ class S3StorageTests(SimpleTestCase):
             storage.delete("a/b.pdf")
             stub.assert_no_pending_responses()
 
+    def test_read_and_exists(self):
+        import io
+
+        from botocore.response import StreamingBody
+
+        backend = storage.get_storage()
+        with Stubber(backend.client) as stub:
+            stub.add_response("get_object", {"Body": StreamingBody(io.BytesIO(b"%PDF"), 4)}, {"Bucket": "mst-test", "Key": "a/b.pdf"})
+            stub.add_response("head_object", {}, {"Bucket": "mst-test", "Key": "a/b.pdf"})
+            stub.add_client_error("head_object", service_error_code="404", http_status_code=404)
+            stub.add_client_error("get_object", service_error_code="NoSuchKey", http_status_code=404)
+            stub.add_client_error("head_object", service_error_code="403", http_status_code=403)
+            self.assertEqual(storage.read_bytes("a/b.pdf"), b"%PDF")
+            self.assertTrue(storage.exists("a/b.pdf"))
+            self.assertFalse(storage.exists("a/c.pdf"))
+            with self.assertRaises(DomainError) as ctx:
+                storage.read_bytes("a/c.pdf")
+            self.assertEqual(ctx.exception.code, "file_not_found")
+            from botocore.exceptions import ClientError
+
+            with self.assertRaises(ClientError):  # access denied is not "missing"
+                storage.exists("a/d.pdf")
+
     def test_bad_key_refused_before_any_call(self):
         with self.assertRaises(DomainError):
             storage.upload_url("../x", "image/png")
+
+
+class LocalFileViewTests(SimpleTestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        override = override_settings(AWS_STORAGE_BUCKET="", MEDIA_ROOT=self.tmp.name, MEDIA_URL="/media/")
+        override.enable()
+        self.addCleanup(override.disable)
+
+    def test_upload_then_download_through_links(self):
+        up = storage.upload_url("lithophane/7/photo.jpg", "image/jpeg")
+        res = self.client.put(up, data=b"JPEGDATA", content_type="image/jpeg")
+        self.assertEqual(res.status_code, 200)
+        res = self.client.get(storage.download_url("lithophane/7/photo.jpg"))
+        self.assertEqual((res.status_code, res.content), (200, b"JPEGDATA"))
+
+    def test_link_misuse_refused(self):
+        storage.put_bytes("a/b.png", b"x")
+        down = storage.download_url("a/b.png")
+        up = storage.upload_url("a/b.png", "image/png")
+        cases = [
+            (self.client.get("/media/a/b.png"), "bad_link"),  # no token
+            (self.client.get(down.replace("a/b.png", "a/c.png")), "bad_link"),  # other key
+            (self.client.put(down, data=b"y", content_type="image/png"), "bad_link"),  # GET link used to PUT
+            (self.client.put(up, data=b"y", content_type="text/html"), "bad_link"),  # other content type
+        ]
+        for res, code in cases:
+            self.assertEqual((res.status_code, res.json()["error"]["code"]), (403, code))
+        self.assertEqual(storage.read_bytes("a/b.png"), b"x")
+        with mock.patch("django.core.signing.time.time", return_value=time.time() + 601):
+            res = self.client.get(down)
+        self.assertEqual(res.json()["error"]["code"], "link_expired")
+
+    def test_missing_file_is_404(self):
+        res = self.client.get(storage.download_url("a/none.png"))
+        self.assertEqual((res.status_code, res.json()["error"]["code"]), (404, "file_not_found"))

@@ -2,9 +2,12 @@
 
 The database keeps keys (for example `lithophane/42/photo.jpg`); files never go into it.
 With AWS_STORAGE_BUCKET set, files live in S3 and links are presigned URLs. Without it,
-files live under MEDIA_ROOT and links carry a signed, expiring token, so development and
-tests need no AWS credentials.
+files live under MEDIA_ROOT and links are MEDIA_URL/<key>?token=..., served by
+`local_file_view` (wired in mstmakes/urls.py only when no bucket is set), which checks the
+signed, expiring token exactly like S3 checks a presigned URL. Development and tests need no
+AWS credentials.
 """
+import re
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
@@ -13,24 +16,35 @@ from django.core import signing
 
 from .exceptions import DomainError
 
+# Letters, digits, dot, dash, underscore and "/" between segments. No ":" (Windows drives,
+# NTFS streams), no backslash, no "..", ".", or empty segments.
+SAFE_KEY = re.compile(r"^[A-Za-z0-9._\-]+(/[A-Za-z0-9._\-]+)*$")
+
 
 def link_lifetime() -> int:
     return int(getattr(settings, "STORAGE_LINK_SECONDS", 600))
 
 
 def validate_key(key: str) -> str:
-    """Keys are relative POSIX paths without '..' so they can never escape the bucket or MEDIA_ROOT."""
-    parts = key.split("/") if key else []
-    if (
-        not key or len(key) > 300 or "\\" in key or "\x00" in key
-        or any(p in ("", ".", "..") for p in parts)  # also catches a leading or trailing "/" and "//"
-    ):
+    """Keys are relative paths of safe characters, so they can never escape the bucket or MEDIA_ROOT."""
+    if not key or len(key) > 300 or not SAFE_KEY.match(key) or any(p in (".", "..") for p in key.split("/")):
         raise DomainError("invalid_key", "Not a valid storage key", {"key": key}, status_code=400)
     return key
 
 
+def _lifetime(expires) -> int:
+    expires = link_lifetime() if expires is None else int(expires)
+    if expires <= 0:
+        raise DomainError("invalid_expiry", "Link lifetime must be at least one second", {"expires": expires}, 400)
+    return expires
+
+
+def _not_found(key):
+    return DomainError("file_not_found", "No file is stored under this key", {"key": key}, status_code=404)
+
+
 class LocalStorage:
-    """Files under MEDIA_ROOT; links are MEDIA_URL/<key>?token=<signed key and action>."""
+    """Files under MEDIA_ROOT; links are MEDIA_URL/<key>?token=<signed key, action, type and lifetime>."""
 
     salt = "mstmakes.storage"
 
@@ -39,25 +53,33 @@ class LocalStorage:
         self.base_url = base_url or settings.MEDIA_URL
 
     def _path(self, key) -> Path:
-        return self.root / validate_key(key)
+        root = self.root.resolve()
+        path = (root / validate_key(key)).resolve()
+        if not path.is_relative_to(root):  # second line of defence after validate_key
+            raise DomainError("invalid_key", "Not a valid storage key", {"key": key}, status_code=400)
+        return path
 
-    def _link(self, key, action, content_type=""):
+    def _link(self, key, action, expires, content_type=""):
         token = signing.TimestampSigner(salt=self.salt).sign_object(
-            {"key": key, "action": action, "content_type": content_type}
+            {"key": key, "action": action, "content_type": content_type, "expires": expires}
         )
         return f"{self.base_url}{quote(key)}?{urlencode({'token': token})}"
 
-    def verify_token(self, token, max_age=None) -> dict:
-        """Check a local link's token; raises signing.BadSignature / SignatureExpired."""
-        return signing.TimestampSigner(salt=self.salt).unsign_object(token, max_age=max_age or link_lifetime())
+    def verify_token(self, token) -> dict:
+        """Check a local link's token against the lifetime it was issued with.
+
+        Raises signing.BadSignature (or its subclass SignatureExpired).
+        """
+        signer = signing.TimestampSigner(salt=self.salt)
+        payload = signer.unsign_object(token)  # signature first, so `expires` can be trusted
+        signer.unsign_object(token, max_age=payload["expires"])
+        return payload
 
     def upload_url(self, key, content_type, expires):
-        validate_key(key)
-        return self._link(key, "put", content_type)
+        return self._link(validate_key(key), "put", expires, content_type)
 
     def download_url(self, key, expires):
-        validate_key(key)
-        return self._link(key, "get")
+        return self._link(validate_key(key), "get", expires)
 
     def put_bytes(self, key, data, content_type):
         path = self._path(key)
@@ -65,7 +87,10 @@ class LocalStorage:
         path.write_bytes(data)
 
     def read_bytes(self, key) -> bytes:
-        return self._path(key).read_bytes()
+        try:
+            return self._path(key).read_bytes()
+        except (FileNotFoundError, IsADirectoryError):
+            raise _not_found(key)
 
     def exists(self, key) -> bool:
         return self._path(key).is_file()
@@ -93,6 +118,10 @@ class S3Storage:
             )
         return self._client
 
+    @staticmethod
+    def _missing(exc) -> bool:
+        return exc.response.get("Error", {}).get("Code") in ("404", "NoSuchKey", "NotFound")
+
     def upload_url(self, key, content_type, expires):
         return self.client.generate_presigned_url(
             "put_object",
@@ -109,7 +138,14 @@ class S3Storage:
         self.client.put_object(Bucket=self.bucket, Key=validate_key(key), Body=data, ContentType=content_type)
 
     def read_bytes(self, key) -> bytes:
-        return self.client.get_object(Bucket=self.bucket, Key=validate_key(key))["Body"].read()
+        from botocore.exceptions import ClientError
+
+        try:
+            return self.client.get_object(Bucket=self.bucket, Key=validate_key(key))["Body"].read()
+        except ClientError as exc:
+            if self._missing(exc):
+                raise _not_found(key)
+            raise
 
     def exists(self, key) -> bool:
         from botocore.exceptions import ClientError
@@ -118,7 +154,7 @@ class S3Storage:
             self.client.head_object(Bucket=self.bucket, Key=validate_key(key))
             return True
         except ClientError as exc:
-            if exc.response.get("Error", {}).get("Code") in ("404", "NoSuchKey", "NotFound"):
+            if self._missing(exc):
                 return False
             raise
 
@@ -141,11 +177,11 @@ def get_storage():
 
 def upload_url(key, content_type, expires=None) -> str:
     """A link the client can PUT the file to directly (with this Content-Type)."""
-    return get_storage().upload_url(key, content_type, expires or link_lifetime())
+    return get_storage().upload_url(key, content_type, _lifetime(expires))
 
 
 def download_url(key, expires=None) -> str:
-    return get_storage().download_url(key, expires or link_lifetime())
+    return get_storage().download_url(key, _lifetime(expires))
 
 
 def put_bytes(key, data: bytes, content_type="application/octet-stream") -> str:
@@ -154,6 +190,7 @@ def put_bytes(key, data: bytes, content_type="application/octet-stream") -> str:
 
 
 def read_bytes(key) -> bytes:
+    """Raises DomainError file_not_found (404) on either backend when nothing is stored under the key."""
     return get_storage().read_bytes(key)
 
 

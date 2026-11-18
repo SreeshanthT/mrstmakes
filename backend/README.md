@@ -28,6 +28,8 @@ For S3 set:
 | `STORAGE_LINK_SECONDS` | Lifetime of upload and download links, default 600 (10 minutes) |
 | `MEDIA_ROOT`, `MEDIA_URL` | Local storage folder and link prefix |
 
+Without a bucket, upload and download links point at `MEDIA_URL/<key>?token=...` on this server. The token is signed, names the key, the method (GET or PUT) and the upload Content-Type, and expires like a presigned URL.
+
 Add a staff user to one of the groups Owner, Production, Packing, Support in `/admin/` to give them a role.
 
 ## What is in this skeleton
