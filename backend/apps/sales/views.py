@@ -8,10 +8,15 @@ from apps.core.permissions import ANY, OWNER, SUPPORT
 from apps.core.viewsets import NoDeleteViewSet
 
 from . import services
-from .models import Channel, Customer, SalesOrder
+from .models import Channel, ChannelListing, Customer, SalesOrder
 from .serializers import (
-    ChannelSerializer, CustomerSerializer, OrderCreateSerializer, OrderDetailSerializer, OrderSerializer,
+    ChannelSerializer, CustomerSerializer, ListingSerializer, OrderCreateSerializer, OrderDetailSerializer,
+    OrderSerializer,
 )
+
+
+def _is_id(value: str) -> bool:
+    return value.isascii() and value.isdigit()
 
 
 class ChannelViewSet(NoDeleteViewSet):
@@ -26,6 +31,31 @@ class ChannelViewSet(NoDeleteViewSet):
     def perform_update(self, serializer):
         serializer.instance = services.update_channel(
             actor=self.request.user, channel_id=serializer.instance.pk, **serializer.validated_data
+        )
+
+
+class ListingViewSet(NoDeleteViewSet):
+    queryset = ChannelListing.objects.select_related("product", "channel").order_by("product__sku", "channel__code")
+    serializer_class = ListingSerializer
+    search_fields = ["product__sku", "product__name", "external_id"]
+    roles_by_action = {"*": {OWNER}}
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        params = self.request.query_params
+        if params.get("channel"):
+            channel = params["channel"]
+            qs = qs.filter(channel_id=channel) if _is_id(channel) else qs.filter(channel__code=channel)
+        if params.get("product"):
+            qs = qs.filter(product_id=params["product"]) if _is_id(params["product"]) else qs.none()
+        return qs
+
+    def perform_create(self, serializer):
+        serializer.instance = services.create_listing(actor=self.request.user, **serializer.validated_data)
+
+    def perform_update(self, serializer):
+        serializer.instance = services.update_listing(
+            actor=self.request.user, listing_id=serializer.instance.pk, **serializer.validated_data
         )
 
 
@@ -66,7 +96,7 @@ class OrderViewSet(
             qs = qs.filter(status=params["status"])
         if params.get("channel"):
             channel = params["channel"]
-            qs = qs.filter(channel_id=channel) if channel.isdigit() else qs.filter(channel__code=channel)
+            qs = qs.filter(channel_id=channel) if _is_id(channel) else qs.filter(channel__code=channel)
         return qs
 
     def create(self, request, *args, **kwargs):

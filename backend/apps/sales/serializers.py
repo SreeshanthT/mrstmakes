@@ -2,7 +2,7 @@ from rest_framework import serializers
 
 from apps.catalog.models import Product
 
-from .models import Channel, Customer, OrderItem, SalesOrder
+from .models import Channel, ChannelListing, Customer, OrderItem, SalesOrder
 
 
 class ChannelSerializer(serializers.ModelSerializer):
@@ -24,6 +24,35 @@ class ChannelSerializer(serializers.ModelSerializer):
             }
             if changed:
                 raise serializers.ValidationError(changed)
+        return attrs
+
+
+class ListingSerializer(serializers.ModelSerializer):
+    sku = serializers.CharField(source="product.sku", read_only=True)
+    channel_code = serializers.CharField(source="channel.code", read_only=True)
+
+    class Meta:
+        model = ChannelListing
+        fields = [
+            "id", "product", "sku", "channel", "channel_code", "external_id", "price", "qty_pushed",
+            "last_synced_at", "created_at", "updated_at",
+        ]
+        read_only_fields = ["qty_pushed", "last_synced_at", "created_at", "updated_at"]
+        extra_kwargs = {"price": {"min_value": 0}}
+        # The service answers a duplicate (product, channel) with 409 duplicate_listing, not a 400.
+        validators = []
+
+    def validate(self, attrs):
+        if self.instance is not None:
+            changed = {
+                f: "Cannot be changed; create a new listing instead"
+                for f in ("product", "channel")
+                if f in attrs and attrs[f] != getattr(self.instance, f)
+            }
+            if changed:
+                raise serializers.ValidationError(changed)
+            attrs.pop("product", None)
+            attrs.pop("channel", None)
         return attrs
 
 

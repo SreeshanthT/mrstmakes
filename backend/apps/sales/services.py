@@ -41,6 +41,9 @@ def _create(actor, model, table, **data):
 
 def _update(actor, model, table, pk, **changes):
     obj = model.objects.select_for_update().get(pk=pk)
+    changes = {f: v for f, v in changes.items() if getattr(obj, f) != v}
+    if not changes:
+        return obj  # nothing changed: no save, no empty audit row
     before = _snapshot(obj, list(changes))
     for field, value in changes.items():
         setattr(obj, field, value)
@@ -57,6 +60,34 @@ def create_channel(*, actor, **data) -> Channel:
 @transaction.atomic
 def update_channel(*, actor, channel_id, **changes) -> Channel:
     return _update(actor, Channel, "sales_channel", channel_id, **changes)
+
+
+def _duplicate_listing(product, channel):
+    return DomainError(
+        "duplicate_listing", f"{product.sku} already has a listing on {channel.code}",
+        {"product": product.pk, "channel": channel.pk},
+    )
+
+
+@transaction.atomic
+def create_listing(*, actor, product, channel, **data) -> ChannelListing:
+    if not product.active or product.deleted_at is not None:
+        raise DomainError("product_inactive", f"Product {product.sku} is not active", {"product": product.pk})
+    if not channel.active:
+        raise DomainError("channel_inactive", f"Channel {channel.code} is not active", {"channel": channel.pk})
+    if ChannelListing.objects.filter(product=product, channel=channel).exists():
+        raise _duplicate_listing(product, channel)
+    try:
+        with transaction.atomic():
+            return _create(actor, ChannelListing, "sales_channellisting", product=product, channel=channel, **data)
+    except IntegrityError:  # created by a concurrent request after our check
+        raise _duplicate_listing(product, channel)
+
+
+@transaction.atomic
+def update_listing(*, actor, listing_id, **changes) -> ChannelListing:
+    """Price and external id edits; the audit row keeps the old and new price."""
+    return _update(actor, ChannelListing, "sales_channellisting", listing_id, **changes)
 
 
 @transaction.atomic

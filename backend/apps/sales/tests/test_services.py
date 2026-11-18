@@ -254,3 +254,20 @@ class ConfirmCancelTests(TestCase):
         self.assertEqual(order.status, SalesOrder.Status.CONFIRMED)
         self.assertFalse(order.items.get(product=litho).reservations.exists())
         self.assert_ledger_ok()
+
+
+class ListingServiceTests(TestCase):
+    def test_concurrent_duplicate_becomes_409_not_500(self):
+        from unittest import mock
+
+        from django.db.models import QuerySet
+
+        owner, dino = make_user(), make_product("DSK-001")
+        amazon = Channel.objects.get(code="amazon")
+        services.create_listing(actor=owner, product=dino, channel=amazon, price=Decimal("199.00"))
+        # the pre-check misses the row another request just created; the DB constraint catches it
+        with mock.patch.object(QuerySet, "exists", return_value=False):
+            with self.assertRaises(DomainError) as ctx:
+                services.create_listing(actor=owner, product=dino, channel=amazon, price=Decimal("150.00"))
+        self.assertEqual(ctx.exception.code, "duplicate_listing")
+        self.assertEqual(ChannelListing.objects.count(), 1)

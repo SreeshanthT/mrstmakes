@@ -75,7 +75,7 @@ O = Owner, Pr = Production, Pk = Packing, S = Support. Read means GET only. Ever
 | POST `/orders/{id}/cancel/` | Cancels and releases reservations; takes `Idempotency-Key`. Errors: 409 `wrong_status` | O, S |
 | GET, POST `/customers/`; GET, PATCH `/customers/{id}/` | Customers | O, S |
 | GET, POST `/channels/`; GET, PATCH `/channels/{id}/` | Channels and commission | O |
-| GET, POST `/listings/`; PATCH `/listings/{id}/` | Channel listings and prices | O |
+| GET, POST `/listings/`; GET, PATCH `/listings/{id}/` | Channel listings (ASIN/FSN as `external_id`) and prices; `?channel=`, `?product=`, `?search=` on SKU, name and external id. `qty_pushed`, `last_synced_at` are read-only; product and channel are fixed once created. Errors: 409 `duplicate_listing`, `product_inactive`, `channel_inactive` | O |
 | GET `/listings/price-suggestion/?product=&channel=` | Suggested price from the cost formula | O |
 
 **Shipping**
