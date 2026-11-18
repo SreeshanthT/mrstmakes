@@ -15,6 +15,10 @@ from .serializers import (
 )
 
 
+def _is_id(value: str) -> bool:
+    return value.isascii() and value.isdigit()
+
+
 class ChannelViewSet(NoDeleteViewSet):
     queryset = Channel.objects.order_by("code")
     serializer_class = ChannelSerializer
@@ -41,9 +45,9 @@ class ListingViewSet(NoDeleteViewSet):
         params = self.request.query_params
         if params.get("channel"):
             channel = params["channel"]
-            qs = qs.filter(channel_id=channel) if channel.isdigit() else qs.filter(channel__code=channel)
+            qs = qs.filter(channel_id=channel) if _is_id(channel) else qs.filter(channel__code=channel)
         if params.get("product"):
-            qs = qs.filter(product_id=params["product"]) if params["product"].isdigit() else qs.none()
+            qs = qs.filter(product_id=params["product"]) if _is_id(params["product"]) else qs.none()
         return qs
 
     def perform_create(self, serializer):
@@ -92,7 +96,7 @@ class OrderViewSet(
             qs = qs.filter(status=params["status"])
         if params.get("channel"):
             channel = params["channel"]
-            qs = qs.filter(channel_id=channel) if channel.isdigit() else qs.filter(channel__code=channel)
+            qs = qs.filter(channel_id=channel) if _is_id(channel) else qs.filter(channel__code=channel)
         return qs
 
     def create(self, request, *args, **kwargs):

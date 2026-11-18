@@ -359,13 +359,33 @@ class ListingApiTests(ApiTestCase):
         self.assertEqual(res.status_code, 400)
         self.assertEqual(self.client.delete(f"/api/v1/listings/{lid}/").status_code, 405)
 
-    def test_inactive_product_refused(self):
-        self.cube.active = False
-        self.cube.save()
+    def test_inactive_product_or_channel_refused(self):
         self.login("Owner")
-        res = self.create(product=self.cube)
-        self.assertEqual(res.status_code, 400)
-        self.assertIn("product", res.data["error"]["fields"])
+        lid = self.create().data["id"]
+        self.dino.active = False
+        self.dino.save()
+        self.flipkart.active = False
+        self.flipkart.save()
+        res = self.create(product=self.dino, channel=Channel.objects.get(code="whatsapp"))
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "product_inactive"))
+        res = self.create(product=self.cube, channel=self.flipkart)
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "channel_inactive"))
+        # an existing listing of a now-inactive product can still be edited, even with the product echoed back
+        res = self.client.patch(f"/api/v1/listings/{lid}/", {"product": self.dino.pk, "price": "180.00"}, format="json")
+        self.assertEqual((res.status_code, res.data["price"]), (200, "180.00"))
+
+    def test_patch_without_changes_writes_no_audit_row(self):
+        self.login("Owner")
+        lid = self.create().data["id"]
+        for body in ({}, {"qty_pushed": 5}, {"product": self.dino.pk, "price": "199.00"}):
+            self.assertEqual(self.client.patch(f"/api/v1/listings/{lid}/", body, format="json").status_code, 200)
+        self.assertFalse(AuditLog.objects.filter(table_name="sales_channellisting", action="update").exists())
+
+    def test_non_ascii_digit_filter_is_not_a_500(self):
+        self.login("Owner")
+        for param in ("channel", "product"):
+            self.assertEqual(self.client.get("/api/v1/listings/", {param: "²"}).status_code, 200)
+        self.assertEqual(self.client.get("/api/v1/orders/", {"channel": "²"}).status_code, 200)
 
     def test_filters(self):
         self.login("Owner")

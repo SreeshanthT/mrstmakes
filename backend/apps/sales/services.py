@@ -41,6 +41,9 @@ def _create(actor, model, table, **data):
 
 def _update(actor, model, table, pk, **changes):
     obj = model.objects.select_for_update().get(pk=pk)
+    changes = {f: v for f, v in changes.items() if getattr(obj, f) != v}
+    if not changes:
+        return obj  # nothing changed: no save, no empty audit row
     before = _snapshot(obj, list(changes))
     for field, value in changes.items():
         setattr(obj, field, value)
@@ -68,6 +71,10 @@ def _duplicate_listing(product, channel):
 
 @transaction.atomic
 def create_listing(*, actor, product, channel, **data) -> ChannelListing:
+    if not product.active or product.deleted_at is not None:
+        raise DomainError("product_inactive", f"Product {product.sku} is not active", {"product": product.pk})
+    if not channel.active:
+        raise DomainError("channel_inactive", f"Channel {channel.code} is not active", {"channel": channel.pk})
     if ChannelListing.objects.filter(product=product, channel=channel).exists():
         raise _duplicate_listing(product, channel)
     try:

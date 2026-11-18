@@ -42,11 +42,6 @@ class ListingSerializer(serializers.ModelSerializer):
         # The service answers a duplicate (product, channel) with 409 duplicate_listing, not a 400.
         validators = []
 
-    def validate_product(self, product):
-        if not product.active or product.deleted_at is not None:
-            raise serializers.ValidationError("This product is not active.")
-        return product
-
     def validate(self, attrs):
         if self.instance is not None:
             changed = {
