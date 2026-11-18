@@ -30,6 +30,8 @@ For S3 set:
 
 Without a bucket, upload and download links point at `MEDIA_URL/<key>?token=...` on this server. The token is signed, names the key, the method (GET or PUT) and the upload Content-Type, and expires like a presigned URL.
 
+Shipping goes through `apps/fulfilment/carriers/`: `SHIPPING_CARRIER` picks the aggregator client (default `fake`, which needs no account), `SHIPPING_WEBHOOK_SECRET` verifies tracking webhooks, and `SHIPPING_FAKE_FAIL=1` makes the fake carrier fail so the 502 path can be tried. The fake carrier is refused when `DJANGO_DEBUG=0` unless `SHIPPING_ALLOW_FAKE=1`, so production cannot silently book fake labels or accept webhooks signed with the development secret.
+
 Add a staff user to one of the groups Owner, Production, Packing, Support in `/admin/` to give them a role.
 
 ## What is in this skeleton

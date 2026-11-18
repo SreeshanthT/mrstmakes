@@ -82,6 +82,13 @@ AWS_SECRET_ACCESS_KEY = os.environ.get("AWS_SECRET_ACCESS_KEY", "")
 AWS_S3_ENDPOINT_URL = os.environ.get("AWS_S3_ENDPOINT_URL", "")  # optional, for S3-compatible stores
 STORAGE_LINK_SECONDS = int(os.environ.get("STORAGE_LINK_SECONDS", "600"))  # upload/download link lifetime
 
+# Shipping aggregator (apps/fulfilment/carriers): "fake" until a real client is chosen.
+SHIPPING_CARRIER = os.environ.get("SHIPPING_CARRIER", "fake")
+SHIPPING_WEBHOOK_SECRET = os.environ.get("SHIPPING_WEBHOOK_SECRET", "")
+SHIPPING_FAKE_FAIL = os.environ.get("SHIPPING_FAKE_FAIL", "0") == "1"
+# The fake carrier hands out fake AWBs and labels; refuse it in production unless asked for explicitly.
+SHIPPING_ALLOW_FAKE = os.environ.get("SHIPPING_ALLOW_FAKE", "1" if DEBUG else "0") == "1"
+
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": ["rest_framework.authentication.TokenAuthentication"],
     # Deny by default: every view must declare roles_by_action.
