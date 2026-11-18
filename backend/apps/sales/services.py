@@ -10,6 +10,7 @@ from django.utils import timezone
 from apps.catalog.models import Product
 from apps.core import audit
 from apps.core.exceptions import DomainError
+from apps.core.services import get_decimal
 from apps.inventory import services as inventory
 from apps.inventory.models import StockLot, StockReservation
 
@@ -316,3 +317,83 @@ def cancel_order(*, actor, order_id) -> SalesOrder:
         inventory.release(actor=actor, order_item=item)
     _set_status(actor, order, SalesOrder.Status.CANCELLED)
     return order
+
+
+# ---- price suggestion (docs/05, "Cost snapshot and suggested price") -------------------------
+
+
+def latest_cost_batch(product):
+    from apps.production.models import PrintBatch
+
+    return (
+        PrintBatch.objects.filter(product=product, status=PrintBatch.Status.QC_DONE, qty_good__gt=0)
+        .order_by("-ended_at", "-id")
+        .first()
+    )
+
+
+def round_to_ending(value: Decimal, ending: int) -> Decimal:
+    """Round up to the next whole number whose last digit is `ending` (e.g. 137.20 -> 139)."""
+    whole = int(value.to_integral_value(rounding="ROUND_CEILING"))
+    return Decimal(whole + (ending - whole % 10) % 10)
+
+
+def _setting(key) -> Decimal:
+    """A numeric setting, or 409 invalid_setting instead of a 500 when the stored value is bad."""
+    from decimal import InvalidOperation
+
+    try:
+        value = get_decimal(key)
+    except (InvalidOperation, ValueError):
+        value = None
+    if value is None or not value.is_finite() or value < 0:
+        raise DomainError("invalid_setting", f"Setting {key} is not a valid non-negative number", {"key": key})
+    return value
+
+
+def suggest_price(product, channel) -> dict:
+    """Every step of the suggested price as Decimals; the named steps add up to `suggested_price`."""
+    from apps.production.services import cost_per_good_unit
+
+    batch = latest_cost_batch(product)
+    if batch is None:
+        raise DomainError(
+            "no_cost_data", f"{product.sku} has no QC'd batch with good units yet", {"product": product.pk}
+        )
+    commission_rate = Decimal(channel.commission_pct) / 100
+    gst_rate = _setting("gst_on_fees_pct") / 100
+    fee_rate = commission_rate * (1 + gst_rate)
+    if fee_rate >= 1:
+        raise DomainError("fees_too_high", "Commission plus GST on it take the whole price", {"channel": channel.pk})
+    ending = _setting("price_ending")
+    if ending != ending.to_integral_value() or ending > 9:
+        raise DomainError("invalid_setting", "Setting price_ending must be one digit, 0 to 9", {"key": "price_ending"})
+    ending = int(ending)
+
+    steps = {
+        "cost_per_good_unit": cost_per_good_unit(batch),
+        "wear": money(_setting("wear_per_unit")),
+        "packing": money(_setting("packing_cost")),
+        "own_time": money(_setting("own_time_per_unit")),
+    }
+    full_unit_cost = sum(steps.values(), Decimal("0"))
+    shipping = money(_setting("shipping_cost_per_unit"))
+    cost_to_cover = full_unit_cost + shipping
+    profit = money(cost_to_cover * _setting("profit_pct") / 100)
+    raw_price = (cost_to_cover + profit) / (1 - fee_rate)  # commission is a share of the selling price
+    suggested = round_to_ending(raw_price, ending)
+    # The channel charges its commission on the price the product actually sells at.
+    commission = money(suggested * commission_rate)
+    gst_on_commission = money(commission * gst_rate)
+    parts = full_unit_cost + shipping + profit + commission + gst_on_commission
+    return {
+        "batch_no": batch.batch_no,
+        **steps,
+        "full_unit_cost": full_unit_cost,
+        "shipping": shipping,
+        "profit": profit,
+        "commission": commission,
+        "gst_on_commission": gst_on_commission,
+        "rounding": suggested - parts,
+        "suggested_price": money(suggested),
+    }
