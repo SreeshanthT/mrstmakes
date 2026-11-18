@@ -1,5 +1,8 @@
 from rest_framework import mixins, viewsets
+from rest_framework.decorators import action
 from rest_framework.response import Response
+
+from apps.core.idempotency import idempotent
 
 from apps.core.permissions import ANY, OWNER, SUPPORT
 from apps.core.viewsets import NoDeleteViewSet
@@ -47,7 +50,9 @@ class OrderViewSet(
     # No update or delete: order status changes only through actions (confirm, cancel, ship).
     queryset = SalesOrder.objects.select_related("channel", "customer").order_by("-placed_at", "-id")
     search_fields = ["order_no", "channel_order_ref", "customer__name"]
-    roles_by_action = {"list": ANY, "retrieve": ANY, "create": {OWNER, SUPPORT}}
+    roles_by_action = {
+        "list": ANY, "retrieve": ANY, "create": {OWNER, SUPPORT}, "confirm": {OWNER, SUPPORT}, "cancel": {OWNER, SUPPORT},
+    }
 
     def get_serializer_class(self):
         return OrderSerializer if self.action == "list" else OrderDetailSerializer
@@ -69,3 +74,21 @@ class OrderViewSet(
         data.is_valid(raise_exception=True)
         order = services.create_order(actor=request.user, **data.validated_data)
         return Response(OrderDetailSerializer(order).data, status=201)
+
+    def _detail(self, order):
+        order = SalesOrder.objects.select_related("channel", "customer").prefetch_related("items__product").get(
+            pk=order.pk
+        )
+        return Response(OrderDetailSerializer(order).data)
+
+    @action(detail=True, methods=["post"])
+    @idempotent
+    def confirm(self, request, pk=None):
+        self.get_object()  # 404 for an unknown order
+        return self._detail(services.confirm_order(actor=request.user, order_id=pk))
+
+    @action(detail=True, methods=["post"])
+    @idempotent
+    def cancel(self, request, pk=None):
+        self.get_object()
+        return self._detail(services.cancel_order(actor=request.user, order_id=pk))

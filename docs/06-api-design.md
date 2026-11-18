@@ -71,8 +71,8 @@ O = Owner, Pr = Production, Pk = Packing, S = Support. Read means GET only. Ever
 | Method and path | What it does | Roles |
 |---|---|---|
 | GET, POST `/orders/`; GET `/orders/{id}/` | Orders list; POST is for manual entry (WhatsApp, marketplace by hand). Errors: 400 `channel_order_ref_required`, `amount_too_large`; 409 `duplicate_order`, `product_inactive`, `channel_inactive`, `customer_inactive`, `order_no_unavailable` (retry) | read: all; create: O, S |
-| POST `/orders/{id}/confirm/` | Confirms and reserves stock | O, S |
-| POST `/orders/{id}/cancel/` | Cancels and releases reservations | O, S |
+| POST `/orders/{id}/confirm/` | Confirms and reserves stock; takes `Idempotency-Key`. Errors: 409 `insufficient_stock`, `wrong_status` | O, S |
+| POST `/orders/{id}/cancel/` | Cancels and releases reservations; takes `Idempotency-Key`. Errors: 409 `wrong_status` | O, S |
 | GET, POST `/customers/`; GET, PATCH `/customers/{id}/` | Customers | O, S |
 | GET, POST `/channels/`; GET, PATCH `/channels/{id}/` | Channels and commission | O |
 | GET, POST `/listings/`; PATCH `/listings/{id}/` | Channel listings and prices | O |
@@ -135,6 +135,21 @@ Response: the batch plus the new lot, for example `{ "lot": { "id": 31, "on_hand
 `POST /orders/{id}/confirm/` (status `new` to `confirmed`)
 
 For every item the server reserves from lots, oldest lot first, writing a `reserve` movement. If stock is short, nothing is reserved and the answer is `409 insufficient_stock` with the shortfall per item; the order stays `new` and Production can plan a batch. Custom items skip reservation and create their lithophane units instead.
+
+All items are checked before anything is reserved. The 409 lists every short item:
+
+```
+{ "error": { "code": "insufficient_stock", "message": "Not enough stock for 1 item(s), 2 unit(s) short",
+  "fields": { "items": [ { "order_item_id": 7, "product_id": 3, "sku": "BRN-002", "requested": 4, "available": 2, "shortfall": 2 } ] } } }
+```
+
+When every batch-tracked item is fully reserved (and the order has no custom items), the order moves on to `ready`. Confirm and cancel accept an `Idempotency-Key`, so a retry after a lost response gets the first answer.
+
+**Cancel an order**
+
+`POST /orders/{id}/cancel/` (from `new`, `confirmed`, `in_production` or `ready` to `cancelled`)
+
+Every active reservation is released with a `release` movement. Any other status gives `409 wrong_status`.
 
 **Ship an order**
 
