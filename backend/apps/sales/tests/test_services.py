@@ -123,3 +123,102 @@ class CreateOrderTests(TestCase):
         )
         order = self.order(channel=self.whatsapp, ref="")
         self.assertEqual((order.order_no, order.channel_order_ref), ("MST-10002", "MST-10002"))
+
+
+class ConfirmCancelTests(TestCase):
+    def setUp(self):
+        from apps.core.tests.factories import finished_batch_lot, make_printer, make_spool
+
+        self.owner = make_user()
+        self.amazon = Channel.objects.get(code="amazon")
+        self.customer = Customer.objects.create(name="Anu")
+        self.dino = make_product("DSK-001", base_price=Decimal("149.00"))
+        self.cube = make_product("BRN-002", name="Puzzle cube", base_price=Decimal("299.00"))
+        printer, spool = make_printer(), make_spool(grams=5000)
+        # dino: an older lot of 3 and a newer lot of 9; cube: one lot of 2
+        _, self.old_lot = finished_batch_lot(self.owner, self.dino, printer, spool, qty=3, good=3)
+        _, self.new_lot = finished_batch_lot(self.owner, self.dino, printer, spool, qty=9, good=9)
+        _, self.cube_lot = finished_batch_lot(self.owner, self.cube, printer, spool, qty=2, good=2)
+        self.ref = 0
+
+    def order(self, *lines):
+        self.ref += 1
+        return services.create_order(
+            actor=self.owner, channel=self.amazon, customer=self.customer, channel_order_ref=f"AMZ-{self.ref}",
+            items=[{"product": p, "qty": q} for p, q in lines],
+        )
+
+    def assert_ledger_ok(self):
+        from apps.inventory.services import find_mismatches
+
+        self.assertEqual(find_mismatches(), [])
+
+    def test_confirm_reserves_oldest_lot_first_and_order_is_ready(self):
+        from apps.inventory.services import available_for
+
+        order = self.order((self.dino, 5), (self.cube, 2))
+        order = services.confirm_order(actor=self.owner, order_id=order.pk)
+        self.assertEqual(order.status, SalesOrder.Status.READY)
+        dino_item = order.items.get(product=self.dino)
+        self.assertEqual(
+            list(dino_item.reservations.order_by("lot_id").values_list("lot_id", "qty")),
+            [(self.old_lot.pk, 3), (self.new_lot.pk, 2)],
+        )
+        self.assertEqual((available_for(self.dino), available_for(self.cube)), (7, 0))
+        statuses = [a.after_json["status"] for a in AuditLog.objects.filter(
+            table_name="sales_salesorder", row_id=str(order.pk), action="update").order_by("id")]
+        self.assertEqual(statuses, ["confirmed", "ready"])
+        self.assert_ledger_ok()
+
+    def test_short_item_refuses_whole_order(self):
+        from apps.inventory.models import StockMovement
+
+        order = self.order((self.dino, 5), (self.cube, 4))
+        with self.assertRaises(DomainError) as ctx:
+            services.confirm_order(actor=self.owner, order_id=order.pk)
+        self.assertEqual(ctx.exception.code, "insufficient_stock")
+        self.assertEqual(
+            ctx.exception.fields["items"],
+            [{"order_item_id": order.items.get(product=self.cube).pk, "product_id": self.cube.pk, "sku": "BRN-002",
+              "requested": 4, "available": 2, "shortfall": 2}],
+        )
+        self.assertFalse(StockMovement.objects.filter(movement_type="reserve").exists())
+        order.refresh_from_db()
+        self.assertEqual(order.status, SalesOrder.Status.NEW)
+        self.assert_ledger_ok()
+
+    def test_cancel_after_confirm_releases_everything(self):
+        from apps.inventory.services import available_for
+
+        before = (available_for(self.dino), available_for(self.cube))
+        order = self.order((self.dino, 5), (self.cube, 1))
+        services.confirm_order(actor=self.owner, order_id=order.pk)
+        order = services.cancel_order(actor=self.owner, order_id=order.pk)
+        self.assertEqual(order.status, SalesOrder.Status.CANCELLED)
+        self.assertEqual((available_for(self.dino), available_for(self.cube)), before)
+        self.assert_ledger_ok()
+
+    def test_cancel_new_order_has_nothing_to_release(self):
+        order = services.cancel_order(actor=self.owner, order_id=self.order((self.dino, 1)).pk)
+        self.assertEqual(order.status, SalesOrder.Status.CANCELLED)
+
+    def test_wrong_status(self):
+        order = self.order((self.dino, 1))
+        services.confirm_order(actor=self.owner, order_id=order.pk)
+        with self.assertRaises(DomainError) as ctx:
+            services.confirm_order(actor=self.owner, order_id=order.pk)
+        self.assertEqual(ctx.exception.code, "wrong_status")
+        services.cancel_order(actor=self.owner, order_id=order.pk)
+        for status in ("cancelled", "shipped", "delivered", "returned"):
+            SalesOrder.objects.filter(pk=order.pk).update(status=status)
+            with self.assertRaises(DomainError) as ctx:
+                services.cancel_order(actor=self.owner, order_id=order.pk)
+            self.assertEqual(ctx.exception.code, "wrong_status", status)
+
+    def test_unit_tracked_item_keeps_order_confirmed(self):
+        litho = make_product("LTH-001", name="Lithophane", tracking_level="unit")
+        order = self.order((self.dino, 1), (litho, 1))
+        order = services.confirm_order(actor=self.owner, order_id=order.pk)
+        self.assertEqual(order.status, SalesOrder.Status.CONFIRMED)
+        self.assertFalse(order.items.get(product=litho).reservations.exists())
+        self.assert_ledger_ok()

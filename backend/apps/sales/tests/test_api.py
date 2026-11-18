@@ -230,3 +230,69 @@ class OrderApiTests(ApiTestCase):
             self.assertEqual(res.status_code, 403)
             self.assertEqual(res.data["error"]["code"], "permission_denied")
         self.assertEqual(SalesOrder.objects.get(pk=oid).status, "new")
+
+
+class OrderActionApiTests(ApiTestCase):
+    def setUp(self):
+        from apps.core.tests.factories import finished_batch_lot, make_printer, make_spool
+
+        super().setUp()
+        self.dino = make_product("DSK-001", base_price=Decimal("149.00"))
+        finished_batch_lot(self.users["Owner"], self.dino, make_printer(), make_spool(), qty=9, good=9)
+        self.customer = Customer.objects.create(name="Anu")
+        self.amazon = Channel.objects.get(code="amazon")
+        self.n = 0
+
+    def new_order(self, qty=2):
+        from apps.sales import services
+
+        self.n += 1
+        return services.create_order(
+            actor=self.users["Owner"], channel=self.amazon, customer=self.customer,
+            channel_order_ref=f"402-{self.n}", items=[{"product": self.dino, "qty": qty}],
+        ).pk
+
+    def test_owner_and_support_confirm_and_cancel(self):
+        for role in ("Owner", "Support"):
+            self.login(role)
+            oid = self.new_order()
+            res = self.client.post(f"/api/v1/orders/{oid}/confirm/")
+            self.assertEqual(res.status_code, 200, res.data)
+            self.assertEqual(res.data["status"], "ready")
+            self.assertEqual(len(res.data["items"]), 1)
+            res = self.client.post(f"/api/v1/orders/{oid}/cancel/")
+            self.assertEqual((res.status_code, res.data["status"]), (200, "cancelled"))
+
+    def test_production_and_packing_refused(self):
+        oid = self.new_order()
+        for role in ("Production", "Packing"):
+            self.login(role)
+            for act in ("confirm", "cancel"):
+                res = self.client.post(f"/api/v1/orders/{oid}/{act}/")
+                self.assertEqual(res.status_code, 403, (role, act))
+
+    def test_insufficient_stock_shape(self):
+        self.login("Support")
+        res = self.client.post(f"/api/v1/orders/{self.new_order(qty=20)}/confirm/")
+        self.assertEqual(res.status_code, 409)
+        self.assertEqual(res.data["error"]["code"], "insufficient_stock")
+        self.assertEqual(res.data["error"]["fields"]["items"][0]["shortfall"], 11)
+
+    def test_repeated_idempotency_key_reserves_once(self):
+        from apps.inventory.models import StockMovement
+
+        self.login("Owner")
+        oid = self.new_order()
+        first = self.client.post(f"/api/v1/orders/{oid}/confirm/", HTTP_IDEMPOTENCY_KEY="c-1")
+        again = self.client.post(f"/api/v1/orders/{oid}/confirm/", HTTP_IDEMPOTENCY_KEY="c-1")
+        self.assertEqual((first.status_code, again.status_code), (200, 200))
+        self.assertEqual(again["Idempotent-Replayed"], "true")
+        self.assertEqual(StockMovement.objects.filter(movement_type="reserve").count(), 1)
+        # without the key a second confirm is refused by the status rule
+        self.assertEqual(self.client.post(f"/api/v1/orders/{oid}/confirm/").data["error"]["code"], "wrong_status")
+
+    def test_unknown_order_is_404(self):
+        self.login("Owner")
+        res = self.client.post("/api/v1/orders/999/confirm/")
+        self.assertEqual(res.status_code, 404)
+        self.assertEqual(res.data["error"]["code"], "not_found")

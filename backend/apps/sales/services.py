@@ -7,8 +7,11 @@ from django.db.models.functions import Cast, Substr
 from django.forms.models import model_to_dict
 from django.utils import timezone
 
+from apps.catalog.models import Product
 from apps.core import audit
 from apps.core.exceptions import DomainError
+from apps.inventory import services as inventory
+from apps.inventory.models import StockLot, StockReservation
 
 from .models import Channel, ChannelListing, Customer, OrderItem, SalesOrder
 
@@ -179,4 +182,99 @@ def create_order(
         actor, "create", "sales_salesorder", order.pk,
         after={"order_no": order.order_no, "channel": channel.code, "total": str(order.total), "items": len(priced)},
     )
+    return order
+
+
+# ---- order status actions ---------------------------------------------------------------
+
+CANCELLABLE = (
+    SalesOrder.Status.NEW, SalesOrder.Status.CONFIRMED, SalesOrder.Status.IN_PRODUCTION, SalesOrder.Status.READY,
+)
+
+
+def _lock_order(order_id) -> SalesOrder:
+    return SalesOrder.objects.select_for_update().get(pk=order_id)
+
+
+def _expect_status(order, *allowed):
+    if order.status not in allowed:
+        raise DomainError(
+            "wrong_status", f"Order is {order.status}; this needs {' or '.join(allowed)}", {"status": order.status}
+        )
+
+
+def _set_status(actor, order, status):
+    before = order.status
+    order.status = status
+    order.save(update_fields=["status", "updated_at"])
+    audit.log(actor, "update", "sales_salesorder", order.pk, {"status": before}, {"status": status})
+
+
+def _batch_items(order):
+    return [i for i in order.items.select_related("product") if i.product.tracking_level == Product.Tracking.BATCH]
+
+
+def refresh_order_status(order, actor=None) -> SalesOrder:
+    """A confirmed order is ready when every batch-tracked item is fully reserved.
+
+    Unit-tracked (lithophane) items are not ready yet here; their units arrive in a later issue.
+    """
+    if order.status not in (SalesOrder.Status.CONFIRMED, SalesOrder.Status.IN_PRODUCTION):
+        return order
+    items = list(order.items.select_related("product"))
+    if any(i.product.tracking_level != Product.Tracking.BATCH for i in items):
+        return order
+    for item in items:
+        reserved = sum(
+            item.reservations.filter(status=StockReservation.Status.ACTIVE).values_list("qty", flat=True)
+        )
+        if reserved < item.qty:
+            return order
+    _set_status(actor, order, SalesOrder.Status.READY)
+    return order
+
+
+@transaction.atomic
+def confirm_order(*, actor, order_id) -> SalesOrder:
+    """new -> confirmed: reserve every batch-tracked item, oldest lot first. All or nothing."""
+    order = _lock_order(order_id)
+    _expect_status(order, SalesOrder.Status.NEW)
+    items = _batch_items(order)
+
+    # Lock every lot involved (in id order, so two confirms cannot deadlock), then check all items first.
+    product_ids = sorted({i.product_id for i in items})
+    lots = list(StockLot.objects.select_for_update().filter(product_id__in=product_ids).order_by("id"))
+    available = {pid: 0 for pid in product_ids}
+    for lot in lots:
+        available[lot.product_id] += lot.available
+    shortfalls = []
+    for item in items:
+        have = available[item.product_id]
+        if have < item.qty:
+            shortfalls.append(
+                {"order_item_id": item.pk, "product_id": item.product_id, "sku": item.product.sku,
+                 "requested": item.qty, "available": max(have, 0), "shortfall": item.qty - max(have, 0)}
+            )
+        available[item.product_id] = have - item.qty
+    if shortfalls:
+        total = sum(s["shortfall"] for s in shortfalls)
+        raise DomainError(
+            "insufficient_stock", f"Not enough stock for {len(shortfalls)} item(s), {total} unit(s) short",
+            {"items": shortfalls},
+        )
+
+    for item in items:
+        inventory.reserve(actor=actor, order_item=item)
+    _set_status(actor, order, SalesOrder.Status.CONFIRMED)
+    return refresh_order_status(order, actor)
+
+
+@transaction.atomic
+def cancel_order(*, actor, order_id) -> SalesOrder:
+    """Cancel before shipping and give back every reservation."""
+    order = _lock_order(order_id)
+    _expect_status(order, *CANCELLABLE)
+    for item in order.items.all():
+        inventory.release(actor=actor, order_item=item)
+    _set_status(actor, order, SalesOrder.Status.CANCELLED)
     return order

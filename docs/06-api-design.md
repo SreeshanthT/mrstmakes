@@ -136,6 +136,21 @@ Response: the batch plus the new lot, for example `{ "lot": { "id": 31, "on_hand
 
 For every item the server reserves from lots, oldest lot first, writing a `reserve` movement. If stock is short, nothing is reserved and the answer is `409 insufficient_stock` with the shortfall per item; the order stays `new` and Production can plan a batch. Custom items skip reservation and create their lithophane units instead.
 
+All items are checked before anything is reserved. The 409 lists every short item:
+
+```
+{ "error": { "code": "insufficient_stock", "message": "Not enough stock for 1 item(s), 2 unit(s) short",
+  "fields": { "items": [ { "order_item_id": 7, "product_id": 3, "sku": "BRN-002", "requested": 4, "available": 2, "shortfall": 2 } ] } } }
+```
+
+When every batch-tracked item is fully reserved (and the order has no custom items), the order moves on to `ready`. Confirm accepts an `Idempotency-Key`.
+
+**Cancel an order**
+
+`POST /orders/{id}/cancel/` (from `new`, `confirmed`, `in_production` or `ready` to `cancelled`)
+
+Every active reservation is released with a `release` movement. Any other status gives `409 wrong_status`.
+
 **Ship an order**
 
 `POST /orders/{id}/ship/` (status `ready` to `shipped`)

@@ -29,7 +29,12 @@ def api_exception_handler(exc, context):
         body = {"code": "validation_error", "message": "Some inputs are not valid", "fields": response.data}
     else:
         detail = response.data.get("detail", "") if isinstance(response.data, dict) else ""
-        code = getattr(getattr(exc, "detail", None), "code", None) or exc.default_code
+        # Django's Http404 / PermissionDenied are not APIExceptions and carry no code of their own.
+        code = (
+            getattr(getattr(exc, "detail", None), "code", None)
+            or getattr(exc, "default_code", None)
+            or {404: "not_found", 403: "permission_denied"}.get(response.status_code, "error")
+        )
         body = {"code": str(code), "message": str(detail), "fields": {}}
     response.data = {"error": body}
     return response
