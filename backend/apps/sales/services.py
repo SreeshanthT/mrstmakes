@@ -1,10 +1,26 @@
 """All sales rules. Views call these; webhooks and tasks can too."""
-from django.db import transaction
+from decimal import ROUND_HALF_UP, Decimal
+
+from django.db import IntegrityError, transaction
+from django.db.models import IntegerField, Max
+from django.db.models.functions import Cast, Substr
 from django.forms.models import model_to_dict
+from django.utils import timezone
 
 from apps.core import audit
+from apps.core.exceptions import DomainError
 
-from .models import Channel, Customer
+from .models import Channel, ChannelListing, Customer, OrderItem, SalesOrder
+
+TWO = Decimal("0.01")
+ORDER_PREFIX = "MST-"
+FIRST_ORDER_NO = 10001
+ORDER_NO_RETRIES = 5
+MAX_AMOUNT = Decimal("9999999999.99")  # numeric(12,2)
+
+
+def money(value) -> Decimal:
+    return Decimal(value).quantize(TWO, rounding=ROUND_HALF_UP)
 
 
 def _snapshot(obj, fields):
@@ -48,3 +64,119 @@ def create_customer(*, actor, **data) -> Customer:
 @transaction.atomic
 def update_customer(*, actor, customer_id, **changes) -> Customer:
     return _update(actor, Customer, "sales_customer", customer_id, **changes)
+
+
+def next_order_no(skip: int = 0) -> str:
+    """MST-<n>: one more than the highest numeric order number so far, starting at 10001.
+
+    `skip` moves further on when the next number is already taken as a WhatsApp ref.
+    """
+    highest = (
+        SalesOrder.objects.filter(order_no__regex=r"^MST-[0-9]+$")
+        .annotate(n=Cast(Substr("order_no", len(ORDER_PREFIX) + 1), IntegerField()))
+        .aggregate(m=Max("n"))["m"]
+    )
+    return f"{ORDER_PREFIX}{max(highest or 0, FIRST_ORDER_NO - 1) + 1 + skip}"
+
+
+def _check_order_inputs(channel, customer, items):
+    if not channel.active:
+        raise DomainError("channel_inactive", f"Channel {channel.code} is not active")
+    if not customer.active:
+        raise DomainError("customer_inactive", "This customer is not active")
+    for item in items:
+        product = item["product"]
+        if not product.active or product.deleted_at is not None:
+            raise DomainError("product_inactive", f"Product {product.sku} is not active", {"product": product.pk})
+
+
+def _priced_items(channel, items):
+    """Snapshot unit_price (given, else the channel listing price, else base price) and gst_rate."""
+    listing_prices = dict(
+        ChannelListing.objects.filter(channel=channel, product__in=[i["product"] for i in items])
+        .values_list("product_id", "price")
+    )
+    priced = []
+    for item in items:
+        product = item["product"]
+        unit_price = item.get("unit_price")
+        if unit_price is None:
+            unit_price = listing_prices.get(product.pk, product.base_price)
+        priced.append(
+            {
+                "product": product,
+                "qty": item["qty"],
+                "unit_price": money(unit_price),
+                "gst_rate": Decimal(item.get("gst_rate") or 0),
+            }
+        )
+    return priced
+
+
+@transaction.atomic
+def create_order(
+    *, actor, channel, customer, items, channel_order_ref="", shipping_fee=0,
+    payment_status=SalesOrder.Payment.PENDING, placed_at=None,
+) -> SalesOrder:
+    """Record an order entered by hand (or imported). Prices are GST-exclusive."""
+    _check_order_inputs(channel, customer, items)
+    channel_order_ref = (channel_order_ref or "").strip()
+    if not channel_order_ref and channel.kind != Channel.Kind.WHATSAPP:
+        raise DomainError(
+            "channel_order_ref_required", "The marketplace order id is required for this channel",
+            {"channel_order_ref": ["This field is required."]}, status_code=400,
+        )
+    if channel_order_ref and SalesOrder.objects.filter(channel=channel, channel_order_ref=channel_order_ref).exists():
+        raise DomainError(
+            "duplicate_order", f"Order {channel_order_ref} from {channel.code} is already recorded",
+            {"channel_order_ref": channel_order_ref},
+        )
+
+    priced = _priced_items(channel, items)
+    subtotal = sum((i["unit_price"] * i["qty"] for i in priced), Decimal("0"))
+    gst_amount = sum((money(i["unit_price"] * i["qty"] * i["gst_rate"] / 100) for i in priced), Decimal("0"))
+    shipping_fee = money(shipping_fee)
+    if subtotal + shipping_fee + gst_amount > MAX_AMOUNT:
+        raise DomainError("amount_too_large", "The order total is too large", status_code=400)
+
+    order = None
+    skip = 0
+    for _ in range(ORDER_NO_RETRIES):
+        order_no = next_order_no(skip)
+        try:
+            with transaction.atomic():  # savepoint: a clash rolls back only this attempt
+                order = SalesOrder.objects.create(
+                    order_no=order_no,
+                    channel=channel,
+                    channel_order_ref=channel_order_ref or order_no,
+                    customer=customer,
+                    subtotal=money(subtotal),
+                    shipping_fee=shipping_fee,
+                    gst_amount=money(gst_amount),
+                    total=money(subtotal + shipping_fee + gst_amount),
+                    payment_status=payment_status,
+                    placed_at=placed_at or timezone.now(),
+                )
+            break
+        except IntegrityError:
+            if channel_order_ref:
+                if SalesOrder.objects.filter(channel=channel, channel_order_ref=channel_order_ref).exists():
+                    raise DomainError(
+                        "duplicate_order", f"Order {channel_order_ref} from {channel.code} is already recorded",
+                        {"channel_order_ref": channel_order_ref},
+                    )
+            elif SalesOrder.objects.filter(channel=channel, channel_order_ref=order_no).exists():
+                skip += 1  # this number is already used as a hand-typed WhatsApp ref; move past it
+            continue  # otherwise someone took this order number meanwhile; read the highest again
+    if order is None:
+        raise DomainError("order_no_unavailable", "Could not issue an order number, please retry")
+
+    OrderItem.objects.bulk_create(
+        [OrderItem(order=order, product=i["product"], qty=i["qty"], unit_price=i["unit_price"],
+                   gst_rate=i["gst_rate"]) for i in priced]
+    )
+    audit.log(
+        actor, "create", "sales_salesorder", order.pk,
+        after={"order_no": order.order_no, "channel": channel.code, "total": str(order.total), "items": len(priced)},
+    )
+    return order

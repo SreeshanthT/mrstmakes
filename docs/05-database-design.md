@@ -206,6 +206,10 @@ Customers are separate from staff logins. A store account, if added in phase 2, 
 | gst_rate | numeric(5,2) | Snapshot |
 | unit_cost | numeric(12,2) | Snapshot from the lot at ship time, for margin reports |
 
+Order numbers are `MST-<n>`, sequential from `MST-10001`. A WhatsApp order entered without a reference uses its order number as `channel_order_ref`.
+
+Prices are entered GST-exclusive. `unit_price` defaults to the channel listing price, else the product base price; `gst_rate` defaults to 0. `subtotal` = Σ qty × unit_price; `gst_amount` = Σ qty × unit_price × gst_rate / 100 (each line rounded to 0.01); `total` = subtotal + shipping_fee + gst_amount.
+
 An order is `ready` when every item is reserved from stock or, for custom items, has an approved lithophane unit that has been printed and passed QC.
 
 ## Shipping and lithophane

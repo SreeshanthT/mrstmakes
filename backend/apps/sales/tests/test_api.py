@@ -1,8 +1,10 @@
+from decimal import Decimal
+
 from rest_framework.test import APITestCase
 
 from apps.core.models import AuditLog
-from apps.core.tests.factories import make_user
-from apps.sales.models import Channel, Customer
+from apps.core.tests.factories import make_product, make_user
+from apps.sales.models import Channel, Customer, SalesOrder
 
 
 class ApiTestCase(APITestCase):
@@ -127,3 +129,104 @@ class CustomerApiTests(ApiTestCase):
         self.login("Owner")
         self.assertEqual(self.client.delete(f"/api/v1/customers/{customer.pk}/").status_code, 405)
         self.assertTrue(Customer.objects.filter(pk=customer.pk).exists())
+
+
+class OrderApiTests(ApiTestCase):
+    def setUp(self):
+        super().setUp()
+        self.amazon = Channel.objects.get(code="amazon")
+        self.customer = Customer.objects.create(name="Anu Thomas")
+        self.dino = make_product("DSK-001", base_price=Decimal("149.00"))
+        self.cube = make_product("BRN-002", name="Puzzle cube", base_price=Decimal("299.00"))
+
+    def payload(self, ref="402-111", **kw):
+        return {
+            "channel": self.amazon.pk, "channel_order_ref": ref, "customer": self.customer.pk,
+            "items": [
+                {"product": self.dino.pk, "qty": 2, "unit_price": "150.00", "gst_rate": "18"},
+                {"product": self.cube.pk, "qty": 1},
+            ],
+            "shipping_fee": "40", **kw,
+        }
+
+    def test_owner_and_support_enter_two_item_order(self):
+        for i, role in enumerate(("Owner", "Support")):
+            self.login(role)
+            res = self.client.post("/api/v1/orders/", self.payload(ref=f"402-{i}"), format="json")
+            self.assertEqual(res.status_code, 201, res.data)
+            self.assertEqual(res.data["order_no"], f"MST-{10001 + i}")
+            self.assertEqual(res.data["status"], "new")
+            # 300.00 + 299.00; gst 54.00; + 40 shipping
+            self.assertEqual(
+                (res.data["subtotal"], res.data["gst_amount"], res.data["shipping_fee"], res.data["total"]),
+                ("599.00", "54.00", "40.00", "693.00"),
+            )
+            detail = self.client.get(f"/api/v1/orders/{res.data['id']}/").data
+            self.assertEqual(
+                [(it["sku"], it["qty"], it["unit_price"]) for it in detail["items"]],
+                [("DSK-001", 2, "150.00"), ("BRN-002", 1, "299.00")],
+            )
+
+    def test_production_and_packing_cannot_create_but_can_read(self):
+        for role in ("Production", "Packing"):
+            self.login(role)
+            res = self.client.post("/api/v1/orders/", self.payload(), format="json")
+            self.assertEqual(res.status_code, 403, role)
+            self.assertEqual(res.data["error"]["code"], "permission_denied")
+            self.assertEqual(self.client.get("/api/v1/orders/").status_code, 200, role)
+
+    def test_duplicate_ref_returns_409(self):
+        self.login("Owner")
+        self.assertEqual(self.client.post("/api/v1/orders/", self.payload(), format="json").status_code, 201)
+        res = self.client.post("/api/v1/orders/", self.payload(), format="json")
+        self.assertEqual(res.status_code, 409)
+        self.assertEqual(res.data["error"]["code"], "duplicate_order")
+
+    def test_validation_errors_use_shared_shape(self):
+        self.login("Owner")
+        res = self.client.post("/api/v1/orders/", self.payload(items=[]), format="json")
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(res.data["error"]["code"], "validation_error")
+        self.assertIn("items", res.data["error"]["fields"])
+        twice = self.payload(items=[{"product": self.dino.pk, "qty": 1}, {"product": self.dino.pk, "qty": 2}])
+        res = self.client.post("/api/v1/orders/", twice, format="json")
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("items", res.data["error"]["fields"])
+        res = self.client.post("/api/v1/orders/", self.payload(items=[{"product": self.dino.pk, "qty": 10001}]), format="json")
+        self.assertEqual(res.status_code, 400)
+        res = self.client.post("/api/v1/orders/", self.payload(ref=""), format="json")
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(res.data["error"]["code"], "channel_order_ref_required")
+
+    def test_filters_and_search(self):
+        self.login("Owner")
+        self.client.post("/api/v1/orders/", self.payload(ref="402-A"), format="json")
+        whatsapp = Channel.objects.get(code="whatsapp")
+        other = Customer.objects.create(name="Biju")
+        self.client.post(
+            "/api/v1/orders/",
+            {"channel": whatsapp.pk, "customer": other.pk, "items": [{"product": self.dino.pk, "qty": 1}]},
+            format="json",
+        )
+        SalesOrder.objects.filter(channel=whatsapp).update(status="cancelled")
+
+        def refs(params):
+            return [o["channel_order_ref"] for o in self.client.get("/api/v1/orders/", params).data["results"]]
+
+        self.assertEqual(refs({"channel": "amazon"}), ["402-A"])
+        self.assertEqual(refs({"channel": self.amazon.pk}), ["402-A"])
+        self.assertEqual(refs({"status": "new"}), ["402-A"])
+        self.assertEqual(refs({"search": "biju"}), ["MST-10002"])
+        self.assertEqual(refs({"search": "MST-10001"}), ["402-A"])
+
+    def test_no_update_or_delete(self):
+        self.login("Owner")
+        oid = self.client.post("/api/v1/orders/", self.payload(), format="json").data["id"]
+        # the deny-by-default role check refuses undeclared actions with 403, and nothing changes
+        for res in (
+            self.client.patch(f"/api/v1/orders/{oid}/", {"status": "shipped"}, format="json"),
+            self.client.delete(f"/api/v1/orders/{oid}/"),
+        ):
+            self.assertEqual(res.status_code, 403)
+            self.assertEqual(res.data["error"]["code"], "permission_denied")
+        self.assertEqual(SalesOrder.objects.get(pk=oid).status, "new")
