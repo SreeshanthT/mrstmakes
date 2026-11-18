@@ -50,6 +50,31 @@ class ListingViewSet(NoDeleteViewSet):
             qs = qs.filter(product_id=params["product"]) if _is_id(params["product"]) else qs.none()
         return qs
 
+    @action(detail=False, methods=["get"], url_path="price-suggestion")
+    def price_suggestion(self, request):
+        from rest_framework.exceptions import ValidationError
+
+        from apps.catalog.models import Product
+
+        params, missing = request.query_params, {}
+        product = channel = None
+        for name, model in (("product", Product), ("channel", Channel)):
+            value = params.get(name, "")
+            obj = model.objects.filter(pk=value).first() if _is_id(value) else None
+            if obj is None:
+                missing[name] = ["A valid id is required."]
+            elif name == "product":
+                product = obj
+            else:
+                channel = obj
+        if missing:
+            raise ValidationError(missing)
+        steps = services.suggest_price(product, channel)
+        return Response(
+            {"product": product.pk, "channel": channel.pk,
+             **{k: (f"{v:.2f}" if not isinstance(v, str) else v) for k, v in steps.items()}}
+        )
+
     def perform_create(self, serializer):
         serializer.instance = services.create_listing(actor=self.request.user, **serializer.validated_data)
 

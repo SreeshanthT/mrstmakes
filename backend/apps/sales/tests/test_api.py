@@ -400,3 +400,41 @@ class ListingApiTests(ApiTestCase):
         self.assertEqual(ids({"channel": self.amazon.pk}), ["B0CUBE", "B0DINO1234"])
         self.assertEqual(ids({"product": self.cube.pk}), ["B0CUBE"])
         self.assertEqual(ids({"search": "FSN"}), ["FSNDINO"])
+
+
+class PriceSuggestionApiTests(ApiTestCase):
+    def setUp(self):
+        from apps.core.tests.factories import finished_batch_lot, make_printer, make_spool
+
+        super().setUp()
+        self.dino = make_product("DSK-001")
+        finished_batch_lot(self.users["Owner"], self.dino, make_printer(), make_spool(), qty=9, good=9)
+        self.whatsapp = Channel.objects.get(code="whatsapp")
+        self.url = "/api/v1/listings/price-suggestion/"
+
+    def test_owner_gets_breakdown_as_strings(self):
+        self.login("Owner")
+        res = self.client.get(self.url, {"product": self.dino.pk, "channel": self.whatsapp.pk})
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(res.data["cost_per_good_unit"], "9.18")
+        parts = ("full_unit_cost", "shipping", "profit", "commission", "gst_on_commission", "rounding")
+        self.assertEqual(sum(Decimal(res.data[k]) for k in parts), Decimal(res.data["suggested_price"]))
+        self.assertTrue(res.data["suggested_price"].endswith("9.00"))
+
+    def test_only_owner(self):
+        for role in ("Production", "Packing", "Support"):
+            self.login(role)
+            res = self.client.get(self.url, {"product": self.dino.pk, "channel": self.whatsapp.pk})
+            self.assertEqual(res.status_code, 403, role)
+
+    def test_missing_or_unknown_params_are_400(self):
+        self.login("Owner")
+        for params in ({}, {"product": self.dino.pk}, {"product": 999, "channel": self.whatsapp.pk}):
+            res = self.client.get(self.url, params)
+            self.assertEqual(res.status_code, 400, params)
+            self.assertEqual(res.data["error"]["code"], "validation_error")
+
+    def test_no_cost_data_is_409(self):
+        self.login("Owner")
+        res = self.client.get(self.url, {"product": make_product("NEW-001").pk, "channel": self.whatsapp.pk})
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "no_cost_data"))

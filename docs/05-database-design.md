@@ -308,8 +308,15 @@ The cost of a batch is fixed when the batch ends, using the rate and prices at t
 | Batch cost | filament cost + electricity cost |
 | Cost per good unit | batch cost / `qty_good`, so rejects are paid for by the good units |
 | Full unit cost | cost per good unit + wear share + packing + own time |
-| Channel cost | full unit cost + shipping + channel commission + GST handling |
-| Suggested price | channel cost x (1 + `profit_pct`), rounded to a price ending |
+| Cost to cover | full unit cost + `shipping_cost_per_unit` |
+| Profit | cost to cover x `profit_pct` / 100 |
+| Raw price | (cost to cover + profit) / (1 - c x (1 + g)), with c = `channel.commission_pct` / 100 and g = `gst_on_fees_pct` / 100 |
+| Commission | raw price x c (the channel takes a share of the selling price, so the price is grossed up rather than adding a percentage of cost) |
+| GST on commission | commission x g (marketplaces charge GST on their fees) |
+| Suggested price | raw price rounded **up** to the next whole number ending in `price_ending` (for example 103.44 to 109) |
+| Rounding | suggested price - (full unit cost + shipping + profit + commission + GST on commission), so the shown steps add up exactly |
+
+Cost per good unit comes from the product's latest `qc_done` batch with good units; without one the answer is `409 no_cost_data`. If c x (1 + g) is 1 or more the answer is `409 fees_too_high`. Wear, packing, own time and shipping are settings: `wear_per_unit`, `packing_cost`, `own_time_per_unit`, `shipping_cost_per_unit`. Prices are GST-exclusive like order prices: output GST on the sale is added on the order (`order_item.gst_rate`), not here.
 
 `unit_cost` on the stock lot stores the cost per good unit. The suggested price is computed on screen and when a listing is edited; it is not stored, so the number the owner sets in `channel_listing.price` is always the real one.
 

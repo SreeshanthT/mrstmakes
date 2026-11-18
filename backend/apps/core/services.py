@@ -7,6 +7,10 @@ DEFAULTS = {
     "profit_pct": "30",
     "packing_cost": "10.00",
     "own_time_per_unit": "0.00",
+    "wear_per_unit": "0.00",  # printer wear share per unit (nozzle, belts, plate)
+    "shipping_cost_per_unit": "60.00",
+    "price_ending": "9",  # suggested prices round up to a whole number ending in this digit
+    "gst_on_fees_pct": "18",  # GST the channel charges on its commission
 }
 
 

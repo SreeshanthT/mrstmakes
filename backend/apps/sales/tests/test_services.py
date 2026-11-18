@@ -271,3 +271,63 @@ class ListingServiceTests(TestCase):
                 services.create_listing(actor=owner, product=dino, channel=amazon, price=Decimal("150.00"))
         self.assertEqual(ctx.exception.code, "duplicate_listing")
         self.assertEqual(ChannelListing.objects.count(), 1)
+
+
+class SuggestPriceTests(TestCase):
+    def setUp(self):
+        from apps.core.models import Setting
+        from apps.core.tests.factories import finished_batch_lot, make_printer, make_spool
+
+        self.owner, self.dino = make_user(), make_product("DSK-001")
+        self.printer, self.spool = make_printer(), make_spool(grams=5000)
+        # docs/05 example: 2 h at 100 W and 8/kWh = 1.60, 90 g PLA at 900/kg = 81.00, 9 good -> 9.18
+        self.batch, _ = finished_batch_lot(self.owner, self.dino, self.printer, self.spool, qty=9, good=9)
+        for key, value in {"wear_per_unit": "1.00", "packing_cost": "10.00", "own_time_per_unit": "0",
+                           "shipping_cost_per_unit": "50.00", "profit_pct": "30", "gst_on_fees_pct": "18",
+                           "price_ending": "9"}.items():
+            Setting.objects.create(key=key, value=value)
+        self.amazon = Channel.objects.get(code="amazon")
+        self.amazon.commission_pct = Decimal("10")
+        self.amazon.save()
+
+    def test_worked_example(self):
+        p = services.suggest_price(self.dino, self.amazon)
+        self.assertEqual(p["cost_per_good_unit"], Decimal("9.18"))
+        self.assertEqual(p["full_unit_cost"], Decimal("20.18"))  # 9.18 + 1 wear + 10 packing + 0 own time
+        self.assertEqual(p["profit"], Decimal("21.05"))  # 30% of 70.18
+        # (70.18 + 21.05) / (1 - 0.10 x 1.18) = 103.435...
+        self.assertEqual((p["commission"], p["gst_on_commission"]), (Decimal("10.34"), Decimal("1.86")))
+        self.assertEqual(p["suggested_price"], Decimal("109.00"))
+        self.assertEqual(p["batch_no"], self.batch.batch_no)
+
+    def test_breakdown_adds_up(self):
+        p = services.suggest_price(self.dino, self.amazon)
+        parts = ("full_unit_cost", "shipping", "profit", "commission", "gst_on_commission", "rounding")
+        self.assertEqual(sum(p[k] for k in parts), p["suggested_price"])
+        self.assertEqual(
+            p["full_unit_cost"], p["cost_per_good_unit"] + p["wear"] + p["packing"] + p["own_time"]
+        )
+
+    def test_latest_batch_is_used(self):
+        from apps.core.tests.factories import finished_batch_lot
+
+        newer, _ = finished_batch_lot(self.owner, self.dino, self.printer, self.spool, qty=9, good=3)
+        p = services.suggest_price(self.dino, self.amazon)
+        self.assertEqual((p["batch_no"], p["cost_per_good_unit"]), (newer.batch_no, Decimal("27.53")))
+
+    def test_round_to_ending(self):
+        cases = [("103.44", 9, "109"), ("109.00", 9, "109"), ("109.01", 9, "119"), ("100.00", 0, "100"),
+                 ("100.01", 0, "110"), ("95.20", 5, "105"), ("94.10", 5, "95"), ("95.00", 9, "99")]
+        for value, ending, expected in cases:
+            self.assertEqual(services.round_to_ending(Decimal(value), ending), Decimal(expected), value)
+
+    def test_no_cost_data(self):
+        with self.assertRaises(DomainError) as ctx:
+            services.suggest_price(make_product("NEW-001"), self.amazon)
+        self.assertEqual(ctx.exception.code, "no_cost_data")
+
+    def test_fees_too_high(self):
+        self.amazon.commission_pct = Decimal("90")  # 90% + 18% GST on it > 100%
+        with self.assertRaises(DomainError) as ctx:
+            services.suggest_price(self.dino, self.amazon)
+        self.assertEqual(ctx.exception.code, "fees_too_high")
