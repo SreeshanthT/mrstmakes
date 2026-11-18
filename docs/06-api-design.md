@@ -82,7 +82,7 @@ O = Owner, Pr = Production, Pk = Packing, S = Support. Read means GET only. Ever
 
 | Method and path | What it does | Roles |
 |---|---|---|
-| POST `/orders/{id}/ship/` | Creates the shipment through the aggregator and deducts stock | O, Pk |
+| POST `/orders/{id}/ship/` | Creates the shipment through the aggregator and deducts stock; takes `Idempotency-Key`. Errors: 400 bad weight or dimensions; 409 `wrong_status`; 502 `carrier_unavailable` | O, Pk |
 | GET `/shipments/`, `/shipments/{id}/` | Shipments with tracking events | all |
 | POST `/shipments/{id}/return/` | Marks return or RTO | O, Pk, S |
 | POST `/shipments/{id}/restock/` | After inspection, return unit goes back to stock | O, Pk |
@@ -159,7 +159,7 @@ Every active reservation is released with a `release` movement. Any other status
 { "weight_g": 380, "dimensions_cm": [20, 15, 8] }
 ```
 
-The server asks the aggregator for a courier and label, stores the AWB and label key, writes `ship_out` movements and snapshots `unit_cost` on each order item. If the aggregator call fails, nothing is deducted and the answer is `502 carrier_unavailable`, safe to retry with the same `Idempotency-Key`.
+The server asks the aggregator for a courier and label, stores the AWB and label key, writes `ship_out` movements and snapshots `unit_cost` on each order item. If the aggregator call fails, nothing is deducted and the answer is `502 carrier_unavailable`, safe to retry with the same `Idempotency-Key`. The aggregator call is not inside the database transaction: if the label is booked but recording it fails (for example the order was cancelled meanwhile), the AWB is logged at ERROR so it can be cancelled by hand in the aggregator's panel.
 
 **Approve a lithophane**
 

@@ -4,7 +4,7 @@ from rest_framework.response import Response
 
 from apps.core.idempotency import idempotent
 
-from apps.core.permissions import ANY, OWNER, SUPPORT
+from apps.core.permissions import ANY, OWNER, PACKING, SUPPORT
 from apps.core.viewsets import NoDeleteViewSet
 
 from . import services
@@ -107,6 +107,7 @@ class OrderViewSet(
     search_fields = ["order_no", "channel_order_ref", "customer__name"]
     roles_by_action = {
         "list": ANY, "retrieve": ANY, "create": {OWNER, SUPPORT}, "confirm": {OWNER, SUPPORT}, "cancel": {OWNER, SUPPORT},
+        "ship": {OWNER, PACKING},
     }
 
     def get_serializer_class(self):
@@ -147,3 +148,15 @@ class OrderViewSet(
     def cancel(self, request, pk=None):
         self.get_object()
         return self._detail(services.cancel_order(actor=request.user, order_id=pk))
+
+    @action(detail=True, methods=["post"])
+    @idempotent
+    def ship(self, request, pk=None):
+        from apps.fulfilment import services as fulfilment
+        from apps.fulfilment.serializers import ShipSerializer, ShipmentSerializer
+
+        self.get_object()
+        data = ShipSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        shipment = fulfilment.ship_order(actor=request.user, order_id=pk, **data.validated_data)
+        return Response(ShipmentSerializer(shipment).data, status=201)
