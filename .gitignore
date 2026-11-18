@@ -3,6 +3,7 @@ __pycache__/
 .venv/
 .env
 db.sqlite3
+backend/media/
 node_modules/
 .DS_Store
 Thumbs.db

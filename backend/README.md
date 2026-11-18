@@ -15,6 +15,21 @@ python manage.py test
 ```
 
 SQLite is used unless `POSTGRES_DB` is set (also `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_HOST`, `POSTGRES_PORT`).
+Files (STL models, lithophane photos and previews, labels) go through `apps/core/storage.py`; the database keeps only keys.
+Without `AWS_STORAGE_BUCKET` they are written under `MEDIA_ROOT` (default `backend/media/`), which is enough for development and tests.
+For S3 set:
+
+| Variable | Meaning |
+|---|---|
+| `AWS_STORAGE_BUCKET` | Bucket name; setting it switches storage to S3 |
+| `AWS_REGION` | Default `ap-south-1` (Mumbai) |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Keys of an IAM user limited to this bucket (leave empty to use an instance role) |
+| `AWS_S3_ENDPOINT_URL` | Optional, for an S3-compatible store |
+| `STORAGE_LINK_SECONDS` | Lifetime of upload and download links, default 600 (10 minutes) |
+| `MEDIA_ROOT`, `MEDIA_URL` | Local storage folder and link prefix |
+
+Without a bucket, upload and download links point at `MEDIA_URL/<key>?token=...` on this server. The token is signed, names the key, the method (GET or PUT) and the upload Content-Type, and expires like a presigned URL.
+
 Add a staff user to one of the groups Owner, Production, Packing, Support in `/admin/` to give them a role.
 
 ## What is in this skeleton
@@ -28,5 +43,5 @@ Add a staff user to one of the groups Owner, Production, Packing, Support in `/a
 ## Not built yet
 
 - Orders, customers, channels, listings, shipments and lithophane endpoints (models exist; services and views come next).
-- Idempotency-Key handling, webhooks, S3 upload links, Celery, settings endpoint, dashboard.
+- Webhooks, Celery, settings endpoint, dashboard.
 - Per-day batch number is not safe against two batches planned at the same instant; add a retry on the unique batch number when more than one person plans batches.
