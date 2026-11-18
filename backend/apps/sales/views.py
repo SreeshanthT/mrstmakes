@@ -1,9 +1,14 @@
-from apps.core.permissions import OWNER, SUPPORT
+from rest_framework import mixins, viewsets
+from rest_framework.response import Response
+
+from apps.core.permissions import ANY, OWNER, SUPPORT
 from apps.core.viewsets import NoDeleteViewSet
 
 from . import services
-from .models import Channel, Customer
-from .serializers import ChannelSerializer, CustomerSerializer
+from .models import Channel, Customer, SalesOrder
+from .serializers import (
+    ChannelSerializer, CustomerSerializer, OrderCreateSerializer, OrderDetailSerializer, OrderSerializer,
+)
 
 
 class ChannelViewSet(NoDeleteViewSet):
@@ -34,3 +39,33 @@ class CustomerViewSet(NoDeleteViewSet):
         serializer.instance = services.update_customer(
             actor=self.request.user, customer_id=serializer.instance.pk, **serializer.validated_data
         )
+
+
+class OrderViewSet(
+    mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.CreateModelMixin, viewsets.GenericViewSet
+):
+    # No update or delete: order status changes only through actions (confirm, cancel, ship).
+    queryset = SalesOrder.objects.select_related("channel", "customer").order_by("-placed_at", "-id")
+    search_fields = ["order_no", "channel_order_ref", "customer__name"]
+    roles_by_action = {"list": ANY, "retrieve": ANY, "create": {OWNER, SUPPORT}}
+
+    def get_serializer_class(self):
+        return OrderSerializer if self.action == "list" else OrderDetailSerializer
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        if self.action == "retrieve":
+            qs = qs.prefetch_related("items__product")
+        params = self.request.query_params
+        if params.get("status"):
+            qs = qs.filter(status=params["status"])
+        if params.get("channel"):
+            channel = params["channel"]
+            qs = qs.filter(channel_id=channel) if channel.isdigit() else qs.filter(channel__code=channel)
+        return qs
+
+    def create(self, request, *args, **kwargs):
+        data = OrderCreateSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        order = services.create_order(actor=request.user, **data.validated_data)
+        return Response(OrderDetailSerializer(order).data, status=201)

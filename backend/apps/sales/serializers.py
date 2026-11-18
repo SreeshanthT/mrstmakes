@@ -1,6 +1,8 @@
 from rest_framework import serializers
 
-from .models import Channel, Customer
+from apps.catalog.models import Product
+
+from .models import Channel, Customer, OrderItem, SalesOrder
 
 
 class ChannelSerializer(serializers.ModelSerializer):
@@ -30,3 +32,51 @@ class CustomerSerializer(serializers.ModelSerializer):
         model = Customer
         fields = "__all__"
         read_only_fields = ["created_at", "updated_at"]
+
+
+class OrderItemInputSerializer(serializers.Serializer):
+    product = serializers.PrimaryKeyRelatedField(queryset=Product.objects.all())
+    qty = serializers.IntegerField(min_value=1)
+    # Leave out to use the channel listing price, else the product base price. GST-exclusive.
+    unit_price = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=0, required=False)
+    gst_rate = serializers.DecimalField(max_digits=5, decimal_places=2, min_value=0, max_value=100, required=False)
+
+
+class OrderCreateSerializer(serializers.Serializer):
+    channel = serializers.PrimaryKeyRelatedField(queryset=Channel.objects.all())
+    channel_order_ref = serializers.CharField(max_length=120, required=False, allow_blank=True, default="")
+    customer = serializers.PrimaryKeyRelatedField(queryset=Customer.objects.all())
+    items = OrderItemInputSerializer(many=True, allow_empty=False)
+    shipping_fee = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=0, default=0)
+    payment_status = serializers.ChoiceField(choices=SalesOrder.Payment.choices, default=SalesOrder.Payment.PENDING)
+    placed_at = serializers.DateTimeField(required=False)
+
+
+class OrderItemSerializer(serializers.ModelSerializer):
+    sku = serializers.CharField(source="product.sku", read_only=True)
+
+    class Meta:
+        model = OrderItem
+        fields = ["id", "product", "sku", "qty", "unit_price", "gst_rate", "unit_cost"]
+
+
+class OrderSerializer(serializers.ModelSerializer):
+    channel_code = serializers.CharField(source="channel.code", read_only=True)
+    customer_name = serializers.CharField(source="customer.name", read_only=True)
+
+    class Meta:
+        model = SalesOrder
+        fields = [
+            "id", "order_no", "channel", "channel_code", "channel_order_ref", "customer", "customer_name",
+            "status", "subtotal", "shipping_fee", "gst_amount", "total", "payment_status", "placed_at",
+            "created_at", "updated_at",
+        ]
+        read_only_fields = fields
+
+
+class OrderDetailSerializer(OrderSerializer):
+    items = OrderItemSerializer(many=True, read_only=True)
+
+    class Meta(OrderSerializer.Meta):
+        fields = OrderSerializer.Meta.fields + ["items"]
+        read_only_fields = fields
