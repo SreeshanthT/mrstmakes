@@ -291,6 +291,14 @@ class OrderActionApiTests(ApiTestCase):
         # without the key a second confirm is refused by the status rule
         self.assertEqual(self.client.post(f"/api/v1/orders/{oid}/confirm/").data["error"]["code"], "wrong_status")
 
+    def test_cancel_retry_with_same_key_replays_success(self):
+        self.login("Support")
+        oid = self.new_order()
+        first = self.client.post(f"/api/v1/orders/{oid}/cancel/", HTTP_IDEMPOTENCY_KEY="x-1")
+        again = self.client.post(f"/api/v1/orders/{oid}/cancel/", HTTP_IDEMPOTENCY_KEY="x-1")
+        self.assertEqual((first.status_code, again.status_code), (200, 200))
+        self.assertEqual(again.data["status"], "cancelled")
+
     def test_unknown_order_is_404(self):
         self.login("Owner")
         res = self.client.post("/api/v1/orders/999/confirm/")

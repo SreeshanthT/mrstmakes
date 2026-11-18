@@ -71,8 +71,8 @@ O = Owner, Pr = Production, Pk = Packing, S = Support. Read means GET only. Ever
 | Method and path | What it does | Roles |
 |---|---|---|
 | GET, POST `/orders/`; GET `/orders/{id}/` | Orders list; POST is for manual entry (WhatsApp, marketplace by hand). Errors: 400 `channel_order_ref_required`, `amount_too_large`; 409 `duplicate_order`, `product_inactive`, `channel_inactive`, `customer_inactive`, `order_no_unavailable` (retry) | read: all; create: O, S |
-| POST `/orders/{id}/confirm/` | Confirms and reserves stock | O, S |
-| POST `/orders/{id}/cancel/` | Cancels and releases reservations | O, S |
+| POST `/orders/{id}/confirm/` | Confirms and reserves stock; takes `Idempotency-Key`. Errors: 409 `insufficient_stock`, `wrong_status` | O, S |
+| POST `/orders/{id}/cancel/` | Cancels and releases reservations; takes `Idempotency-Key`. Errors: 409 `wrong_status` | O, S |
 | GET, POST `/customers/`; GET, PATCH `/customers/{id}/` | Customers | O, S |
 | GET, POST `/channels/`; GET, PATCH `/channels/{id}/` | Channels and commission | O |
 | GET, POST `/listings/`; PATCH `/listings/{id}/` | Channel listings and prices | O |
@@ -143,7 +143,7 @@ All items are checked before anything is reserved. The 409 lists every short ite
   "fields": { "items": [ { "order_item_id": 7, "product_id": 3, "sku": "BRN-002", "requested": 4, "available": 2, "shortfall": 2 } ] } } }
 ```
 
-When every batch-tracked item is fully reserved (and the order has no custom items), the order moves on to `ready`. Confirm accepts an `Idempotency-Key`.
+When every batch-tracked item is fully reserved (and the order has no custom items), the order moves on to `ready`. Confirm and cancel accept an `Idempotency-Key`, so a retry after a lost response gets the first answer.
 
 **Cancel an order**
 

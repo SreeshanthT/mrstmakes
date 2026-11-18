@@ -198,6 +198,38 @@ class ConfirmCancelTests(TestCase):
         self.assertEqual((available_for(self.dino), available_for(self.cube)), before)
         self.assert_ledger_ok()
 
+    def test_two_lines_of_same_product_are_checked_together(self):
+        from apps.inventory.models import StockMovement
+
+        # 7 + 7 dino against 12 in stock: each line fits alone, together they are 2 short
+        order = SalesOrder.objects.create(
+            order_no="MST-20001", channel=self.amazon, channel_order_ref="AMZ-X", customer=self.customer,
+            placed_at=timezone.now(),
+        )
+        from apps.sales.models import OrderItem
+
+        for _ in range(2):
+            OrderItem.objects.create(order=order, product=self.dino, qty=7, unit_price=Decimal("149.00"))
+        with self.assertRaises(DomainError) as ctx:
+            services.confirm_order(actor=self.owner, order_id=order.pk)
+        shortfalls = ctx.exception.fields["items"]
+        self.assertEqual([(s["available"], s["shortfall"]) for s in shortfalls], [(5, 2)])
+        self.assertFalse(StockMovement.objects.filter(movement_type="reserve").exists())
+        order.refresh_from_db()
+        self.assertEqual(order.status, SalesOrder.Status.NEW)
+
+    def test_cancel_from_in_production_and_ready(self):
+        from apps.inventory.services import available_for
+
+        for status in ("in_production", "ready"):
+            order = self.order((self.dino, 2))
+            services.confirm_order(actor=self.owner, order_id=order.pk)
+            SalesOrder.objects.filter(pk=order.pk).update(status=status)
+            order = services.cancel_order(actor=self.owner, order_id=order.pk)
+            self.assertEqual(order.status, SalesOrder.Status.CANCELLED, status)
+            self.assertEqual(available_for(self.dino), 12, status)
+        self.assert_ledger_ok()
+
     def test_cancel_new_order_has_nothing_to_release(self):
         order = services.cancel_order(actor=self.owner, order_id=self.order((self.dino, 1)).pk)
         self.assertEqual(order.status, SalesOrder.Status.CANCELLED)

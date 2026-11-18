@@ -88,6 +88,7 @@ class OrderViewSet(
         return self._detail(services.confirm_order(actor=request.user, order_id=pk))
 
     @action(detail=True, methods=["post"])
+    @idempotent
     def cancel(self, request, pk=None):
         self.get_object()
         return self._detail(services.cancel_order(actor=request.user, order_id=pk))
