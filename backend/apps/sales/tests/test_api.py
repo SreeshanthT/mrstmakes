@@ -304,3 +304,79 @@ class OrderActionApiTests(ApiTestCase):
         res = self.client.post("/api/v1/orders/999/confirm/")
         self.assertEqual(res.status_code, 404)
         self.assertEqual(res.data["error"]["code"], "not_found")
+
+
+class ListingApiTests(ApiTestCase):
+    def setUp(self):
+        super().setUp()
+        self.dino = make_product("DSK-001")
+        self.cube = make_product("BRN-002", name="Puzzle cube")
+        self.amazon = Channel.objects.get(code="amazon")
+        self.flipkart = Channel.objects.get(code="flipkart")
+
+    def create(self, product=None, channel=None, **kw):
+        body = {"product": (product or self.dino).pk, "channel": (channel or self.amazon).pk,
+                "external_id": "B0DINO1234", "price": "199.00", **kw}
+        return self.client.post("/api/v1/listings/", body, format="json")
+
+    def test_owner_records_asin_and_price_and_edits_it(self):
+        self.login("Owner")
+        res = self.create(qty_pushed=50)
+        self.assertEqual(res.status_code, 201, res.data)
+        self.assertEqual((res.data["sku"], res.data["channel_code"], res.data["price"]), ("DSK-001", "amazon", "199.00"))
+        self.assertEqual(res.data["qty_pushed"], 0)  # read-only
+        lid = res.data["id"]
+        res = self.client.patch(f"/api/v1/listings/{lid}/", {"price": "219.00", "external_id": "B0DINO9999"}, format="json")
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual((res.data["price"], res.data["external_id"]), ("219.00", "B0DINO9999"))
+        log = AuditLog.objects.get(table_name="sales_channellisting", action="update")
+        self.assertEqual(log.before_json["price"], "199.00")
+        self.assertEqual(log.after_json["price"], "219.00")
+        self.assertTrue(AuditLog.objects.filter(table_name="sales_channellisting", action="create").exists())
+
+    def test_other_roles_refused(self):
+        for role in ("Production", "Packing", "Support"):
+            self.login(role)
+            self.assertEqual(self.client.get("/api/v1/listings/").status_code, 403, role)
+            self.assertEqual(self.create().status_code, 403, role)
+
+    def test_duplicate_listing_is_409(self):
+        self.login("Owner")
+        self.assertEqual(self.create().status_code, 201)
+        res = self.create(price="250.00")
+        self.assertEqual(res.status_code, 409)
+        self.assertEqual(res.data["error"]["code"], "duplicate_listing")
+        # the same product on another channel is fine
+        self.assertEqual(self.create(channel=self.flipkart).status_code, 201)
+
+    def test_product_and_channel_fixed_and_price_not_negative(self):
+        self.login("Owner")
+        lid = self.create().data["id"]
+        res = self.client.patch(f"/api/v1/listings/{lid}/", {"channel": self.flipkart.pk}, format="json")
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("channel", res.data["error"]["fields"])
+        res = self.client.patch(f"/api/v1/listings/{lid}/", {"price": "-1"}, format="json")
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(self.client.delete(f"/api/v1/listings/{lid}/").status_code, 405)
+
+    def test_inactive_product_refused(self):
+        self.cube.active = False
+        self.cube.save()
+        self.login("Owner")
+        res = self.create(product=self.cube)
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("product", res.data["error"]["fields"])
+
+    def test_filters(self):
+        self.login("Owner")
+        self.create()
+        self.create(channel=self.flipkart, external_id="FSNDINO")
+        self.create(product=self.cube, external_id="B0CUBE")
+
+        def ids(params):
+            return sorted(r["external_id"] for r in self.client.get("/api/v1/listings/", params).data["results"])
+
+        self.assertEqual(ids({"channel": "flipkart"}), ["FSNDINO"])
+        self.assertEqual(ids({"channel": self.amazon.pk}), ["B0CUBE", "B0DINO1234"])
+        self.assertEqual(ids({"product": self.cube.pk}), ["B0CUBE"])
+        self.assertEqual(ids({"search": "FSN"}), ["FSNDINO"])

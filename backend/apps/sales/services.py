@@ -59,6 +59,30 @@ def update_channel(*, actor, channel_id, **changes) -> Channel:
     return _update(actor, Channel, "sales_channel", channel_id, **changes)
 
 
+def _duplicate_listing(product, channel):
+    return DomainError(
+        "duplicate_listing", f"{product.sku} already has a listing on {channel.code}",
+        {"product": product.pk, "channel": channel.pk},
+    )
+
+
+@transaction.atomic
+def create_listing(*, actor, product, channel, **data) -> ChannelListing:
+    if ChannelListing.objects.filter(product=product, channel=channel).exists():
+        raise _duplicate_listing(product, channel)
+    try:
+        with transaction.atomic():
+            return _create(actor, ChannelListing, "sales_channellisting", product=product, channel=channel, **data)
+    except IntegrityError:  # created by a concurrent request after our check
+        raise _duplicate_listing(product, channel)
+
+
+@transaction.atomic
+def update_listing(*, actor, listing_id, **changes) -> ChannelListing:
+    """Price and external id edits; the audit row keeps the old and new price."""
+    return _update(actor, ChannelListing, "sales_channellisting", listing_id, **changes)
+
+
 @transaction.atomic
 def create_customer(*, actor, **data) -> Customer:
     return _create(actor, Customer, "sales_customer", **data)
