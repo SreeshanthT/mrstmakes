@@ -72,6 +72,16 @@ USE_TZ = True
 
 STATIC_URL = "static/"
 
+# File storage (apps/core/storage.py): S3 when AWS_STORAGE_BUCKET is set, else MEDIA_ROOT.
+MEDIA_ROOT = os.environ.get("MEDIA_ROOT", str(BASE_DIR / "media"))
+MEDIA_URL = os.environ.get("MEDIA_URL", "/media/")
+AWS_STORAGE_BUCKET = os.environ.get("AWS_STORAGE_BUCKET", "")
+AWS_REGION = os.environ.get("AWS_REGION", "ap-south-1")
+AWS_ACCESS_KEY_ID = os.environ.get("AWS_ACCESS_KEY_ID", "")
+AWS_SECRET_ACCESS_KEY = os.environ.get("AWS_SECRET_ACCESS_KEY", "")
+AWS_S3_ENDPOINT_URL = os.environ.get("AWS_S3_ENDPOINT_URL", "")  # optional, for S3-compatible stores
+STORAGE_LINK_SECONDS = int(os.environ.get("STORAGE_LINK_SECONDS", "600"))  # upload/download link lifetime
+
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": ["rest_framework.authentication.TokenAuthentication"],
     # Deny by default: every view must declare roles_by_action.

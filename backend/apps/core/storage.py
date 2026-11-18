@@ -1,0 +1,165 @@
+"""File storage. Other apps store and link files only through these functions.
+
+The database keeps keys (for example `lithophane/42/photo.jpg`); files never go into it.
+With AWS_STORAGE_BUCKET set, files live in S3 and links are presigned URLs. Without it,
+files live under MEDIA_ROOT and links carry a signed, expiring token, so development and
+tests need no AWS credentials.
+"""
+from pathlib import Path
+from urllib.parse import quote, urlencode
+
+from django.conf import settings
+from django.core import signing
+
+from .exceptions import DomainError
+
+
+def link_lifetime() -> int:
+    return int(getattr(settings, "STORAGE_LINK_SECONDS", 600))
+
+
+def validate_key(key: str) -> str:
+    """Keys are relative POSIX paths without '..' so they can never escape the bucket or MEDIA_ROOT."""
+    parts = key.split("/") if key else []
+    if (
+        not key or len(key) > 300 or "\\" in key or "\x00" in key
+        or any(p in ("", ".", "..") for p in parts)  # also catches a leading or trailing "/" and "//"
+    ):
+        raise DomainError("invalid_key", "Not a valid storage key", {"key": key}, status_code=400)
+    return key
+
+
+class LocalStorage:
+    """Files under MEDIA_ROOT; links are MEDIA_URL/<key>?token=<signed key and action>."""
+
+    salt = "mstmakes.storage"
+
+    def __init__(self, root=None, base_url=None):
+        self.root = Path(root or settings.MEDIA_ROOT)
+        self.base_url = base_url or settings.MEDIA_URL
+
+    def _path(self, key) -> Path:
+        return self.root / validate_key(key)
+
+    def _link(self, key, action, content_type=""):
+        token = signing.TimestampSigner(salt=self.salt).sign_object(
+            {"key": key, "action": action, "content_type": content_type}
+        )
+        return f"{self.base_url}{quote(key)}?{urlencode({'token': token})}"
+
+    def verify_token(self, token, max_age=None) -> dict:
+        """Check a local link's token; raises signing.BadSignature / SignatureExpired."""
+        return signing.TimestampSigner(salt=self.salt).unsign_object(token, max_age=max_age or link_lifetime())
+
+    def upload_url(self, key, content_type, expires):
+        validate_key(key)
+        return self._link(key, "put", content_type)
+
+    def download_url(self, key, expires):
+        validate_key(key)
+        return self._link(key, "get")
+
+    def put_bytes(self, key, data, content_type):
+        path = self._path(key)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+    def read_bytes(self, key) -> bytes:
+        return self._path(key).read_bytes()
+
+    def exists(self, key) -> bool:
+        return self._path(key).is_file()
+
+    def delete(self, key):
+        self._path(key).unlink(missing_ok=True)
+
+
+class S3Storage:
+    def __init__(self, bucket=None, client=None):
+        self.bucket = bucket or settings.AWS_STORAGE_BUCKET
+        self._client = client
+
+    @property
+    def client(self):
+        if self._client is None:
+            import boto3
+
+            self._client = boto3.client(
+                "s3",
+                region_name=settings.AWS_REGION or None,
+                aws_access_key_id=settings.AWS_ACCESS_KEY_ID or None,
+                aws_secret_access_key=settings.AWS_SECRET_ACCESS_KEY or None,
+                endpoint_url=settings.AWS_S3_ENDPOINT_URL or None,
+            )
+        return self._client
+
+    def upload_url(self, key, content_type, expires):
+        return self.client.generate_presigned_url(
+            "put_object",
+            Params={"Bucket": self.bucket, "Key": validate_key(key), "ContentType": content_type},
+            ExpiresIn=expires,
+        )
+
+    def download_url(self, key, expires):
+        return self.client.generate_presigned_url(
+            "get_object", Params={"Bucket": self.bucket, "Key": validate_key(key)}, ExpiresIn=expires
+        )
+
+    def put_bytes(self, key, data, content_type):
+        self.client.put_object(Bucket=self.bucket, Key=validate_key(key), Body=data, ContentType=content_type)
+
+    def read_bytes(self, key) -> bytes:
+        return self.client.get_object(Bucket=self.bucket, Key=validate_key(key))["Body"].read()
+
+    def exists(self, key) -> bool:
+        from botocore.exceptions import ClientError
+
+        try:
+            self.client.head_object(Bucket=self.bucket, Key=validate_key(key))
+            return True
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") in ("404", "NoSuchKey", "NotFound"):
+                return False
+            raise
+
+    def delete(self, key):
+        self.client.delete_object(Bucket=self.bucket, Key=validate_key(key))
+
+
+_s3_cache: dict = {}
+
+
+def get_storage():
+    """S3 when AWS_STORAGE_BUCKET is set, else the local filesystem. Read per call so tests can override."""
+    bucket = getattr(settings, "AWS_STORAGE_BUCKET", "")
+    if bucket:
+        if bucket not in _s3_cache:
+            _s3_cache[bucket] = S3Storage(bucket)
+        return _s3_cache[bucket]
+    return LocalStorage()
+
+
+def upload_url(key, content_type, expires=None) -> str:
+    """A link the client can PUT the file to directly (with this Content-Type)."""
+    return get_storage().upload_url(key, content_type, expires or link_lifetime())
+
+
+def download_url(key, expires=None) -> str:
+    return get_storage().download_url(key, expires or link_lifetime())
+
+
+def put_bytes(key, data: bytes, content_type="application/octet-stream") -> str:
+    get_storage().put_bytes(key, data, content_type)
+    return key
+
+
+def read_bytes(key) -> bytes:
+    return get_storage().read_bytes(key)
+
+
+def exists(key) -> bool:
+    return get_storage().exists(key)
+
+
+def delete(key) -> None:
+    get_storage().delete(key)
