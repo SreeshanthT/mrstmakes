@@ -17,10 +17,13 @@ __all__ = ["CarrierClient", "CarrierError", "CreatedShipment", "TrackingUpdate",
 
 def get_carrier() -> CarrierClient:
     name = getattr(settings, "SHIPPING_CARRIER", "fake") or "fake"
-    try:
-        return CARRIERS[name]()
-    except KeyError:
+    if name not in CARRIERS:
         raise ImproperlyConfigured(f"Unknown SHIPPING_CARRIER {name!r}; known: {', '.join(sorted(CARRIERS))}")
+    if name == "fake" and not getattr(settings, "SHIPPING_ALLOW_FAKE", False):
+        raise ImproperlyConfigured(
+            "SHIPPING_CARRIER is 'fake' but SHIPPING_ALLOW_FAKE is off: set a real carrier for production"
+        )
+    return CARRIERS[name]()
 
 
 def unavailable(exc) -> DomainError:

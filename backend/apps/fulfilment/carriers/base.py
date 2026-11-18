@@ -1,6 +1,6 @@
 """The one small interface every shipping aggregator client implements (docs/06-api-design.md)."""
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 
 from apps.fulfilment.models import Shipment
@@ -25,7 +25,8 @@ class TrackingUpdate:
     status: str | None  # a Shipment.Status value, or None when the raw status is not mapped
     raw_status: str
     location: str
-    occurred_at: datetime
+    occurred_at: datetime  # always timezone-aware
+    raw: dict = field(default_factory=dict, compare=False)  # payload as received, for shipment_event.raw_json
 
 
 class CarrierClient(ABC):
@@ -46,6 +47,12 @@ class CarrierClient(ABC):
         """Turn a verified webhook payload into a TrackingUpdate. Raise CarrierError if it is malformed."""
 
     def map_status(self, raw_status: str) -> str | None:
-        status = self.STATUS_MAP.get((raw_status or "").strip().upper())
-        assert status is None or status in Shipment.Status.values, status
-        return status
+        return self.STATUS_MAP.get((raw_status or "").strip().upper())
+
+    @classmethod
+    def check_status_map(cls) -> list[str]:
+        """Problems in STATUS_MAP (keys upper-case and trimmed; values Shipment.Status). Tested for every client."""
+        problems = [f"{k!r} -> {v!r} is not a shipment status" for k, v in cls.STATUS_MAP.items()
+                    if v not in Shipment.Status.values]
+        problems += [f"key {k!r} must be upper-case and trimmed" for k in cls.STATUS_MAP if k != k.strip().upper()]
+        return problems

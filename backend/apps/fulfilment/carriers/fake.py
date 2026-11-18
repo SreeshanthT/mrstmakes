@@ -4,10 +4,11 @@ Set SHIPPING_FAKE_FAIL=1 (or override_settings) to make every create_shipment fa
 """
 import hashlib
 import hmac
+import itertools
 import json
-import re
 
 from django.conf import settings
+from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from apps.fulfilment.models import Shipment
@@ -18,7 +19,11 @@ SIGNATURE_HEADER = "X-Fake-Signature"
 S = Shipment.Status
 
 
+_sequence = itertools.count(1)
+
+
 def _secret() -> bytes:
+    # The fixed fallback is only reachable where the fake carrier is allowed (development and tests).
     return (getattr(settings, "SHIPPING_WEBHOOK_SECRET", "") or "dev-webhook-secret").encode()
 
 
@@ -43,22 +48,23 @@ class FakeCarrier(CarrierClient):
             raise CarrierError("Fake carrier is switched to fail")
         if not weight_g or weight_g <= 0:
             raise CarrierError("Weight must be positive")
-        # Deterministic and unique: the order number's digits plus how many shipments it had before.
-        digits = re.sub(r"\D", "", order.order_no) or str(order.pk)
+        # Unique per call: order id, how many shipments it had before, and a per-process sequence.
         n = Shipment.objects.filter(order=order).count() + 1
-        awb = f"FAKE{digits}{n:02d}"
+        awb = f"FAKE{order.pk}-{n}-{next(_sequence)}"
         label = f"%PDF-1.4 fake label {awb} {weight_g}g {dimensions_cm}".encode()
         return CreatedShipment(carrier="Fake Express", awb=awb, label_bytes=label)
 
     def verify_webhook(self, request) -> bool:
-        given = request.headers.get(SIGNATURE_HEADER, "")
-        return bool(given) and hmac.compare_digest(given, sign(request.body))
+        given = request.headers.get(SIGNATURE_HEADER, "").encode("latin-1", "replace")
+        return bool(given) and hmac.compare_digest(given, sign(request.body).encode())
 
     def parse_webhook(self, payload: dict) -> TrackingUpdate:
         try:
             occurred_at = parse_datetime(payload["time"])
             if occurred_at is None:
                 raise ValueError("bad time")
+            if timezone.is_naive(occurred_at):
+                raise ValueError("time has no timezone offset")
             raw = str(payload["status"])
             return TrackingUpdate(
                 external_id=str(payload["id"]),
@@ -67,6 +73,7 @@ class FakeCarrier(CarrierClient):
                 raw_status=raw,
                 location=str(payload.get("location", ""))[:120],
                 occurred_at=occurred_at,
+                raw=payload,
             )
         except (KeyError, TypeError, ValueError) as exc:
             raise CarrierError(f"Malformed webhook payload: {exc}") from exc
