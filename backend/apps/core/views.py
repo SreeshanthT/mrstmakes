@@ -1,11 +1,14 @@
 from django.contrib.auth import authenticate
 from rest_framework.authtoken.models import Token
+from rest_framework.generics import ListAPIView
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from . import audit
 from .exceptions import DomainError
+from .models import AuditLog
 from . import services
+from .serializers import AuditLogSerializer
 from .permissions import ANY, OWNER, ROLES
 
 
@@ -60,3 +63,25 @@ class SettingsView(APIView):
 
     def patch(self, request):
         return Response(services.update_settings(actor=request.user, changes=request.data))
+
+
+class AuditLogView(ListAPIView):
+    """Who changed what and when. Read only: audit_log is append-only (only GET is offered)."""
+
+    serializer_class = AuditLogSerializer
+    roles_by_action = {"*": {OWNER}}  # the Owner gets 405 on writes, everyone else 403
+    filter_backends = []  # explicit filters below; no free search over JSON
+
+    def get_queryset(self):
+        # ids follow insertion order, so -id is newest first without an index on occurred_at
+        qs = AuditLog.objects.select_related("actor").order_by("-id")
+        params = self.request.query_params
+        if params.get("table"):
+            qs = qs.filter(table_name=params["table"])
+        if params.get("row"):
+            qs = qs.filter(row_id=params["row"])
+        if params.get("action"):
+            qs = qs.filter(action=params["action"])
+        if params.get("actor"):
+            qs = qs.filter(actor__username=params["actor"])
+        return qs
