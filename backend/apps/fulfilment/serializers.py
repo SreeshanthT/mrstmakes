@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from rest_framework import serializers
 
 from apps.core import storage
@@ -8,7 +10,9 @@ from .models import Shipment, ShipmentEvent
 class ShipSerializer(serializers.Serializer):
     weight_g = serializers.IntegerField(min_value=1, max_value=30000)
     dimensions_cm = serializers.ListField(
-        child=serializers.DecimalField(max_digits=6, decimal_places=1, min_value=0.1, max_value=200),
+        child=serializers.DecimalField(
+            max_digits=6, decimal_places=1, min_value=Decimal("0.1"), max_value=Decimal("200")
+        ),
         min_length=3, max_length=3,
     )
 

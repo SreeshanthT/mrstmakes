@@ -1,6 +1,8 @@
 import os
 from pathlib import Path
 
+from celery.schedules import crontab
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "dev-only-change-me")
@@ -82,6 +84,26 @@ AWS_SECRET_ACCESS_KEY = os.environ.get("AWS_SECRET_ACCESS_KEY", "")
 AWS_S3_ENDPOINT_URL = os.environ.get("AWS_S3_ENDPOINT_URL", "")  # optional, for S3-compatible stores
 STORAGE_LINK_SECONDS = int(os.environ.get("STORAGE_LINK_SECONDS", "600"))  # upload/download link lifetime
 
+# Background jobs (mstmakes/celery.py). Without a broker, tasks run eagerly in the caller.
+CELERY_BROKER_URL = os.environ.get("CELERY_BROKER_URL", "")  # e.g. redis://localhost:6379/0
+CELERY_TASK_ALWAYS_EAGER = not CELERY_BROKER_URL
+# Running tasks inline in production breaks "answer webhooks fast"; mstmakes/celery.py warns unless allowed.
+CELERY_ALLOW_EAGER = os.environ.get("CELERY_ALLOW_EAGER", "1" if DEBUG else "0") == "1"
+CELERY_TASK_EAGER_PROPAGATES = True
+CELERY_TASK_IGNORE_RESULT = True  # no result backend; jobs record their outcome in our tables
+CELERY_TIMEZONE = TIME_ZONE
+CELERY_BEAT_SCHEDULE = {
+    # times are IST (CELERY_TIMEZONE); later issues add their nightly jobs here
+    "retry-failed-sync-events": {
+        "task": "apps.core.tasks.retry_failed_sync_events",
+        "schedule": crontab(hour=2, minute=0),
+    },
+    "purge-idempotency-keys": {
+        "task": "apps.core.tasks.purge_idempotency_keys",
+        "schedule": crontab(hour=3, minute=30),
+    },
+}
+
 # Shipping aggregator (apps/fulfilment/carriers): "fake" until a real client is chosen.
 SHIPPING_CARRIER = os.environ.get("SHIPPING_CARRIER", "fake")
 SHIPPING_WEBHOOK_SECRET = os.environ.get("SHIPPING_WEBHOOK_SECRET", "")
@@ -100,4 +122,16 @@ REST_FRAMEWORK = {
         "rest_framework.filters.OrderingFilter",
     ],
     "EXCEPTION_HANDLER": "apps.core.exceptions.api_exception_handler",
+}
+
+# Logs go to the console (the worker's and the web server's output). ERROR on apps.core.alerts is an Owner alert.
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {"plain": {"format": "{asctime} {levelname} {name}: {message}", "style": "{"}},
+    "handlers": {"console": {"class": "logging.StreamHandler", "formatter": "plain"}},
+    "loggers": {
+        "apps": {"handlers": ["console"], "level": os.environ.get("APP_LOG_LEVEL", "INFO"), "propagate": False},
+        "celery": {"handlers": ["console"], "level": "INFO", "propagate": False},
+    },
 }
