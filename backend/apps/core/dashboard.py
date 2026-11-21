@@ -5,7 +5,7 @@ Each role gets only the sections it works with; cost figures are for the Owner o
 from datetime import timedelta
 from decimal import Decimal
 
-from django.db.models import Count, F, Sum
+from django.db.models import Count, DecimalField, F, OuterRef, Subquery, Sum
 from django.utils import timezone
 
 from .permissions import OWNER, PACKING, PRODUCTION, SUPPORT
@@ -51,8 +51,9 @@ def ready_to_pack():
 
 
 def suggest_print(reorder_level: int, available: int) -> int:
-    """Print enough to reach twice the reorder level, so the alert does not come back straight away."""
-    return max(2 * reorder_level - available, 1)
+    """Print enough to reach twice the reorder level, so the alert does not come back straight away.
+    Only called below the level, so the answer is always more than the level itself."""
+    return 2 * reorder_level - available
 
 
 def low_stock(with_cost=False):
@@ -63,30 +64,37 @@ def low_stock(with_cost=False):
     products = list(Product.objects.filter(active=True, deleted_at__isnull=True, reorder_level__gt=0,
                                            tracking_level=Product.Tracking.BATCH).order_by("sku"))
     available = available_by_product({p.pk for p in products})
+    low = [p for p in products if available[p.pk] < p.reorder_level]
     costs = {}
-    if with_cost:
-        # the newest lot's unit cost, as a guide to what the next print will cost
-        for lot in StockLot.objects.filter(product__in=products).order_by("product_id", "-created_at", "-id"):
-            costs.setdefault(lot.product_id, lot.unit_cost)
+    if with_cost and low:
+        # the newest lot's unit cost (one subquery, only for the low products), as a guide to the next print
+        newest = StockLot.objects.filter(product=OuterRef("pk")).order_by("-created_at", "-id").values("unit_cost")[:1]
+        costs = dict(Product.objects.filter(pk__in=[p.pk for p in low])
+                     .annotate(cost=Subquery(newest, output_field=DecimalField(max_digits=12, decimal_places=2)))
+                     .values_list("pk", "cost"))
     rows = []
-    for p in products:
+    for p in low:
         have = available[p.pk]
-        if have < p.reorder_level:
-            row = {"product": p.sku, "name": p.name, "available": have, "reorder_level": p.reorder_level,
-                   "print_more": suggest_print(p.reorder_level, have)}
-            if with_cost:
-                row["unit_cost"] = str(costs[p.pk]) if p.pk in costs else None
-            rows.append(row)
+        row = {"product": p.sku, "name": p.name, "available": have, "reorder_level": p.reorder_level,
+               "print_more": suggest_print(p.reorder_level, have)}
+        if with_cost:
+            cost = costs.get(p.pk)
+            row["unit_cost"] = str(Decimal(cost).quantize(Decimal("0.01"))) if cost is not None else None
+        rows.append(row)
     return rows
 
 
 def low_spools():
     from apps.catalog.models import FilamentSpool
 
-    from .services import get_decimal
+    from .services import DEFAULTS, get_setting, parse_setting
 
-    threshold = get_decimal("spool_low_grams")
-    spools = FilamentSpool.objects.filter(grams_left__lt=threshold).order_by("grams_left", "id")
+    try:
+        threshold = Decimal(parse_setting("spool_low_grams", get_setting("spool_low_grams")))
+    except ValueError:  # a bad stored value must not break the dashboard
+        threshold = Decimal(DEFAULTS["spool_low_grams"])
+    # an empty spool is used up, not "about to run out"
+    spools = FilamentSpool.objects.filter(grams_left__gt=0, grams_left__lt=threshold).order_by("grams_left", "id")
     return [{"spool": s.pk, "material": s.material, "colour": s.colour, "grams_left": str(s.grams_left)}
             for s in spools]
 

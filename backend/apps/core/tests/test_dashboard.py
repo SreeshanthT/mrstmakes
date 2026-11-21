@@ -89,15 +89,13 @@ class DashboardTests(APITestCase):
 
     def test_low_stock_rules(self):
         self.assertEqual(dashboard.suggest_print(12, 8), 16)
-        self.assertEqual(dashboard.suggest_print(5, 9), 1)
         self.cube.reorder_level = 7  # 7 available, not below
         self.cube.save()
         self.dino.reorder_level = 0  # alert off
         self.dino.save()
         self.assertEqual(dashboard.low_stock(), [])
-        litho = make_product("LTH-A5", tracking_level="unit", reorder_level=3)  # made to order: never stock
+        make_product("LTH-A5", tracking_level="unit", reorder_level=3)  # made to order: never stock
         self.assertNotIn("LTH-A5", [r["product"] for r in dashboard.low_stock()])
-        self.assertIsNotNone(litho.pk)
 
     def test_spool_threshold_is_a_setting(self):
         from apps.core.models import Setting
@@ -107,8 +105,22 @@ class DashboardTests(APITestCase):
         FilamentSpool.objects.filter(pk=self.low_spool.pk).update(grams_left=Decimal("10"))
         self.assertEqual([s["spool"] for s in dashboard.low_spools()], [self.low_spool.pk])
 
-    def test_anonymous_refused(self):
+    def test_anonymous_and_roleless_refused(self):
+        from django.contrib.auth.models import User
+
         self.assertEqual(self.client.get(URL).status_code, 401)
+        self.client.force_authenticate(User.objects.create_user("nobody", password="pw12345"))
+        res = self.client.get(URL)
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (403, "no_role"))
+
+    def test_empty_spool_and_bad_threshold(self):
+        from apps.core.models import Setting
+
+        FilamentSpool.objects.filter(pk=self.low_spool.pk).update(grams_left=Decimal("0"))
+        self.assertEqual(dashboard.low_spools(), [])
+        FilamentSpool.objects.filter(pk=self.low_spool.pk).update(grams_left=Decimal("60"))
+        Setting.objects.create(key="spool_low_grams", value="abc")  # e.g. stored through the admin
+        self.assertEqual([s["spool"] for s in dashboard.low_spools()], [self.low_spool.pk])  # default 100 used
 
     def test_query_count_does_not_grow_with_products(self):
         from django.db import connection
