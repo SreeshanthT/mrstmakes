@@ -4,6 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../backend"
 python -m pip install --quiet -r requirements.txt
+python manage.py shell -c "from django.db import connection; print('database backend:', connection.vendor)"
 python manage.py check
 python manage.py makemigrations --check --dry-run
 python manage.py test
