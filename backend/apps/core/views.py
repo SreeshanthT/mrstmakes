@@ -5,7 +5,8 @@ from rest_framework.views import APIView
 
 from . import audit
 from .exceptions import DomainError
-from .permissions import ANY, ROLES
+from . import services
+from .permissions import ANY, OWNER, ROLES
 
 
 def role_of(user) -> str | None:
@@ -47,3 +48,15 @@ class MeView(APIView):
     def get(self, request):
         u = request.user
         return Response({"id": u.pk, "username": u.get_username(), "role": role_of(u)})
+
+
+class SettingsView(APIView):
+    """Owner-editable values (rates, costs, buffers). docs/06 "System and reports"."""
+
+    roles_by_action = {"get": {OWNER}, "patch": {OWNER}}
+
+    def get(self, request):
+        return Response(services.all_settings())
+
+    def patch(self, request):
+        return Response(services.update_settings(actor=request.user, changes=request.data))
