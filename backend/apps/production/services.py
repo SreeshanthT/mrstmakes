@@ -49,7 +49,7 @@ def _check_units(product, unit_ids):
 
     U = LithophaneUnit.Status
     units = list(
-        LithophaneUnit.objects.select_for_update()
+        LithophaneUnit.objects.select_for_update(of=("self",))  # batch is nullable: lock only the units
         .select_related("order_item__order", "batch")
         .filter(pk__in=unit_ids)
         .order_by("id")
@@ -132,7 +132,12 @@ def start_batch(*, actor, batch_id) -> PrintBatch:
     batch.save()
     printer.status = Printer.Status.BUSY
     printer.save(update_fields=["status", "updated_at"])
-    for unit in batch.lithophane_units.select_for_update():
+    units = batch.lithophane_units.select_for_update(of=("self",)).select_related("order_item__order").order_by("id")
+    for unit in units:
+        order = unit.order_item.order
+        if order.status not in ("confirmed", "in_production"):  # cancelled after the plate was planned
+            raise DomainError("order_not_active", f"The order of {unit.unit_code} is {order.status}",
+                              {"unit": unit.unit_code})
         unit.status = unit.Status.PRINTING
         unit.save(update_fields=["status", "updated_at"])
     audit.log(actor, "update", "production_printbatch", batch.pk, {"status": "planned"}, {"status": "printing"})
@@ -188,6 +193,9 @@ def qc_batch(*, actor, batch_id, qty_good, qty_rejected, location="") -> tuple:
     """Returns (batch, lot). Only good units become stock."""
     batch = _lock(batch_id)
     _expect_status(batch, PrintBatch.Status.PRINTED)
+    if batch.product.tracking_level == batch.product.Tracking.UNIT:
+        # Made-to-order units are judged one by one and never become a stock lot (lithophane QC issue).
+        raise DomainError("unit_qc_required", "Lithophane batches are checked per unit, not by counts")
     if qty_good + qty_rejected != batch.qty_planned:
         raise DomainError(
             "qty_mismatch",

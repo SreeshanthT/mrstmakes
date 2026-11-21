@@ -115,6 +115,35 @@ class StartCancelLithophaneBatchTests(LithophaneBatchFixture, TestCase):
         # back in the queue: they can go on a new plate
         self.assertEqual(self.plan(units).qty_planned, 2)
 
+    def test_order_on_a_plate_cannot_be_cancelled_and_start_rechecks(self):
+        order, units = self.units(1)
+        batch = self.plan(units)
+        with self.assertRaises(DomainError) as ctx:
+            sales.cancel_order(actor=self.owner, order_id=order.pk)
+        self.assertEqual(ctx.exception.code, "units_in_production")
+        # if the order is cancelled some other way, start still refuses to print it
+        order.__class__.objects.filter(pk=order.pk).update(status="cancelled")
+        with self.assertRaises(DomainError) as ctx:
+            services.start_batch(actor=self.owner, batch_id=batch.pk)
+        self.assertEqual(ctx.exception.code, "order_not_active")
+        self.assertEqual(self.codes("approved"), ["LP-0001"])
+        # cancelling the batch frees the order to be cancelled
+        services.cancel_batch(actor=self.owner, batch_id=batch.pk)
+        order.__class__.objects.filter(pk=order.pk).update(status="in_production")
+        self.assertEqual(sales.cancel_order(actor=self.owner, order_id=order.pk).status, "cancelled")
+
+    def test_counted_qc_refused_for_lithophane_batch(self):
+        _, units = self.units(1)
+        batch = services.start_batch(actor=self.owner, batch_id=self.plan(units).pk)
+        services.finish_batch(actor=self.owner, batch_id=batch.pk, ended_at=batch.started_at + timedelta(hours=1),
+                              spools=[{"spool": self.spool, "grams_used": Decimal("20")}])
+        with self.assertRaises(DomainError) as ctx:
+            services.qc_batch(actor=self.owner, batch_id=batch.pk, qty_good=1, qty_rejected=0)
+        self.assertEqual(ctx.exception.code, "unit_qc_required")
+        from apps.inventory.models import StockLot
+
+        self.assertFalse(StockLot.objects.filter(product=self.litho).exists())
+
     def test_cancel_planned_batch_unlinks_units(self):
         _, units = self.units(1)
         batch = self.plan(units)
@@ -131,6 +160,21 @@ class StartCancelLithophaneBatchTests(LithophaneBatchFixture, TestCase):
 
 
 class LithophaneBatchApiTests(LithophaneBatchFixture, APITestCase):
+    def test_batch_list_query_count_does_not_grow_with_batches(self):
+        self.client.force_authenticate(self.owner)
+        _, units = self.units(1)
+        self.plan(units)
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        with CaptureQueriesContext(connection) as first:
+            self.client.get("/api/v1/batches/")
+        for _ in range(3):
+            _, more = self.units(1)
+            self.plan(more)
+        with self.assertNumQueries(len(first.captured_queries)):
+            self.client.get("/api/v1/batches/")
+
     def test_post_batches_with_units(self):
         _, units = self.units(2)
         self.client.force_authenticate(self.owner)

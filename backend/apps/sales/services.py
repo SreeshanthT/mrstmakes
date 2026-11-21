@@ -2,7 +2,7 @@
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import IntegrityError, transaction
-from django.db.models import IntegerField, Max
+from django.db.models import IntegerField, Max, Q
 from django.db.models.functions import Cast, Substr
 from django.forms.models import model_to_dict
 from django.utils import timezone
@@ -339,10 +339,18 @@ def cancel_order(*, actor, order_id) -> SalesOrder:
     _expect_status(order, *CANCELLABLE)
     from apps.fulfilment.models import LithophaneUnit
 
-    started = LithophaneUnit.objects.filter(order_item__order=order, status__in=_units_started()).count()
+    on_plate = Q(batch__status__in=("planned", "printing", "printed"))  # already on a print plate
+    # lock only the unit rows (PostgreSQL refuses FOR UPDATE with COUNT or on the nullable side of a join)
+    started = len(
+        LithophaneUnit.objects.select_for_update(of=("self",))
+        .filter(Q(status__in=_units_started()) | on_plate, order_item__order=order)
+        .values_list("pk", flat=True)
+    )
     if started:
         raise DomainError(
-            "units_in_production", "A custom unit of this order is already printing or printed", {"units": started}
+            "units_in_production",
+            "A custom unit of this order is on a print plate or already printed; cancel that batch first",
+            {"units": started},
         )
     lock_order_lots(order)
     for item in order.items.all():
