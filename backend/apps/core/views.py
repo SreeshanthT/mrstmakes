@@ -73,7 +73,8 @@ class AuditLogView(ListAPIView):
     filter_backends = []  # explicit filters below; no free search over JSON
 
     def get_queryset(self):
-        qs = AuditLog.objects.select_related("actor").order_by("-occurred_at", "-id")
+        # ids follow insertion order, so -id is newest first without an index on occurred_at
+        qs = AuditLog.objects.select_related("actor").order_by("-id")
         params = self.request.query_params
         if params.get("table"):
             qs = qs.filter(table_name=params["table"])

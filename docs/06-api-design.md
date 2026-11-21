@@ -103,7 +103,7 @@ O = Owner, Pr = Production, Pk = Packing, S = Support. Read means GET only. Ever
 | Method and path | What it does | Roles |
 |---|---|---|
 | GET, PATCH `/settings/` | Electricity rate, profit %, packing cost and the other Owner settings. GET returns every key with `value`, `default`, `kind`, `min`, `max`, `updated_at`, `updated_by`. PATCH takes `{key: value, ...}`: decimals are stored to 2 places, days, the stock buffer and the price ending are whole numbers; an unknown key or bad value is a 400 listing each key, and nothing is saved. Each change keeps `updated_by` and an audit row; old batches keep their snapshots | read: O; write: O |
-| GET `/audit/?table=&row=` | History of one record, newest first and paginated; also `?action=` and `?actor=` (username). Each row: `occurred_at`, `actor` (username, empty for system jobs), `action`, `table`, `row`, `before`, `after`. Read only: the log is append-only, so writes get 405 | O |
+| GET `/audit/?table=&row=` | History of one record, newest first and paginated; also `?action=` and `?actor=` (username). Each row: `occurred_at`, `actor` (username, `null` for system jobs), `action`, `table`, `row`, `before`, `after`. Read only: the log is append-only, so writes get 405 | O |
 | GET `/dashboard/` | Printing now, orders by status, low stock, rejects per printer | all (fields trimmed by role) |
 
 File uploads (photos, previews, labels) go to S3 with a short-lived signed link; the API only stores and returns the key and a download link that expires.
