@@ -1,5 +1,6 @@
 """Shipping rules. Views call these; the shipping webhook can too."""
 import logging
+from decimal import Decimal
 from datetime import timezone as dt_timezone
 import re
 import urllib.request
@@ -13,6 +14,8 @@ from apps.catalog.models import Product
 from apps.core import audit, storage
 from apps.core.exceptions import DomainError
 from apps.inventory import services as inventory
+from apps.production.services import cost_per_good_unit
+from apps.production.services import money as production_money
 from apps.inventory.models import StockLot, StockMovement
 from apps.sales import services as sales
 from apps.sales.models import SalesOrder
@@ -25,17 +28,16 @@ LABEL_DOWNLOAD_TIMEOUT = 15  # seconds
 
 
 def unit_item_cost(order_item):
-    """Cost of a made-to-order item: the average cost per good unit of the batches that printed its units."""
-    from decimal import ROUND_HALF_UP, Decimal
+    """Cost of a made-to-order item: the average cost per good unit of the batches that printed its units.
 
-    from apps.production.services import cost_per_good_unit
-
+    Only the batch that printed the unit that passed counts; an earlier failed print of it is carried by its
+    own batch (docs/05).
+    """
     units = order_item.lithophane_units.filter(status=LithophaneUnit.Status.QC_DONE).select_related("batch")
-    costs = [cost_per_good_unit(u.batch) for u in units if u.batch_id]
-    costs = [c for c in costs if c is not None]
+    costs = [c for c in (cost_per_good_unit(u.batch) for u in units if u.batch_id) if c is not None]
     if not costs:
         return None
-    return (sum(costs, Decimal("0")) / len(costs)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return production_money(sum(costs, Decimal("0")) / len(costs))
 
 
 def label_key_for(order, awb) -> str:

@@ -204,7 +204,7 @@ Customers are separate from staff logins. A store account, if added in phase 2, 
 | qty | integer | |
 | unit_price | numeric(12,2) | Snapshot at order time |
 | gst_rate | numeric(5,2) | Snapshot |
-| unit_cost | numeric(12,2) | Snapshot from the lot at ship time, for margin reports |
+| unit_cost | numeric(12,2) | Snapshot at ship time, for margin reports: from the lot for stock items; for made-to-order (lithophane) items, the average cost per good unit of the batches that printed their units. A failed print that was reprinted stays a cost of its own batch, not of the shipped unit |
 
 Order numbers are `MST-<n>`, sequential from `MST-10001`. A WhatsApp order entered without a reference uses its order number as `channel_order_ref`.
 
