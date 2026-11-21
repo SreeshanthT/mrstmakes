@@ -51,7 +51,7 @@ O = Owner, Pr = Production, Pk = Packing, S = Support. Read means GET only. Ever
 
 | Method and path | What it does | Roles |
 |---|---|---|
-| GET, POST `/batches/`; GET `/batches/{id}/` | Plan a batch; the server issues the batch number | O, Pr |
+| GET, POST `/batches/`; GET `/batches/{id}/` | Plan a batch; the server issues the batch number. For a lithophane product send `lithophane_units` (ids) instead of `qty_planned`: each unit must be `approved` (or `rejected`, to reprint), of this product, of an active order, and not in another open batch (409 `lithophane_not_approved`, `unit_product_mismatch`, `order_not_active`, `unit_in_other_batch`, `qty_mismatch`). Start moves the units to `printing`; cancel puts them back to `approved` | O, Pr |
 | POST `/batches/{id}/start/` | Print started; printer becomes busy | O, Pr |
 | POST `/batches/{id}/finish/` | Print ended; takes grams used per spool | O, Pr |
 | POST `/batches/{id}/qc/` | Good and rejected counts; creates the stock lot | O, Pr |

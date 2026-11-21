@@ -40,16 +40,76 @@ def _lock(batch_id) -> PrintBatch:
     return PrintBatch.objects.select_for_update().select_related("printer", "product").get(pk=batch_id)
 
 
+OPEN_BATCH = (PrintBatch.Status.PLANNED, PrintBatch.Status.PRINTING, PrintBatch.Status.PRINTED)
+
+
+def _check_units(product, unit_ids):
+    """Lock and check the lithophane units for a new batch. Returns them in id order."""
+    from apps.fulfilment.models import LithophaneUnit
+
+    U = LithophaneUnit.Status
+    units = list(
+        LithophaneUnit.objects.select_for_update()
+        .select_related("order_item__order", "batch")
+        .filter(pk__in=unit_ids)
+        .order_by("id")
+    )
+    missing = sorted(set(unit_ids) - {u.pk for u in units})
+    if missing:
+        raise DomainError("unit_not_found", "Unknown lithophane unit", {"lithophane_units": missing}, status_code=400)
+    for unit in units:
+        if unit.status not in (U.APPROVED, U.REJECTED):
+            raise DomainError(
+                "lithophane_not_approved", f"{unit.unit_code} is {unit.status}; only approved (or rejected, to "
+                "reprint) units can be planned", {"unit": unit.unit_code, "status": unit.status},
+            )
+        if unit.order_item.product_id != product.pk:
+            raise DomainError("unit_product_mismatch", f"{unit.unit_code} is not a {product.sku}",
+                              {"unit": unit.unit_code})
+        if unit.order_item.order.status not in ("confirmed", "in_production"):
+            raise DomainError("order_not_active", f"The order of {unit.unit_code} is {unit.order_item.order.status}",
+                              {"unit": unit.unit_code})
+        if unit.batch_id and unit.batch.status in OPEN_BATCH:
+            raise DomainError("unit_in_other_batch", f"{unit.unit_code} is already in batch {unit.batch.batch_no}",
+                              {"unit": unit.unit_code, "batch": unit.batch.batch_no})
+    return units
+
+
 @transaction.atomic
-def plan_batch(*, actor, printer, product, qty_planned) -> PrintBatch:
+def plan_batch(*, actor, printer, product, qty_planned=None, lithophane_units=None) -> PrintBatch:
+    """Plan a print. For a made-to-order product the plate holds the given approved lithophane units,
+    and qty_planned is their number."""
     if not printer.active:
         raise DomainError("printer_inactive", "This printer is not active")
     if not product.active:
         raise DomainError("product_inactive", "This product is not active")
+    units = []
+    if product.tracking_level == product.Tracking.UNIT:
+        if not lithophane_units:
+            raise DomainError("units_required", "List the lithophane units on this plate",
+                              {"lithophane_units": ["This field is required."]}, status_code=400)
+        if len(set(lithophane_units)) != len(lithophane_units):
+            raise DomainError("duplicate_unit", "A unit is listed twice", status_code=400)
+        units = _check_units(product, lithophane_units)
+        if qty_planned is not None and qty_planned != len(units):
+            raise DomainError("qty_mismatch", f"qty_planned must equal the {len(units)} units listed",
+                              {"qty_planned": qty_planned})
+        qty_planned = len(units)
+    else:
+        if lithophane_units:
+            raise DomainError("units_not_allowed", f"{product.sku} is made in batches; it has no lithophane units",
+                              status_code=400)
+        if not qty_planned:
+            raise DomainError("qty_required", "qty_planned is required",
+                              {"qty_planned": ["This field is required."]}, status_code=400)
     batch = PrintBatch.objects.create(
         batch_no=next_batch_no(printer), printer=printer, product=product, qty_planned=qty_planned
     )
-    audit.log(actor, "create", "production_printbatch", batch.pk, after={"batch_no": batch.batch_no})
+    for unit in units:
+        unit.batch = batch
+        unit.save(update_fields=["batch", "updated_at"])
+    audit.log(actor, "create", "production_printbatch", batch.pk,
+              after={"batch_no": batch.batch_no, "units": [u.unit_code for u in units]})
     return batch
 
 
@@ -72,6 +132,9 @@ def start_batch(*, actor, batch_id) -> PrintBatch:
     batch.save()
     printer.status = Printer.Status.BUSY
     printer.save(update_fields=["status", "updated_at"])
+    for unit in batch.lithophane_units.select_for_update():
+        unit.status = unit.Status.PRINTING
+        unit.save(update_fields=["status", "updated_at"])
     audit.log(actor, "update", "production_printbatch", batch.pk, {"status": "planned"}, {"status": "printing"})
     return batch
 
@@ -155,5 +218,11 @@ def cancel_batch(*, actor, batch_id) -> PrintBatch:
     before = batch.status
     batch.status = PrintBatch.Status.CANCELLED
     batch.save()
-    audit.log(actor, "update", "production_printbatch", batch.pk, {"status": before}, {"status": "cancelled"})
+    released = []
+    for unit in batch.lithophane_units.select_for_update():  # back to the queue, ready for another plate
+        unit.status, unit.batch = unit.Status.APPROVED, None
+        unit.save(update_fields=["status", "batch", "updated_at"])
+        released.append(unit.unit_code)
+    audit.log(actor, "update", "production_printbatch", batch.pk, {"status": before},
+              {"status": "cancelled", "units_released": released})
     return batch
