@@ -153,12 +153,14 @@ def return_shipment(*, actor, shipment_id, reason="") -> Shipment:
         raise DomainError("wrong_status", "A lost shipment cannot be returned", {"status": shipment.status})
     order = sales._lock_order(shipment.order_id)
     sales._expect_status(order, *RETURNABLE_ORDER)
-    if shipment.status != S.DELIVERED and shipment.status != S.RTO:
-        before = shipment.status
+    before = shipment.status
+    if shipment.status not in (S.DELIVERED, S.RTO):
         shipment.status = S.RTO
         shipment.save(update_fields=["status", "updated_at"])
-        audit.log(actor, "update", "fulfilment_shipment", shipment.pk, {"status": before},
-                  {"status": S.RTO, "reason": reason})
+    # One audit row per return, whatever happened to the shipment status, so the reason is kept.
+    audit.log(actor, "update", "fulfilment_shipment", shipment.pk, {"status": before},
+              {"status": shipment.status, "returned": True,
+               "kind": "customer_return" if before == S.DELIVERED else "rto", "reason": reason})
     sales._set_status(actor, order, SalesOrder.Status.RETURNED)
     return shipment
 
@@ -173,7 +175,8 @@ def _per_lot(order_item, movement_type) -> dict:
 
 
 def restockable(order_item) -> dict:
-    """Units that may still go back, per lot they shipped from: shipped out minus already returned."""
+    """Units that may still go back, per lot they shipped from (lowest lot id first): shipped out minus
+    already returned."""
     shipped, returned = _per_lot(order_item, "ship_out"), _per_lot(order_item, "return_in")
     return {lot_id: qty - returned.get(lot_id, 0) for lot_id, qty in sorted(shipped.items())
             if qty - returned.get(lot_id, 0) > 0}
@@ -181,7 +184,8 @@ def restockable(order_item) -> dict:
 
 @transaction.atomic
 def restock_items(*, actor, shipment_id, items) -> Shipment:
-    """After inspection, good returned units go back into the lots they shipped from. All or nothing.
+    """After inspection, good returned units go back into the lots they shipped from (lowest lot id
+    first, each capped at what shipped from it minus what already came back to it). All or nothing.
 
     `items`: [{"order_item": OrderItem, "qty": n, "reason": "inspected OK"}]. Damaged units are left out.
     """

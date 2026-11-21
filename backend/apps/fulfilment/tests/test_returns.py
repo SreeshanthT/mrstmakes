@@ -1,6 +1,5 @@
 from rest_framework.test import APITestCase
 
-from apps.core.exceptions import DomainError
 from apps.core.tests.factories import make_user
 from apps.fulfilment import services
 from apps.fulfilment.models import Shipment
@@ -69,21 +68,52 @@ class ReturnRestockTests(ShipFixture, APITestCase):
         res = self.post("Owner", "restock", {"items": [{"order_item": self.item.pk, "qty": 1}]})  # no reason
         self.assertEqual((res.status_code, res.data["error"]["code"]), (400, "validation_error"))
 
-    def test_customer_return_of_delivered_shipment(self):
+    def test_customer_return_of_delivered_shipment_keeps_the_reason(self):
+        from apps.core.models import AuditLog
+
         Shipment.objects.filter(pk=self.shipment.pk).update(status="delivered")
         SalesOrder.objects.filter(pk=self.order.pk).update(status="delivered")
         res = self.post("Support", "return", {"reason": "wrong colour"})
         self.assertEqual((res.status_code, res.data["status"]), (200, "delivered"))
         self.order.refresh_from_db()
         self.assertEqual(self.order.status, "returned")
+        row = AuditLog.objects.filter(table_name="fulfilment_shipment", row_id=str(self.shipment.pk),
+                                      after_json__returned=True).get()
+        self.assertEqual((row.after_json["reason"], row.after_json["kind"]), ("wrong colour", "customer_return"))
 
-    def test_lost_or_already_returned_refused(self):
+    def test_already_returned_refused(self):
         self.post("Owner", "return")
-        res = self.post("Owner", "return")  # the order is already returned
+        res = self.post("Owner", "return")
         self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "wrong_status"))
-        Shipment.objects.filter(pk=self.shipment.pk).update(status="lost")
-        with self.assertRaises(DomainError):
-            services.return_shipment(actor=self.owner, shipment_id=self.shipment.pk)
+
+    def test_lost_shipment_refused(self):
+        Shipment.objects.filter(pk=self.shipment.pk).update(status="lost")  # the order is still shipped
+        res = self.post("Owner", "return")
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "wrong_status"))
+        self.assertEqual(res.data["error"]["fields"]["status"], "lost")
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.status, "shipped")
+
+    def test_restock_split_across_the_lots_it_shipped_from(self):
+        from apps.core.tests.factories import finished_batch_lot, make_printer, make_spool
+
+        _, lot_b = finished_batch_lot(self.owner, self.dino, make_printer("A1-02"), make_spool(), qty=9, good=9)
+        order = self.ready_order(qty=8)  # lot A has 6 left, so 6 from A and 2 from B
+        shipment = services.ship_order(actor=self.owner, order_id=order.pk, weight_g=380, dimensions_cm=[20, 15, 8])
+        item = order.items.get()
+        self.assertEqual(services.restockable(item), {self.lot.pk: 6, lot_b.pk: 2})
+        self.post("Owner", "return", shipment=shipment)
+
+        self.assertEqual(self.post("Packing", "restock", self.restock_body(4, item), shipment).status_code, 200)
+        self.assertEqual(services.restockable(item), {self.lot.pk: 2, lot_b.pk: 2})
+        self.assertEqual(self.post("Packing", "restock", self.restock_body(4, item), shipment).status_code, 200)
+        self.assertEqual(services.restockable(item), {})
+        per_lot = {}
+        for lot_id, qty in StockMovement.objects.filter(movement_type="return_in", order_item=item) \
+                .values_list("lot_id", "qty"):
+            per_lot[lot_id] = per_lot.get(lot_id, 0) + qty
+        self.assertEqual(per_lot, {self.lot.pk: 6, lot_b.pk: 2})
+        self.assertEqual(find_mismatches(), [])
 
     def test_roles(self):
         self.assertEqual(self.post("Production", "return").status_code, 403)
