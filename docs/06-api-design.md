@@ -82,8 +82,8 @@ O = Owner, Pr = Production, Pk = Packing, S = Support. Read means GET only. Ever
 
 | Method and path | What it does | Roles |
 |---|---|---|
-| POST `/orders/{id}/ship/` | Creates the shipment through the aggregator and deducts stock; takes `Idempotency-Key`. Errors: 400 bad weight or dimensions; 409 `wrong_status`; 502 `carrier_unavailable` | O, Pk |
-| GET `/shipments/`, `/shipments/{id}/` | Shipments with tracking events | all |
+| POST `/orders/{id}/ship/` | Creates the shipment through the aggregator and deducts stock; takes `Idempotency-Key`. Answers with the shipment (no label link, since a replayed answer could hold an expired one: fetch the shipment detail). Errors: 400 bad weight or dimensions; 409 `wrong_status`; 502 `carrier_unavailable` | O, Pk |
+| GET `/shipments/`, `/shipments/{id}/` | Shipments; `?status=`, `?order=`, `?search=` on AWB and order number. The detail adds tracking events (newest first) and `label_url`, a short-lived download link; the label's storage key is never returned. Order detail lists its shipments | all |
 | POST `/shipments/{id}/return/` | Marks return or RTO | O, Pk, S |
 | POST `/shipments/{id}/restock/` | After inspection, return unit goes back to stock | O, Pk |
 

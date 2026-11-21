@@ -1,5 +1,7 @@
 from rest_framework import serializers
 
+from apps.core import storage
+
 from .models import Shipment, ShipmentEvent
 
 
@@ -17,14 +19,40 @@ class ShipmentEventSerializer(serializers.ModelSerializer):
         fields = ["id", "status", "location", "occurred_at"]
 
 
+class ShipmentSummarySerializer(serializers.ModelSerializer):
+    """Shown inside the order detail."""
+
+    class Meta:
+        model = Shipment
+        fields = ["id", "carrier", "awb", "status", "shipped_at", "delivered_at"]
+        read_only_fields = fields
+
+
 class ShipmentSerializer(serializers.ModelSerializer):
+    """List view. The storage key of the label is never exposed; the detail gives a short-lived link."""
+
     order_no = serializers.CharField(source="order.order_no", read_only=True)
-    events = ShipmentEventSerializer(many=True, read_only=True)
 
     class Meta:
         model = Shipment
         fields = [
-            "id", "order", "order_no", "carrier", "awb", "label_key", "status", "shipped_at", "delivered_at",
-            "events", "created_at", "updated_at",
+            "id", "order", "order_no", "carrier", "awb", "status", "shipped_at", "delivered_at",
+            "created_at", "updated_at",
         ]
         read_only_fields = fields
+
+
+class ShipmentDetailSerializer(ShipmentSerializer):
+    events = serializers.SerializerMethodField()
+    label_url = serializers.SerializerMethodField()
+
+    class Meta(ShipmentSerializer.Meta):
+        fields = ShipmentSerializer.Meta.fields + ["label_url", "events"]
+        read_only_fields = fields
+
+    def get_events(self, shipment):
+        events = shipment.events.order_by("-occurred_at", "-id")
+        return ShipmentEventSerializer(events, many=True).data
+
+    def get_label_url(self, shipment):
+        return storage.download_url(shipment.label_key) if shipment.label_key else None

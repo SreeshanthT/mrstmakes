@@ -111,7 +111,16 @@ class OrderSerializer(serializers.ModelSerializer):
 
 class OrderDetailSerializer(OrderSerializer):
     items = OrderItemSerializer(many=True, read_only=True)
+    shipments = serializers.SerializerMethodField()
 
     class Meta(OrderSerializer.Meta):
-        fields = OrderSerializer.Meta.fields + ["items"]
+        fields = OrderSerializer.Meta.fields + ["items", "shipments"]
         read_only_fields = fields
+
+    def get_shipments(self, order):
+        from apps.fulfilment.serializers import ShipmentSummarySerializer
+
+        from django.db.models import F
+
+        shipments = order.shipments.order_by(F("shipped_at").desc(nulls_last=True), "-id")
+        return ShipmentSummarySerializer(shipments, many=True).data
