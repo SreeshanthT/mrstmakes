@@ -1,6 +1,9 @@
 from decimal import Decimal
 
+from unittest import mock
+
 from django.test import TestCase
+from rest_framework.test import APITestCase
 
 from apps.core.exceptions import DomainError
 from apps.core.tests.factories import finished_batch_lot, make_printer, make_product, make_spool, make_user
@@ -76,3 +79,55 @@ class LithophaneConfirmTests(TestCase):
         order = self.confirm(self.order((self.dino, 1), (self.litho, 1)))
         self.assertEqual(sales.cancel_order(actor=self.owner, order_id=order.pk).status, "cancelled")
         self.assertEqual(find_mismatches(), [])
+
+
+class UnitCodeTests(LithophaneConfirmTests):
+    def test_clash_is_retried_with_the_next_code(self):
+        from apps.fulfilment import services as fulfilment
+
+        first = self.confirm(self.order((self.litho, 1)))
+        self.assertEqual(first.items.get().lithophane_units.get().unit_code, "LP-0001")
+        # a concurrent order took LP-0002 between our read and our insert
+        LithophaneUnit.objects.create(order_item=first.items.get(), unit_code="LP-0002")
+        real = fulfilment.next_unit_code
+        with mock.patch.object(fulfilment, "next_unit_code", side_effect=["LP-0002", real()]):
+            order = self.confirm(self.order((self.litho, 1)))
+        self.assertEqual(order.items.get().lithophane_units.get().unit_code, "LP-0003")
+
+    def test_no_free_code_after_retries(self):
+        from apps.fulfilment import services as fulfilment
+
+        self.confirm(self.order((self.litho, 1)))
+        with mock.patch.object(fulfilment, "next_unit_code", return_value="LP-0001"):
+            with self.assertRaises(DomainError) as ctx:
+                self.confirm(self.order((self.litho, 1)))
+        self.assertEqual(ctx.exception.code, "unit_code_unavailable")
+
+    def test_one_audit_row_per_unit(self):
+        from apps.core.models import AuditLog
+
+        self.confirm(self.order((self.litho, 2)))
+        rows = AuditLog.objects.filter(table_name="fulfilment_lithophaneunit", action="create")
+        self.assertEqual(sorted(rows.values_list("row_id", flat=True)),
+                         sorted(str(pk) for pk in LithophaneUnit.objects.values_list("pk", flat=True)))
+
+
+class LithophaneOrderApiTests(APITestCase):
+    def setUp(self):
+        self.owner = make_user()
+        self.litho = make_product("LTH-A5", name="Lithophane A5", tracking_level="unit")
+        self.client.force_authenticate(self.owner)
+        res = self.client.post("/api/v1/orders/", {
+            "channel": Channel.objects.get(code="whatsapp").pk,
+            "customer": Customer.objects.create(name="Anu").pk,
+            "items": [{"product": self.litho.pk, "qty": 2, "unit_price": "899.00"}],
+        }, format="json")
+        self.oid = res.data["id"]
+
+    def test_confirm_puts_order_in_production_and_cancel_is_refused_once_printing(self):
+        res = self.client.post(f"/api/v1/orders/{self.oid}/confirm/")
+        self.assertEqual((res.status_code, res.data["status"]), (200, "in_production"))
+        LithophaneUnit.objects.filter(unit_code="LP-0001").update(status="printing", approved_at=res.data["placed_at"])
+        res = self.client.post(f"/api/v1/orders/{self.oid}/cancel/")
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "units_in_production"))
+        self.assertEqual(res.data["error"]["fields"], {"units": 1})

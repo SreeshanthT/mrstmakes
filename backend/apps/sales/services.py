@@ -224,7 +224,12 @@ CANCELLABLE = (
 )
 
 
-UNITS_STARTED = ("printing", "qc_done", "rejected")  # lithophane units past the point of no return
+def _units_started():
+    """Lithophane unit statuses past the point of no return (imported late: fulfilment imports sales)."""
+    from apps.fulfilment.models import LithophaneUnit
+
+    U = LithophaneUnit.Status
+    return (U.PRINTING, U.QC_DONE, U.REJECTED)
 
 
 def _lock_order(order_id) -> SalesOrder:
@@ -266,12 +271,14 @@ def _item_done(item) -> bool:
     if item.product.tracking_level == Product.Tracking.BATCH:
         reserved = sum(item.reservations.filter(status=StockReservation.Status.ACTIVE).values_list("qty", flat=True))
         return reserved >= item.qty
-    return item.lithophane_units.filter(status="qc_done").count() >= item.qty
+    from apps.fulfilment.models import LithophaneUnit
+
+    return item.lithophane_units.filter(status=LithophaneUnit.Status.QC_DONE).count() >= item.qty
 
 
 def refresh_order_status(order, actor=None) -> SalesOrder:
     """confirmed / in_production -> ready when every batch item is reserved and every unit is qc_done.
-    While a unit item is not done the order is in_production (docs/05 "ready" rule)."""
+    While a unit item is not done the order is in_production (docs/05, "ready" and "in_production" rules)."""
     if order.status not in (SalesOrder.Status.CONFIRMED, SalesOrder.Status.IN_PRODUCTION):
         return order
     items = list(order.items.select_related("product"))
@@ -332,7 +339,7 @@ def cancel_order(*, actor, order_id) -> SalesOrder:
     _expect_status(order, *CANCELLABLE)
     from apps.fulfilment.models import LithophaneUnit
 
-    started = LithophaneUnit.objects.filter(order_item__order=order, status__in=UNITS_STARTED).count()
+    started = LithophaneUnit.objects.filter(order_item__order=order, status__in=_units_started()).count()
     if started:
         raise DomainError(
             "units_in_production", "A custom unit of this order is already printing or printed", {"units": started}

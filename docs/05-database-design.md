@@ -212,6 +212,8 @@ Prices are entered GST-exclusive. `unit_price` defaults to the channel listing p
 
 An order is `ready` when every item is reserved from stock or, for custom items, has an approved lithophane unit that has been printed and passed QC.
 
+On confirm, a custom (unit-tracked) item gets one `lithophane_unit` per qty, status `awaiting_photo`, and no stock is reserved for it. While any custom item has fewer `qc_done` units than its qty, the order is `in_production`. An order can no longer be cancelled once one of its units is `printing`, `qc_done` or `rejected` (`409 units_in_production`).
+
 ## Shipping and lithophane
 
 **shipment**
@@ -239,7 +241,7 @@ An order is `ready` when every item is reserved from stock or, for custom items,
 | Column | Type | Notes |
 |---|---|---|
 | order_item_id | FK | |
-| unit_code | text, unique | Printed on the back, for example `LP-0108` |
+| unit_code | text, unique | Printed on the back: `LP-` and at least 4 digits, one more than the highest so far, for example `LP-0108` |
 | photo_key | text | S3 key of the customer's photo |
 | consent_at | timestamptz | When the customer agreed to us using the photo for this order |
 | size | text | For example `15x20cm` |
