@@ -91,10 +91,10 @@ O = Owner, Pr = Production, Pk = Packing, S = Support. Read means GET only. Ever
 
 | Method and path | What it does | Roles |
 |---|---|---|
-| GET `/lithophane/`, `/lithophane/{id}/` | Units and their status | O, Pr, S |
-| POST `/lithophane/{id}/photo/` | Upload the customer's photo (consent time required) | O, S |
-| POST `/lithophane/{id}/preview/` | Attach the preview image | O, S |
-| POST `/lithophane/{id}/approve/` | Customer said OK; unlocks printing | O, S |
+| GET `/lithophane/`, `/lithophane/{id}/` | Units and their status; `?status=`, `?order=`, `?search=` on unit code and order number. The detail adds short-lived `photo_url` and `preview_url` links; storage keys are never returned | O, Pr, S |
+| POST `/lithophane/{id}/photo/` | Upload the customer's photo. Body `consent_at` (required, not in the future), `content_type` (`image/jpeg`, `image/png`, `image/webp`, `image/heic`), optional `size`. Answers the unit plus `upload_url` to PUT the image to. A new photo after a preview resets the unit to `awaiting_photo` | O, S |
+| POST `/lithophane/{id}/preview/` | Attach the preview image: body `content_type`; needs the photo file to be uploaded (409 `photo_missing`); sets `preview_sent` and answers an `upload_url`. A replaced photo or preview file is deleted | O, S |
+| POST `/lithophane/{id}/approve/` | Customer said OK; unlocks printing. Needs the preview file to be uploaded (409 `preview_missing`). It does not check payment (docs/04 says the customer pays after saying OK; whether unpaid units may print is an open decision). All three actions: 409 `wrong_status`, and 409 `order_not_active` when the order is not `confirmed` or `in_production` (for example cancelled) | O, S |
 | POST `/lithophane/{id}/reject/` | Redo after QC failure | O, Pr |
 
 **System and reports**

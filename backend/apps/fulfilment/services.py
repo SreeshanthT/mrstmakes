@@ -1,5 +1,6 @@
 """Shipping rules. Views call these; the shipping webhook can too."""
 import logging
+from datetime import timezone as dt_timezone
 import re
 import urllib.request
 
@@ -267,3 +268,102 @@ def create_lithophane_units(*, actor, order_item, retries=5) -> list[LithophaneU
         audit.log(actor, "create", "fulfilment_lithophaneunit", unit.pk,
                   after={"unit_code": unit.unit_code, "order_item": order_item.pk, "status": unit.status})
     return units
+
+
+# ---- lithophane photo, preview and approval (docs/06 "Approve a lithophane") ----------------
+
+U = LithophaneUnit.Status
+IMAGE_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/heic": "heic"}
+ACTIVE_ORDER = (SalesOrder.Status.CONFIRMED, SalesOrder.Status.IN_PRODUCTION)
+
+
+def _lock_unit(unit_id) -> LithophaneUnit:
+    unit = LithophaneUnit.objects.select_for_update().select_related("order_item__order").get(pk=unit_id)
+    order = unit.order_item.order
+    if order.status not in ACTIVE_ORDER:
+        raise DomainError(
+            "order_not_active", f"Order {order.order_no} is {order.status}; its lithophanes cannot change",
+            {"order_status": order.status},
+        )
+    return unit
+
+
+def _expect_unit_status(unit, *allowed):
+    if unit.status not in allowed:
+        raise DomainError(
+            "wrong_status", f"Lithophane is {unit.status}; this needs {' or '.join(allowed)}", {"status": unit.status}
+        )
+
+
+def _image_key(unit, kind, content_type) -> str:
+    return f"lithophane/{unit.unit_code}/{kind}.{IMAGE_TYPES[content_type]}"
+
+
+def _log_unit(actor, unit, before, **after):
+    audit.log(actor, "update", "fulfilment_lithophaneunit", unit.pk, before, after)
+
+
+def _unit_state(unit) -> dict:
+    return {"status": unit.status, "photo_key": unit.photo_key, "preview_key": unit.preview_key,
+            "consent_at": unit.consent_at.astimezone(dt_timezone.utc).isoformat() if unit.consent_at else None,
+            "size": unit.size}
+
+
+def _delete_after_commit(*keys):
+    """Customer images that no key points to any more are removed, so nothing outlives the retention rule."""
+    for key in {k for k in keys if k}:
+        transaction.on_commit(lambda key=key: storage.delete(key))
+
+
+@transaction.atomic
+def record_photo(*, actor, unit_id, consent_at, content_type, size="") -> tuple[LithophaneUnit, str]:
+    """The customer's photo, with the time they consented to its use. Returns (unit, upload link).
+
+    A new photo after a preview throws the preview away: the unit goes back to `awaiting_photo`.
+    """
+    unit = _lock_unit(unit_id)
+    _expect_unit_status(unit, U.AWAITING_PHOTO, U.PREVIEW_SENT)
+    before = _unit_state(unit)
+    old_photo, old_preview = unit.photo_key, unit.preview_key
+    unit.photo_key = _image_key(unit, "photo", content_type)
+    unit.consent_at = consent_at
+    if size:
+        unit.size = size
+    unit.preview_key = ""
+    unit.status = U.AWAITING_PHOTO
+    unit.save()
+    # the earlier photo (if its key differs) and the discarded preview are no longer referenced
+    _delete_after_commit(old_photo if old_photo != unit.photo_key else "", old_preview)
+    _log_unit(actor, unit, before, **_unit_state(unit))
+    return unit, storage.upload_url(unit.photo_key, content_type)
+
+
+@transaction.atomic
+def record_preview(*, actor, unit_id, content_type) -> tuple[LithophaneUnit, str]:
+    """The preview image sent to the customer for approval. Returns (unit, upload link)."""
+    unit = _lock_unit(unit_id)
+    _expect_unit_status(unit, U.AWAITING_PHOTO, U.PREVIEW_SENT)
+    if not unit.photo_key or not storage.exists(unit.photo_key):
+        raise DomainError("photo_missing", "Upload the customer's photo before the preview")
+    before = _unit_state(unit)
+    old_preview = unit.preview_key
+    unit.preview_key = _image_key(unit, "preview", content_type)
+    unit.status = U.PREVIEW_SENT
+    unit.save()
+    _delete_after_commit(old_preview if old_preview != unit.preview_key else "")
+    _log_unit(actor, unit, before, **_unit_state(unit))
+    return unit, storage.upload_url(unit.preview_key, content_type)
+
+
+@transaction.atomic
+def approve_unit(*, actor, unit_id) -> LithophaneUnit:
+    """The customer said OK to the preview: printing is unlocked."""
+    unit = _lock_unit(unit_id)
+    _expect_unit_status(unit, U.PREVIEW_SENT)
+    if not unit.preview_key or not storage.exists(unit.preview_key):
+        raise DomainError("preview_missing", "Upload the preview the customer approved first")
+    unit.status = U.APPROVED
+    unit.approved_at = timezone.now()
+    unit.save()
+    _log_unit(actor, unit, {"status": U.PREVIEW_SENT}, status=unit.status, approved_at=unit.approved_at.isoformat())
+    return unit
