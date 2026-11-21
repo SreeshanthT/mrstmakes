@@ -10,7 +10,8 @@ from apps.core.viewsets import NoDeleteViewSet
 from . import services
 from .models import Channel, ChannelListing, Customer, SalesOrder
 from .serializers import (
-    ChannelSerializer, CustomerSerializer, ListingSerializer, OrderCreateSerializer, OrderDetailSerializer,
+    ChannelSerializer, CustomerSerializer, ListingSerializer, MarkPushedSerializer, OrderCreateSerializer,
+    OrderDetailSerializer,
     OrderSerializer,
 )
 
@@ -48,7 +49,34 @@ class ListingViewSet(NoDeleteViewSet):
             qs = qs.filter(channel_id=channel) if _is_id(channel) else qs.filter(channel__code=channel)
         if params.get("product"):
             qs = qs.filter(product_id=params["product"]) if _is_id(params["product"]) else qs.none()
+        if self.action == "list" and params.get("needs_push") in ("true", "1"):
+            context = self.get_serializer_context()
+            qs = qs.filter(pk__in=[
+                listing.pk for listing in qs
+                if ListingSerializer(listing, context=context).data["needs_push"]
+            ])
         return qs
+
+    def get_serializer_context(self):
+        """One grouped stock query and one settings read per request, not one per listing."""
+        from apps.inventory.services import available_by_product
+
+        context = super().get_serializer_context()
+        if self.action in ("list", "retrieve", "mark_pushed") and "available" not in context:
+            if not hasattr(self, "_stock_context"):
+                product_ids = set(ChannelListing.objects.values_list("product_id", flat=True))
+                self._stock_context = {"available": available_by_product(product_ids),
+                                       "buffer": services.stock_buffer()}
+            context.update(self._stock_context)
+        return context
+
+    @action(detail=True, methods=["post"], url_path="mark-pushed")
+    def mark_pushed(self, request, pk=None):
+        self.get_object()
+        data = MarkPushedSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        listing = services.mark_pushed(actor=request.user, listing_id=pk, **data.validated_data)
+        return Response(ListingSerializer(listing, context=self.get_serializer_context()).data)
 
     @action(detail=False, methods=["get"], url_path="price-suggestion")
     def price_suggestion(self, request):

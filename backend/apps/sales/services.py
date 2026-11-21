@@ -437,3 +437,42 @@ def suggest_price(product, channel) -> dict:
         "rounding": suggested - parts,
         "suggested_price": money(suggested),
     }
+
+
+# ---- marketplace stock figures (docs/06 "Outbound") ------------------------------------
+
+
+def stock_buffer() -> int:
+    value = _setting("channel_stock_buffer")
+    if value != value.to_integral_value():
+        raise DomainError("invalid_setting", "Setting channel_stock_buffer must be a whole number",
+                          {"key": "channel_stock_buffer"})
+    return int(value)
+
+
+def qty_to_push(listing, available=None, buffer=None):
+    """The stock figure to show on the marketplace: available minus a small buffer, never below 0.
+    None for made-to-order products, which have no stock figure."""
+    if listing.product.tracking_level != Product.Tracking.BATCH:
+        return None
+    if available is None:
+        available = inventory.available_for(listing.product)
+    return max(0, available - (stock_buffer() if buffer is None else buffer))
+
+
+@transaction.atomic
+def mark_pushed(*, actor, listing_id, qty=None) -> ChannelListing:
+    """The Owner updated the figure on Amazon or Flipkart by hand: record what was pushed and when."""
+    listing = ChannelListing.objects.select_for_update().select_related("product", "channel").get(pk=listing_id)
+    if qty is None:
+        qty = qty_to_push(listing)
+        if qty is None:
+            raise DomainError("no_stock_figure", f"{listing.product.sku} is made to order; it has no stock figure")
+    before = {"qty_pushed": listing.qty_pushed,
+              "last_synced_at": listing.last_synced_at.isoformat() if listing.last_synced_at else None}
+    listing.qty_pushed = qty
+    listing.last_synced_at = timezone.now()
+    listing.save(update_fields=["qty_pushed", "last_synced_at", "updated_at"])
+    audit.log(actor, "update", "sales_channellisting", listing.pk, before,
+              {"qty_pushed": qty, "last_synced_at": listing.last_synced_at.isoformat()})
+    return listing

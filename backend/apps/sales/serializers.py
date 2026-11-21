@@ -30,12 +30,27 @@ class ChannelSerializer(serializers.ModelSerializer):
 class ListingSerializer(serializers.ModelSerializer):
     sku = serializers.CharField(source="product.sku", read_only=True)
     channel_code = serializers.CharField(source="channel.code", read_only=True)
+    qty_to_push = serializers.SerializerMethodField()
+    needs_push = serializers.SerializerMethodField()
+
+    def _to_push(self, listing):
+        from . import services
+
+        available = self.context.get("available", {}).get(listing.product_id)
+        return services.qty_to_push(listing, available=available, buffer=self.context.get("buffer"))
+
+    def get_qty_to_push(self, listing):
+        return self._to_push(listing)
+
+    def get_needs_push(self, listing):
+        to_push = self._to_push(listing)
+        return to_push is not None and to_push != listing.qty_pushed
 
     class Meta:
         model = ChannelListing
         fields = [
-            "id", "product", "sku", "channel", "channel_code", "external_id", "price", "qty_pushed",
-            "last_synced_at", "created_at", "updated_at",
+            "id", "product", "sku", "channel", "channel_code", "external_id", "price", "qty_pushed", "qty_to_push",
+            "needs_push", "last_synced_at", "created_at", "updated_at",
         ]
         read_only_fields = ["qty_pushed", "last_synced_at", "created_at", "updated_at"]
         extra_kwargs = {"price": {"min_value": 0}}
@@ -124,3 +139,8 @@ class OrderDetailSerializer(OrderSerializer):
 
         shipments = order.shipments.order_by(F("shipped_at").desc(nulls_last=True), "-id")
         return ShipmentSummarySerializer(shipments, many=True).data
+
+
+class MarkPushedSerializer(serializers.Serializer):
+    # what was entered on the marketplace; leave out to record the figure the API showed (qty_to_push)
+    qty = serializers.IntegerField(min_value=0, max_value=100000, required=False)
