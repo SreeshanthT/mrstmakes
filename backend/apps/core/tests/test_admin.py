@@ -98,8 +98,44 @@ class AdminTests(TestCase):
     def test_new_spool_starts_full(self):
         url = reverse("admin:catalog_filamentspool_add")
         res = self.client.post(url, {"material": "PETG", "colour": "black", "brand": "", "grams_initial": "1000",
-                                     "grams_left": "5", "cost_per_kg": "950"})
+                                     "cost_per_kg": "950"})  # no grams_left on the add form
         self.assertEqual(res.status_code, 302, res.content[:500])
         from apps.catalog.models import FilamentSpool
 
         self.assertEqual(FilamentSpool.objects.get(material="PETG").grams_left, Decimal("1000"))
+
+
+    def customer_form(self, **changes):
+        data = {"name": "Anu", "phone": "", "email": "", "address_json": "{}", "active": "on"}
+        data.update(changes)
+        return data
+
+    def test_update_is_audited_with_json_values_and_no_row_without_changes(self):
+        customer = Customer.objects.get(name="Anu")
+        url = reverse("admin:sales_customer_change", args=[customer.pk])
+        res = self.client.post(url, self.customer_form(address_json='{"city": "Kochi"}', phone="+919446000111"))
+        self.assertEqual(res.status_code, 302, res.content[:500])
+        row = AuditLog.objects.get(table_name="sales_customer", action="update")
+        self.assertEqual(row.before_json, {"address_json": {}, "phone": ""})
+        self.assertEqual(row.after_json, {"address_json": {"city": "Kochi"}, "phone": "+919446000111", "via": "admin"})
+        self.client.post(url, self.customer_form(address_json='{"city": "Kochi"}', phone="+919446000111"))
+        self.assertEqual(AuditLog.objects.filter(table_name="sales_customer", action="update").count(), 1)
+
+    def test_commission_bounds_hold_in_admin(self):
+        amazon = Channel.objects.get(code="amazon")
+        url = reverse("admin:sales_channel_change", args=[amazon.pk])
+        for bad in ("150", "-5"):
+            res = self.client.post(url, {"commission_pct": bad, "active": "on"})
+            self.assertEqual(res.status_code, 200, bad)  # form shown again with the error
+            self.assertTrue(res.context["adminform"].form.errors, bad)
+        amazon.refresh_from_db()
+        self.assertEqual(amazon.commission_pct, Decimal("0"))
+
+    def test_keys_and_raw_payloads_are_hidden(self):
+        from apps.core.models import SyncEvent
+
+        SyncEvent.objects.create(source="fake", external_id="e1", payload_json={"name": "Anu", "phone": "9446"})
+        page = self.client.get(reverse("admin:core_syncevent_change", args=[SyncEvent.objects.get().pk]))
+        self.assertNotContains(page, "9446")
+        page = self.client.get(reverse("admin:catalog_product_change", args=[self.product.pk]))
+        self.assertNotContains(page, 'name="stl_key"')

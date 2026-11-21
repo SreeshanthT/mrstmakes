@@ -24,6 +24,7 @@ class SyncEventAdmin(ReadOnlyAdmin):
     list_display = ["received_at", "source", "external_id", "status"]
     list_filter = ["source", "status"]
     search_fields = ["external_id"]
+    exclude = ["payload_json"]  # raw inbound messages can hold customer names, phones and addresses
 
 
 @admin.register(IdempotencyKey)

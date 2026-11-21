@@ -11,6 +11,7 @@ class ProductAdmin(AuditedAdmin):
     list_filter = ["category", "tracking_level", "active"]
     search_fields = ["sku", "name"]
     readonly_fields = ["deleted_at"]
+    exclude = ["stl_key"]  # storage keys are never shown or typed in; files go through core/storage
 
 
 @admin.register(Printer)
@@ -28,8 +29,11 @@ class FilamentSpoolAdmin(AuditedAdmin):
     search_fields = ["material", "colour", "brand"]
 
     def get_readonly_fields(self, request, obj=None):
-        # grams left is only reduced by batch usage; on a new spool it is set from grams_initial
+        # grams left is only reduced by batch usage
         return ["grams_left"] if obj else []
+
+    def get_exclude(self, request, obj=None):
+        return ["grams_left"] if obj is None else []  # a new spool starts full (set from grams_initial)
 
     def save_model(self, request, obj, form, change):
         if not change:
