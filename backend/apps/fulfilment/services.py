@@ -1,5 +1,6 @@
 """Shipping rules. Views call these; the shipping webhook can too."""
 import logging
+from decimal import Decimal
 from datetime import timezone as dt_timezone
 import re
 import urllib.request
@@ -13,6 +14,8 @@ from apps.catalog.models import Product
 from apps.core import audit, storage
 from apps.core.exceptions import DomainError
 from apps.inventory import services as inventory
+from apps.production.services import cost_per_good_unit
+from apps.production.services import money as production_money
 from apps.inventory.models import StockLot, StockMovement
 from apps.sales import services as sales
 from apps.sales.models import SalesOrder
@@ -22,6 +25,19 @@ from .models import LithophaneUnit, Shipment, ShipmentEvent
 
 log = logging.getLogger("apps.fulfilment")
 LABEL_DOWNLOAD_TIMEOUT = 15  # seconds
+
+
+def unit_item_cost(order_item):
+    """Cost of a made-to-order item: the average cost per good unit of the batches that printed its units.
+
+    Only the batch that printed the unit that passed counts; an earlier failed print of it is carried by its
+    own batch (docs/05).
+    """
+    units = order_item.lithophane_units.filter(status=LithophaneUnit.Status.QC_DONE).select_related("batch")
+    costs = [c for c in (cost_per_good_unit(u.batch) for u in units if u.batch_id) if c is not None]
+    if not costs:
+        return None
+    return production_money(sum(costs, Decimal("0")) / len(costs))
 
 
 def label_key_for(order, awb) -> str:
@@ -83,9 +99,10 @@ def _record_shipment(actor, order, booked, weight_g, dimensions_cm) -> Shipment:
         order=order, carrier=booked.carrier, awb=booked.awb, label_key=label_key, shipped_at=timezone.now(),
     )
     for item in order.items.select_related("product"):
-        if item.product.tracking_level != Product.Tracking.BATCH:
-            continue  # made-to-order units ship without stock (lithophane issue)
-        item.unit_cost = inventory.ship_out(actor=actor, order_item=item)
+        if item.product.tracking_level == Product.Tracking.BATCH:
+            item.unit_cost = inventory.ship_out(actor=actor, order_item=item)
+        else:
+            item.unit_cost = unit_item_cost(item)  # made to order: no stock to deduct
         item.save(update_fields=["unit_cost", "updated_at"])
 
     sales._set_status(actor, order, SalesOrder.Status.SHIPPED)
