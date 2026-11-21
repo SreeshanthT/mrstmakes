@@ -15,6 +15,14 @@ python manage.py test
 ```
 
 SQLite is used unless `POSTGRES_DB` is set (also `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_HOST`, `POSTGRES_PORT`).
+CI runs the suite on PostgreSQL 16 (a service container in `.github/workflows/backend-tests.yml`), because SQLite ignores `select_for_update` and some constraints. To do the same locally:
+
+```
+docker run -d --name mst-pg -e POSTGRES_DB=mstmakes -e POSTGRES_USER=mstmakes -e POSTGRES_PASSWORD=pw -p 5432:5432 postgres:16
+POSTGRES_DB=mstmakes POSTGRES_USER=mstmakes POSTGRES_PASSWORD=pw ./scripts/ci.sh
+```
+
+`scripts/ci.sh` prints the database backend it is using (`postgresql` or `sqlite`) at the start.
 Files (STL models, lithophane photos and previews, labels) go through `apps/core/storage.py`; the database keeps only keys.
 Without `AWS_STORAGE_BUCKET` they are written under `MEDIA_ROOT` (default `backend/media/`), which is enough for development and tests.
 For S3 set:

@@ -344,3 +344,21 @@ class SuggestPriceTests(TestCase):
         with self.assertRaises(DomainError) as ctx:
             services.suggest_price(self.dino, self.amazon)
         self.assertEqual(ctx.exception.code, "fees_too_high")
+
+
+class LockOrderLotsTests(TestCase):
+    """Pins which lots lock_order_lots locks (reuses the ConfirmCancel fixture, not its tests)."""
+
+    setUp = ConfirmCancelTests.setUp
+    order = ConfirmCancelTests.order
+
+    def test_locks_exactly_the_active_reservation_lots_in_id_order(self):
+        from apps.inventory.models import StockReservation
+
+        order = services.confirm_order(actor=self.owner, order_id=self.order((self.dino, 5), (self.cube, 1)).pk)
+        # dino reserved from old_lot (3) and new_lot (2); cube from cube_lot (1)
+        expected = sorted([self.old_lot.pk, self.new_lot.pk, self.cube_lot.pk])
+        self.assertEqual(services.lock_order_lots(order), expected)
+        # a released reservation no longer counts
+        StockReservation.objects.filter(lot=self.cube_lot).update(status=StockReservation.Status.RELEASED)
+        self.assertEqual(services.lock_order_lots(order), sorted([self.old_lot.pk, self.new_lot.pk]))
