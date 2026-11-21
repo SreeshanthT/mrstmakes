@@ -14,8 +14,8 @@ REJECT_WINDOW = timedelta(days=30)
 
 SECTIONS_BY_ROLE = {
     OWNER: ("printing_now", "printers", "orders_by_status", "ready_to_pack", "low_stock", "low_spools",
-            "reject_rate", "stock_value"),
-    PRODUCTION: ("printing_now", "printers", "low_stock", "low_spools", "reject_rate"),
+            "reject_rate", "stock_value", "ledger"),
+    PRODUCTION: ("printing_now", "printers", "low_stock", "low_spools", "reject_rate", "ledger"),
     PACKING: ("orders_by_status", "ready_to_pack"),
     SUPPORT: ("orders_by_status",),
 }
@@ -115,6 +115,13 @@ def reject_rate(now=None):
     return result
 
 
+def ledger():
+    """The last nightly ledger check: {"at", "count", "mismatch"}, or None before the first run."""
+    from apps.inventory.services import last_ledger_check
+
+    return last_ledger_check()
+
+
 def stock_value():
     from apps.inventory.models import StockLot
 
@@ -127,6 +134,6 @@ def dashboard_for(role) -> dict:
     builders = {
         "printing_now": printing_now, "printers": printers, "orders_by_status": orders_by_status,
         "ready_to_pack": ready_to_pack, "low_stock": lambda: low_stock(with_cost=role == OWNER),
-        "low_spools": low_spools, "reject_rate": reject_rate, "stock_value": stock_value,
+        "low_spools": low_spools, "reject_rate": reject_rate, "stock_value": stock_value, "ledger": ledger,
     }
     return {"role": role, **{name: builders[name]() for name in sections}}

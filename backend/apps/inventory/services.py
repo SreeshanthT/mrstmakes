@@ -164,3 +164,42 @@ def find_mismatches() -> list[dict]:
         if expected != {"on_hand": lot.on_hand, "reserved": lot.reserved}:
             bad.append({"lot_id": lot.pk, "cached": {"on_hand": lot.on_hand, "reserved": lot.reserved}, "ledger": expected})
     return bad
+
+
+LEDGER_CHECK_KEY = "ledger_check_last"  # a system setting row: not in DEFAULTS, so not Owner-editable
+
+
+def run_ledger_check() -> list[dict]:
+    """The nightly check (docs/05): rebuild every lot from its movements, keep the result for the
+    dashboard, and alert the Owner when any cached figure differs."""
+    import json
+    import logging
+
+    from django.utils import timezone
+
+    from apps.core.models import Setting
+
+    mismatches = find_mismatches()
+    result = {"at": timezone.now().isoformat(), "count": len(mismatches), "lots": [m["lot_id"] for m in mismatches]}
+    Setting.objects.update_or_create(key=LEDGER_CHECK_KEY, defaults={"value": json.dumps(result)})
+    if mismatches:
+        logging.getLogger("apps.core.alerts").error(
+            "Owner alert: stock ledger mismatch in %d lot(s): %s", len(mismatches),
+            "; ".join(f"lot {m['lot_id']} cached {m['cached']} ledger {m['ledger']}" for m in mismatches),
+        )
+    return mismatches
+
+
+def last_ledger_check() -> dict | None:
+    import json
+
+    from apps.core.models import Setting
+
+    row = Setting.objects.filter(key=LEDGER_CHECK_KEY).first()
+    if row is None:
+        return None
+    try:
+        data = json.loads(row.value)
+    except ValueError:
+        return None
+    return {"at": data.get("at"), "count": data.get("count", 0), "mismatch": bool(data.get("count"))}
