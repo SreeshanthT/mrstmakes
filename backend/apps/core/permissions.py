@@ -1,3 +1,4 @@
+from rest_framework.authentication import BaseAuthentication
 from rest_framework.permissions import BasePermission
 
 OWNER = "Owner"
@@ -30,3 +31,26 @@ class RolePermission(BasePermission):
         if user.is_superuser or roles == ANY:
             return True
         return user.groups.filter(name__in=set(roles) | {OWNER}).exists()
+
+
+
+class SignatureAuthentication(BaseAuthentication):
+    """Signed webhooks carry no staff login. This never logs anyone in; it only makes a refused
+    signature a proper 401 (DRF needs an authenticator with a WWW-Authenticate value for that)."""
+
+    def authenticate(self, request):
+        return None
+
+    def authenticate_header(self, request):
+        return "Signature"
+
+
+class HookSignaturePermission(BasePermission):
+    """The one exception to role checks: inbound hooks are allowed by a valid signature, checked
+    by `view.verify_signature(request)` before the body is parsed or anything is stored."""
+
+    def has_permission(self, request, view):
+        try:
+            return bool(view.verify_signature(request))
+        except Exception:  # noqa: BLE001 - any doubt about the signature is a refusal
+            return False

@@ -174,13 +174,13 @@ Outside systems never write to the tables directly. Each one has an inbound endp
 | Endpoint | From | What it does |
 |---|---|---|
 | POST `/hooks/marketplace/{channel}/` | Marketplace tool or our polling job | Creates or updates an order from the payload; unique on (channel, channel order ref) |
-| POST `/hooks/shipping/` | Shipping aggregator | Adds a `shipment_event` and updates shipment and order status |
+| POST `/hooks/shipping/` | Shipping aggregator | Adds a `shipment_event` and updates shipment and order status. Statuses only move forward (`created`, `picked_up`, `in_transit`, then a final `delivered`, `rto` or `lost`); `delivered` sets `delivered_at` and the order to `delivered`. An unknown AWB fails the event (retried nightly). A payload that cannot be parsed is answered 400 and not stored |
 | POST `/hooks/whatsapp/` | WhatsApp Business (phase 3) | Photo and reply messages for lithophane requests; before that, staff enter these by hand |
 | POST `/hooks/store/` | Own store (phase 2) | Order created or paid |
 
 Rules for every inbound hook:
 
-- **Verify first:** check the signature or shared secret before reading the body; a bad one is refused with 401 and not stored.
+- **Verify first:** check the signature or shared secret before reading the body; a bad one is refused with 401 and not stored. Signed hooks are the one exception to role checks: they carry no staff token, and the valid signature is the permission (`HookSignaturePermission` in `core/permissions.py`).
 - **Store, then apply:** the raw payload goes into `sync_event` with status `received`. If (source, external id) already exists as `applied`, return 200 and do nothing, so repeated webhooks are harmless.
 - **Answer fast:** return 200 as soon as the event is stored; applying runs in a Celery task and sets `applied` or `failed` with the error text. A nightly job retries `failed` events and alerts the Owner if any remain.
 - **Outbound:** stock numbers pushed to channels are available stock minus a small buffer, sent by a scheduled task and after every stock change, and recorded in `channel_listing.qty_pushed`.
