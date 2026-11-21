@@ -10,7 +10,7 @@ from . import services
 
 from .models import LithophaneUnit, Shipment
 from .serializers import (
-    LithophaneUnitDetailSerializer, LithophaneUnitSerializer, PhotoSerializer, PreviewSerializer,
+    LithophaneUnitDetailSerializer, LithophaneUnitSerializer, PhotoSerializer, PreviewSerializer, RejectSerializer,
     RestockSerializer, ReturnSerializer, ShipmentDetailSerializer, ShipmentSerializer,
 )
 
@@ -70,6 +70,7 @@ class LithophaneViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewse
     roles_by_action = {
         "list": {OWNER, PRODUCTION, SUPPORT}, "retrieve": {OWNER, PRODUCTION, SUPPORT},
         "photo": {OWNER, SUPPORT}, "preview": {OWNER, SUPPORT}, "approve": {OWNER, SUPPORT},
+        "reject": {OWNER, PRODUCTION},
     }
 
     def get_serializer_class(self):
@@ -111,3 +112,10 @@ class LithophaneViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewse
     def approve(self, request, pk=None):
         self.get_object()
         return self._answer(services.approve_unit(actor=request.user, unit_id=pk))
+
+    @action(detail=True, methods=["post"])
+    def reject(self, request, pk=None):
+        self.get_object()
+        data = RejectSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        return self._answer(services.reject_unit(actor=request.user, unit_id=pk, **data.validated_data))

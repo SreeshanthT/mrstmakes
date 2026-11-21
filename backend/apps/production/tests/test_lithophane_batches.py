@@ -191,3 +191,133 @@ class LithophaneBatchApiTests(LithophaneBatchFixture, APITestCase):
             "printer": self.printer.pk, "product": self.litho.pk, "lithophane_units": [999999],
         }, format="json")
         self.assertEqual((res.status_code, res.data["error"]["code"]), (400, "unit_not_found"))
+
+
+class LithophaneQcTests(LithophaneBatchFixture, APITestCase):
+    def printed(self, units):
+        batch = services.start_batch(actor=self.owner, batch_id=self.plan(units).pk)
+        return services.finish_batch(actor=self.owner, batch_id=batch.pk, ended_at=batch.started_at + timedelta(hours=1),
+                                     spools=[{"spool": self.spool, "grams_used": Decimal("20")}])
+
+    def status_of(self, order):
+        order.refresh_from_db()
+        return order.status
+
+    def test_one_rejected_unit_no_stock_then_reprint_makes_order_ready(self):
+        from apps.inventory.models import StockLot
+
+        order, units = self.units(2)
+        batch, lot = services.qc_batch(actor=self.owner, batch_id=self.printed(units).pk, rejected_units=[units[1].pk])
+        self.assertIsNone(lot)
+        self.assertFalse(StockLot.objects.exists())
+        self.assertEqual((batch.qty_good, batch.qty_rejected, batch.status), (1, 1, "qc_done"))
+        self.assertEqual((self.codes("qc_done"), self.codes("rejected")), (["LP-0001"], ["LP-0002"]))
+        self.assertEqual(self.status_of(order), "in_production")
+
+        services.qc_batch(actor=self.owner, batch_id=self.printed([units[1]]).pk, rejected_units=[])
+        self.assertEqual(self.codes("qc_done"), ["LP-0001", "LP-0002"])
+        self.assertEqual(self.status_of(order), "ready")
+        self.assertFalse(StockLot.objects.exists())
+
+    def test_late_reject_moves_the_count_on_its_batch(self):
+        order, units = self.units(2)
+        batch, _ = services.qc_batch(actor=self.owner, batch_id=self.printed(units).pk, rejected_units=[])
+        self.assertEqual(self.reject("Production", units[0]).status_code, 200)
+        batch.refresh_from_db()
+        self.assertEqual((batch.qty_good, batch.qty_rejected), (1, 1))
+
+    def test_reject_with_order_in_production_keeps_it_there(self):
+        order, units = self.units(2)
+        services.qc_batch(actor=self.owner, batch_id=self.printed(units).pk, rejected_units=[units[1].pk])
+        self.assertEqual(self.status_of(order), "in_production")
+        self.assertEqual(self.reject("Owner", units[0]).status_code, 200)
+        self.assertEqual(self.status_of(order), "in_production")
+
+    def test_qc_body_errors_over_http(self):
+        _, units = self.units(1)
+        litho_batch = self.printed(units)
+        self.client.force_authenticate(self.owner)
+        res = self.client.post(f"/api/v1/batches/{litho_batch.pk}/qc/", {"qty_good": 1, "qty_rejected": 0}, format="json")
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (400, "unit_qc_required"))
+        dino = make_product("DSK-005")
+        plain = services.plan_batch(actor=self.owner, printer=make_printer("A1-05"), product=dino, qty_planned=1)
+        plain = services.start_batch(actor=self.owner, batch_id=plain.pk)
+        services.finish_batch(actor=self.owner, batch_id=plain.pk, ended_at=plain.started_at + timedelta(hours=1),
+                              spools=[{"spool": self.spool, "grams_used": Decimal("5")}])
+        res = self.client.post(f"/api/v1/batches/{plain.pk}/qc/", {"location": "A2"}, format="json")
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (400, "qty_required"))
+        self.assertIn("qty_good", res.data["error"]["fields"])
+
+    def test_all_good_makes_mixed_order_ready_only_with_batch_stock(self):
+        from apps.core.tests.factories import finished_batch_lot
+
+        dino = make_product("DSK-001")
+        finished_batch_lot(self.owner, dino, make_printer("A1-09"), make_spool(), qty=3, good=3)
+        order = sales.create_order(actor=self.owner, channel=self.whatsapp, customer=self.customer,
+                                   items=[{"product": dino, "qty": 1}, {"product": self.litho, "qty": 1}])
+        order = sales.confirm_order(actor=self.owner, order_id=order.pk)
+        unit = LithophaneUnit.objects.get(order_item__order=order)
+        LithophaneUnit.objects.filter(pk=unit.pk).update(status="approved", approved_at=timezone.now())
+        # the batch item's stock is reserved and the only stock lot is the dino's own
+        from apps.inventory.models import StockLot
+
+        self.assertEqual(order.items.get(product=dino).reservations.get().qty, 1)
+        services.qc_batch(actor=self.owner, batch_id=self.printed([unit]).pk, rejected_units=[])
+        self.assertEqual(self.status_of(order), "ready")
+        self.assertEqual(list(StockLot.objects.values_list("product__sku", flat=True)), ["DSK-001"])
+
+    def test_bad_qc_bodies(self):
+        _, units = self.units(1)
+        batch = self.printed(units)
+        for kwargs, code in (({"rejected_units": [999]}, "unit_not_in_batch"),
+                             ({"qty_good": 1, "qty_rejected": 0}, "unit_qc_required")):
+            with self.assertRaises(DomainError) as ctx:
+                services.qc_batch(actor=self.owner, batch_id=batch.pk, **kwargs)
+            self.assertEqual((ctx.exception.code, ctx.exception.status_code), (code, 400))
+        dino = make_product("DSK-002")
+        plain = services.plan_batch(actor=self.owner, printer=make_printer("A1-03"), product=dino, qty_planned=2)
+        plain = services.start_batch(actor=self.owner, batch_id=plain.pk)
+        services.finish_batch(actor=self.owner, batch_id=plain.pk, ended_at=plain.started_at + timedelta(hours=1),
+                              spools=[{"spool": self.spool, "grams_used": Decimal("20")}])
+        for kwargs, code in (({}, "qty_required"), ({"rejected_units": [units[0].pk]}, "units_not_allowed")):
+            with self.assertRaises(DomainError) as ctx:
+                services.qc_batch(actor=self.owner, batch_id=plain.pk, **kwargs)
+            self.assertEqual(ctx.exception.code, code)
+
+    def test_qc_over_http(self):
+        order, units = self.units(2)
+        batch = self.printed(units)
+        self.client.force_authenticate(self.owner)
+        res = self.client.post(f"/api/v1/batches/{batch.pk}/qc/", {"rejected_units": []}, format="json")
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertIsNone(res.data["lot"])
+        self.assertEqual((res.data["batch"]["qty_good"], res.data["batch"]["qty_rejected"]), (2, 0))
+        self.assertEqual(self.status_of(order), "ready")
+
+    def reject(self, role, unit, reason="crack across the face"):
+        user = self.owner if role == "Owner" else make_user(role.lower(), role)
+        self.client.force_authenticate(user)
+        return self.client.post(f"/api/v1/lithophane/{unit.pk}/reject/", {"reason": reason}, format="json")
+
+    def test_reject_after_qc_sends_order_back_to_production(self):
+        order, units = self.units(1)
+        services.qc_batch(actor=self.owner, batch_id=self.printed(units).pk, rejected_units=[])
+        self.assertEqual(self.status_of(order), "ready")
+        res = self.reject("Production", units[0])
+        self.assertEqual((res.status_code, res.data["status"]), (200, "rejected"))
+        self.assertEqual(self.status_of(order), "in_production")
+        res = self.reject("Owner", units[0])  # already rejected
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "wrong_status"))
+        # it can go onto a new plate
+        self.assertEqual(self.plan(units).qty_planned, 1)
+
+    def test_reject_refused_for_shipped_order_and_for_other_roles(self):
+        order, units = self.units(1)
+        services.qc_batch(actor=self.owner, batch_id=self.printed(units).pk, rejected_units=[])
+        for role in ("Support", "Packing"):
+            self.assertEqual(self.reject(role, units[0]).status_code, 403, role)
+        order.__class__.objects.filter(pk=order.pk).update(status="shipped")
+        res = self.reject("Owner", units[0])
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "order_not_active"))
+        res = self.client.post(f"/api/v1/lithophane/{units[0].pk}/reject/", {}, format="json")
+        self.assertEqual(res.status_code, 400)

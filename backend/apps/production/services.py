@@ -189,13 +189,26 @@ def cost_per_good_unit(batch) -> Decimal | None:
 
 
 @transaction.atomic
-def qc_batch(*, actor, batch_id, qty_good, qty_rejected, location="") -> tuple:
-    """Returns (batch, lot). Only good units become stock."""
+def qc_batch(*, actor, batch_id, qty_good=None, qty_rejected=None, location="", rejected_units=None) -> tuple:
+    """Returns (batch, lot). Only good units become stock.
+
+    Lithophane (unit-tracked) batches are judged unit by unit with `rejected_units` and never create
+    a stock lot; the lot is None for them.
+    """
     batch = _lock(batch_id)
     _expect_status(batch, PrintBatch.Status.PRINTED)
     if batch.product.tracking_level == batch.product.Tracking.UNIT:
-        # Made-to-order units are judged one by one and never become a stock lot (lithophane QC issue).
-        raise DomainError("unit_qc_required", "Lithophane batches are checked per unit, not by counts")
+        if qty_good is not None or qty_rejected is not None:
+            raise DomainError("unit_qc_required", "Lithophane batches are checked per unit: send rejected_units",
+                              status_code=400)
+        return _qc_units(actor, batch, rejected_units or []), None
+    if rejected_units:
+        raise DomainError("units_not_allowed", "This batch has no lithophane units; send qty_good and qty_rejected",
+                          status_code=400)
+    if qty_good is None or qty_rejected is None:
+        raise DomainError("qty_required", "qty_good and qty_rejected are required",
+                          {"qty_good": ["This field is required."], "qty_rejected": ["This field is required."]},
+                          status_code=400)
     if qty_good + qty_rejected != batch.qty_planned:
         raise DomainError(
             "qty_mismatch",
@@ -215,6 +228,35 @@ def qc_batch(*, actor, batch_id, qty_good, qty_rejected, location="") -> tuple:
         {"status": "qc_done", "good": qty_good, "rejected": qty_rejected},
     )
     return batch, lot
+
+
+def _qc_units(actor, batch, rejected_ids) -> PrintBatch:
+    from apps.sales import services as sales
+
+    # Orders first (in id order), then units: the same lock order as cancel_order, so they cannot deadlock.
+    order_ids = sorted(set(batch.lithophane_units.values_list("order_item__order_id", flat=True)))
+    orders = {oid: sales._lock_order(oid) for oid in order_ids}
+    units = list(batch.lithophane_units.select_for_update(of=("self",)).select_related("order_item").order_by("id"))
+    unknown = sorted(set(rejected_ids) - {u.pk for u in units})
+    if unknown:
+        raise DomainError("unit_not_in_batch", "These units are not on this batch",
+                          {"rejected_units": unknown}, status_code=400)
+    rejected = set(rejected_ids)
+    for unit in units:
+        unit.status = unit.Status.REJECTED if unit.pk in rejected else unit.Status.QC_DONE
+        unit.save(update_fields=["status", "updated_at"])
+    batch.qty_rejected = len(rejected)
+    batch.qty_good = len(units) - batch.qty_rejected
+    batch.status = PrintBatch.Status.QC_DONE
+    batch.save()
+    audit.log(
+        actor, "update", "production_printbatch", batch.pk, {"status": "printed"},
+        {"status": "qc_done", "good": [u.unit_code for u in units if u.pk not in rejected],
+         "rejected": [u.unit_code for u in units if u.pk in rejected]},
+    )
+    for order_id in order_ids:
+        sales.refresh_order_status(orders[order_id], actor)
+    return batch
 
 
 @transaction.atomic

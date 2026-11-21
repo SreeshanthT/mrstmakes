@@ -40,6 +40,10 @@ class FinishSerializer(serializers.Serializer):
 
 
 class QcSerializer(serializers.Serializer):
-    qty_good = serializers.IntegerField(min_value=0)
-    qty_rejected = serializers.IntegerField(min_value=0)
+    # counted QC (batch products) ...
+    qty_good = serializers.IntegerField(min_value=0, required=False)
+    qty_rejected = serializers.IntegerField(min_value=0, required=False)
     location = serializers.CharField(required=False, allow_blank=True, default="")
+    # ... or unit by unit (lithophane batches): the units that failed; the rest passed
+    rejected_units = serializers.ListField(child=serializers.IntegerField(min_value=1), required=False,
+                                           max_length=200)

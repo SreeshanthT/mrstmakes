@@ -54,7 +54,7 @@ O = Owner, Pr = Production, Pk = Packing, S = Support. Read means GET only. Ever
 | GET, POST `/batches/`; GET `/batches/{id}/` | Plan a batch; the server issues the batch number. For a lithophane product send `lithophane_units` (ids) instead of `qty_planned`: each unit must be `approved` (or `rejected`, to reprint), of this product, of an active order, and not in another open batch (409 `lithophane_not_approved`, `unit_product_mismatch`, `order_not_active`, `unit_in_other_batch`, `qty_mismatch`; 400 `units_required`, `units_not_allowed`, `duplicate_unit`, `unit_not_found`, `qty_required`). Start moves the units to `printing` (409 `order_not_active` if an order was cancelled meanwhile); cancel puts them back to `approved`. An order whose units are on an open batch cannot be cancelled until that batch is | O, Pr |
 | POST `/batches/{id}/start/` | Print started; printer becomes busy | O, Pr |
 | POST `/batches/{id}/finish/` | Print ended; takes grams used per spool | O, Pr |
-| POST `/batches/{id}/qc/` | Good and rejected counts; creates the stock lot. Not for lithophane batches (409 `unit_qc_required`): their units are checked one by one | O, Pr |
+| POST `/batches/{id}/qc/` | Good and rejected counts; creates the stock lot. For a lithophane batch send `rejected_units` (ids; empty means all passed) instead: passed units become `qc_done`, the rest `rejected`, the counts follow, **no stock lot is created**, and the orders move to `ready` when all their units passed. Errors: 400 `unit_qc_required` (counts sent for a lithophane batch), `units_not_allowed`, `qty_required`, `unit_not_in_batch` | O, Pr |
 | POST `/batches/{id}/cancel/` | Cancel before QC | O, Pr |
 | GET `/batches/{id}/cost/` | Cost snapshot and cost per good unit | O |
 
@@ -95,7 +95,7 @@ O = Owner, Pr = Production, Pk = Packing, S = Support. Read means GET only. Ever
 | POST `/lithophane/{id}/photo/` | Upload the customer's photo. Body `consent_at` (required, not in the future), `content_type` (`image/jpeg`, `image/png`, `image/webp`, `image/heic`), optional `size`. Answers the unit plus `upload_url` to PUT the image to. A new photo after a preview resets the unit to `awaiting_photo` | O, S |
 | POST `/lithophane/{id}/preview/` | Attach the preview image: body `content_type`; needs the photo file to be uploaded (409 `photo_missing`); sets `preview_sent` and answers an `upload_url`. A replaced photo or preview file is deleted | O, S |
 | POST `/lithophane/{id}/approve/` | Customer said OK; unlocks printing. Needs the preview file to be uploaded (409 `preview_missing`). It does not check payment (docs/04 says the customer pays after saying OK; whether unpaid units may print is an open decision). All three actions: 409 `wrong_status`, and 409 `order_not_active` when the order is not `confirmed` or `in_production` (for example cancelled) | O, S |
-| POST `/lithophane/{id}/reject/` | Redo after QC failure | O, Pr |
+| POST `/lithophane/{id}/reject/` | Redo after QC failure: body `reason`; a `qc_done` unit becomes `rejected` (it can go onto a new plate) and a `ready` order goes back to `in_production`. Errors: 409 `wrong_status`, `order_not_active` (order shipped or cancelled) | O, Pr |
 
 **System and reports**
 

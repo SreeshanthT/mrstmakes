@@ -99,7 +99,7 @@ Every table also has `id`, `created_at` and `updated_at` (see conventions). Only
 | batch_id, spool_id | FK | Unique together |
 | grams_used | numeric(8,2) | Entered by Production at the end of the print |
 
-A batch moves to `qc_done` only when `qty_good + qty_rejected` equals the number of units that came off the plate. That step creates the stock lot (next section).
+A batch moves to `qc_done` only when `qty_good + qty_rejected` equals the number of units that came off the plate. That step creates the stock lot (next section). A lithophane batch is checked unit by unit instead: each unit on the plate becomes `qc_done` or `rejected`, the two counts are taken from them, and **no stock lot is created** (made-to-order units are never stock).
 
 ## Inventory and stock ledger
 
@@ -251,7 +251,7 @@ On confirm, a custom (unit-tracked) item gets one `lithophane_unit` per qty, sta
 | batch_id | FK, nullable | Batch that printed it |
 | photo_deleted_at | timestamptz | Photo is deleted after delivery and the return window |
 
-Printing is blocked until `approved_at` is set. A rejected unit goes back to `printing` through a new batch, and the old rejected print is counted in that batch's rejects.
+Printing is blocked until `approved_at` is set. A rejected unit goes back to `printing` through a new batch, and the old rejected print is counted in that batch's rejects. A unit that passed QC but is found faulty later (`POST /lithophane/{id}/reject/`) moves one from its batch's `qty_good` to `qty_rejected`, so the batch's cost per good unit stays right.
 
 ## System tables
 

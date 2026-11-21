@@ -136,3 +136,7 @@ class PhotoSerializer(serializers.Serializer):
 
 class PreviewSerializer(serializers.Serializer):
     content_type = serializers.CharField(validators=[_image_type])
+
+
+class RejectSerializer(serializers.Serializer):
+    reason = serializers.CharField(max_length=200)  # what is wrong, e.g. "crack across the face"
