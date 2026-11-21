@@ -102,6 +102,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.core.tasks.purge_idempotency_keys",
         "schedule": crontab(hour=3, minute=30),
     },
+    "purge-lithophane-photos": {
+        "task": "apps.fulfilment.tasks.purge_lithophane_photos",
+        "schedule": crontab(hour=4, minute=0),
+    },
 }
 
 # Shipping aggregator (apps/fulfilment/carriers): "fake" until a real client is chosen.
