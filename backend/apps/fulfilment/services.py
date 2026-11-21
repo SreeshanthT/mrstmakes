@@ -13,7 +13,7 @@ from apps.sales import services as sales
 from apps.sales.models import SalesOrder
 
 from . import carriers
-from .models import Shipment
+from .models import Shipment, ShipmentEvent
 
 log = logging.getLogger("apps.fulfilment")
 LABEL_DOWNLOAD_TIMEOUT = 15  # seconds
@@ -90,3 +90,48 @@ def _record_shipment(actor, order, booked, weight_g, dimensions_cm) -> Shipment:
                "weight_g": str(weight_g), "dimensions_cm": [str(d) for d in dimensions_cm]},
     )
     return shipment
+
+
+# ---- tracking (shipping webhook) --------------------------------------------------------
+
+S = Shipment.Status
+STATUS_RANK = {S.CREATED: 0, S.PICKED_UP: 1, S.IN_TRANSIT: 2, S.DELIVERED: 3, S.RTO: 3, S.LOST: 3}
+FINAL = {S.DELIVERED, S.RTO, S.LOST}
+
+
+class UnknownShipment(Exception):
+    """Tracking for an AWB we never created. The sync event fails and is retried nightly."""
+
+
+@transaction.atomic
+def apply_tracking_event(update) -> ShipmentEvent:
+    """Record one carrier tracking update and move shipment (and order) status forward.
+
+    Statuses only move forward: a late "in transit" after delivery is kept as an event but does
+    not change the shipment. `delivered`, `rto` and `lost` are final.
+    """
+    shipment = Shipment.objects.select_for_update().filter(awb=update.awb).first()
+    if shipment is None:
+        raise UnknownShipment(f"No shipment with AWB {update.awb}")
+    event = ShipmentEvent.objects.create(
+        shipment=shipment, status=update.raw_status[:40], location=update.location,
+        occurred_at=update.occurred_at, raw_json=update.raw,
+    )
+    new = update.status
+    if new is None or shipment.status in FINAL or STATUS_RANK[new] <= STATUS_RANK[shipment.status]:
+        return event
+
+    before = shipment.status
+    shipment.status = new
+    fields = ["status", "updated_at"]
+    if new == S.DELIVERED:
+        shipment.delivered_at = update.occurred_at
+        fields.append("delivered_at")
+    shipment.save(update_fields=fields)
+    audit.log(None, "update", "fulfilment_shipment", shipment.pk, {"status": before}, {"status": new})
+
+    if new == S.DELIVERED:
+        order = sales._lock_order(shipment.order_id)
+        if order.status == SalesOrder.Status.SHIPPED:
+            sales._set_status(None, order, SalesOrder.Status.DELIVERED)
+    return event

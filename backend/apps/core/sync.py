@@ -13,7 +13,7 @@ event, not a retry after a crash in the middle of a handler's external side effe
 """
 import logging
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 
 from .models import SyncEvent
 
@@ -55,3 +55,18 @@ def apply_event(event: SyncEvent) -> SyncEvent:
                 event.status, event.error = SyncEvent.Status.FAILED, f"{type(exc).__name__}: {exc}"[:2000]
         event.save(update_fields=["status", "error", "updated_at"])
         return event
+
+
+def record_event(source: str, external_id: str, payload: dict) -> SyncEvent | None:
+    """Store an inbound message (status `received`). None when this (source, external id) is already applied.
+
+    A repeat of an event that is still `received` or `failed` returns that event, so it is applied again.
+    """
+    existing = SyncEvent.objects.filter(source=source, external_id=external_id).first()
+    if existing is None:
+        try:
+            with transaction.atomic():
+                return SyncEvent.objects.create(source=source, external_id=external_id, payload_json=payload)
+        except IntegrityError:  # the same event arrived twice at the same moment
+            existing = SyncEvent.objects.get(source=source, external_id=external_id)
+    return None if existing.status == SyncEvent.Status.APPLIED else existing
