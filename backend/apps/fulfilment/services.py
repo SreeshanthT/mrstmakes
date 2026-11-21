@@ -24,6 +24,20 @@ log = logging.getLogger("apps.fulfilment")
 LABEL_DOWNLOAD_TIMEOUT = 15  # seconds
 
 
+def unit_item_cost(order_item):
+    """Cost of a made-to-order item: the average cost per good unit of the batches that printed its units."""
+    from decimal import ROUND_HALF_UP, Decimal
+
+    from apps.production.services import cost_per_good_unit
+
+    units = order_item.lithophane_units.filter(status=LithophaneUnit.Status.QC_DONE).select_related("batch")
+    costs = [cost_per_good_unit(u.batch) for u in units if u.batch_id]
+    costs = [c for c in costs if c is not None]
+    if not costs:
+        return None
+    return (sum(costs, Decimal("0")) / len(costs)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
 def label_key_for(order, awb) -> str:
     safe_awb = re.sub(r"[^A-Za-z0-9._-]", "_", awb) or "label"
     return f"labels/{order.order_no}/{safe_awb}.pdf"
@@ -83,9 +97,10 @@ def _record_shipment(actor, order, booked, weight_g, dimensions_cm) -> Shipment:
         order=order, carrier=booked.carrier, awb=booked.awb, label_key=label_key, shipped_at=timezone.now(),
     )
     for item in order.items.select_related("product"):
-        if item.product.tracking_level != Product.Tracking.BATCH:
-            continue  # made-to-order units ship without stock (lithophane issue)
-        item.unit_cost = inventory.ship_out(actor=actor, order_item=item)
+        if item.product.tracking_level == Product.Tracking.BATCH:
+            item.unit_cost = inventory.ship_out(actor=actor, order_item=item)
+        else:
+            item.unit_cost = unit_item_cost(item)  # made to order: no stock to deduct
         item.save(update_fields=["unit_cost", "updated_at"])
 
     sales._set_status(actor, order, SalesOrder.Status.SHIPPED)
