@@ -10,7 +10,8 @@ from apps.core.viewsets import NoDeleteViewSet
 from . import services
 from .models import Channel, ChannelListing, Customer, SalesOrder
 from .serializers import (
-    ChannelSerializer, CustomerSerializer, ListingSerializer, OrderCreateSerializer, OrderDetailSerializer,
+    ChannelSerializer, CustomerSerializer, ListingSerializer, MarkPushedSerializer, OrderCreateSerializer,
+    OrderDetailSerializer,
     OrderSerializer,
 )
 
@@ -48,7 +49,43 @@ class ListingViewSet(NoDeleteViewSet):
             qs = qs.filter(channel_id=channel) if _is_id(channel) else qs.filter(channel__code=channel)
         if params.get("product"):
             qs = qs.filter(product_id=params["product"]) if _is_id(params["product"]) else qs.none()
+        self._stock_context = self._stock_for(qs)
+        if self.action == "list" and params.get("needs_push") in ("true", "1"):
+            available, buffer = self._stock_context["available"], self._stock_context["buffer"]
+            qs = qs.filter(pk__in=[
+                listing.pk for listing in qs
+                if services.needs_push(listing, services.qty_to_push(listing, available.get(listing.product_id), buffer))
+            ])
         return qs
+
+    def _stock_for(self, qs):
+        """One grouped stock query for these listings' products and one settings read, not one per listing.
+        Reading the buffer here, before any write, means a bad setting is refused before anything is saved."""
+        from apps.inventory.services import available_by_product
+
+        buffer = services.stock_buffer()
+        return {"available": available_by_product(set(qs.values_list("product_id", flat=True))), "buffer": buffer}
+
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        if not hasattr(self, "_stock_context"):
+            self._stock_context = self._stock_for(super().get_queryset())
+        context.update(self._stock_context)
+        return context
+
+    def perform_create(self, serializer):
+        listing = services.create_listing(actor=self.request.user, **serializer.validated_data)
+        self._stock_context = self._stock_for(ChannelListing.objects.filter(pk=listing.pk))
+        serializer.instance = listing
+
+    @action(detail=True, methods=["post"], url_path="mark-pushed")
+    def mark_pushed(self, request, pk=None):
+        self.get_object()  # reads the buffer setting first (409 before any write)
+        data = MarkPushedSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        listing = services.mark_pushed(actor=request.user, listing_id=pk, **data.validated_data)
+        self._stock_context = self._stock_for(ChannelListing.objects.filter(pk=listing.pk))
+        return Response(ListingSerializer(listing, context=self.get_serializer_context()).data)
 
     @action(detail=False, methods=["get"], url_path="price-suggestion")
     def price_suggestion(self, request):
@@ -74,9 +111,6 @@ class ListingViewSet(NoDeleteViewSet):
             {"product": product.pk, "channel": channel.pk,
              **{k: (f"{v:.2f}" if not isinstance(v, str) else v) for k, v in steps.items()}}
         )
-
-    def perform_create(self, serializer):
-        serializer.instance = services.create_listing(actor=self.request.user, **serializer.validated_data)
 
     def perform_update(self, serializer):
         serializer.instance = services.update_listing(

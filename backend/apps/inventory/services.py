@@ -32,6 +32,16 @@ def receive_batch(*, actor, batch, qty, unit_cost, location="") -> StockLot:
     return lot
 
 
+def available_by_product(product_ids) -> dict:
+    """{product_id: on hand minus reserved} for many products in one query (read only)."""
+    rows = (StockLot.objects.filter(product_id__in=list(product_ids)).values("product_id")
+            .annotate(on_hand=Sum("on_hand"), reserved=Sum("reserved")))
+    totals = {pid: 0 for pid in product_ids}
+    for row in rows:
+        totals[row["product_id"]] = (row["on_hand"] or 0) - (row["reserved"] or 0)
+    return totals
+
+
 def available_for(product) -> int:
     row = StockLot.objects.filter(product=product).aggregate(on_hand=Sum("on_hand"), reserved=Sum("reserved"))
     return (row["on_hand"] or 0) - (row["reserved"] or 0)

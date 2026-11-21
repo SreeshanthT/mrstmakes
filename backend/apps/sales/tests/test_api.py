@@ -449,3 +449,123 @@ class PriceSuggestionApiTests(ApiTestCase):
         self.login("Owner")
         res = self.client.get(self.url, {"product": make_product("NEW-001").pk, "channel": self.whatsapp.pk})
         self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "no_cost_data"))
+
+
+class QtyToPushTests(ApiTestCase):
+    def setUp(self):
+        from apps.core.tests.factories import finished_batch_lot, make_printer, make_spool
+
+        super().setUp()
+        self.dino = make_product("DSK-001")
+        finished_batch_lot(self.users["Owner"], self.dino, make_printer(), make_spool(), qty=5, good=5)
+        self.amazon = Channel.objects.get(code="amazon")
+        from apps.sales.models import ChannelListing
+
+        self.listing = ChannelListing.objects.create(product=self.dino, channel=self.amazon, price=Decimal("199"))
+        self.login("Owner")
+
+    def row(self, params=None):
+        res = self.client.get("/api/v1/listings/", params or {})
+        self.assertEqual(res.status_code, 200, res.data)
+        return {r["sku"]: r for r in res.data["results"]}
+
+    def test_buffer_applied_and_never_below_zero(self):
+        from apps.core.models import Setting
+
+        self.assertEqual(self.row()["DSK-001"]["qty_to_push"], 4)  # 5 available, buffer 1
+        Setting.objects.create(key="channel_stock_buffer", value="9")
+        self.assertEqual(self.row()["DSK-001"]["qty_to_push"], 0)
+
+    def test_figure_drops_after_confirm(self):
+        from apps.sales import services
+
+        order = services.create_order(actor=self.users["Owner"], channel=self.amazon,
+                                      customer=Customer.objects.create(name="Anu"), channel_order_ref="402-1",
+                                      items=[{"product": self.dino, "qty": 2}])
+        services.confirm_order(actor=self.users["Owner"], order_id=order.pk)
+        self.assertEqual(self.row()["DSK-001"]["qty_to_push"], 2)
+
+    def test_needs_push_filter_and_mark_pushed(self):
+        from apps.core.models import AuditLog
+
+        self.assertEqual(list(self.row({"needs_push": "true"})), ["DSK-001"])
+        res = self.client.post(f"/api/v1/listings/{self.listing.pk}/mark-pushed/", {}, format="json")
+        self.assertEqual(res.status_code, 400)  # qty is required: exactly what was typed on the marketplace
+        res = self.client.post(f"/api/v1/listings/{self.listing.pk}/mark-pushed/", {"qty": 4}, format="json")
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual((res.data["qty_pushed"], res.data["needs_push"]), (4, False))
+        self.assertIsNotNone(res.data["last_synced_at"])
+        self.assertEqual(self.row({"needs_push": "true"}), {})
+        res = self.client.post(f"/api/v1/listings/{self.listing.pk}/mark-pushed/", {"qty": 3}, format="json")
+        self.assertEqual((res.data["qty_pushed"], res.data["needs_push"]), (3, True))
+        self.assertEqual(AuditLog.objects.filter(table_name="sales_channellisting", after_json__qty_pushed=3).count(), 1)
+
+    def test_made_to_order_listing_has_no_figure(self):
+        from apps.sales.models import ChannelListing
+
+        litho = make_product("LTH-A5", tracking_level="unit")
+        lst = ChannelListing.objects.create(product=litho, channel=self.amazon, price=Decimal("899"))
+        row = self.row()["LTH-A5"]
+        self.assertEqual((row["qty_to_push"], row["needs_push"]), (None, False))
+        res = self.client.post(f"/api/v1/listings/{lst.pk}/mark-pushed/", {"qty": 1}, format="json")
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "no_stock_figure"))
+
+    def test_bad_buffer_setting_is_409(self):
+        from apps.core.models import Setting
+
+        for bad in ("x", "1.5", "-1"):
+            Setting.objects.update_or_create(key="channel_stock_buffer", defaults={"value": bad})
+            res = self.client.get("/api/v1/listings/")
+            self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "invalid_setting"), bad)
+
+    def test_bad_setting_refused_before_anything_is_saved(self):
+        from apps.core.models import AuditLog, Setting
+
+        Setting.objects.create(key="channel_stock_buffer", value="1.5")
+        res = self.client.post(f"/api/v1/listings/{self.listing.pk}/mark-pushed/", {"qty": 3}, format="json")
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "invalid_setting"))
+        res = self.client.patch(f"/api/v1/listings/{self.listing.pk}/", {"price": "250.00"}, format="json")
+        self.assertEqual(res.status_code, 409)
+        res = self.client.post("/api/v1/listings/", {"product": make_product("NEW-1").pk,
+                                                     "channel": self.amazon.pk, "price": "10"}, format="json")
+        self.assertEqual(res.status_code, 409)
+        self.listing.refresh_from_db()
+        self.assertEqual((self.listing.qty_pushed, self.listing.price, self.listing.last_synced_at),
+                         (0, Decimal("199.00"), None))
+        self.assertFalse(AuditLog.objects.filter(table_name="sales_channellisting").exists())
+        from apps.sales.models import ChannelListing
+
+        self.assertEqual(ChannelListing.objects.count(), 1)
+
+    def test_inactive_product_or_channel_never_needs_push(self):
+        self.dino.active = False
+        self.dino.save()
+        self.assertEqual(self.row({"needs_push": "true"}), {})
+        self.dino.active = True
+        self.dino.save()
+        self.amazon.active = False
+        self.amazon.save()
+        self.assertEqual(self.row({"needs_push": "true"}), {})
+
+    def test_other_roles_refused(self):
+        for role in ("Production", "Packing", "Support"):
+            self.login(role)
+            res = self.client.post(f"/api/v1/listings/{self.listing.pk}/mark-pushed/", {"qty": 1}, format="json")
+            self.assertEqual(res.status_code, 403, role)
+
+    def test_query_count_does_not_grow_with_listings(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from apps.sales.models import ChannelListing
+
+        with CaptureQueriesContext(connection) as first:
+            self.row()
+        with CaptureQueriesContext(connection) as first_filtered:
+            self.row({"needs_push": "true"})
+        for i in range(4):
+            ChannelListing.objects.create(product=make_product(f"P-{i}"), channel=self.amazon, price=Decimal("10"))
+        with self.assertNumQueries(len(first.captured_queries)):
+            self.row()
+        with self.assertNumQueries(len(first_filtered.captured_queries)):
+            self.row({"needs_push": "true"})
