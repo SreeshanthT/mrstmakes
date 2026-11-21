@@ -94,6 +94,10 @@ CELERY_TASK_IGNORE_RESULT = True  # no result backend; jobs record their outcome
 CELERY_TIMEZONE = TIME_ZONE
 CELERY_BEAT_SCHEDULE = {
     # times are IST (CELERY_TIMEZONE); later issues add their nightly jobs here
+    "check-stock-ledger": {
+        "task": "apps.inventory.tasks.check_stock_ledger",
+        "schedule": crontab(hour=1, minute=30),
+    },
     "retry-failed-sync-events": {
         "task": "apps.core.tasks.retry_failed_sync_events",
         "schedule": crontab(hour=2, minute=0),

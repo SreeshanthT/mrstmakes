@@ -150,7 +150,7 @@ Available stock for a product is the sum of `on_hand - reserved` across its lots
 | return_in | + qty | no change |
 | adjust | + or - qty | no change |
 
-A nightly check recomputes each lot from its movements and raises an alert if the cached numbers differ.
+A nightly check recomputes each lot from its movements and raises an alert if the cached numbers differ (`check_stock_ledger`, 01:30 IST in Celery beat; also a management command that exits 1 on a mismatch). The last result is kept in the system setting row `ledger_check_last` (time, count, lot ids; not Owner-editable) and shown on the dashboard.
 
 ## Orders, customers and channels
 
@@ -266,7 +266,7 @@ Printing is blocked until `approved_at` is set. A rejected unit goes back to `pr
 | value | text | Parsed by the app; typed per key |
 | updated_by | FK | Staff user |
 
-Changing a setting never rewrites old batches, because batches keep their own snapshots.
+Changing a setting never rewrites old batches, because batches keep their own snapshots. Besides the Owner's keys the table also holds system rows written by jobs (for example `ledger_check_last`); those are not listed or editable through `/settings/`.
 
 **audit_log** (append-only)
 

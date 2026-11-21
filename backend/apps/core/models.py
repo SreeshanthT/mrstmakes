@@ -11,7 +11,8 @@ class TimeStamped(models.Model):
 
 
 class Setting(TimeStamped):
-    """Owner-editable values: electricity_rate_per_kwh, profit_pct, packing_cost, ..."""
+    """Key/value settings. Keys in core.services.DEFAULTS are Owner-editable (PATCH /settings/); other
+    keys are system rows written by jobs (e.g. ledger_check_last) and are neither listed nor editable."""
 
     key = models.CharField(max_length=80, unique=True)
     value = models.TextField()
