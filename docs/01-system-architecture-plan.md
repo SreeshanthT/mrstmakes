@@ -76,7 +76,7 @@ Production and inventory are two parts of the same system. Production covers pla
 
 **Print status, manual first (decided):** two buttons, "print started" and "print finished", plus the QC count typed in by hand. The QC count stays manual even if status is automated later.
 
-**Several printers (designed in from the start):** each printer is its own record with a name, model, serial number and status (free, busy or in maintenance). Every batch links to the printer that made it, and the batch number already carries a printer code. The dashboard then shows which printer is free, and the reject rate per printer shows if one machine makes worse prints. Today there is one Bambu Lab A1; more are expected.
+**Several printers (designed in from the start):** each printer is its own record with a name, model, serial number and status (free, busy or in maintenance). Every batch links to the printer that made it, and the batch number already carries the printer (as `P` + its id; the screen shows the printer's code next to it). The dashboard then shows which printer is free, and the reject rate per printer shows if one machine makes worse prints. Today there is one Bambu Lab A1; more are expected.
 
 **Print time and electricity cost (decided):** with a start and end time on every batch, the system gets the print duration. Duration times the printer's average wattage gives units of electricity used, and times the electricity rate gives rupees. Dividing by the units in the batch gives the electricity cost per product, which is added to filament cost for a real cost per unit.
 

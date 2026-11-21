@@ -83,3 +83,51 @@ class BatchFlowTests(TestCase):
         self.assertEqual(self.printer.status, "free")
         self.assertEqual(PrintBatch.objects.get(pk=batch.pk).status, "cancelled")
         self.assertTrue(AuditLog.objects.filter(table_name="production_printbatch", row_id=str(batch.pk)).exists())
+
+
+class BatchNumberTests(TestCase):
+    def setUp(self):
+        self.user = make_user()
+        self.product, self.printer = make_product(), make_printer()
+
+    def plan(self, printer=None):
+        return services.plan_batch(actor=self.user, printer=printer or self.printer, product=self.product,
+                                   qty_planned=1)
+
+    def prefix(self, printer=None):
+        from django.utils import timezone
+
+        return f"MSM-{timezone.localdate():%Y%m%d}-P{(printer or self.printer).pk}-"
+
+    def test_clash_picks_the_following_number(self):
+        from unittest import mock
+
+        first = self.plan()
+        self.assertEqual(first.batch_no, f"{self.prefix()}01")
+        # a concurrent request saved -02 between our read and our insert
+        PrintBatch.objects.create(batch_no=f"{self.prefix()}02", printer=self.printer, product=self.product,
+                                  qty_planned=1)
+        real = services.next_batch_no
+        with mock.patch.object(services, "next_batch_no", side_effect=[f"{self.prefix()}02", real(self.printer)]):
+            batch = self.plan()
+        self.assertEqual(batch.batch_no, f"{self.prefix()}03")
+
+    def test_follows_the_highest_number_not_the_count(self):
+        PrintBatch.objects.create(batch_no=f"{self.prefix()}07", printer=self.printer, product=self.product,
+                                  qty_planned=1)
+        self.assertEqual(self.plan().batch_no, f"{self.prefix()}08")
+
+    def test_numbers_restart_per_printer(self):
+        other = make_printer("A1-02")
+        self.plan()
+        self.assertEqual(self.plan(other).batch_no, f"{self.prefix(other)}01")
+
+    def test_gives_up_after_retries(self):
+        from unittest import mock
+
+        taken = self.plan().batch_no
+        with mock.patch.object(services, "next_batch_no", return_value=taken):
+            with self.assertRaises(DomainError) as ctx:
+                self.plan()
+        self.assertEqual(ctx.exception.code, "batch_no_unavailable")
+        self.assertEqual(PrintBatch.objects.count(), 1)
