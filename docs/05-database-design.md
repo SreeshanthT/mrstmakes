@@ -85,7 +85,7 @@ Every table also has `id`, `created_at` and `updated_at` (see conventions). Only
 
 | Column | Type | Notes |
 |---|---|---|
-| batch_no | text, unique | For example `MSM-20261108-P1-01` |
+| batch_no | text, unique | For example `MSM-20261108-P1-01`: date, `P` + the printer's id, then the day's number on that printer (highest so far + 1, retried if two batches are planned at once). The id is used rather than the printer code because it is short, never changes and has no dashes, so labels stay valid if a printer is renamed |
 | printer_id, product_id | FK | One product per batch to start |
 | qty_planned, qty_good, qty_rejected | integer | Good and rejected are set at QC |
 | status | text | `planned`, `printing`, `printed`, `qc_done`, `cancelled` |

@@ -56,4 +56,3 @@ Add a staff user to one of the groups Owner, Production, Packing, Support in `/a
 
 - Orders, customers, channels, listings, shipments and lithophane endpoints (models exist; services and views come next).
 - Webhooks, settings endpoint, dashboard.
-- Per-day batch number is not safe against two batches planned at the same instant; add a retry on the unique batch number when more than one person plans batches.

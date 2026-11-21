@@ -1,7 +1,7 @@
 """All production rules. Views call these; Celery tasks and webhooks can too."""
 from decimal import ROUND_HALF_UP, Decimal
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from apps.catalog.models import FilamentSpool, Printer
@@ -19,12 +19,20 @@ def money(value) -> Decimal:
     return Decimal(value).quantize(TWO, rounding=ROUND_HALF_UP)
 
 
+BATCH_NO_RETRIES = 5
+
+
 def next_batch_no(printer) -> str:
-    """MSM-YYYYMMDD-P<printer id>-NN, NN counts the day's batches on that printer."""
+    """MSM-YYYYMMDD-P<printer id>-NN: NN is one more than the highest number that day on that printer.
+
+    The printer's id (not its code) is used: it is short, never changes and has no dashes, so the
+    number keeps one shape and old labels stay valid if a printer is renamed (docs/05).
+    """
     today = timezone.localdate()
     prefix = f"MSM-{today:%Y%m%d}-P{printer.pk}-"
-    count = PrintBatch.objects.filter(batch_no__startswith=prefix).count()
-    return f"{prefix}{count + 1:02d}"
+    used = [int(no[len(prefix):]) for no in PrintBatch.objects.filter(batch_no__startswith=prefix)
+            .values_list("batch_no", flat=True) if no[len(prefix):].isdigit()]
+    return f"{prefix}{max(used, default=0) + 1:02d}"
 
 
 def _expect_status(batch, *allowed):
@@ -102,9 +110,24 @@ def plan_batch(*, actor, printer, product, qty_planned=None, lithophane_units=No
         if not qty_planned:
             raise DomainError("qty_required", "qty_planned is required",
                               {"qty_planned": ["This field is required."]}, status_code=400)
-    batch = PrintBatch.objects.create(
-        batch_no=next_batch_no(printer), printer=printer, product=product, qty_planned=qty_planned
-    )
+    if qty_planned < 1:
+        raise DomainError("qty_required", "qty_planned must be at least 1", {"qty_planned": qty_planned},
+                          status_code=400)
+    batch = None
+    for _ in range(BATCH_NO_RETRIES):
+        batch_no = next_batch_no(printer)
+        try:
+            with transaction.atomic():  # savepoint: a clash rolls back only this attempt
+                batch = PrintBatch.objects.create(
+                    batch_no=batch_no, printer=printer, product=product, qty_planned=qty_planned
+                )
+            break
+        except IntegrityError:
+            if not PrintBatch.objects.filter(batch_no=batch_no).exists():
+                raise  # some other constraint failed: not a number clash
+            continue  # someone planned a batch on this printer at the same moment: read the highest again
+    if batch is None:
+        raise DomainError("batch_no_unavailable", "Could not issue a batch number, please retry")
     for unit in units:
         unit.batch = batch
         unit.save(update_fields=["batch", "updated_at"])
