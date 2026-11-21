@@ -23,6 +23,7 @@ One user system for all staff. Each person gets a role, and each role has permis
 - An audit log records who did what and when, for batches, stock changes and order edits.
 - Customer logins are handled by the store platform and are kept completely separate from staff logins.
 - New roles are added by combining permissions, not by changing code.
+- The Django admin (`/admin/`, superusers) is a back office only: catalog, channels and customers can be added and edited there (each save is audited, nothing is deleted); stock, batches, orders, shipments, lithophane units, listings, settings and the logs are view-only, so it can never bypass the stock services, the status actions or the audit log.
 
 ## Open questions
 
