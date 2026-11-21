@@ -367,3 +367,21 @@ def approve_unit(*, actor, unit_id) -> LithophaneUnit:
     unit.save()
     _log_unit(actor, unit, {"status": U.PREVIEW_SENT}, status=unit.status, approved_at=unit.approved_at.isoformat())
     return unit
+
+
+@transaction.atomic
+def reject_unit(*, actor, unit_id, reason) -> LithophaneUnit:
+    """A unit that passed QC is found faulty: it goes back to the queue to be printed again, and its
+    order (if it was ready) goes back to in_production."""
+    unit = LithophaneUnit.objects.select_for_update().select_related("order_item__order").get(pk=unit_id)
+    order = sales._lock_order(unit.order_item.order_id)
+    if order.status not in (SalesOrder.Status.IN_PRODUCTION, SalesOrder.Status.READY):
+        raise DomainError("order_not_active", f"Order {order.order_no} is {order.status}; too late to reprint",
+                          {"order_status": order.status})
+    _expect_unit_status(unit, U.QC_DONE)
+    unit.status = U.REJECTED
+    unit.save(update_fields=["status", "updated_at"])
+    _log_unit(actor, unit, {"status": U.QC_DONE}, status=U.REJECTED, reason=reason)
+    if order.status == SalesOrder.Status.READY:
+        sales._set_status(actor, order, SalesOrder.Status.IN_PRODUCTION)
+    return unit
