@@ -32,6 +32,16 @@ Without a bucket, upload and download links point at `MEDIA_URL/<key>?token=...`
 
 Shipping goes through `apps/fulfilment/carriers/`: `SHIPPING_CARRIER` picks the aggregator client (default `fake`, which needs no account), `SHIPPING_WEBHOOK_SECRET` verifies tracking webhooks, and `SHIPPING_FAKE_FAIL=1` makes the fake carrier fail so the 502 path can be tried. The fake carrier is refused when `DJANGO_DEBUG=0` unless `SHIPPING_ALLOW_FAKE=1`, so production cannot silently book fake labels or accept webhooks signed with the development secret.
 
+Background jobs use Celery with Redis. Without `CELERY_BROKER_URL` every task runs inline (tests, CI, plain `runserver`). With Redis:
+
+```
+export CELERY_BROKER_URL=redis://localhost:6379/0
+celery -A mstmakes worker -l info      # runs queued tasks (applying webhooks, ...)
+celery -A mstmakes beat -l info        # runs the schedule in CELERY_BEAT_SCHEDULE (times in IST)
+```
+
+Nightly and daily jobs: `retry_failed_sync_events` (02:00; logs an "Owner alert" at ERROR on `apps.core.alerts` when events still fail) and `purge_idempotency_keys` (03:30).
+
 Add a staff user to one of the groups Owner, Production, Packing, Support in `/admin/` to give them a role.
 
 ## What is in this skeleton
@@ -45,5 +55,5 @@ Add a staff user to one of the groups Owner, Production, Packing, Support in `/a
 ## Not built yet
 
 - Orders, customers, channels, listings, shipments and lithophane endpoints (models exist; services and views come next).
-- Webhooks, Celery, settings endpoint, dashboard.
+- Webhooks, settings endpoint, dashboard.
 - Per-day batch number is not safe against two batches planned at the same instant; add a retry on the unique batch number when more than one person plans batches.
