@@ -219,6 +219,35 @@ class LithophaneQcTests(LithophaneBatchFixture, APITestCase):
         self.assertEqual(self.status_of(order), "ready")
         self.assertFalse(StockLot.objects.exists())
 
+    def test_late_reject_moves_the_count_on_its_batch(self):
+        order, units = self.units(2)
+        batch, _ = services.qc_batch(actor=self.owner, batch_id=self.printed(units).pk, rejected_units=[])
+        self.assertEqual(self.reject("Production", units[0]).status_code, 200)
+        batch.refresh_from_db()
+        self.assertEqual((batch.qty_good, batch.qty_rejected), (1, 1))
+
+    def test_reject_with_order_in_production_keeps_it_there(self):
+        order, units = self.units(2)
+        services.qc_batch(actor=self.owner, batch_id=self.printed(units).pk, rejected_units=[units[1].pk])
+        self.assertEqual(self.status_of(order), "in_production")
+        self.assertEqual(self.reject("Owner", units[0]).status_code, 200)
+        self.assertEqual(self.status_of(order), "in_production")
+
+    def test_qc_body_errors_over_http(self):
+        _, units = self.units(1)
+        litho_batch = self.printed(units)
+        self.client.force_authenticate(self.owner)
+        res = self.client.post(f"/api/v1/batches/{litho_batch.pk}/qc/", {"qty_good": 1, "qty_rejected": 0}, format="json")
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (400, "unit_qc_required"))
+        dino = make_product("DSK-005")
+        plain = services.plan_batch(actor=self.owner, printer=make_printer("A1-05"), product=dino, qty_planned=1)
+        plain = services.start_batch(actor=self.owner, batch_id=plain.pk)
+        services.finish_batch(actor=self.owner, batch_id=plain.pk, ended_at=plain.started_at + timedelta(hours=1),
+                              spools=[{"spool": self.spool, "grams_used": Decimal("5")}])
+        res = self.client.post(f"/api/v1/batches/{plain.pk}/qc/", {"location": "A2"}, format="json")
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (400, "qty_required"))
+        self.assertIn("qty_good", res.data["error"]["fields"])
+
     def test_all_good_makes_mixed_order_ready_only_with_batch_stock(self):
         from apps.core.tests.factories import finished_batch_lot
 
@@ -229,8 +258,13 @@ class LithophaneQcTests(LithophaneBatchFixture, APITestCase):
         order = sales.confirm_order(actor=self.owner, order_id=order.pk)
         unit = LithophaneUnit.objects.get(order_item__order=order)
         LithophaneUnit.objects.filter(pk=unit.pk).update(status="approved", approved_at=timezone.now())
+        # the batch item's stock is reserved and the only stock lot is the dino's own
+        from apps.inventory.models import StockLot
+
+        self.assertEqual(order.items.get(product=dino).reservations.get().qty, 1)
         services.qc_batch(actor=self.owner, batch_id=self.printed([unit]).pk, rejected_units=[])
         self.assertEqual(self.status_of(order), "ready")
+        self.assertEqual(list(StockLot.objects.values_list("product__sku", flat=True)), ["DSK-001"])
 
     def test_bad_qc_bodies(self):
         _, units = self.units(1)

@@ -277,14 +277,17 @@ IMAGE_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "i
 ACTIVE_ORDER = (SalesOrder.Status.CONFIRMED, SalesOrder.Status.IN_PRODUCTION)
 
 
-def _lock_unit(unit_id) -> LithophaneUnit:
-    unit = LithophaneUnit.objects.select_for_update().select_related("order_item__order").get(pk=unit_id)
-    order = unit.order_item.order
-    if order.status not in ACTIVE_ORDER:
+def _lock_unit(unit_id, allowed=ACTIVE_ORDER) -> LithophaneUnit:
+    """Lock the unit's order, then the unit: always order before unit, like cancel and QC, so they cannot deadlock."""
+    order_id = LithophaneUnit.objects.values_list("order_item__order_id", flat=True).get(pk=unit_id)
+    order = sales._lock_order(order_id)
+    if order.status not in allowed:
         raise DomainError(
             "order_not_active", f"Order {order.order_no} is {order.status}; its lithophanes cannot change",
             {"order_status": order.status},
         )
+    unit = LithophaneUnit.objects.select_for_update(of=("self",)).select_related("order_item", "batch").get(pk=unit_id)
+    unit.order_item.order = order  # the locked row
     return unit
 
 
@@ -373,15 +376,24 @@ def approve_unit(*, actor, unit_id) -> LithophaneUnit:
 def reject_unit(*, actor, unit_id, reason) -> LithophaneUnit:
     """A unit that passed QC is found faulty: it goes back to the queue to be printed again, and its
     order (if it was ready) goes back to in_production."""
-    unit = LithophaneUnit.objects.select_for_update().select_related("order_item__order").get(pk=unit_id)
-    order = sales._lock_order(unit.order_item.order_id)
-    if order.status not in (SalesOrder.Status.IN_PRODUCTION, SalesOrder.Status.READY):
-        raise DomainError("order_not_active", f"Order {order.order_no} is {order.status}; too late to reprint",
-                          {"order_status": order.status})
+    from apps.production.models import PrintBatch
+
+    unit = _lock_unit(unit_id, allowed=(SalesOrder.Status.IN_PRODUCTION, SalesOrder.Status.READY))
+    order = unit.order_item.order
     _expect_unit_status(unit, U.QC_DONE)
     unit.status = U.REJECTED
     unit.save(update_fields=["status", "updated_at"])
     _log_unit(actor, unit, {"status": U.QC_DONE}, status=U.REJECTED, reason=reason)
+    if unit.batch_id:
+        # the print was counted good at QC; it is a reject after all, so its batch's cost per good unit is right
+        batch = PrintBatch.objects.select_for_update().get(pk=unit.batch_id)
+        if batch.qty_good:
+            before = {"qty_good": batch.qty_good, "qty_rejected": batch.qty_rejected}
+            batch.qty_good -= 1
+            batch.qty_rejected += 1
+            batch.save(update_fields=["qty_good", "qty_rejected", "updated_at"])
+            audit.log(actor, "update", "production_printbatch", batch.pk, before,
+                      {"qty_good": batch.qty_good, "qty_rejected": batch.qty_rejected, "late_reject": unit.unit_code})
     if order.status == SalesOrder.Status.READY:
         sales._set_status(actor, order, SalesOrder.Status.IN_PRODUCTION)
     return unit

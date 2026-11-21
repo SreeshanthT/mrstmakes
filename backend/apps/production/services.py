@@ -233,8 +233,10 @@ def qc_batch(*, actor, batch_id, qty_good=None, qty_rejected=None, location="", 
 def _qc_units(actor, batch, rejected_ids) -> PrintBatch:
     from apps.sales import services as sales
 
-    units = list(batch.lithophane_units.select_for_update(of=("self",)).select_related("order_item__order")
-                 .order_by("id"))
+    # Orders first (in id order), then units: the same lock order as cancel_order, so they cannot deadlock.
+    order_ids = sorted(set(batch.lithophane_units.values_list("order_item__order_id", flat=True)))
+    orders = {oid: sales._lock_order(oid) for oid in order_ids}
+    units = list(batch.lithophane_units.select_for_update(of=("self",)).select_related("order_item").order_by("id"))
     unknown = sorted(set(rejected_ids) - {u.pk for u in units})
     if unknown:
         raise DomainError("unit_not_in_batch", "These units are not on this batch",
@@ -252,8 +254,8 @@ def _qc_units(actor, batch, rejected_ids) -> PrintBatch:
         {"status": "qc_done", "good": [u.unit_code for u in units if u.pk not in rejected],
          "rejected": [u.unit_code for u in units if u.pk in rejected]},
     )
-    for order_id in sorted({u.order_item.order_id for u in units}):  # id order: no deadlock between QCs
-        sales.refresh_order_status(sales._lock_order(order_id), actor)
+    for order_id in order_ids:
+        sales.refresh_order_status(orders[order_id], actor)
     return batch
 
 
