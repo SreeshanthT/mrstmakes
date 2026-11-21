@@ -257,13 +257,10 @@ def _batch_items(order):
 def lock_order_lots(order) -> None:
     """Lock the lots behind the order's active reservations in id order (as confirm does) so that
     confirm, cancel and ship never lock the same lots in different orders and deadlock."""
-    list(
-        StockLot.objects.select_for_update()
-        .filter(reservations__order_item__order=order, reservations__status=StockReservation.Status.ACTIVE)
-        .order_by("id")
-        .distinct()
-        .values_list("id", flat=True)
-    )
+    # ids first, then lock exactly those rows: PostgreSQL refuses FOR UPDATE with DISTINCT
+    lot_ids = set(StockReservation.objects.filter(order_item__order=order, status=StockReservation.Status.ACTIVE)
+                  .values_list("lot_id", flat=True))
+    list(StockLot.objects.select_for_update().filter(pk__in=lot_ids).order_by("id").values_list("id", flat=True))
 
 
 def _item_done(item) -> bool:
