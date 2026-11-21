@@ -7,7 +7,7 @@ from rest_framework.views import APIView
 from . import audit
 from .exceptions import DomainError
 from .models import AuditLog
-from . import services
+from . import dashboard, services
 from .serializers import AuditLogSerializer
 from .permissions import ANY, OWNER, ROLES
 
@@ -85,3 +85,15 @@ class AuditLogView(ListAPIView):
         if params.get("actor"):
             qs = qs.filter(actor__username=params["actor"])
         return qs
+
+
+class DashboardView(APIView):
+    """What to print, pack and reorder; each role sees its own sections (docs/06 "System and reports")."""
+
+    roles_by_action = {"get": ANY}
+
+    def get(self, request):
+        role = role_of(request.user)
+        if role is None:
+            raise DomainError("no_role", "This account has no staff role", status_code=403)
+        return Response(dashboard.dashboard_for(role))

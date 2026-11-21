@@ -17,6 +17,7 @@ DEFAULTS = {
     "gst_on_fees_pct": "18",  # GST the channel charges on its commission
     "lithophane_return_window_days": "7",  # customer photos are deleted this long after delivery
     "channel_stock_buffer": "1",  # units held back from marketplace stock figures
+    "spool_low_grams": "100",  # the dashboard lists spools with less filament than this
 }
 
 
@@ -43,6 +44,7 @@ SETTING_RULES = {
     "gst_on_fees_pct": ("decimal", Decimal("0"), Decimal("100")),
     "lithophane_return_window_days": ("integer", 0, 365),
     "channel_stock_buffer": ("integer", 0, 1000),
+    "spool_low_grams": ("integer", 0, 10000),
 }
 
 
