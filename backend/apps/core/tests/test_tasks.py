@@ -1,18 +1,59 @@
 from datetime import timedelta
 
 from django.conf import settings
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils import timezone
+
+from mstmakes.celery import app as celery_app
 
 from apps.core import sync, tasks
 from apps.core.models import IdempotencyKey, SyncEvent
 from apps.core.tests.factories import make_user
 
 
+class EagerTestCase(TestCase):
+    """Run tasks inline even when the developer's shell has CELERY_BROKER_URL set."""
+
+    def setUp(self):
+        super().setUp()
+        old = celery_app.conf.task_always_eager, celery_app.conf.task_eager_propagates
+        celery_app.conf.task_always_eager = celery_app.conf.task_eager_propagates = True
+        self.addCleanup(lambda: setattr(celery_app.conf, "task_always_eager", old[0]))
+        self.addCleanup(lambda: setattr(celery_app.conf, "task_eager_propagates", old[1]))
+
+
 class TaskSetupTests(TestCase):
-    def test_eager_without_broker(self):
-        self.assertFalse(settings.CELERY_BROKER_URL)
-        self.assertTrue(settings.CELERY_TASK_ALWAYS_EAGER)
+    def test_eager_when_no_broker(self):
+        if not settings.CELERY_BROKER_URL:
+            self.assertTrue(settings.CELERY_TASK_ALWAYS_EAGER)
+
+    @override_settings(CELERY_TASK_ALWAYS_EAGER=True, CELERY_ALLOW_EAGER=False)
+    def test_eager_in_production_raises_owner_alert(self):
+        from mstmakes.celery import warn_if_eager_in_production
+
+        with self.assertLogs("apps.core.alerts", level="ERROR") as logs:
+            warn_if_eager_in_production()
+        self.assertIn("CELERY_BROKER_URL is not set", logs.output[0])
+
+    @override_settings(CELERY_TASK_ALWAYS_EAGER=True, CELERY_ALLOW_EAGER=True)
+    def test_eager_allowed_is_quiet(self):
+        from mstmakes.celery import warn_if_eager_in_production
+
+        with self.assertNoLogs("apps.core.alerts", level="ERROR"):
+            warn_if_eager_in_production()
+
+    def test_second_handler_for_a_source_refused(self):
+        def one(event):
+            pass
+
+        def two(event):
+            pass
+
+        sync.register("dup-source")(one)
+        self.addCleanup(sync.HANDLERS.pop, "dup-source", None)
+        sync.register("dup-source")(one)  # the same function again is fine (module re-import)
+        with self.assertRaises(RuntimeError):
+            sync.register("dup-source")(two)
 
     def test_beat_schedule_names_real_tasks(self):
         from mstmakes.celery import app
@@ -22,7 +63,7 @@ class TaskSetupTests(TestCase):
             self.assertIn(entry["task"], app.tasks, name)
 
 
-class PurgeIdempotencyKeysTests(TestCase):
+class PurgeIdempotencyKeysTests(EagerTestCase):
     def test_removes_only_keys_older_than_24_hours(self):
         user = make_user()
         for key, hours in (("old", 25), ("edge", 23), ("new", 0)):
@@ -34,8 +75,9 @@ class PurgeIdempotencyKeysTests(TestCase):
         self.assertEqual(sorted(IdempotencyKey.objects.values_list("key", flat=True)), ["edge", "new"])
 
 
-class SyncEventTaskTests(TestCase):
+class SyncEventTaskTests(EagerTestCase):
     def setUp(self):
+        super().setUp()
         self.calls = []
         self.should_fail = {"flaky": False, "broken": True}
         for source in ("flaky", "broken"):
@@ -79,6 +121,23 @@ class SyncEventTaskTests(TestCase):
         orphan.refresh_from_db()
         self.assertIn("No handler registered", orphan.error)
         self.assertNotIn("e4", self.calls)
+
+    def test_stuck_received_events_are_retried_after_grace_period(self):
+        from datetime import timedelta as td
+
+        stuck, fresh = self.event("flaky", "s1"), self.event("flaky", "s2")
+        SyncEvent.objects.filter(pk=stuck.pk).update(received_at=timezone.now() - td(minutes=20))
+        self.assertEqual(tasks.retry_failed_sync_events.delay().get(), {"retried": 1, "still_failed": 0})
+        stuck.refresh_from_db()
+        fresh.refresh_from_db()
+        self.assertEqual((stuck.status, fresh.status), ("applied", "received"))
+
+    def test_stale_object_does_not_apply_twice(self):
+        event = self.event("flaky", "e9")
+        stale_copy = SyncEvent.objects.get(pk=event.pk)
+        sync.apply_event(event)
+        sync.apply_event(stale_copy)  # still says `received` in memory; the locked re-read says `applied`
+        self.assertEqual(self.calls, ["e9"])
 
     def test_no_alert_when_nothing_fails(self):
         with self.assertNoLogs("apps.core.alerts", level="ERROR"):

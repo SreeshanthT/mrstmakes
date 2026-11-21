@@ -40,7 +40,7 @@ celery -A mstmakes worker -l info      # runs queued tasks (applying webhooks, .
 celery -A mstmakes beat -l info        # runs the schedule in CELERY_BEAT_SCHEDULE (times in IST)
 ```
 
-Nightly and daily jobs: `retry_failed_sync_events` (02:00; logs an "Owner alert" at ERROR on `apps.core.alerts` when events still fail) and `purge_idempotency_keys` (03:30).
+Nightly and daily jobs: `retry_failed_sync_events` (02:00; retries `failed` events and `received` ones older than 15 minutes, then logs an "Owner alert" at ERROR on `apps.core.alerts` for any still failing) and `purge_idempotency_keys` (03:30). Logs go to the console of the web server and the worker (`APP_LOG_LEVEL`, default INFO). With `DJANGO_DEBUG=0` and no broker an Owner alert is logged at start-up, because webhooks would then be applied inside the request; set `CELERY_ALLOW_EAGER=1` to accept that.
 
 Add a staff user to one of the groups Owner, Production, Packing, Support in `/admin/` to give them a role.
 
