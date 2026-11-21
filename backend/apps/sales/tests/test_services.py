@@ -247,11 +247,11 @@ class ConfirmCancelTests(TestCase):
                 services.cancel_order(actor=self.owner, order_id=order.pk)
             self.assertEqual(ctx.exception.code, "wrong_status", status)
 
-    def test_unit_tracked_item_keeps_order_confirmed(self):
+    def test_unit_tracked_item_puts_order_in_production(self):
         litho = make_product("LTH-001", name="Lithophane", tracking_level="unit")
         order = self.order((self.dino, 1), (litho, 1))
         order = services.confirm_order(actor=self.owner, order_id=order.pk)
-        self.assertEqual(order.status, SalesOrder.Status.CONFIRMED)
+        self.assertEqual(order.status, SalesOrder.Status.IN_PRODUCTION)
         self.assertFalse(order.items.get(product=litho).reservations.exists())
         self.assert_ledger_ok()
 

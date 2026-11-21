@@ -224,6 +224,9 @@ CANCELLABLE = (
 )
 
 
+UNITS_STARTED = ("printing", "qc_done", "rejected")  # lithophane units past the point of no return
+
+
 def _lock_order(order_id) -> SalesOrder:
     return SalesOrder.objects.select_for_update().get(pk=order_id)
 
@@ -258,29 +261,33 @@ def lock_order_lots(order) -> None:
     )
 
 
-def refresh_order_status(order, actor=None) -> SalesOrder:
-    """A confirmed order is ready when every batch-tracked item is fully reserved.
+def _item_done(item) -> bool:
+    """Batch item: fully reserved. Unit item (lithophane): every unit passed QC."""
+    if item.product.tracking_level == Product.Tracking.BATCH:
+        reserved = sum(item.reservations.filter(status=StockReservation.Status.ACTIVE).values_list("qty", flat=True))
+        return reserved >= item.qty
+    return item.lithophane_units.filter(status="qc_done").count() >= item.qty
 
-    Unit-tracked (lithophane) items are not ready yet here; their units arrive in a later issue.
-    """
+
+def refresh_order_status(order, actor=None) -> SalesOrder:
+    """confirmed / in_production -> ready when every batch item is reserved and every unit is qc_done.
+    While a unit item is not done the order is in_production (docs/05 "ready" rule)."""
     if order.status not in (SalesOrder.Status.CONFIRMED, SalesOrder.Status.IN_PRODUCTION):
         return order
     items = list(order.items.select_related("product"))
-    if any(i.product.tracking_level != Product.Tracking.BATCH for i in items):
-        return order
-    for item in items:
-        reserved = sum(
-            item.reservations.filter(status=StockReservation.Status.ACTIVE).values_list("qty", flat=True)
-        )
-        if reserved < item.qty:
-            return order
-    _set_status(actor, order, SalesOrder.Status.READY)
+    if all(_item_done(i) for i in items):
+        _set_status(actor, order, SalesOrder.Status.READY)
+    elif order.status == SalesOrder.Status.CONFIRMED and any(
+        i.product.tracking_level != Product.Tracking.BATCH and not _item_done(i) for i in items
+    ):
+        _set_status(actor, order, SalesOrder.Status.IN_PRODUCTION)
     return order
 
 
 @transaction.atomic
 def confirm_order(*, actor, order_id) -> SalesOrder:
-    """new -> confirmed: reserve every batch-tracked item, oldest lot first. All or nothing."""
+    """new -> confirmed: reserve every batch-tracked item, oldest lot first (all or nothing), and
+    create one lithophane unit per qty for made-to-order items."""
     order = _lock_order(order_id)
     _expect_status(order, SalesOrder.Status.NEW)
     items = _batch_items(order)
@@ -309,6 +316,11 @@ def confirm_order(*, actor, order_id) -> SalesOrder:
 
     for item in items:
         inventory.reserve(actor=actor, order_item=item)
+    from apps.fulfilment.services import create_lithophane_units  # fulfilment imports sales, so import late
+
+    for item in order.items.select_related("product"):
+        if item.product.tracking_level != Product.Tracking.BATCH:
+            create_lithophane_units(actor=actor, order_item=item)  # made to order: no stock is reserved
     _set_status(actor, order, SalesOrder.Status.CONFIRMED)
     return refresh_order_status(order, actor)
 
@@ -318,6 +330,13 @@ def cancel_order(*, actor, order_id) -> SalesOrder:
     """Cancel before shipping and give back every reservation."""
     order = _lock_order(order_id)
     _expect_status(order, *CANCELLABLE)
+    from apps.fulfilment.models import LithophaneUnit
+
+    started = LithophaneUnit.objects.filter(order_item__order=order, status__in=UNITS_STARTED).count()
+    if started:
+        raise DomainError(
+            "units_in_production", "A custom unit of this order is already printing or printed", {"units": started}
+        )
     lock_order_lots(order)
     for item in order.items.all():
         inventory.release(actor=actor, order_item=item)

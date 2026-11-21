@@ -143,13 +143,13 @@ All items are checked before anything is reserved. The 409 lists every short ite
   "fields": { "items": [ { "order_item_id": 7, "product_id": 3, "sku": "BRN-002", "requested": 4, "available": 2, "shortfall": 2 } ] } } }
 ```
 
-When every batch-tracked item is fully reserved (and the order has no custom items), the order moves on to `ready`. Confirm and cancel accept an `Idempotency-Key`, so a retry after a lost response gets the first answer.
+Custom (unit-tracked) items get one `lithophane_unit` per qty (`LP-0001` and up, status `awaiting_photo`) and the order is `in_production` until every unit has passed QC. When every batch-tracked item is fully reserved and every unit is `qc_done`, the order moves on to `ready`. Confirm and cancel accept an `Idempotency-Key`, so a retry after a lost response gets the first answer.
 
 **Cancel an order**
 
 `POST /orders/{id}/cancel/` (from `new`, `confirmed`, `in_production` or `ready` to `cancelled`)
 
-Every active reservation is released with a `release` movement. Any other status gives `409 wrong_status`.
+Every active reservation is released with a `release` movement. Any other status gives `409 wrong_status`; an order with a lithophane unit that is `printing` or later (`printing`, `qc_done`, `rejected`) gives `409 units_in_production`.
 
 **Ship an order**
 
