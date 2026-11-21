@@ -3,7 +3,9 @@ import logging
 import re
 import urllib.request
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
+from django.db.models import IntegerField, Max
+from django.db.models.functions import Cast, Substr
 from django.utils import timezone
 
 from apps.catalog.models import Product
@@ -15,7 +17,7 @@ from apps.sales import services as sales
 from apps.sales.models import SalesOrder
 
 from . import carriers
-from .models import Shipment, ShipmentEvent
+from .models import LithophaneUnit, Shipment, ShipmentEvent
 
 log = logging.getLogger("apps.fulfilment")
 LABEL_DOWNLOAD_TIMEOUT = 15  # seconds
@@ -229,3 +231,39 @@ def restock_items(*, actor, shipment_id, items) -> Shipment:
     audit.log(actor, "update", "fulfilment_shipment", shipment.pk,
               after={"restocked": [{"order_item": i.pk, "lot": lot_id, "qty": q} for i, lot_id, q, _ in plan]})
     return shipment
+
+
+# ---- lithophane units -------------------------------------------------------------------
+
+UNIT_PREFIX = "LP-"
+
+
+def next_unit_code() -> str:
+    """LP-0001 and up: one more than the highest code so far (re-read on every retry, so no gaps)."""
+    highest = (
+        LithophaneUnit.objects.filter(unit_code__regex=r"^LP-[0-9]+$")
+        .annotate(n=Cast(Substr("unit_code", len(UNIT_PREFIX) + 1), IntegerField()))
+        .aggregate(m=Max("n"))["m"]
+    )
+    return f"{UNIT_PREFIX}{(highest or 0) + 1:04d}"
+
+
+@transaction.atomic
+def create_lithophane_units(*, actor, order_item, retries=5) -> list[LithophaneUnit]:
+    """One unit per qty, `awaiting_photo`, each with a unique code (retried on a clash)."""
+    units = []
+    for _ in range(order_item.qty):
+        for _attempt in range(retries):
+            try:
+                with transaction.atomic():  # savepoint: a clash rolls back only this attempt
+                    unit = LithophaneUnit.objects.create(order_item=order_item, unit_code=next_unit_code())
+                break
+            except IntegrityError:
+                continue  # another order took this code meanwhile
+        else:
+            raise DomainError("unit_code_unavailable", "Could not issue a lithophane unit code, please retry")
+        units.append(unit)
+    for unit in units:
+        audit.log(actor, "create", "fulfilment_lithophaneunit", unit.pk,
+                  after={"unit_code": unit.unit_code, "order_item": order_item.pk, "status": unit.status})
+    return units
