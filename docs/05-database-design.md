@@ -251,6 +251,8 @@ On confirm, a custom (unit-tracked) item gets one `lithophane_unit` per qty, sta
 | batch_id | FK, nullable | Batch that printed it |
 | photo_deleted_at | timestamptz | Photo is deleted after delivery and the return window |
 
+Customer photos are personal data (DPDP Act 2023): they are kept only as long as the order needs them. A nightly job (`purge_lithophane_photos`, 04:00 IST; also a management command) deletes the photo **and the preview made from it** and stamps `photo_deleted_at`: for a cancelled order right away; for a delivered order (even one returned later) `lithophane_return_window_days` (setting, default 7) after the delivery; for an order that was never delivered because every parcel came back or was lost (RTO or lost, whether recorded by staff or only by the carrier webhook), one window after the last parcel reached that state. A setting that is not a whole number of days raises an Owner alert and the default is used, so photos are never kept by mistake. A file that cannot be deleted raises an Owner alert and is retried the next night.
+
 Printing is blocked until `approved_at` is set. A rejected unit goes back to `printing` through a new batch, and the old rejected print is counted in that batch's rejects. A unit that passed QC but is found faulty later (`POST /lithophane/{id}/reject/`) moves one from its batch's `qty_good` to `qty_rejected`, so the batch's cost per good unit stays right.
 
 ## System tables

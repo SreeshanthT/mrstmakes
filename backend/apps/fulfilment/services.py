@@ -414,3 +414,113 @@ def reject_unit(*, actor, unit_id, reason) -> LithophaneUnit:
     if order.status == SalesOrder.Status.READY:
         sales._set_status(actor, order, SalesOrder.Status.IN_PRODUCTION)
     return unit
+
+
+# ---- photo retention (docs/05, photo_deleted_at) ----------------------------------------
+
+alerts = logging.getLogger("apps.core.alerts")
+
+
+def _final_at(shipment):
+    """When a parcel reached rto or lost: the carrier's last event, else the recorded return (both immutable)."""
+    from apps.core.models import AuditLog
+
+    times = [e.occurred_at for e in shipment.events.all()]
+    returned = (AuditLog.objects.filter(table_name="fulfilment_shipment", row_id=str(shipment.pk),
+                                        after_json__returned=True)
+                .order_by("occurred_at").values_list("occurred_at", flat=True).first())
+    if returned:
+        times.append(returned)
+    return max(times) if times else shipment.updated_at
+
+
+def photo_clock(order):
+    """The moment the retention window starts for an order's photos, or None while it does not run yet.
+
+    Cancelled: now. Delivered (even if returned later): the latest delivery. Never delivered and every
+    parcel came back or was lost (RTO / lost, by our return action or only by the carrier webhook): when
+    the last one reached that state.
+    """
+    if order.status == SalesOrder.Status.CANCELLED:
+        return timezone.now()
+    shipments = list(order.shipments.all())
+    delivered = [s.delivered_at for s in shipments if s.delivered_at]
+    if order.status in (SalesOrder.Status.DELIVERED, SalesOrder.Status.RETURNED) and delivered:
+        return max(delivered)
+    if order.status in (SalesOrder.Status.RETURNED, SalesOrder.Status.SHIPPED) and shipments and all(
+        s.status in (S.RTO, S.LOST) for s in shipments
+    ):
+        return max(_final_at(s) for s in shipments)
+    return None
+
+
+def _photo_due(unit, now, window) -> bool:
+    """Is this unit's customer photo due for deletion?"""
+    order = unit.order_item.order
+    if order.status == SalesOrder.Status.CANCELLED:
+        return True
+    started = photo_clock(order)
+    return started is not None and started + window <= now
+
+
+def _retention_window():
+    """`lithophane_return_window_days` as a whole number of days. A bad value must never stop the purge
+    (that would keep customer photos): alert the Owner and use the default."""
+    from datetime import timedelta
+    from decimal import InvalidOperation
+
+    from apps.core.services import DEFAULTS, get_setting
+
+    raw = get_setting("lithophane_return_window_days")
+    try:
+        days = Decimal(str(raw))
+        if not days.is_finite() or days < 0 or days != days.to_integral_value():
+            raise ValueError(raw)
+    except (InvalidOperation, ValueError):
+        alerts.error("Owner alert: setting lithophane_return_window_days=%r is not a whole number of days; "
+                     "using the default %s", raw, DEFAULTS["lithophane_return_window_days"])
+        days = Decimal(DEFAULTS["lithophane_return_window_days"])
+    return timedelta(days=int(days))
+
+
+def purge_lithophane_photos(now=None) -> dict:
+    """Delete customer photos (and the previews made from them) once their time is up.
+
+    Cancelled orders: right away. Otherwise `lithophane_return_window_days` after `photo_clock(order)`:
+    the delivery, or for a parcel that never arrived (RTO or lost) the moment it reached that state.
+    Each unit has its own transaction; a storage failure is alerted and retried the next night. Safe to
+    run again.
+    """
+    now = now or timezone.now()
+    window = _retention_window()
+    candidates = (
+        LithophaneUnit.objects.filter(photo_deleted_at__isnull=True)
+        .exclude(photo_key="")
+        .select_related("order_item__order")
+        .prefetch_related("order_item__order__shipments__events")
+        .order_by("id")
+    )
+    purged, failed = [], []
+    for unit in candidates:
+        if not _photo_due(unit, now, window):
+            continue
+        try:
+            with transaction.atomic():
+                locked = LithophaneUnit.objects.select_for_update().get(pk=unit.pk)
+                if locked.photo_deleted_at:
+                    continue  # another run got here first
+                storage.delete(locked.photo_key)
+                if locked.preview_key:
+                    storage.delete(locked.preview_key)
+                before = {"photo_key": locked.photo_key, "preview_key": locked.preview_key}
+                locked.photo_deleted_at = now
+                locked.preview_key = ""
+                locked.save(update_fields=["photo_deleted_at", "preview_key", "updated_at"])
+                audit.log(None, "update", "fulfilment_lithophaneunit", locked.pk, before,
+                          {"photo_deleted_at": now.isoformat(), "reason": "retention"})
+            purged.append(unit.unit_code)
+        except Exception as exc:  # noqa: BLE001 - one bad file must not keep the other photos
+            failed.append(f"{unit.unit_code}: {exc}")
+    if failed:
+        alerts.error("Owner alert: %d customer photo(s) could not be deleted: %s", len(failed), "; ".join(failed))
+    return {"purged": len(purged), "failed": len(failed)}
