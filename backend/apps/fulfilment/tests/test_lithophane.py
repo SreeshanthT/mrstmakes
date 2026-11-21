@@ -173,6 +173,8 @@ class LithophaneApiTests(APITestCase):
 
         res = self.post("Support", "preview", {"content_type": "image/png"})
         self.assertEqual((res.status_code, res.data["status"]), (200, "preview_sent"))
+        self.client.force_authenticate(None)
+        self.assertEqual(self.client.put(res.data["upload_url"], data=b"PNG", content_type="image/png").status_code, 200)
         res = self.post("Owner", "approve")
         self.assertEqual((res.status_code, res.data["status"]), (200, "approved"))
         self.unit.refresh_from_db()
@@ -196,24 +198,68 @@ class LithophaneApiTests(APITestCase):
         self.unit.refresh_from_db()
         self.assertEqual(self.unit.photo_key, "")
 
+    def upload(self, kind):
+        from apps.core import storage
+
+        self.unit.refresh_from_db()
+        storage.put_bytes(getattr(self.unit, f"{kind}_key"), b"IMG", "image/jpeg")
+
     def test_order_of_steps(self):
         res = self.post("Owner", "approve")
         self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "wrong_status"))
         res = self.post("Owner", "preview", {"content_type": "image/png"})
         self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "photo_missing"))
         self.photo()
+        res = self.post("Owner", "preview", {"content_type": "image/png"})  # link issued, nothing uploaded
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "photo_missing"))
+        self.upload("photo")
         self.post("Owner", "preview", {"content_type": "image/png"})
+        res = self.post("Owner", "approve")  # preview link issued, nothing uploaded
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "preview_missing"))
         res = self.photo()  # a new photo throws the preview away
         self.assertEqual((res.data["status"], res.data["has_preview"]), ("awaiting_photo", False))
+        self.upload("photo")
         self.post("Owner", "preview", {"content_type": "image/png"})
-        self.post("Owner", "approve")
+        self.upload("preview")
+        self.assertEqual(self.post("Owner", "approve").status_code, 200)
         res = self.photo()
         self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "wrong_status"))
 
-    def test_cancelled_order_refused(self):
+    def test_replaced_images_are_deleted(self):
+        from apps.core import storage
+
+        self.photo()  # photo.jpg
+        self.upload("photo")
+        old_photo = self.unit.photo_key
+        self.post("Owner", "preview", {"content_type": "image/png"})
+        self.upload("preview")
+        old_preview = self.unit.preview_key
+        with self.captureOnCommitCallbacks(execute=True):
+            self.photo(content_type="image/png")  # photo.png replaces photo.jpg and drops the preview
+        self.assertFalse(storage.exists(old_photo))
+        self.assertFalse(storage.exists(old_preview))
+
+    def test_photo_audit_keeps_old_consent_and_preview(self):
+        from apps.core.models import AuditLog
+
+        self.photo()
+        self.upload("photo")
+        self.post("Owner", "preview", {"content_type": "image/png"})
+        self.photo(consent_at="2026-11-19T08:00:00Z")
+        row = AuditLog.objects.filter(table_name="fulfilment_lithophaneunit", action="update").order_by("-id")[0]
+        self.assertEqual(row.before_json["consent_at"], "2026-11-18T10:00:00+00:00")
+        self.assertTrue(row.before_json["preview_key"])
+        self.assertEqual((row.after_json["consent_at"], row.after_json["preview_key"]), ("2026-11-19T08:00:00+00:00", ""))
+
+    def test_cancelled_order_refused_on_every_action(self):
+        self.photo()
+        self.upload("photo")
+        self.post("Owner", "preview", {"content_type": "image/png"})
         sales.cancel_order(actor=self.users["Owner"], order_id=self.order.pk)
-        res = self.photo()
-        self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "order_not_active"))
+        for action, body in (("photo", {"consent_at": self.consent, "content_type": "image/jpeg"}),
+                             ("preview", {"content_type": "image/png"}), ("approve", {})):
+            res = self.post("Support", action, body)
+            self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "order_not_active"), action)
 
     def test_roles(self):
         self.as_("Packing")

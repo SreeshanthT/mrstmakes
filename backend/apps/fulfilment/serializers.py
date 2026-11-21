@@ -1,11 +1,13 @@
 from decimal import Decimal
 
+from django.utils import timezone
 from rest_framework import serializers
 
 from apps.core import storage
 from apps.sales.models import OrderItem
 
 from .models import LithophaneUnit, Shipment, ShipmentEvent
+from .services import IMAGE_TYPES
 
 
 class ShipSerializer(serializers.Serializer):
@@ -116,8 +118,6 @@ class LithophaneUnitDetailSerializer(LithophaneUnitSerializer):
 
 
 def _image_type(value):
-    from .services import IMAGE_TYPES
-
     if value not in IMAGE_TYPES:
         raise serializers.ValidationError(f"Must be one of {', '.join(sorted(IMAGE_TYPES))}.")
     return value
@@ -129,8 +129,6 @@ class PhotoSerializer(serializers.Serializer):
     size = serializers.CharField(max_length=20, required=False, allow_blank=True, default="")
 
     def validate_consent_at(self, value):
-        from django.utils import timezone
-
         if value > timezone.now():
             raise serializers.ValidationError("Consent cannot be in the future.")
         return value

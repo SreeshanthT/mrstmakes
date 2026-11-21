@@ -1,5 +1,6 @@
 """Shipping rules. Views call these; the shipping webhook can too."""
 import logging
+from datetime import timezone as dt_timezone
 import re
 import urllib.request
 
@@ -302,6 +303,18 @@ def _log_unit(actor, unit, before, **after):
     audit.log(actor, "update", "fulfilment_lithophaneunit", unit.pk, before, after)
 
 
+def _unit_state(unit) -> dict:
+    return {"status": unit.status, "photo_key": unit.photo_key, "preview_key": unit.preview_key,
+            "consent_at": unit.consent_at.astimezone(dt_timezone.utc).isoformat() if unit.consent_at else None,
+            "size": unit.size}
+
+
+def _delete_after_commit(*keys):
+    """Customer images that no key points to any more are removed, so nothing outlives the retention rule."""
+    for key in {k for k in keys if k}:
+        transaction.on_commit(lambda key=key: storage.delete(key))
+
+
 @transaction.atomic
 def record_photo(*, actor, unit_id, consent_at, content_type, size="") -> tuple[LithophaneUnit, str]:
     """The customer's photo, with the time they consented to its use. Returns (unit, upload link).
@@ -310,7 +323,8 @@ def record_photo(*, actor, unit_id, consent_at, content_type, size="") -> tuple[
     """
     unit = _lock_unit(unit_id)
     _expect_unit_status(unit, U.AWAITING_PHOTO, U.PREVIEW_SENT)
-    before = {"status": unit.status, "photo_key": unit.photo_key}
+    before = _unit_state(unit)
+    old_photo, old_preview = unit.photo_key, unit.preview_key
     unit.photo_key = _image_key(unit, "photo", content_type)
     unit.consent_at = consent_at
     if size:
@@ -318,7 +332,9 @@ def record_photo(*, actor, unit_id, consent_at, content_type, size="") -> tuple[
     unit.preview_key = ""
     unit.status = U.AWAITING_PHOTO
     unit.save()
-    _log_unit(actor, unit, before, status=unit.status, photo_key=unit.photo_key, consent_at=consent_at.isoformat())
+    # the earlier photo (if its key differs) and the discarded preview are no longer referenced
+    _delete_after_commit(old_photo if old_photo != unit.photo_key else "", old_preview)
+    _log_unit(actor, unit, before, **_unit_state(unit))
     return unit, storage.upload_url(unit.photo_key, content_type)
 
 
@@ -327,13 +343,15 @@ def record_preview(*, actor, unit_id, content_type) -> tuple[LithophaneUnit, str
     """The preview image sent to the customer for approval. Returns (unit, upload link)."""
     unit = _lock_unit(unit_id)
     _expect_unit_status(unit, U.AWAITING_PHOTO, U.PREVIEW_SENT)
-    if not unit.photo_key:
+    if not unit.photo_key or not storage.exists(unit.photo_key):
         raise DomainError("photo_missing", "Upload the customer's photo before the preview")
-    before = {"status": unit.status}
+    before = _unit_state(unit)
+    old_preview = unit.preview_key
     unit.preview_key = _image_key(unit, "preview", content_type)
     unit.status = U.PREVIEW_SENT
     unit.save()
-    _log_unit(actor, unit, before, status=unit.status, preview_key=unit.preview_key)
+    _delete_after_commit(old_preview if old_preview != unit.preview_key else "")
+    _log_unit(actor, unit, before, **_unit_state(unit))
     return unit, storage.upload_url(unit.preview_key, content_type)
 
 
@@ -342,6 +360,8 @@ def approve_unit(*, actor, unit_id) -> LithophaneUnit:
     """The customer said OK to the preview: printing is unlocked."""
     unit = _lock_unit(unit_id)
     _expect_unit_status(unit, U.PREVIEW_SENT)
+    if not unit.preview_key or not storage.exists(unit.preview_key):
+        raise DomainError("preview_missing", "Upload the preview the customer approved first")
     unit.status = U.APPROVED
     unit.approved_at = timezone.now()
     unit.save()
