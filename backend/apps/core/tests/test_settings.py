@@ -42,6 +42,10 @@ class SettingsApiTests(APITestCase):
         # the same value again writes nothing
         self.patch({"electricity_rate_per_kwh": "8.50"})
         self.assertEqual(AuditLog.objects.filter(row_id="electricity_rate_per_kwh").count(), 1)
+        # a value equal to the default is not stored when nothing was stored before
+        self.patch({"gst_on_fees_pct": "18"})
+        self.assertFalse(Setting.objects.filter(key="gst_on_fees_pct").exists())
+        self.assertFalse(AuditLog.objects.filter(row_id="gst_on_fees_pct").exists())
 
     def test_bad_values_are_400_and_nothing_is_saved(self):
         res = self.patch({
@@ -53,6 +57,12 @@ class SettingsApiTests(APITestCase):
             "colour_of_sky", "electricity_rate_per_kwh", "channel_stock_buffer", "gst_on_fees_pct", "price_ending",
         })
         self.assertFalse(Setting.objects.exists())
+        for big in ("1e999999999", "9" * 40):
+            res = self.patch({"channel_stock_buffer": big})
+            self.assertEqual(res.status_code, 400, big)
+        res = self.patch({"packing_cost": "-0"})
+        self.assertEqual(res.data["packing_cost"]["value"], "0.00")
+        Setting.objects.all().delete()
         for body in ({}, [], "x"):
             self.assertEqual(self.client.patch(URL, body, format="json").status_code, 400, body)
 

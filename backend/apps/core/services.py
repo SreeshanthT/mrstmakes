@@ -57,15 +57,16 @@ def parse_setting(key: str, raw) -> str:
         value = Decimal(str(raw).strip())
     except InvalidOperation:
         raise ValueError("A number is required.")
-    if not value.is_finite():
-        raise ValueError("A number is required.")
+    if not value.is_finite() or abs(value.adjusted()) > 12:  # "1e999999999" must not build a huge number
+        raise ValueError("A number of a sensible size is required.")
+    if not Decimal(low) <= value <= Decimal(high):  # range first, still as a Decimal
+        raise ValueError(f"Must be between {low} and {high}.")
     if kind == "integer":
         if value != value.to_integral_value():
             raise ValueError("A whole number is required.")
-        value = int(value)
-    if not low <= value <= high:
-        raise ValueError(f"Must be between {low} and {high}.")
-    return str(value) if kind == "integer" else str(value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+        return str(int(value))
+    return str((value + 0).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP).copy_abs() if value == 0
+               else value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 
 def all_settings() -> dict:
@@ -99,13 +100,17 @@ def update_settings(*, actor, changes: dict) -> dict:
             errors[key] = [str(exc)]
     if errors:
         raise DomainError("validation_error", "Some settings are not valid", errors, status_code=400)
-    for key, value in parsed.items():
-        row = Setting.objects.select_for_update().filter(key=key).first()
-        before = row.value if row else DEFAULTS[key]
-        if row is None:
-            row = Setting(key=key)
-        elif row.value == value:
+    for key in sorted(parsed):  # one lock order for every request, so two PATCHes cannot deadlock
+        value = parsed[key]
+        current = Setting.objects.filter(key=key).values_list("value", flat=True).first()
+        if current is None and value == parse_setting(key, DEFAULTS[key]):
+            continue  # same as the default: nothing to store
+        # get_or_create is safe when two requests create the same key at once (unique key)
+        row, _ = Setting.objects.get_or_create(key=key, defaults={"value": DEFAULTS[key]})
+        row = Setting.objects.select_for_update().get(pk=row.pk)
+        if row.value == value:
             continue
+        before = row.value
         row.value, row.updated_by = value, actor if getattr(actor, "pk", None) else None
         row.save()
         audit.log(actor, "update", "core_setting", key, {"value": before}, {"value": value})
