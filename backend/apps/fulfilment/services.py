@@ -8,7 +8,9 @@ from django.utils import timezone
 
 from apps.catalog.models import Product
 from apps.core import audit, storage
+from apps.core.exceptions import DomainError
 from apps.inventory import services as inventory
+from apps.inventory.models import StockLot, StockMovement
 from apps.sales import services as sales
 from apps.sales.models import SalesOrder
 
@@ -135,3 +137,91 @@ def apply_tracking_event(update) -> ShipmentEvent:
         if order.status == SalesOrder.Status.SHIPPED:
             sales._set_status(None, order, SalesOrder.Status.DELIVERED)
     return event
+
+
+# ---- returns and restock ----------------------------------------------------------------
+
+RETURNABLE_ORDER = (SalesOrder.Status.SHIPPED, SalesOrder.Status.DELIVERED)
+
+
+@transaction.atomic
+def return_shipment(*, actor, shipment_id, reason="") -> Shipment:
+    """A parcel comes back. Not yet delivered: the shipment becomes `rto`. Delivered: a customer
+    return, the shipment stays `delivered`. Lost parcels cannot come back. The order becomes `returned`."""
+    shipment = Shipment.objects.select_for_update().get(pk=shipment_id)
+    if shipment.status == S.LOST:
+        raise DomainError("wrong_status", "A lost shipment cannot be returned", {"status": shipment.status})
+    order = sales._lock_order(shipment.order_id)
+    sales._expect_status(order, *RETURNABLE_ORDER)
+    if shipment.status != S.DELIVERED and shipment.status != S.RTO:
+        before = shipment.status
+        shipment.status = S.RTO
+        shipment.save(update_fields=["status", "updated_at"])
+        audit.log(actor, "update", "fulfilment_shipment", shipment.pk, {"status": before},
+                  {"status": S.RTO, "reason": reason})
+    sales._set_status(actor, order, SalesOrder.Status.RETURNED)
+    return shipment
+
+
+def _per_lot(order_item, movement_type) -> dict:
+    rows = (StockMovement.objects.filter(order_item=order_item, movement_type=movement_type)
+            .values_list("lot_id", "qty"))
+    totals: dict = {}
+    for lot_id, qty in rows:
+        totals[lot_id] = totals.get(lot_id, 0) + qty
+    return totals
+
+
+def restockable(order_item) -> dict:
+    """Units that may still go back, per lot they shipped from: shipped out minus already returned."""
+    shipped, returned = _per_lot(order_item, "ship_out"), _per_lot(order_item, "return_in")
+    return {lot_id: qty - returned.get(lot_id, 0) for lot_id, qty in sorted(shipped.items())
+            if qty - returned.get(lot_id, 0) > 0}
+
+
+@transaction.atomic
+def restock_items(*, actor, shipment_id, items) -> Shipment:
+    """After inspection, good returned units go back into the lots they shipped from. All or nothing.
+
+    `items`: [{"order_item": OrderItem, "qty": n, "reason": "inspected OK"}]. Damaged units are left out.
+    """
+    shipment = Shipment.objects.select_for_update().get(pk=shipment_id)
+    order = sales._lock_order(shipment.order_id)
+    sales._expect_status(order, SalesOrder.Status.RETURNED)
+
+    if len({line["order_item"].pk for line in items}) != len(items):
+        raise DomainError("duplicate_item", "Each order item can appear only once; set its qty instead",
+                          status_code=400)
+    plan, problems = [], []
+    for line in items:
+        item = line["order_item"]
+        if item.order_id != order.pk:
+            raise DomainError("not_in_order", f"Order item {item.pk} is not part of order {order.order_no}",
+                              {"order_item": item.pk})
+    for line in items:
+        item, qty = line["order_item"], line["qty"]
+        left = restockable(item)
+        if qty > sum(left.values()):
+            problems.append({"order_item": item.pk, "requested": qty, "restockable": sum(left.values())})
+            continue
+        for lot_id, room in left.items():
+            take = min(room, qty)
+            if take:
+                plan.append((item, lot_id, take, line["reason"]))
+                qty -= take
+            if not qty:
+                break
+    if problems:
+        raise DomainError(
+            "restock_exceeds_shipped", "More units than were shipped and not yet returned",
+            {"items": problems},
+        )
+
+    # Lock the lots in id order, like confirm, cancel and ship, so they cannot deadlock.
+    lots = {lot.pk: lot for lot in StockLot.objects.select_for_update()
+            .filter(pk__in={lot_id for _, lot_id, _, _ in plan}).order_by("id")}
+    for item, lot_id, qty, reason in plan:
+        inventory.return_in(actor=actor, order_item=item, lot=lots[lot_id], qty=qty, reason=reason)
+    audit.log(actor, "update", "fulfilment_shipment", shipment.pk,
+              after={"restocked": [{"order_item": i.pk, "lot": lot_id, "qty": q} for i, lot_id, q, _ in plan]})
+    return shipment

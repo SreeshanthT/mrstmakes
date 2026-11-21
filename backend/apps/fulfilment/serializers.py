@@ -3,6 +3,7 @@ from decimal import Decimal
 from rest_framework import serializers
 
 from apps.core import storage
+from apps.sales.models import OrderItem
 
 from .models import Shipment, ShipmentEvent
 
@@ -60,3 +61,17 @@ class ShipmentDetailSerializer(ShipmentSerializer):
 
     def get_label_url(self, shipment):
         return storage.download_url(shipment.label_key) if shipment.label_key else None
+
+
+class ReturnSerializer(serializers.Serializer):
+    reason = serializers.CharField(max_length=200, required=False, allow_blank=True, default="")
+
+
+class RestockLineSerializer(serializers.Serializer):
+    order_item = serializers.PrimaryKeyRelatedField(queryset=OrderItem.objects.all())
+    qty = serializers.IntegerField(min_value=1, max_value=10000)
+    reason = serializers.CharField(max_length=200)  # what the inspection found, e.g. "inspected OK"
+
+
+class RestockSerializer(serializers.Serializer):
+    items = RestockLineSerializer(many=True, allow_empty=False)

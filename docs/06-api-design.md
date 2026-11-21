@@ -84,8 +84,8 @@ O = Owner, Pr = Production, Pk = Packing, S = Support. Read means GET only. Ever
 |---|---|---|
 | POST `/orders/{id}/ship/` | Creates the shipment through the aggregator and deducts stock; takes `Idempotency-Key`. Answers with the shipment (no label link, since a replayed answer could hold an expired one: fetch the shipment detail). Errors: 400 bad weight or dimensions; 409 `wrong_status`; 502 `carrier_unavailable` | O, Pk |
 | GET `/shipments/`, `/shipments/{id}/` | Shipments; `?status=`, `?order=`, `?search=` on AWB and order number. The detail adds tracking events (newest first) and `label_url`, a short-lived download link; the label's storage key is never returned. Order detail lists its shipments | all |
-| POST `/shipments/{id}/return/` | Marks return or RTO | O, Pk, S |
-| POST `/shipments/{id}/restock/` | After inspection, return unit goes back to stock | O, Pk |
+| POST `/shipments/{id}/return/` | Marks return or RTO: a shipment not yet delivered becomes `rto`, a delivered one is a customer return; the order becomes `returned`. Errors: 409 `wrong_status` (lost shipment, or order not shipped/delivered) | O, Pk, S |
+| POST `/shipments/{id}/restock/` | After inspection, return unit goes back to stock. Body `{"items": [{"order_item": 7, "qty": 1, "reason": "inspected OK"}]}`; units go back with `return_in` into the lots they shipped from; damaged units are left out. Errors: 409 `wrong_status` (order not returned), `not_in_order`, `restock_exceeds_shipped` (more than shipped minus already returned) | O, Pk |
 
 **Lithophane**
 
