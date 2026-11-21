@@ -23,6 +23,7 @@ class Product(TimeStamped):
     stl_key = models.CharField(max_length=300, blank=True)  # S3 key
     weight_g = models.DecimalField(max_digits=8, decimal_places=2, default=0)
     print_minutes = models.PositiveIntegerField(default=0)
+    reorder_level = models.PositiveIntegerField(default=0)  # dashboard says "print N more" below this; 0 = off
     active = models.BooleanField(default=True)
     deleted_at = models.DateTimeField(null=True, blank=True)
 

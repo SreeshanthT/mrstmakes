@@ -58,6 +58,7 @@ Every table also has `id`, `created_at` and `updated_at` (see conventions). Only
 | stl_key | text | S3 key of the print file |
 | weight_g | numeric(8,2) | Filament per good unit |
 | print_minutes | integer | Per unit, used for the cost estimate |
+| reorder_level | integer, default 0 | The dashboard suggests "print N more" when available stock falls below it (N = 2 × reorder level − available, so stock refills to twice the level); 0 turns the alert off |
 | active | boolean | Hidden from new listings when false |
 | deleted_at | timestamptz | Soft delete |
 
