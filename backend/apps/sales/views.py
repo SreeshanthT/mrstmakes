@@ -153,10 +153,10 @@ class OrderViewSet(
     @idempotent
     def ship(self, request, pk=None):
         from apps.fulfilment import services as fulfilment
-        from apps.fulfilment.serializers import ShipSerializer, ShipmentSerializer
+        from apps.fulfilment.serializers import ShipmentDetailSerializer, ShipSerializer
 
         self.get_object()
         data = ShipSerializer(data=request.data)
         data.is_valid(raise_exception=True)
         shipment = fulfilment.ship_order(actor=request.user, order_id=pk, **data.validated_data)
-        return Response(ShipmentSerializer(shipment).data, status=201)
+        return Response(ShipmentDetailSerializer(shipment).data, status=201)
