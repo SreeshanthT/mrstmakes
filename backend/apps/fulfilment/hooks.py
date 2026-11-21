@@ -4,11 +4,13 @@ Verify first (401, nothing stored), store the raw event, answer 200 at once, app
 in the `apply_sync_event` task. The sync source is the carrier's name.
 """
 from django.db import transaction
+from rest_framework.parsers import JSONParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.core import sync
 from apps.core.exceptions import DomainError
+from apps.core.models import SyncEvent
 from apps.core.permissions import HookSignaturePermission, SignatureAuthentication
 
 from . import carriers, services
@@ -17,6 +19,7 @@ from . import carriers, services
 class ShippingHookView(APIView):
     authentication_classes = [SignatureAuthentication]
     permission_classes = [HookSignaturePermission]  # signed hook: the signature replaces the role check
+    parser_classes = [JSONParser]  # stored as-is and parsed again when applied, so JSON only
 
     def verify_signature(self, request):
         return carriers.get_carrier().verify_webhook(request)
@@ -31,6 +34,9 @@ class ShippingHookView(APIView):
             update = carrier.parse_webhook(request.data)
         except carriers.CarrierError as exc:
             raise DomainError("bad_payload", str(exc), status_code=400)
+        max_len = SyncEvent._meta.get_field("external_id").max_length
+        if not update.external_id or len(update.external_id) > max_len:
+            raise DomainError("bad_payload", f"Event id must be 1 to {max_len} characters", status_code=400)
         event = sync.record_event(carrier.name, update.external_id, request.data)
         if event is None:
             return Response({"status": "duplicate"})

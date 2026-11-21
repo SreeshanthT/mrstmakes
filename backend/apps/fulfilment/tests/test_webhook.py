@@ -103,6 +103,45 @@ class ShippingWebhookTests(ShipFixture, EagerTestCase, APITestCase):
         self.assertIn("No shipment with AWB NOPE123", event.error)
         self.assertFalse(ShipmentEvent.objects.exists())
 
+    def test_picked_up_then_lost_is_final(self):
+        self.hook("Picked Up")
+        self.refresh()
+        self.assertEqual(self.shipment.status, "picked_up")
+        self.hook("Lost")
+        self.hook("Delivered")  # a final status does not change any more
+        self.refresh()
+        self.assertEqual((self.shipment.status, self.order.status), ("lost", "shipped"))
+
+    def test_delivery_does_not_touch_an_order_that_is_no_longer_shipped(self):
+        from apps.sales.models import SalesOrder
+
+        SalesOrder.objects.filter(pk=self.order.pk).update(status="returned")
+        self.hook("Delivered")
+        self.refresh()
+        self.assertEqual((self.shipment.status, self.order.status), ("delivered", "returned"))
+
+    def test_too_long_or_empty_event_id_is_400(self):
+        for event_id in ("x" * 121, ""):
+            body = FakeCarrier.webhook_body(event_id, self.shipment.awb, "Delivered", "2026-11-20T09:00:00Z")
+            res = self.hook("Delivered", body=body)
+            self.assertEqual((res.status_code, res.data["error"]["code"]), (400, "bad_payload"), len(event_id))
+        self.assertFalse(SyncEvent.objects.exists())
+
+    def test_form_post_refused(self):
+        body = "id=evt-f&awb=x&status=Delivered&time=2026-11-20T09:00:00Z"
+        res = self.client.post(URL, data=body, content_type="application/x-www-form-urlencoded",
+                               **{HEADER: sign(body.encode())})
+        self.assertEqual(res.status_code, 415)
+        self.assertFalse(SyncEvent.objects.exists())
+
+    @override_settings(SHIPPING_CARRIER="nobody")
+    def test_config_error_is_refused_and_alerted(self):
+        body = FakeCarrier.webhook_body("evt-c", self.shipment.awb, "Delivered", "2026-11-20T09:00:00Z")
+        with self.assertLogs("apps.core.alerts", level="ERROR") as logs:
+            res = self.client.post(URL, data=body, content_type="application/json", **{HEADER: sign(body)})
+        self.assertEqual(res.status_code, 401)
+        self.assertIn("Owner alert", logs.output[0])
+
     def test_failed_event_sent_again_is_retried(self):
         self.hook("In Transit", awb="LATE-AWB", event_id="evt-late")
         self.shipment.awb = "LATE-AWB"
@@ -110,3 +149,30 @@ class ShippingWebhookTests(ShipFixture, EagerTestCase, APITestCase):
         res = self.hook("In Transit", awb="LATE-AWB", event_id="evt-late")
         self.assertEqual(res.data["status"], "received")
         self.assertEqual(SyncEvent.objects.get().status, "applied")
+
+
+
+class RecordEventTests(EagerTestCase):
+    def test_new_received_failed_and_applied(self):
+        from apps.core import sync
+
+        first = sync.record_event("fake", "e1", {"a": 1})
+        self.assertEqual(first.status, "received")
+        self.assertEqual(sync.record_event("fake", "e1", {"a": 1}).pk, first.pk)  # still received: same row
+        SyncEvent.objects.filter(pk=first.pk).update(status="failed")
+        self.assertEqual(sync.record_event("fake", "e1", {"a": 1}).pk, first.pk)  # failed: applied again
+        SyncEvent.objects.filter(pk=first.pk).update(status="applied")
+        self.assertIsNone(sync.record_event("fake", "e1", {"a": 1}))  # applied: ignored
+        self.assertEqual(SyncEvent.objects.count(), 1)
+
+    def test_concurrent_insert_returns_the_winner(self):
+        from unittest import mock
+
+        from django.db.models import QuerySet
+
+        from apps.core import sync
+
+        winner = SyncEvent.objects.create(source="fake", external_id="e2")
+        with mock.patch.object(QuerySet, "first", return_value=None):  # our lookup missed the other insert
+            got = sync.record_event("fake", "e2", {})
+        self.assertEqual(got.pk, winner.pk)

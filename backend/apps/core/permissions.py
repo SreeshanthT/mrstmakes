@@ -1,3 +1,5 @@
+import logging
+
 from rest_framework.authentication import BaseAuthentication
 from rest_framework.permissions import BasePermission
 
@@ -52,5 +54,10 @@ class HookSignaturePermission(BasePermission):
     def has_permission(self, request, view):
         try:
             return bool(view.verify_signature(request))
-        except Exception:  # noqa: BLE001 - any doubt about the signature is a refusal
+        except Exception:  # noqa: BLE001 - any doubt about the signature is a refusal ...
+            # ... but a crash here is usually configuration (no carrier, no secret): every hook is
+            # being refused, so tell the Owner instead of failing silently.
+            logging.getLogger("apps.core.alerts").exception(
+                "Owner alert: could not verify the signature of %s; all such hooks are refused", request.path
+            )
             return False
