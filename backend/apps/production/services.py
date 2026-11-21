@@ -110,15 +110,21 @@ def plan_batch(*, actor, printer, product, qty_planned=None, lithophane_units=No
         if not qty_planned:
             raise DomainError("qty_required", "qty_planned is required",
                               {"qty_planned": ["This field is required."]}, status_code=400)
+    if qty_planned < 1:
+        raise DomainError("qty_required", "qty_planned must be at least 1", {"qty_planned": qty_planned},
+                          status_code=400)
     batch = None
     for _ in range(BATCH_NO_RETRIES):
+        batch_no = next_batch_no(printer)
         try:
             with transaction.atomic():  # savepoint: a clash rolls back only this attempt
                 batch = PrintBatch.objects.create(
-                    batch_no=next_batch_no(printer), printer=printer, product=product, qty_planned=qty_planned
+                    batch_no=batch_no, printer=printer, product=product, qty_planned=qty_planned
                 )
             break
         except IntegrityError:
+            if not PrintBatch.objects.filter(batch_no=batch_no).exists():
+                raise  # some other constraint failed: not a number clash
             continue  # someone planned a batch on this printer at the same moment: read the highest again
     if batch is None:
         raise DomainError("batch_no_unavailable", "Could not issue a batch number, please retry")

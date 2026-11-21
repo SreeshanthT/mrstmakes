@@ -108,7 +108,8 @@ class BatchNumberTests(TestCase):
         PrintBatch.objects.create(batch_no=f"{self.prefix()}02", printer=self.printer, product=self.product,
                                   qty_planned=1)
         real = services.next_batch_no
-        with mock.patch.object(services, "next_batch_no", side_effect=[f"{self.prefix()}02", real(self.printer)]):
+        calls = iter([lambda printer: f"{self.prefix()}02", real])  # stale read first, then the real function
+        with mock.patch.object(services, "next_batch_no", side_effect=lambda printer: next(calls)(printer)):
             batch = self.plan()
         self.assertEqual(batch.batch_no, f"{self.prefix()}03")
 
@@ -121,6 +122,23 @@ class BatchNumberTests(TestCase):
         other = make_printer("A1-02")
         self.plan()
         self.assertEqual(self.plan(other).batch_no, f"{self.prefix(other)}01")
+
+    def test_numbers_restart_per_day(self):
+        from datetime import timedelta
+        from unittest import mock
+
+        from django.utils import timezone
+
+        self.plan()
+        self.plan()
+        tomorrow = timezone.localdate() + timedelta(days=1)
+        with mock.patch("apps.production.services.timezone.localdate", return_value=tomorrow):
+            self.assertEqual(self.plan().batch_no, f"MSM-{tomorrow:%Y%m%d}-P{self.printer.pk}-01")
+
+    def test_other_integrity_errors_are_not_retried(self):
+        with self.assertRaises(DomainError) as ctx:
+            services.plan_batch(actor=self.user, printer=self.printer, product=self.product, qty_planned=-1)
+        self.assertEqual(ctx.exception.code, "qty_required")
 
     def test_gives_up_after_retries(self):
         from unittest import mock
