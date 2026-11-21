@@ -51,10 +51,10 @@ O = Owner, Pr = Production, Pk = Packing, S = Support. Read means GET only. Ever
 
 | Method and path | What it does | Roles |
 |---|---|---|
-| GET, POST `/batches/`; GET `/batches/{id}/` | Plan a batch; the server issues the batch number | O, Pr |
+| GET, POST `/batches/`; GET `/batches/{id}/` | Plan a batch; the server issues the batch number. For a lithophane product send `lithophane_units` (ids) instead of `qty_planned`: each unit must be `approved` (or `rejected`, to reprint), of this product, of an active order, and not in another open batch (409 `lithophane_not_approved`, `unit_product_mismatch`, `order_not_active`, `unit_in_other_batch`, `qty_mismatch`; 400 `units_required`, `units_not_allowed`, `duplicate_unit`, `unit_not_found`, `qty_required`). Start moves the units to `printing` (409 `order_not_active` if an order was cancelled meanwhile); cancel puts them back to `approved`. An order whose units are on an open batch cannot be cancelled until that batch is | O, Pr |
 | POST `/batches/{id}/start/` | Print started; printer becomes busy | O, Pr |
 | POST `/batches/{id}/finish/` | Print ended; takes grams used per spool | O, Pr |
-| POST `/batches/{id}/qc/` | Good and rejected counts; creates the stock lot | O, Pr |
+| POST `/batches/{id}/qc/` | Good and rejected counts; creates the stock lot. Not for lithophane batches (409 `unit_qc_required`): their units are checked one by one | O, Pr |
 | POST `/batches/{id}/cancel/` | Cancel before QC | O, Pr |
 | GET `/batches/{id}/cost/` | Cost snapshot and cost per good unit | O |
 
@@ -149,7 +149,7 @@ Custom (unit-tracked) items get one `lithophane_unit` per qty (`LP-0001` and up,
 
 `POST /orders/{id}/cancel/` (from `new`, `confirmed`, `in_production` or `ready` to `cancelled`)
 
-Every active reservation is released with a `release` movement. Any other status gives `409 wrong_status`; an order with a lithophane unit that is `printing` or later (`printing`, `qc_done`, `rejected`) gives `409 units_in_production`.
+Every active reservation is released with a `release` movement. Any other status gives `409 wrong_status`; an order with a lithophane unit that is on an open print batch or `printing` or later (`printing`, `qc_done`, `rejected`) gives `409 units_in_production`.
 
 **Ship an order**
 

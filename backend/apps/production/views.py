@@ -15,7 +15,7 @@ from .serializers import (
 class BatchViewSet(
     mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.CreateModelMixin, viewsets.GenericViewSet
 ):
-    queryset = PrintBatch.objects.select_related("printer", "product").order_by("-id")
+    queryset = PrintBatch.objects.select_related("printer", "product").prefetch_related("lithophane_units").order_by("-id")
     serializer_class = BatchSerializer
     search_fields = ["batch_no", "product__sku"]
     roles_by_action = {"*": {OWNER, PRODUCTION}, "cost": {OWNER}}

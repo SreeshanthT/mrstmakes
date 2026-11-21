@@ -8,11 +8,14 @@ from .models import PrintBatch
 
 
 class BatchSerializer(serializers.ModelSerializer):
+    lithophane_units = serializers.SlugRelatedField(many=True, read_only=True, slug_field="unit_code")
+
     class Meta:
         model = PrintBatch
         fields = [
             "id", "batch_no", "printer", "product", "qty_planned", "qty_good", "qty_rejected",
             "status", "started_at", "ended_at", "electricity_rate", "filament_cost", "electricity_cost",
+            "lithophane_units",
         ]
         read_only_fields = [f for f in fields if f not in ("printer", "product", "qty_planned")]
 
@@ -20,7 +23,10 @@ class BatchSerializer(serializers.ModelSerializer):
 class BatchCreateSerializer(serializers.Serializer):
     printer = serializers.PrimaryKeyRelatedField(queryset=Printer.objects.all())
     product = serializers.PrimaryKeyRelatedField(queryset=Product.objects.all())
-    qty_planned = serializers.IntegerField(min_value=1)
+    qty_planned = serializers.IntegerField(min_value=1, required=False)  # from the units for lithophanes
+    lithophane_units = serializers.ListField(
+        child=serializers.IntegerField(min_value=1), required=False, allow_empty=False, max_length=200
+    )
 
 
 class SpoolUsageSerializer(serializers.Serializer):
