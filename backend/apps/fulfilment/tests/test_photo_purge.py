@@ -70,12 +70,44 @@ class PhotoPurgeTests(ShipLithophaneTests):
         self.assertIsNotNone(unit.photo_deleted_at)
         self.assertIsNone(open_unit.photo_deleted_at)
 
-    def test_rto_waits_one_window_after_the_return(self):
+    def test_rto_waits_exactly_one_window_after_the_return(self):
         order, unit, shipment = self.shipped_unit()
         fulfilment.return_shipment(actor=self.owner, shipment_id=shipment.pk, reason="refused")
-        self.assertEqual(fulfilment.purge_lithophane_photos()["purged"], 0)
-        later = timezone.now() + timedelta(days=8)
-        self.assertEqual(fulfilment.purge_lithophane_photos(now=later)["purged"], 1)
+        now = timezone.now()
+        self.assertEqual(fulfilment.purge_lithophane_photos(now=now + timedelta(days=6))["purged"], 0)
+        SalesOrder.objects.filter(pk=order.pk).update(payment_status="refunded")  # later saves do not move the clock
+        self.assertEqual(fulfilment.purge_lithophane_photos(now=now + timedelta(days=7, minutes=1))["purged"], 1)
+
+    def test_customer_return_after_delivery_is_timed_from_delivery(self):
+        order, unit, shipment = self.shipped_unit()
+        self.deliver(order, shipment, days_ago=5)
+        fulfilment.return_shipment(actor=self.owner, shipment_id=shipment.pk, reason="wrong size")
+        self.assertEqual(fulfilment.purge_lithophane_photos()["purged"], 0)  # 5 days since delivery
+        self.assertEqual(fulfilment.purge_lithophane_photos(now=timezone.now() + timedelta(days=3))["purged"], 1)
+
+    def test_lost_or_webhook_only_rto_still_purged(self):
+        from apps.fulfilment.models import ShipmentEvent
+
+        for final in ("lost", "rto"):
+            order, unit, shipment = self.shipped_unit()
+            ShipmentEvent.objects.create(shipment=shipment, status=final.upper(),
+                                         occurred_at=timezone.now() - timedelta(days=9))
+            shipment.__class__.objects.filter(pk=shipment.pk).update(status=final)  # order stays shipped
+            self.assertEqual(SalesOrder.objects.get(pk=order.pk).status, "shipped")
+            self.assertEqual(fulfilment.purge_lithophane_photos()["purged"], 1, final)
+
+    def test_bad_window_setting_alerts_and_uses_default(self):
+        from apps.core.models import Setting
+
+        order, unit, shipment = self.shipped_unit()
+        self.deliver(order, shipment, days_ago=8)
+        for bad in ("7 days", "", "-1", "7.5"):
+            Setting.objects.update_or_create(key="lithophane_return_window_days", defaults={"value": bad})
+            with self.assertLogs("apps.core.alerts", level="ERROR"):
+                result = fulfilment.purge_lithophane_photos(now=timezone.now() - timedelta(days=30))
+            self.assertEqual(result["purged"], 0, bad)
+        with self.assertLogs("apps.core.alerts", level="ERROR"):
+            self.assertEqual(fulfilment.purge_lithophane_photos()["purged"], 1)  # default 7 days applies
 
     def test_detail_has_no_photo_link_after_purge(self):
         order, unit, shipment = self.shipped_unit()
