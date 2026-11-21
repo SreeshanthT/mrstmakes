@@ -43,8 +43,9 @@ class ListingSerializer(serializers.ModelSerializer):
         return self._to_push(listing)
 
     def get_needs_push(self, listing):
-        to_push = self._to_push(listing)
-        return to_push is not None and to_push != listing.qty_pushed
+        from . import services
+
+        return services.needs_push(listing, self._to_push(listing))
 
     class Meta:
         model = ChannelListing
@@ -142,5 +143,5 @@ class OrderDetailSerializer(OrderSerializer):
 
 
 class MarkPushedSerializer(serializers.Serializer):
-    # what was entered on the marketplace; leave out to record the figure the API showed (qty_to_push)
-    qty = serializers.IntegerField(min_value=0, max_value=100000, required=False)
+    # exactly the figure entered on the marketplace (the shown qty_to_push may have changed since)
+    qty = serializers.IntegerField(min_value=0, max_value=100000)

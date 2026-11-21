@@ -490,6 +490,8 @@ class QtyToPushTests(ApiTestCase):
 
         self.assertEqual(list(self.row({"needs_push": "true"})), ["DSK-001"])
         res = self.client.post(f"/api/v1/listings/{self.listing.pk}/mark-pushed/", {}, format="json")
+        self.assertEqual(res.status_code, 400)  # qty is required: exactly what was typed on the marketplace
+        res = self.client.post(f"/api/v1/listings/{self.listing.pk}/mark-pushed/", {"qty": 4}, format="json")
         self.assertEqual(res.status_code, 200, res.data)
         self.assertEqual((res.data["qty_pushed"], res.data["needs_push"]), (4, False))
         self.assertIsNotNone(res.data["last_synced_at"])
@@ -505,7 +507,7 @@ class QtyToPushTests(ApiTestCase):
         lst = ChannelListing.objects.create(product=litho, channel=self.amazon, price=Decimal("899"))
         row = self.row()["LTH-A5"]
         self.assertEqual((row["qty_to_push"], row["needs_push"]), (None, False))
-        res = self.client.post(f"/api/v1/listings/{lst.pk}/mark-pushed/", {}, format="json")
+        res = self.client.post(f"/api/v1/listings/{lst.pk}/mark-pushed/", {"qty": 1}, format="json")
         self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "no_stock_figure"))
 
     def test_bad_buffer_setting_is_409(self):
@@ -516,10 +518,39 @@ class QtyToPushTests(ApiTestCase):
             res = self.client.get("/api/v1/listings/")
             self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "invalid_setting"), bad)
 
+    def test_bad_setting_refused_before_anything_is_saved(self):
+        from apps.core.models import AuditLog, Setting
+
+        Setting.objects.create(key="channel_stock_buffer", value="1.5")
+        res = self.client.post(f"/api/v1/listings/{self.listing.pk}/mark-pushed/", {"qty": 3}, format="json")
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "invalid_setting"))
+        res = self.client.patch(f"/api/v1/listings/{self.listing.pk}/", {"price": "250.00"}, format="json")
+        self.assertEqual(res.status_code, 409)
+        res = self.client.post("/api/v1/listings/", {"product": make_product("NEW-1").pk,
+                                                     "channel": self.amazon.pk, "price": "10"}, format="json")
+        self.assertEqual(res.status_code, 409)
+        self.listing.refresh_from_db()
+        self.assertEqual((self.listing.qty_pushed, self.listing.price, self.listing.last_synced_at),
+                         (0, Decimal("199.00"), None))
+        self.assertFalse(AuditLog.objects.filter(table_name="sales_channellisting").exists())
+        from apps.sales.models import ChannelListing
+
+        self.assertEqual(ChannelListing.objects.count(), 1)
+
+    def test_inactive_product_or_channel_never_needs_push(self):
+        self.dino.active = False
+        self.dino.save()
+        self.assertEqual(self.row({"needs_push": "true"}), {})
+        self.dino.active = True
+        self.dino.save()
+        self.amazon.active = False
+        self.amazon.save()
+        self.assertEqual(self.row({"needs_push": "true"}), {})
+
     def test_other_roles_refused(self):
         for role in ("Production", "Packing", "Support"):
             self.login(role)
-            res = self.client.post(f"/api/v1/listings/{self.listing.pk}/mark-pushed/", {}, format="json")
+            res = self.client.post(f"/api/v1/listings/{self.listing.pk}/mark-pushed/", {"qty": 1}, format="json")
             self.assertEqual(res.status_code, 403, role)
 
     def test_query_count_does_not_grow_with_listings(self):
@@ -530,7 +561,11 @@ class QtyToPushTests(ApiTestCase):
 
         with CaptureQueriesContext(connection) as first:
             self.row()
+        with CaptureQueriesContext(connection) as first_filtered:
+            self.row({"needs_push": "true"})
         for i in range(4):
             ChannelListing.objects.create(product=make_product(f"P-{i}"), channel=self.amazon, price=Decimal("10"))
         with self.assertNumQueries(len(first.captured_queries)):
             self.row()
+        with self.assertNumQueries(len(first_filtered.captured_queries)):
+            self.row({"needs_push": "true"})

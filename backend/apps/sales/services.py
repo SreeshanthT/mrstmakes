@@ -460,14 +460,19 @@ def qty_to_push(listing, available=None, buffer=None):
     return max(0, available - (stock_buffer() if buffer is None else buffer))
 
 
+def needs_push(listing, to_push) -> bool:
+    """A figure is due when it differs from what was last entered, for active products on active channels."""
+    return (to_push is not None and to_push != listing.qty_pushed
+            and listing.product.active and listing.product.deleted_at is None and listing.channel.active)
+
+
 @transaction.atomic
-def mark_pushed(*, actor, listing_id, qty=None) -> ChannelListing:
-    """The Owner updated the figure on Amazon or Flipkart by hand: record what was pushed and when."""
+def mark_pushed(*, actor, listing_id, qty) -> ChannelListing:
+    """The Owner updated the figure on Amazon or Flipkart by hand: record exactly what they entered and when."""
+    stock_buffer()  # a bad setting is refused before anything is written
     listing = ChannelListing.objects.select_for_update().select_related("product", "channel").get(pk=listing_id)
-    if qty is None:
-        qty = qty_to_push(listing)
-        if qty is None:
-            raise DomainError("no_stock_figure", f"{listing.product.sku} is made to order; it has no stock figure")
+    if listing.product.tracking_level != Product.Tracking.BATCH:
+        raise DomainError("no_stock_figure", f"{listing.product.sku} is made to order; it has no stock figure")
     before = {"qty_pushed": listing.qty_pushed,
               "last_synced_at": listing.last_synced_at.isoformat() if listing.last_synced_at else None}
     listing.qty_pushed = qty
