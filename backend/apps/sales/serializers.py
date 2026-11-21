@@ -120,4 +120,7 @@ class OrderDetailSerializer(OrderSerializer):
     def get_shipments(self, order):
         from apps.fulfilment.serializers import ShipmentSummarySerializer
 
-        return ShipmentSummarySerializer(order.shipments.order_by("-shipped_at", "-id"), many=True).data
+        from django.db.models import F
+
+        shipments = order.shipments.order_by(F("shipped_at").desc(nulls_last=True), "-id")
+        return ShipmentSummarySerializer(shipments, many=True).data

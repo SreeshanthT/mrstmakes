@@ -34,10 +34,12 @@ class ShipmentApiTests(ShipFixture, APITestCase):
             self.assertEqual(self.get(role, f"/api/v1/shipments/{self.first.pk}/").status_code, 200, role)
 
     def test_anonymous_refused_and_read_only(self):
-        self.assertEqual(self.client.get("/api/v1/shipments/").status_code, 401)
+        res = self.client.get("/api/v1/shipments/")
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (401, "not_authenticated"))
         self.client.force_authenticate(self.owner)
-        self.assertEqual(self.client.post("/api/v1/shipments/", {}, format="json").status_code, 403)
-        self.assertEqual(self.client.delete(f"/api/v1/shipments/{self.first.pk}/").status_code, 403)
+        for res in (self.client.post("/api/v1/shipments/", {}, format="json"),
+                    self.client.delete(f"/api/v1/shipments/{self.first.pk}/")):
+            self.assertEqual((res.status_code, res.data["error"]["code"]), (403, "permission_denied"))
 
     def test_packing_finds_by_awb_and_downloads_label(self):
         res = self.get("Packing", "/api/v1/shipments/", {"search": self.second.awb})
@@ -61,7 +63,9 @@ class ShipmentApiTests(ShipFixture, APITestCase):
         res = self.client.post(f"/api/v1/orders/{self.ready_order().pk}/ship/",
                                {"weight_g": 380, "dimensions_cm": [20, 15, 8]}, format="json")
         self.assertNotIn("label_key", res.data)
-        self.assertTrue(res.data["label_url"])
+        # no link in a response that may be replayed after the link expired; the detail gives a fresh one
+        self.assertNotIn("label_url", res.data)
+        self.assertTrue(self.get("Owner", f"/api/v1/shipments/{res.data['id']}/").data["label_url"])
 
     def test_filters(self):
         self.second.status = "in_transit"
@@ -80,6 +84,15 @@ class ShipmentApiTests(ShipFixture, APITestCase):
             ShipmentEvent.objects.create(shipment=self.first, status=status, occurred_at=now - timedelta(hours=hours))
         events = self.get("Production", f"/api/v1/shipments/{self.first.pk}/").data["events"]
         self.assertEqual([e["status"] for e in events], ["out_for_delivery", "in_transit", "picked_up"])
+
+    def test_unshipped_rows_sort_last_and_ordering_is_limited(self):
+        from apps.fulfilment.models import Shipment
+
+        odd = Shipment.objects.create(order=self.first.order, awb="NO-DATE-1")
+        ids = [s["id"] for s in self.get("Owner", "/api/v1/shipments/").data["results"]]
+        self.assertEqual(ids[-1], odd.pk)
+        by_awb = [s["awb"] for s in self.get("Owner", "/api/v1/shipments/", {"ordering": "awb"}).data["results"]]
+        self.assertEqual(by_awb, sorted(by_awb))
 
     def test_order_detail_shows_shipments(self):
         shipments = self.get("Support", f"/api/v1/orders/{self.first.order_id}/").data["shipments"]
