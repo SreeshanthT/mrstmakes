@@ -1,6 +1,4 @@
-import sys
-
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 
 from apps.inventory.services import run_ledger_check
 
@@ -13,6 +11,5 @@ class Command(BaseCommand):
         for m in mismatches:
             self.stdout.write(f"lot {m['lot_id']}: cached {m['cached']} ledger {m['ledger']}")
         if mismatches:
-            self.stderr.write(f"{len(mismatches)} lot(s) do not match their ledger")
-            sys.exit(1)
+            raise CommandError(f"{len(mismatches)} lot(s) do not match their ledger", returncode=1)
         self.stdout.write("ledger OK")

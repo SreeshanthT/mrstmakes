@@ -157,12 +157,20 @@ def recompute(lot) -> dict:
 
 
 def find_mismatches() -> list[dict]:
-    """Lots whose cached numbers differ from their ledger. A non-empty list should alert the Owner."""
+    """Lots whose cached numbers differ from their ledger. A non-empty list should alert the Owner.
+
+    Each lot is re-read under its row lock just before its movements are summed. Every stock write
+    holds that lock while it changes the lot and adds its movement, so a write that commits during the
+    scan is either fully before or fully after the comparison: no false alarm from a busy night.
+    """
     bad = []
-    for lot in StockLot.objects.all():
-        expected = recompute(lot)
-        if expected != {"on_hand": lot.on_hand, "reserved": lot.reserved}:
-            bad.append({"lot_id": lot.pk, "cached": {"on_hand": lot.on_hand, "reserved": lot.reserved}, "ledger": expected})
+    for lot_id in StockLot.objects.order_by("id").values_list("id", flat=True):
+        with transaction.atomic():
+            lot = StockLot.objects.select_for_update().get(pk=lot_id)
+            expected = recompute(lot)
+        cached = {"on_hand": lot.on_hand, "reserved": lot.reserved}
+        if expected != cached:
+            bad.append({"lot_id": lot.pk, "cached": cached, "ledger": expected})
     return bad
 
 
@@ -201,5 +209,7 @@ def last_ledger_check() -> dict | None:
     try:
         data = json.loads(row.value)
     except ValueError:
+        return None
+    if not isinstance(data, dict):  # e.g. edited by hand in the admin
         return None
     return {"at": data.get("at"), "count": data.get("count", 0), "mismatch": bool(data.get("count"))}

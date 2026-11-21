@@ -19,13 +19,15 @@ class LedgerCheckCommandTests(TestCase):
         _, self.lot = finished_batch_lot(self.owner, make_product(), make_printer(), make_spool(), qty=9, good=9)
 
     def run_command(self):
+        from django.core.management.base import CommandError
+
         out, err = StringIO(), StringIO()
         try:
             call_command("check_stock_ledger", stdout=out, stderr=err)
-            code = 0
-        except SystemExit as exc:
-            code = exc.code
-        return code, out.getvalue(), err.getvalue()
+            code, message = 0, ""
+        except CommandError as exc:
+            code, message = exc.returncode, str(exc)
+        return code, out.getvalue(), message
 
     def test_clean_ledger_exits_0(self):
         with self.assertNoLogs("apps.core.alerts", level="ERROR"):
@@ -46,6 +48,10 @@ class LedgerCheckCommandTests(TestCase):
         stored = json.loads(Setting.objects.get(key=LEDGER_CHECK_KEY).value)
         self.assertEqual((stored["count"], stored["lots"]), (1, [self.lot.pk]))
         self.assertEqual(last_ledger_check()["count"], 1)
+
+    def test_stored_value_that_is_not_an_object_is_ignored(self):
+        Setting.objects.create(key=LEDGER_CHECK_KEY, value="0")
+        self.assertIsNone(last_ledger_check())
 
     def test_task_and_schedule(self):
         StockLot.objects.filter(pk=self.lot.pk).update(reserved=3)

@@ -266,7 +266,7 @@ Printing is blocked until `approved_at` is set. A rejected unit goes back to `pr
 | value | text | Parsed by the app; typed per key |
 | updated_by | FK | Staff user |
 
-Changing a setting never rewrites old batches, because batches keep their own snapshots.
+Changing a setting never rewrites old batches, because batches keep their own snapshots. Besides the Owner's keys the table also holds system rows written by jobs (for example `ledger_check_last`); those are not listed or editable through `/settings/`.
 
 **audit_log** (append-only)
 
