@@ -131,3 +131,103 @@ class LithophaneOrderApiTests(APITestCase):
         res = self.client.post(f"/api/v1/orders/{self.oid}/cancel/")
         self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "units_in_production"))
         self.assertEqual(res.data["error"]["fields"], {"units": 1})
+
+
+class LithophaneApiTests(APITestCase):
+    def setUp(self):
+        import tempfile
+
+        from django.test import override_settings
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        override = override_settings(MEDIA_ROOT=tmp.name, AWS_STORAGE_BUCKET="")
+        override.enable()
+        self.addCleanup(override.disable)
+        self.users = {r: make_user(r.lower(), r) for r in ("Owner", "Production", "Packing", "Support")}
+        litho = make_product("LTH-A5", name="Lithophane A5", tracking_level="unit")
+        order = sales.create_order(
+            actor=self.users["Owner"], channel=Channel.objects.get(code="whatsapp"),
+            customer=Customer.objects.create(name="Anu"), items=[{"product": litho, "qty": 1}],
+        )
+        self.order = sales.confirm_order(actor=self.users["Owner"], order_id=order.pk)
+        self.unit = LithophaneUnit.objects.get()
+        self.url = f"/api/v1/lithophane/{self.unit.pk}/"
+        self.consent = "2026-11-18T10:00:00Z"
+
+    def as_(self, role):
+        self.client.force_authenticate(self.users[role])
+
+    def post(self, role, action, body=None):
+        self.as_(role)
+        return self.client.post(f"{self.url}{action}/", body or {}, format="json")
+
+    def photo(self, role="Support", **kw):
+        return self.post(role, "photo", {"consent_at": self.consent, "content_type": "image/jpeg", "size": "A5", **kw})
+
+    def test_full_path_photo_preview_approve(self):
+        res = self.photo()
+        self.assertEqual((res.status_code, res.data["status"], res.data["has_photo"]), (200, "awaiting_photo", True))
+        self.client.force_authenticate(None)  # the upload link itself is the permission
+        self.assertEqual(self.client.put(res.data["upload_url"], data=b"JPEG", content_type="image/jpeg").status_code, 200)
+
+        res = self.post("Support", "preview", {"content_type": "image/png"})
+        self.assertEqual((res.status_code, res.data["status"]), (200, "preview_sent"))
+        res = self.post("Owner", "approve")
+        self.assertEqual((res.status_code, res.data["status"]), (200, "approved"))
+        self.unit.refresh_from_db()
+        self.assertIsNotNone(self.unit.approved_at)
+        self.assertEqual((self.unit.photo_key, self.unit.preview_key, self.unit.size),
+                         (f"lithophane/{self.unit.unit_code}/photo.jpg", f"lithophane/{self.unit.unit_code}/preview.png", "A5"))
+
+        self.as_("Production")
+        detail = self.client.get(self.url).data
+        for key in ("photo_key", "preview_key"):
+            self.assertNotIn(key, detail)
+        self.client.force_authenticate(None)
+        self.assertEqual(self.client.get(detail["photo_url"]).content, b"JPEG")
+
+    def test_photo_needs_consent_not_in_the_future_and_an_image(self):
+        for body in ({"content_type": "image/jpeg"},
+                     {"consent_at": "2099-01-01T00:00:00Z", "content_type": "image/jpeg"},
+                     {"consent_at": self.consent, "content_type": "application/pdf"}):
+            res = self.post("Support", "photo", body)
+            self.assertEqual((res.status_code, res.data["error"]["code"]), (400, "validation_error"), body)
+        self.unit.refresh_from_db()
+        self.assertEqual(self.unit.photo_key, "")
+
+    def test_order_of_steps(self):
+        res = self.post("Owner", "approve")
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "wrong_status"))
+        res = self.post("Owner", "preview", {"content_type": "image/png"})
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "photo_missing"))
+        self.photo()
+        self.post("Owner", "preview", {"content_type": "image/png"})
+        res = self.photo()  # a new photo throws the preview away
+        self.assertEqual((res.data["status"], res.data["has_preview"]), ("awaiting_photo", False))
+        self.post("Owner", "preview", {"content_type": "image/png"})
+        self.post("Owner", "approve")
+        res = self.photo()
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "wrong_status"))
+
+    def test_cancelled_order_refused(self):
+        sales.cancel_order(actor=self.users["Owner"], order_id=self.order.pk)
+        res = self.photo()
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "order_not_active"))
+
+    def test_roles(self):
+        self.as_("Packing")
+        self.assertEqual(self.client.get("/api/v1/lithophane/").status_code, 403)
+        self.assertEqual(self.photo("Packing").status_code, 403)
+        self.as_("Production")
+        self.assertEqual(self.client.get("/api/v1/lithophane/").status_code, 200)
+        for action, body in (("photo", {"consent_at": self.consent, "content_type": "image/jpeg"}),
+                             ("preview", {"content_type": "image/png"}), ("approve", {})):
+            self.assertEqual(self.post("Production", action, body).status_code, 403, action)
+
+    def test_filters(self):
+        self.as_("Support")
+        self.assertEqual(self.client.get("/api/v1/lithophane/", {"status": "awaiting_photo"}).data["count"], 1)
+        self.assertEqual(self.client.get("/api/v1/lithophane/", {"status": "approved"}).data["count"], 0)
+        self.assertEqual(self.client.get("/api/v1/lithophane/", {"order": self.order.pk}).data["count"], 1)
+        self.assertEqual(self.client.get("/api/v1/lithophane/", {"search": "LP-0001"}).data["count"], 1)

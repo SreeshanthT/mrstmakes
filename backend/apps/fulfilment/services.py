@@ -267,3 +267,83 @@ def create_lithophane_units(*, actor, order_item, retries=5) -> list[LithophaneU
         audit.log(actor, "create", "fulfilment_lithophaneunit", unit.pk,
                   after={"unit_code": unit.unit_code, "order_item": order_item.pk, "status": unit.status})
     return units
+
+
+# ---- lithophane photo, preview and approval (docs/06 "Approve a lithophane") ----------------
+
+U = LithophaneUnit.Status
+IMAGE_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/heic": "heic"}
+ACTIVE_ORDER = (SalesOrder.Status.CONFIRMED, SalesOrder.Status.IN_PRODUCTION)
+
+
+def _lock_unit(unit_id) -> LithophaneUnit:
+    unit = LithophaneUnit.objects.select_for_update().select_related("order_item__order").get(pk=unit_id)
+    order = unit.order_item.order
+    if order.status not in ACTIVE_ORDER:
+        raise DomainError(
+            "order_not_active", f"Order {order.order_no} is {order.status}; its lithophanes cannot change",
+            {"order_status": order.status},
+        )
+    return unit
+
+
+def _expect_unit_status(unit, *allowed):
+    if unit.status not in allowed:
+        raise DomainError(
+            "wrong_status", f"Lithophane is {unit.status}; this needs {' or '.join(allowed)}", {"status": unit.status}
+        )
+
+
+def _image_key(unit, kind, content_type) -> str:
+    return f"lithophane/{unit.unit_code}/{kind}.{IMAGE_TYPES[content_type]}"
+
+
+def _log_unit(actor, unit, before, **after):
+    audit.log(actor, "update", "fulfilment_lithophaneunit", unit.pk, before, after)
+
+
+@transaction.atomic
+def record_photo(*, actor, unit_id, consent_at, content_type, size="") -> tuple[LithophaneUnit, str]:
+    """The customer's photo, with the time they consented to its use. Returns (unit, upload link).
+
+    A new photo after a preview throws the preview away: the unit goes back to `awaiting_photo`.
+    """
+    unit = _lock_unit(unit_id)
+    _expect_unit_status(unit, U.AWAITING_PHOTO, U.PREVIEW_SENT)
+    before = {"status": unit.status, "photo_key": unit.photo_key}
+    unit.photo_key = _image_key(unit, "photo", content_type)
+    unit.consent_at = consent_at
+    if size:
+        unit.size = size
+    unit.preview_key = ""
+    unit.status = U.AWAITING_PHOTO
+    unit.save()
+    _log_unit(actor, unit, before, status=unit.status, photo_key=unit.photo_key, consent_at=consent_at.isoformat())
+    return unit, storage.upload_url(unit.photo_key, content_type)
+
+
+@transaction.atomic
+def record_preview(*, actor, unit_id, content_type) -> tuple[LithophaneUnit, str]:
+    """The preview image sent to the customer for approval. Returns (unit, upload link)."""
+    unit = _lock_unit(unit_id)
+    _expect_unit_status(unit, U.AWAITING_PHOTO, U.PREVIEW_SENT)
+    if not unit.photo_key:
+        raise DomainError("photo_missing", "Upload the customer's photo before the preview")
+    before = {"status": unit.status}
+    unit.preview_key = _image_key(unit, "preview", content_type)
+    unit.status = U.PREVIEW_SENT
+    unit.save()
+    _log_unit(actor, unit, before, status=unit.status, preview_key=unit.preview_key)
+    return unit, storage.upload_url(unit.preview_key, content_type)
+
+
+@transaction.atomic
+def approve_unit(*, actor, unit_id) -> LithophaneUnit:
+    """The customer said OK to the preview: printing is unlocked."""
+    unit = _lock_unit(unit_id)
+    _expect_unit_status(unit, U.PREVIEW_SENT)
+    unit.status = U.APPROVED
+    unit.approved_at = timezone.now()
+    unit.save()
+    _log_unit(actor, unit, {"status": U.PREVIEW_SENT}, status=unit.status, approved_at=unit.approved_at.isoformat())
+    return unit

@@ -5,7 +5,7 @@ from rest_framework import serializers
 from apps.core import storage
 from apps.sales.models import OrderItem
 
-from .models import Shipment, ShipmentEvent
+from .models import LithophaneUnit, Shipment, ShipmentEvent
 
 
 class ShipSerializer(serializers.Serializer):
@@ -75,3 +75,66 @@ class RestockLineSerializer(serializers.Serializer):
 
 class RestockSerializer(serializers.Serializer):
     items = RestockLineSerializer(many=True, allow_empty=False)
+
+
+class LithophaneUnitSerializer(serializers.ModelSerializer):
+    """Storage keys are never returned; the detail gives short-lived links."""
+
+    order = serializers.IntegerField(source="order_item.order_id", read_only=True)
+    order_no = serializers.CharField(source="order_item.order.order_no", read_only=True)
+    has_photo = serializers.SerializerMethodField()
+    has_preview = serializers.SerializerMethodField()
+
+    class Meta:
+        model = LithophaneUnit
+        fields = [
+            "id", "unit_code", "order", "order_no", "order_item", "status", "size", "consent_at", "approved_at",
+            "batch", "has_photo", "has_preview", "photo_deleted_at", "created_at", "updated_at",
+        ]
+        read_only_fields = fields
+
+    def get_has_photo(self, unit):
+        return bool(unit.photo_key) and unit.photo_deleted_at is None
+
+    def get_has_preview(self, unit):
+        return bool(unit.preview_key)
+
+
+class LithophaneUnitDetailSerializer(LithophaneUnitSerializer):
+    photo_url = serializers.SerializerMethodField()
+    preview_url = serializers.SerializerMethodField()
+
+    class Meta(LithophaneUnitSerializer.Meta):
+        fields = LithophaneUnitSerializer.Meta.fields + ["photo_url", "preview_url"]
+        read_only_fields = fields
+
+    def get_photo_url(self, unit):
+        return storage.download_url(unit.photo_key) if self.get_has_photo(unit) else None
+
+    def get_preview_url(self, unit):
+        return storage.download_url(unit.preview_key) if unit.preview_key else None
+
+
+def _image_type(value):
+    from .services import IMAGE_TYPES
+
+    if value not in IMAGE_TYPES:
+        raise serializers.ValidationError(f"Must be one of {', '.join(sorted(IMAGE_TYPES))}.")
+    return value
+
+
+class PhotoSerializer(serializers.Serializer):
+    consent_at = serializers.DateTimeField()  # when the customer agreed to the photo being used
+    content_type = serializers.CharField(validators=[_image_type])
+    size = serializers.CharField(max_length=20, required=False, allow_blank=True, default="")
+
+    def validate_consent_at(self, value):
+        from django.utils import timezone
+
+        if value > timezone.now():
+            raise serializers.ValidationError("Consent cannot be in the future.")
+        return value
+
+
+class PreviewSerializer(serializers.Serializer):
+    content_type = serializers.CharField(validators=[_image_type])

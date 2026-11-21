@@ -4,12 +4,15 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from apps.core.idempotency import idempotent
-from apps.core.permissions import ANY, OWNER, PACKING, SUPPORT
+from apps.core.permissions import ANY, OWNER, PACKING, PRODUCTION, SUPPORT
 
 from . import services
 
-from .models import Shipment
-from .serializers import RestockSerializer, ReturnSerializer, ShipmentDetailSerializer, ShipmentSerializer
+from .models import LithophaneUnit, Shipment
+from .serializers import (
+    LithophaneUnitDetailSerializer, LithophaneUnitSerializer, PhotoSerializer, PreviewSerializer,
+    RestockSerializer, ReturnSerializer, ShipmentDetailSerializer, ShipmentSerializer,
+)
 
 
 def _is_id(value: str) -> bool:
@@ -58,3 +61,53 @@ class ShipmentViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets
         data = RestockSerializer(data=request.data)
         data.is_valid(raise_exception=True)
         return self._detail(services.restock_items(actor=request.user, shipment_id=pk, **data.validated_data))
+
+
+class LithophaneViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
+    queryset = LithophaneUnit.objects.select_related("order_item__order").order_by("-id")
+    search_fields = ["unit_code", "order_item__order__order_no"]
+    ordering_fields = ["created_at", "status", "unit_code", "approved_at"]
+    roles_by_action = {
+        "list": {OWNER, PRODUCTION, SUPPORT}, "retrieve": {OWNER, PRODUCTION, SUPPORT},
+        "photo": {OWNER, SUPPORT}, "preview": {OWNER, SUPPORT}, "approve": {OWNER, SUPPORT},
+    }
+
+    def get_serializer_class(self):
+        return LithophaneUnitSerializer if self.action == "list" else LithophaneUnitDetailSerializer
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        params = self.request.query_params
+        if params.get("status"):
+            qs = qs.filter(status=params["status"])
+        if params.get("order"):
+            qs = qs.filter(order_item__order_id=params["order"]) if _is_id(params["order"]) else qs.none()
+        return qs
+
+    def _answer(self, unit, upload_url=None):
+        unit = LithophaneUnit.objects.select_related("order_item__order").get(pk=unit.pk)
+        data = LithophaneUnitDetailSerializer(unit).data
+        if upload_url:
+            data["upload_url"] = upload_url  # PUT the image here with the same Content-Type
+        return Response(data)
+
+    @action(detail=True, methods=["post"])
+    def photo(self, request, pk=None):
+        self.get_object()
+        data = PhotoSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        unit, link = services.record_photo(actor=request.user, unit_id=pk, **data.validated_data)
+        return self._answer(unit, link)
+
+    @action(detail=True, methods=["post"])
+    def preview(self, request, pk=None):
+        self.get_object()
+        data = PreviewSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        unit, link = services.record_preview(actor=request.user, unit_id=pk, **data.validated_data)
+        return self._answer(unit, link)
+
+    @action(detail=True, methods=["post"])
+    def approve(self, request, pk=None):
+        self.get_object()
+        return self._answer(services.approve_unit(actor=request.user, unit_id=pk))
