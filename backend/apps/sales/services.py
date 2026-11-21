@@ -246,6 +246,18 @@ def _batch_items(order):
     return [i for i in order.items.select_related("product") if i.product.tracking_level == Product.Tracking.BATCH]
 
 
+def lock_order_lots(order) -> None:
+    """Lock the lots behind the order's active reservations in id order (as confirm does) so that
+    confirm, cancel and ship never lock the same lots in different orders and deadlock."""
+    list(
+        StockLot.objects.select_for_update()
+        .filter(reservations__order_item__order=order, reservations__status=StockReservation.Status.ACTIVE)
+        .order_by("id")
+        .distinct()
+        .values_list("id", flat=True)
+    )
+
+
 def refresh_order_status(order, actor=None) -> SalesOrder:
     """A confirmed order is ready when every batch-tracked item is fully reserved.
 
@@ -306,13 +318,7 @@ def cancel_order(*, actor, order_id) -> SalesOrder:
     """Cancel before shipping and give back every reservation."""
     order = _lock_order(order_id)
     _expect_status(order, *CANCELLABLE)
-    # Lock the lots up front in id order, the same order confirm uses, so cancel and confirm cannot deadlock.
-    list(
-        StockLot.objects.select_for_update()
-        .filter(reservations__order_item__order=order, reservations__status=StockReservation.Status.ACTIVE)
-        .order_by("id")
-        .values_list("id", flat=True)
-    )
+    lock_order_lots(order)
     for item in order.items.all():
         inventory.release(actor=actor, order_item=item)
     _set_status(actor, order, SalesOrder.Status.CANCELLED)

@@ -82,6 +82,50 @@ class ShipOrderServiceTests(ShipFixture, TestCase):
             self.ship(order)
         self.assertEqual(ctx.exception.code, "wrong_status")
 
+    def test_label_link_is_downloaded_and_stored(self):
+        import io
+
+        from apps.fulfilment.carriers import CreatedShipment
+
+        order = self.ready_order()
+        booked = CreatedShipment(carrier="Link Express", awb="LX 123/45", label_url="https://agg.example/l.pdf")
+        with mock.patch("apps.fulfilment.carriers.create_shipment", return_value=booked), \
+                mock.patch("urllib.request.urlopen", return_value=io.BytesIO(b"%PDF-link")) as urlopen:
+            shipment = self.ship(order)
+        urlopen.assert_called_once()
+        self.assertEqual(shipment.label_key, f"labels/{order.order_no}/LX_123_45.pdf")  # AWB made key-safe
+        self.assertEqual(storage.read_bytes(shipment.label_key), b"%PDF-link")
+
+    def test_label_download_failure_is_502_and_awb_logged(self):
+        from apps.fulfilment.carriers import CreatedShipment
+
+        order = self.ready_order()
+        booked = CreatedShipment(carrier="Link Express", awb="LX1", label_url="https://agg.example/l.pdf")
+        with mock.patch("apps.fulfilment.carriers.create_shipment", return_value=booked), \
+                mock.patch("urllib.request.urlopen", side_effect=OSError("timed out")):
+            with self.assertLogs("apps.fulfilment", level="WARNING") as logs:
+                with self.assertRaises(DomainError) as ctx:
+                    self.ship(order)
+        self.assertEqual((ctx.exception.code, ctx.exception.status_code), ("carrier_unavailable", 502))
+        self.assertTrue(any("cancel AWB LX1" in line for line in logs.output))
+        order.refresh_from_db()
+        self.assertEqual(order.status, "ready")
+
+    def test_second_ship_does_not_book_another_label(self):
+        order = self.ready_order()
+        self.ship(order)
+        with mock.patch("apps.fulfilment.carriers.create_shipment") as book:
+            with self.assertRaises(DomainError) as ctx:
+                self.ship(order)
+        self.assertEqual(ctx.exception.code, "wrong_status")
+        book.assert_not_called()
+
+    def test_every_booking_is_logged(self):
+        order = self.ready_order()
+        with self.assertLogs("apps.fulfilment", level="WARNING") as logs:
+            shipment = self.ship(order)
+        self.assertIn(f"booked AWB {shipment.awb}", logs.output[0])
+
     def test_db_failure_after_booking_logs_awb_and_rolls_back(self):
         order = self.ready_order()
         before = available_for(self.dino)

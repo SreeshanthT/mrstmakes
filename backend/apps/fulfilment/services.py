@@ -1,5 +1,7 @@
 """Shipping rules. Views call these; the shipping webhook can too."""
 import logging
+import re
+import urllib.request
 
 from django.db import transaction
 from django.utils import timezone
@@ -14,42 +16,64 @@ from . import carriers
 from .models import Shipment
 
 log = logging.getLogger("apps.fulfilment")
+LABEL_DOWNLOAD_TIMEOUT = 15  # seconds
 
 
 def label_key_for(order, awb) -> str:
-    return f"labels/{order.order_no}/{awb}.pdf"
+    safe_awb = re.sub(r"[^A-Za-z0-9._-]", "_", awb) or "label"
+    return f"labels/{order.order_no}/{safe_awb}.pdf"
 
 
+def _label_bytes(booked) -> bytes:
+    """The label itself, downloading it when the aggregator only gives a link."""
+    if booked.label_bytes:
+        return booked.label_bytes
+    if not booked.label_url:
+        raise carriers.unavailable(f"no label returned for AWB {booked.awb}")
+    try:
+        with urllib.request.urlopen(booked.label_url, timeout=LABEL_DOWNLOAD_TIMEOUT) as response:  # noqa: S310
+            data = response.read()
+    except OSError as exc:  # URLError, HTTPError and timeouts are all OSErrors
+        raise carriers.unavailable(f"could not download the label for AWB {booked.awb}: {exc}") from exc
+    if not data:
+        raise carriers.unavailable(f"empty label for AWB {booked.awb}")
+    return data
+
+
+@transaction.atomic
 def ship_order(*, actor, order_id, weight_g, dimensions_cm) -> Shipment:
-    """ready -> shipped: book a courier and label, then deduct stock. docs/06 "Ship an order"."""
-    order = SalesOrder.objects.get(pk=order_id)
+    """ready -> shipped: book a courier and label, then deduct stock. docs/06 "Ship an order".
+
+    The order row stays locked while the aggregator is called, so two ship requests for one
+    order cannot both book a label: the second waits, then sees `shipped` and gets 409.
+    A carrier failure (502) raises before anything is written, so the rollback leaves no trace.
+
+    NOT COVERED by the transaction: the label booked at the aggregator. Every booking is logged
+    ("booked AWB ...") before it is recorded and again on commit ("recorded AWB ..."); a booked
+    AWB without a recorded line was rolled back and must be cancelled by hand in the aggregator's panel.
+    """
+    order = sales._lock_order(order_id)
     sales._expect_status(order, SalesOrder.Status.READY)
 
-    # 1. The carrier first, outside any transaction: if it fails, nothing has been touched (502).
     booked = carriers.create_shipment(order, weight_g, dimensions_cm)
-
-    # 2. Everything in our database in one transaction.
-    # NOT COVERED: the label booked above lives at the aggregator. If this transaction fails
-    # (order changed meanwhile, DB error), the label is not undone automatically; the AWB is
-    # logged at ERROR so the Owner can cancel it in the aggregator's panel.
+    log.warning("booked AWB %s (%s) for order %s", booked.awb, booked.carrier, order.order_no)
     try:
-        return _record_shipment(actor, order_id, booked, weight_g, dimensions_cm)
+        shipment = _record_shipment(actor, order, booked, weight_g, dimensions_cm)
     except Exception:
         log.error(
             "Shipment booked but not recorded: cancel AWB %s (%s) for order %s by hand",
             booked.awb, booked.carrier, order.order_no,
         )
         raise
+    transaction.on_commit(
+        lambda: log.info("recorded AWB %s for order %s as shipment %s", booked.awb, order.order_no, shipment.pk)
+    )
+    return shipment
 
 
-@transaction.atomic
-def _record_shipment(actor, order_id, booked, weight_g, dimensions_cm) -> Shipment:
-    order = sales._lock_order(order_id)
-    sales._expect_status(order, SalesOrder.Status.READY)  # someone may have cancelled or shipped it meanwhile
-
-    label_key = ""
-    if booked.label_bytes:
-        label_key = storage.put_bytes(label_key_for(order, booked.awb), booked.label_bytes, "application/pdf")
+def _record_shipment(actor, order, booked, weight_g, dimensions_cm) -> Shipment:
+    sales.lock_order_lots(order)  # lots in id order, like confirm and cancel, so they cannot deadlock
+    label_key = storage.put_bytes(label_key_for(order, booked.awb), _label_bytes(booked), "application/pdf")
     shipment = Shipment.objects.create(
         order=order, carrier=booked.carrier, awb=booked.awb, label_key=label_key, shipped_at=timezone.now(),
     )
