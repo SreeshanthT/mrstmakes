@@ -1,3 +1,4 @@
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
 from apps.core.models import TimeStamped
@@ -11,7 +12,10 @@ class Channel(TimeStamped):
 
     code = models.CharField(max_length=30, unique=True)
     kind = models.CharField(max_length=12, choices=Kind.choices)
-    commission_pct = models.DecimalField(max_digits=5, decimal_places=2, default=0)
+    # 0..100 on the model, so the API, the admin and any other caller share one rule
+    commission_pct = models.DecimalField(
+        max_digits=5, decimal_places=2, default=0, validators=[MinValueValidator(0), MaxValueValidator(100)]
+    )
     active = models.BooleanField(default=True)
 
     class Meta:

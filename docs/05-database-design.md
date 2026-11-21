@@ -160,7 +160,7 @@ A nightly check recomputes each lot from its movements and raises an alert if th
 |---|---|---|
 | code | text, unique | `amazon`, `flipkart`, `whatsapp`, `store` |
 | kind | text | `marketplace`, `store`, `whatsapp` |
-| commission_pct | numeric(5,2) | Used in the cost and price calculation |
+| commission_pct | numeric(5,2) | 0 to 100 (validated on the model, so the API and the admin share the rule); used in the cost and price calculation |
 | active | boolean | |
 
 **channel_listing**
