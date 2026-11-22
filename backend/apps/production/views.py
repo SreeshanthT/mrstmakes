@@ -61,7 +61,8 @@ class BatchViewSet(
             {
                 "filament_cost": str(batch.filament_cost),
                 "electricity_cost": str(batch.electricity_cost),
-                "batch_cost": str(batch.filament_cost + batch.electricity_cost),
+                "wear_cost": str(batch.wear_cost),
+                "batch_cost": str(services.batch_cost(batch)),
                 "cost_per_good_unit": str(unit) if unit is not None else None,
             }
         )

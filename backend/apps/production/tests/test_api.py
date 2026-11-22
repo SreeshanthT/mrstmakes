@@ -60,6 +60,21 @@ class BatchApiTests(APITestCase):
         self.assertEqual(stock[0]["available"], 8)
         cost = self.client.get(f"/api/v1/batches/{bid}/cost/").data
         self.assertEqual(cost["cost_per_good_unit"], "10.33")
+        self.assertEqual((cost["wear_cost"], cost["batch_cost"]), ("0.00", "82.60"))  # zero-cost test printer
+
+    def test_cost_includes_wear(self):
+        from apps.core.tests.factories import finished_batch_lot
+        from decimal import Decimal
+
+        printer = make_printer("A1-02", purchase_cost=Decimal("30000"), parts_budget=Decimal("6000"),
+                               resale_value=Decimal("6000"))
+        batch, _ = finished_batch_lot(self.owner, self.product, printer, self.spool, qty=9, good=9)
+        self.login("owner")
+        cost = self.client.get(f"/api/v1/batches/{batch.pk}/cost/").data
+        self.assertEqual((cost["wear_cost"], cost["batch_cost"], cost["cost_per_good_unit"]),
+                         ("12.00", "94.60", "10.51"))
+        row = self.client.get(f"/api/v1/batches/{batch.pk}/").data
+        self.assertEqual((row["wear_rate"], row["wear_cost"]), ("6.0000", "12.00"))
 
     def test_validation_error_shape(self):
         self.login("owner")

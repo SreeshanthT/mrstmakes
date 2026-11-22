@@ -92,7 +92,7 @@ Production and inventory are two parts of the same system. Production covers pla
 - GST.
 - Your own time.
 
-Each of these becomes a setting or a per-product field, so the suggested price stays easy to adjust.
+Each of these becomes a setting or a per-product field, so the suggested price stays easy to adjust. Printer wear is charged per print hour like electricity: each printer holds its price, spare-parts budget, resale value and expected life in hours, and `(price + parts - resale) / life hours` times the batch's print time goes into the batch cost.
 
 **Future scope: automatic print status.** The A1 can report status over the network (MQTT), which would record print start and end by itself. It needs the printer's IP address, access code and serial number. Bambu Lab restricted print-control commands in newer firmware, but we only read status. Check Bambu Lab's current documentation before building this, since firmware rules change. Other brands were not checked.
 

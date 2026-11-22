@@ -44,7 +44,7 @@ O = Owner, Pr = Production, Pk = Packing, S = Support. Read means GET only. Ever
 | Method and path | What it does | Roles |
 |---|---|---|
 | GET, POST `/products/`; GET, PATCH `/products/{id}/` | Product list, create, edit; no delete, set `active` false | read: all; write: O |
-| GET, POST `/printers/`; GET, PATCH `/printers/{id}/` | Printers and their status | read: all; write: O |
+| GET, POST `/printers/`; GET, PATCH `/printers/{id}/` | Printers and their status. The wear fields (`purchase_cost`, `resale_value`, `parts_budget`, `life_hours`) are returned to the Owner only; 400 when `life_hours` is 0 or the resale value is above the price plus the parts budget | read: all; write: O |
 | GET, POST `/spools/`; GET, PATCH `/spools/{id}/` | Filament spools | read: all; write: O, Pr |
 
 **Production**
@@ -56,7 +56,7 @@ O = Owner, Pr = Production, Pk = Packing, S = Support. Read means GET only. Ever
 | POST `/batches/{id}/finish/` | Print ended; takes grams used per spool | O, Pr |
 | POST `/batches/{id}/qc/` | Good and rejected counts; creates the stock lot. For a lithophane batch send `rejected_units` (ids; empty means all passed) instead: passed units become `qc_done`, the rest `rejected`, the counts follow, **no stock lot is created**, and the orders move to `ready` when all their units passed. Errors: 400 `unit_qc_required` (counts sent for a lithophane batch), `units_not_allowed`, `qty_required`, `unit_not_in_batch` | O, Pr |
 | POST `/batches/{id}/cancel/` | Cancel before QC | O, Pr |
-| GET `/batches/{id}/cost/` | Cost snapshot and cost per good unit | O |
+| GET `/batches/{id}/cost/` | Cost snapshot (`filament_cost`, `electricity_cost`, `wear_cost`, `batch_cost`) and cost per good unit | O |
 
 **Inventory**
 

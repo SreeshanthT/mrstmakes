@@ -15,6 +15,7 @@ class BatchSerializer(serializers.ModelSerializer):
         fields = [
             "id", "batch_no", "printer", "product", "qty_planned", "qty_good", "qty_rejected",
             "status", "started_at", "ended_at", "electricity_rate", "filament_cost", "electricity_cost",
+            "wear_rate", "wear_cost",
             "lithophane_units",
         ]
         read_only_fields = [f for f in fields if f not in ("printer", "product", "qty_planned")]
