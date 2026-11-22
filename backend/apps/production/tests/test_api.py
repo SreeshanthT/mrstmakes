@@ -76,6 +76,22 @@ class BatchApiTests(APITestCase):
         row = self.client.get(f"/api/v1/batches/{batch.pk}/").data
         self.assertEqual((row["wear_rate"], row["wear_cost"]), ("6.0000", "12.00"))
 
+    def test_production_sees_no_batch_costs(self):
+        make_user("maker", "Production")
+        self.login("maker")
+        costs = {"electricity_rate", "filament_cost", "electricity_cost", "wear_rate", "wear_cost"}
+        res = self.client.post(
+            "/api/v1/batches/", {"printer": self.printer.pk, "product": self.product.pk, "qty_planned": 2}, format="json"
+        )
+        self.assertEqual(res.status_code, 201, res.data)
+        self.assertFalse(costs & set(res.data))
+        started = self.client.post(f"/api/v1/batches/{res.data['id']}/start/").data
+        self.assertEqual(started["status"], "printing")
+        self.assertFalse(costs & set(started))
+        listed = self.client.get("/api/v1/batches/").data["results"][0]
+        self.assertFalse(costs & set(listed))
+        self.assertEqual(self.client.get(f"/api/v1/batches/{res.data['id']}/cost/").status_code, 403)
+
     def test_validation_error_shape(self):
         self.login("owner")
         res = self.client.post("/api/v1/batches/", {"printer": self.printer.pk}, format="json")

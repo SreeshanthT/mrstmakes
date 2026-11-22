@@ -56,7 +56,7 @@ O = Owner, Pr = Production, Pk = Packing, S = Support. Read means GET only. Ever
 | POST `/batches/{id}/finish/` | Print ended; takes grams used per spool | O, Pr |
 | POST `/batches/{id}/qc/` | Good and rejected counts; creates the stock lot. For a lithophane batch send `rejected_units` (ids; empty means all passed) instead: passed units become `qc_done`, the rest `rejected`, the counts follow, **no stock lot is created**, and the orders move to `ready` when all their units passed. Errors: 400 `unit_qc_required` (counts sent for a lithophane batch), `units_not_allowed`, `qty_required`, `unit_not_in_batch` | O, Pr |
 | POST `/batches/{id}/cancel/` | Cancel before QC | O, Pr |
-| GET `/batches/{id}/cost/` | Cost snapshot (`filament_cost`, `electricity_cost`, `wear_cost`, `batch_cost`) and cost per good unit | O |
+| GET `/batches/{id}/cost/` | Cost snapshot (batch responses carry `electricity_rate`, `filament_cost`, `electricity_cost`, `wear_rate` and `wear_cost` for the Owner only) (`filament_cost`, `electricity_cost`, `wear_cost`, `batch_cost`) and cost per good unit | O |
 
 **Inventory**
 

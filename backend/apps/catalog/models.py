@@ -74,6 +74,10 @@ class Printer(TimeStamped):
             ),
             models.CheckConstraint(condition=models.Q(life_hours__gt=0), name="printer_life_hours_positive"),
             models.CheckConstraint(
+                condition=models.Q(purchase_cost__gte=0, parts_budget__gte=0, resale_value__gte=0),
+                name="printer_costs_not_negative",
+            ),
+            models.CheckConstraint(
                 condition=models.Q(resale_value__lte=models.F("purchase_cost") + models.F("parts_budget")),
                 name="printer_resale_within_cost",
             ),

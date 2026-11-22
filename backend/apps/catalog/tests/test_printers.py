@@ -12,7 +12,7 @@ COSTS = ("purchase_cost", "resale_value", "parts_budget", "life_hours")
 
 class PrinterCostApiTests(APITestCase):
     def setUp(self):
-        for name, role in (("owner", "Owner"), ("maker", "Production"), ("helper", "Support")):
+        for name, role in (("owner", "Owner"), ("maker", "Production"), ("packer", "Packing"), ("helper", "Support")):
             make_user(name, role)
         self.printer = make_printer(purchase_cost=Decimal("30000"), parts_budget=Decimal("6000"),
                                     resale_value=Decimal("6000"))
@@ -27,7 +27,7 @@ class PrinterCostApiTests(APITestCase):
         self.assertEqual((row["purchase_cost"], row["life_hours"]), ("30000.00", 5000))
 
     def test_other_roles_do_not_see_cost_fields(self):
-        for username in ("maker", "helper"):
+        for username in ("maker", "packer", "helper"):
             self.login(username)
             row = self.client.get("/api/v1/printers/").data["results"][0]
             self.assertEqual(row["code"], "A1-01")
@@ -52,6 +52,15 @@ class PrinterCostApiTests(APITestCase):
         res = self.client.post("/api/v1/printers/", {"code": "A1-03", "name": "A1", "resale_value": "1"}, format="json")
         self.assertEqual(res.status_code, 400)  # defaults are 0 for the price and parts budget
 
+    def test_lowering_the_price_below_resale_is_refused(self):
+        self.login("owner")
+        url = f"/api/v1/printers/{self.printer.pk}/"
+        # partial PATCHes are checked against the stored figures (6,000 parts, 6,000 resale)
+        self.assertEqual(self.client.patch(url, {"purchase_cost": "0"}, format="json").status_code, 200)  # 6,000 = 6,000
+        res = self.client.patch(url, {"parts_budget": "5999"}, format="json")  # 5,999 < 6,000 resale
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("resale_value", res.data["error"]["fields"])
+
     def test_only_owner_can_edit_costs(self):
         self.login("maker")
         res = self.client.patch(f"/api/v1/printers/{self.printer.pk}/", {"purchase_cost": "1"}, format="json")
@@ -66,6 +75,7 @@ class PrinterCostModelTests(APITestCase):
         self.assertIn("resale_value", ctx.exception.message_dict)
 
     def test_database_enforces_the_rules(self):
-        for bad in ({"life_hours": 0}, {"resale_value": Decimal("10")}):
+        for bad in ({"life_hours": 0}, {"resale_value": Decimal("10")}, {"purchase_cost": Decimal("-1")},
+                    {"parts_budget": Decimal("-1"), "purchase_cost": Decimal("5")}):
             with self.subTest(bad), transaction.atomic(), self.assertRaises(IntegrityError):
                 Printer.objects.create(code="A1-10", name="A1", **bad)

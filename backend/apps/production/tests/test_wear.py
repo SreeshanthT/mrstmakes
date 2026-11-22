@@ -49,6 +49,15 @@ class PrinterWearTests(TestCase):
         )
         self.assertEqual(batch.wear_cost, Decimal("12.00"))
 
+    def test_extreme_figures_fit_the_rate_column(self):
+        # a typo like 1 life hour must not overflow numeric(16,4) on PostgreSQL
+        printer = make_printer(purchase_cost=Decimal("9999999999.99"), parts_budget=Decimal("9999999999.99"),
+                               life_hours=1)
+        batch = services.plan_batch(actor=self.user, printer=printer, product=self.product, qty_planned=1)
+        batch = services.start_batch(actor=self.user, batch_id=batch.pk)
+        batch.refresh_from_db()
+        self.assertEqual(batch.wear_rate, Decimal("19999999999.9800"))
+
     def test_batch_started_before_wear_tracking_gets_none(self):
         batch = services.plan_batch(actor=self.user, printer=make_printer(**A1_COSTS), product=self.product,
                                     qty_planned=1)

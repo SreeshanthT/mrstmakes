@@ -70,7 +70,7 @@ Every table also has `id`, `created_at` and `updated_at` (see conventions). Only
 | name, model, serial_no | text | Bambu Lab A1 to start |
 | status | text | `free`, `busy`, `maintenance` |
 | avg_watts | integer | Used for the electricity cost |
-| purchase_cost, parts_budget, resale_value | numeric(12,2), default 0 | For the wear cost: what the printer cost, the expected spend on spare parts (nozzles, plates, belts, fans) over its life, and what it can be sold for at the end. Check: `resale_value <= purchase_cost + parts_budget`. Owner-only in API responses |
+| purchase_cost, parts_budget, resale_value | numeric(12,2), default 0 | For the wear cost: what the printer cost, the expected spend on spare parts (nozzles, plates, belts, fans) over its life, and what it can be sold for at the end. Checks: each 0 or more, and `resale_value <= purchase_cost + parts_budget`. Owner-only in API responses |
 | life_hours | integer, default 5000 | Expected print hours over the printer's life (placeholder; set the real figure). Check: more than 0 |
 | active | boolean | |
 
@@ -93,7 +93,7 @@ Every table also has `id`, `created_at` and `updated_at` (see conventions). Only
 | status | text | `planned`, `printing`, `printed`, `qc_done`, `cancelled` |
 | started_at, ended_at | timestamptz | Set by the Start and End buttons |
 | electricity_rate | numeric(8,2) | Rate per kWh copied from settings at start |
-| wear_rate | numeric(10,4) | Printer wear per print hour, copied from the printer at start; empty on batches started before wear was tracked (they get no wear) |
+| wear_rate | numeric(16,4) | Printer wear per print hour, copied from the printer at start; empty on batches started before wear was tracked (they get no wear) |
 | filament_cost, electricity_cost, wear_cost | numeric(12,2) | Snapshots, filled when the batch ends |
 
 **batch_spool_usage**
@@ -352,6 +352,7 @@ Example with made-up numbers: a 2-hour batch on a 100 W average printer at 8 per
 - `stock_lot`: `on_hand >= 0` and `reserved >= 0` and `reserved <= on_hand`.
 - `print_batch`: `qty_good >= 0`, `qty_rejected >= 0`; `ended_at >= started_at` when both are set.
 - `filament_spool`: `grams_left >= 0`.
+- `printer`: `life_hours > 0`; `purchase_cost`, `parts_budget`, `resale_value` each `>= 0`; `resale_value <= purchase_cost + parts_budget`.
 - Every status column has a check listing its allowed values.
 - `lithophane_unit`: status `printing` or later requires `approved_at` to be set.
 
