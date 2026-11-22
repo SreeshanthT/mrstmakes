@@ -152,6 +152,7 @@ def start_batch(*, actor, batch_id) -> PrintBatch:
     batch.status = PrintBatch.Status.PRINTING
     batch.started_at = timezone.now()
     batch.electricity_rate = get_decimal("electricity_rate_per_kwh")  # snapshot
+    batch.wear_rate = printer.wear_rate_per_hour()  # snapshot, so later printer edits leave this batch alone
     batch.save()
     printer.status = Printer.Status.BUSY
     printer.save(update_fields=["status", "updated_at"])
@@ -193,10 +194,12 @@ def finish_batch(*, actor, batch_id, ended_at, spools) -> PrintBatch:
 
     hours = Decimal((ended_at - batch.started_at).total_seconds()) / Decimal(3600)
     electricity = hours * batch.printer.avg_watts / 1000 * batch.electricity_rate
+    wear = hours * (batch.wear_rate or 0)  # no rate on batches started before wear was tracked
 
     batch.ended_at = ended_at
     batch.filament_cost = money(filament_cost)
     batch.electricity_cost = money(electricity)
+    batch.wear_cost = money(wear)
     batch.status = PrintBatch.Status.PRINTED
     batch.save()
     Printer.objects.filter(pk=batch.printer_id).update(status=Printer.Status.FREE)
@@ -204,11 +207,15 @@ def finish_batch(*, actor, batch_id, ended_at, spools) -> PrintBatch:
     return batch
 
 
+def batch_cost(batch) -> Decimal:
+    return batch.filament_cost + batch.electricity_cost + batch.wear_cost
+
+
 def cost_per_good_unit(batch) -> Decimal | None:
     """Batch cost divided by good units, so rejects are paid for by the good ones."""
     if not batch.qty_good:
         return None
-    return money((batch.filament_cost + batch.electricity_cost) / batch.qty_good)
+    return money(batch_cost(batch) / batch.qty_good)
 
 
 @transaction.atomic

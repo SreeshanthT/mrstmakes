@@ -16,7 +16,7 @@ class ProductAdmin(AuditedAdmin):
 
 @admin.register(Printer)
 class PrinterAdmin(AuditedAdmin):
-    list_display = ["code", "name", "model", "status", "active"]
+    list_display = ["code", "name", "model", "status", "life_hours", "active"]
     list_filter = ["status", "active"]
     search_fields = ["code", "name", "serial_no"]
     readonly_fields = ["status"]  # free / busy changes only through batches

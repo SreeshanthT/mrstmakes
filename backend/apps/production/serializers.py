@@ -3,6 +3,7 @@ from decimal import Decimal
 from rest_framework import serializers
 
 from apps.catalog.models import FilamentSpool, Printer, Product
+from apps.core.permissions import context_is_owner
 
 from .models import PrintBatch
 
@@ -15,9 +16,19 @@ class BatchSerializer(serializers.ModelSerializer):
         fields = [
             "id", "batch_no", "printer", "product", "qty_planned", "qty_good", "qty_rejected",
             "status", "started_at", "ended_at", "electricity_rate", "filament_cost", "electricity_cost",
+            "wear_rate", "wear_cost",
             "lithophane_units",
         ]
         read_only_fields = [f for f in fields if f not in ("printer", "product", "qty_planned")]
+
+    COST_FIELDS = ("electricity_rate", "filament_cost", "electricity_cost", "wear_rate", "wear_cost")
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if not context_is_owner(self.context):  # the wear rate would reveal the printer's cost
+            for name in self.COST_FIELDS:
+                data.pop(name, None)
+        return data
 
 
 class BatchCreateSerializer(serializers.Serializer):

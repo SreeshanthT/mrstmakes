@@ -29,29 +29,29 @@ class BatchViewSet(
         data = BatchCreateSerializer(data=request.data)
         data.is_valid(raise_exception=True)
         batch = services.plan_batch(actor=request.user, **data.validated_data)
-        return Response(BatchSerializer(batch).data, status=201)
+        return Response(BatchSerializer(batch, context={"request": request}).data, status=201)
 
     @action(detail=True, methods=["post"])
     def start(self, request, pk=None):
-        return Response(BatchSerializer(services.start_batch(actor=request.user, batch_id=pk)).data)
+        return Response(BatchSerializer(services.start_batch(actor=request.user, batch_id=pk), context={"request": request}).data)
 
     @action(detail=True, methods=["post"])
     def finish(self, request, pk=None):
         data = FinishSerializer(data=request.data)
         data.is_valid(raise_exception=True)
         batch = services.finish_batch(actor=request.user, batch_id=pk, **data.validated_data)
-        return Response(BatchSerializer(batch).data)
+        return Response(BatchSerializer(batch, context={"request": request}).data)
 
     @action(detail=True, methods=["post"])
     def qc(self, request, pk=None):
         data = QcSerializer(data=request.data)
         data.is_valid(raise_exception=True)
         batch, lot = services.qc_batch(actor=request.user, batch_id=pk, **data.validated_data)
-        return Response({"batch": BatchSerializer(batch).data, "lot": LotSerializer(lot).data if lot else None})
+        return Response({"batch": BatchSerializer(batch, context={"request": request}).data, "lot": LotSerializer(lot).data if lot else None})
 
     @action(detail=True, methods=["post"])
     def cancel(self, request, pk=None):
-        return Response(BatchSerializer(services.cancel_batch(actor=request.user, batch_id=pk)).data)
+        return Response(BatchSerializer(services.cancel_batch(actor=request.user, batch_id=pk), context={"request": request}).data)
 
     @action(detail=True, methods=["get"])
     def cost(self, request, pk=None):
@@ -61,7 +61,8 @@ class BatchViewSet(
             {
                 "filament_cost": str(batch.filament_cost),
                 "electricity_cost": str(batch.electricity_cost),
-                "batch_cost": str(batch.filament_cost + batch.electricity_cost),
+                "wear_cost": str(batch.wear_cost),
+                "batch_cost": str(services.batch_cost(batch)),
                 "cost_per_good_unit": str(unit) if unit is not None else None,
             }
         )

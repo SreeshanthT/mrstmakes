@@ -70,6 +70,8 @@ Every table also has `id`, `created_at` and `updated_at` (see conventions). Only
 | name, model, serial_no | text | Bambu Lab A1 to start |
 | status | text | `free`, `busy`, `maintenance` |
 | avg_watts | integer | Used for the electricity cost |
+| purchase_cost, parts_budget, resale_value | numeric(12,2), default 0 | For the wear cost: what the printer cost, the expected spend on spare parts (nozzles, plates, belts, fans) over its life, and what it can be sold for at the end. Checks: each 0 or more, and `resale_value <= purchase_cost + parts_budget`. Owner-only in API responses |
+| life_hours | integer, default 5000 | Expected print hours over the printer's life (placeholder; set the real figure). Check: more than 0 |
 | active | boolean | |
 
 **filament_spool**
@@ -91,7 +93,8 @@ Every table also has `id`, `created_at` and `updated_at` (see conventions). Only
 | status | text | `planned`, `printing`, `printed`, `qc_done`, `cancelled` |
 | started_at, ended_at | timestamptz | Set by the Start and End buttons |
 | electricity_rate | numeric(8,2) | Rate per kWh copied from settings at start |
-| filament_cost, electricity_cost | numeric(12,2) | Snapshots, filled when the batch ends |
+| wear_rate | numeric(16,4) | Printer wear per print hour, copied from the printer at start; empty on batches started before wear was tracked (they get no wear) |
+| filament_cost, electricity_cost, wear_cost | numeric(12,2) | Snapshots, filled when the batch ends |
 
 **batch_spool_usage**
 
@@ -310,9 +313,11 @@ The cost of a batch is fixed when the batch ends, using the rate and prices at t
 |---|---|
 | Filament cost | sum over spools of `grams_used / 1000 x cost_per_kg` |
 | Electricity cost | `(ended_at - started_at) in hours x avg_watts / 1000 x electricity_rate` |
-| Batch cost | filament cost + electricity cost |
-| Cost per good unit | batch cost / `qty_good`, so rejects are paid for by the good units |
-| Full unit cost | cost per good unit + wear share + packing + own time |
+| Wear rate | `(purchase_cost + parts_budget - resale_value) / life_hours` of the printer, copied at start |
+| Wear cost | `(ended_at - started_at) in hours x wear_rate` |
+| Batch cost | filament cost + electricity cost + wear cost |
+| Cost per good unit | batch cost / `qty_good`, so rejects are paid for by the good units (wear included) |
+| Full unit cost | cost per good unit + extra flat wear (`wear_per_unit`) + packing + own time |
 | Cost to cover | full unit cost + `shipping_cost_per_unit` |
 | Profit | cost to cover x `profit_pct` / 100 |
 | Raw price | (cost to cover + profit) / (1 - c x (1 + g)), with c = `channel.commission_pct` / 100 and g = `gst_on_fees_pct` / 100 |
@@ -321,11 +326,11 @@ The cost of a batch is fixed when the batch ends, using the rate and prices at t
 | Suggested price | raw price rounded **up** to the next whole number ending in `price_ending` (for example 103.44 to 109) |
 | Rounding | suggested price - (full unit cost + shipping + profit + commission + GST on commission): the real extra kept after fees, so the shown steps add up exactly |
 
-Cost per good unit comes from the product's latest `qc_done` batch with good units; without one the answer is `409 no_cost_data`. If c x (1 + g) is 1 or more the answer is `409 fees_too_high`; a setting that is not a valid non-negative number (or a `price_ending` that is not one digit) gives `409 invalid_setting`. Wear, packing, own time and shipping are settings: `wear_per_unit`, `packing_cost`, `own_time_per_unit`, `shipping_cost_per_unit`. Prices are GST-exclusive like order prices: output GST on the sale is added on the order (`order_item.gst_rate`), not here.
+Cost per good unit comes from the product's latest `qc_done` batch with good units; without one the answer is `409 no_cost_data`. If c x (1 + g) is 1 or more the answer is `409 fees_too_high`; a setting that is not a valid non-negative number (or a `price_ending` that is not one digit) gives `409 invalid_setting`. Printer wear is charged per print hour inside the batch cost; `wear_per_unit` is an optional flat extra per unit (default 0, so wear is not counted twice). Extra wear, packing, own time and shipping are settings: `wear_per_unit`, `packing_cost`, `own_time_per_unit`, `shipping_cost_per_unit`. Prices are GST-exclusive like order prices: output GST on the sale is added on the order (`order_item.gst_rate`), not here.
 
 `unit_cost` on the stock lot stores the cost per good unit. The suggested price is computed on screen and when a listing is edited; it is not stored, so the number the owner sets in `channel_listing.price` is always the real one.
 
-Example with made-up numbers: a 2-hour batch on a 100 W average printer at 8 per kWh costs 1.60 in electricity. With 90 g of PLA at 900 per kg (81.00) and 9 good units, the cost per good unit is about 9.18 before packing, wear, shipping, commission and profit.
+Example with made-up numbers: a 2-hour batch on a 100 W average printer at 8 per kWh costs 1.60 in electricity. With 90 g of PLA at 900 per kg (81.00) and 9 good units, the cost per good unit is about 9.18 before packing, wear, shipping, commission and profit. If the printer cost 30,000, has a 6,000 parts budget, can be sold for 6,000 and lasts 5,000 hours, wear is 6.00 per hour: 12.00 for the batch, and the cost per good unit becomes (81.00 + 1.60 + 12.00) / 9 = 10.51.
 
 ## Constraints and indexes
 
@@ -347,6 +352,7 @@ Example with made-up numbers: a 2-hour batch on a 100 W average printer at 8 per
 - `stock_lot`: `on_hand >= 0` and `reserved >= 0` and `reserved <= on_hand`.
 - `print_batch`: `qty_good >= 0`, `qty_rejected >= 0`; `ended_at >= started_at` when both are set.
 - `filament_spool`: `grams_left >= 0`.
+- `printer`: `life_hours > 0`; `purchase_cost`, `parts_budget`, `resale_value` each `>= 0`; `resale_value <= purchase_cost + parts_budget`.
 - Every status column has a check listing its allowed values.
 - `lithophane_unit`: status `printing` or later requires `approved_at` to be set.
 

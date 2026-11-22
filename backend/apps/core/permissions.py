@@ -36,6 +36,18 @@ class RolePermission(BasePermission):
 
 
 
+def context_is_owner(context) -> bool:
+    """True when the serializer's request comes from the Owner. Cached in the context, so a list
+    of rows costs one query. Without a request (internal use) costs are hidden."""
+    if "_is_owner" not in context:
+        user = getattr(context.get("request"), "user", None)
+        context["_is_owner"] = bool(
+            user is not None and user.is_authenticated
+            and (user.is_superuser or user.groups.filter(name=OWNER).exists())
+        )
+    return context["_is_owner"]
+
+
 class SignatureAuthentication(BaseAuthentication):
     """Signed webhooks carry no staff login. This never logs anyone in; it only makes a refused
     signature a proper 401 (DRF needs an authenticator with a WWW-Authenticate value for that)."""

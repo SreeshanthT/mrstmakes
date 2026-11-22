@@ -290,6 +290,16 @@ class SuggestPriceTests(TestCase):
         self.amazon.commission_pct = Decimal("10")
         self.amazon.save()
 
+    def test_batch_wear_is_in_the_cost(self):
+        from apps.core.tests.factories import finished_batch_lot, make_printer
+
+        printer = make_printer("A1-02", purchase_cost=Decimal("30000"), parts_budget=Decimal("6000"),
+                               resale_value=Decimal("6000"))
+        finished_batch_lot(self.owner, self.dino, printer, self.spool, qty=9, good=9)  # newer batch, 6.00 per hour
+        p = services.suggest_price(self.dino, self.amazon)
+        self.assertEqual(p["cost_per_good_unit"], Decimal("10.51"))  # (81.00 + 1.60 + 12.00 wear) / 9
+        self.assertEqual(p["wear"], Decimal("1.00"))  # the flat extra setting is still added on top
+
     def test_worked_example(self):
         p = services.suggest_price(self.dino, self.amazon)
         self.assertEqual(p["cost_per_good_unit"], Decimal("9.18"))

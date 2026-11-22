@@ -131,6 +131,22 @@ class AdminTests(TestCase):
         amazon.refresh_from_db()
         self.assertEqual(amazon.commission_pct, Decimal("0"))
 
+    def test_printer_costs_are_edited_and_audited(self):
+        printer = make_printer("A1-07")
+        url = reverse("admin:catalog_printer_change", args=[printer.pk])
+        form = {"code": "A1-07", "name": "Bambu A1", "model": "", "serial_no": "", "avg_watts": "100",
+                "purchase_cost": "30000", "resale_value": "6000", "parts_budget": "6000", "life_hours": "5000",
+                "active": "on"}
+        res = self.client.post(url, form)
+        self.assertEqual(res.status_code, 302, res.content[:500])
+        printer.refresh_from_db()
+        self.assertEqual(printer.wear_rate_per_hour(), Decimal("6.0000"))
+        row = AuditLog.objects.get(table_name="catalog_printer", action="update")
+        self.assertEqual(Decimal(row.after_json["purchase_cost"]), Decimal("30000"))
+        res = self.client.post(url, {**form, "resale_value": "40000"})
+        self.assertEqual(res.status_code, 200)  # shown again with the error
+        self.assertIn("resale_value", res.context["adminform"].form.errors)
+
     def test_keys_and_raw_payloads_are_hidden(self):
         from apps.core.models import SyncEvent
 
