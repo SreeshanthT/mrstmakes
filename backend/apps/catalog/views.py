@@ -1,14 +1,8 @@
-from rest_framework import viewsets
-
 from apps.core.permissions import ANY, OWNER, PRODUCTION
+from apps.core.viewsets import NoDeleteViewSet
 
 from .models import FilamentSpool, Printer, Product
 from .serializers import FilamentSpoolSerializer, PrinterSerializer, ProductSerializer
-
-
-class NoDeleteViewSet(viewsets.ModelViewSet):
-    # Rows are made inactive, never deleted, so old batches and orders keep their links.
-    http_method_names = ["get", "post", "patch", "head", "options"]
 
 
 class ProductViewSet(NoDeleteViewSet):

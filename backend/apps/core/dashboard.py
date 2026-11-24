@@ -1,0 +1,139 @@
+"""Read-only figures for GET /dashboard/: what to print, pack and reorder (docs/01 "Reorder signal").
+
+Each role gets only the sections it works with; cost figures are for the Owner only (docs/03).
+"""
+from datetime import timedelta
+from decimal import Decimal
+
+from django.db.models import Count, DecimalField, F, OuterRef, Subquery, Sum
+from django.utils import timezone
+
+from .permissions import OWNER, PACKING, PRODUCTION, SUPPORT
+
+REJECT_WINDOW = timedelta(days=30)
+
+SECTIONS_BY_ROLE = {
+    OWNER: ("printing_now", "printers", "orders_by_status", "ready_to_pack", "low_stock", "low_spools",
+            "reject_rate", "stock_value", "ledger"),
+    PRODUCTION: ("printing_now", "printers", "low_stock", "low_spools", "reject_rate", "ledger"),
+    PACKING: ("orders_by_status", "ready_to_pack"),
+    SUPPORT: ("orders_by_status",),
+}
+
+
+def printing_now():
+    from apps.production.models import PrintBatch
+
+    batches = (PrintBatch.objects.filter(status=PrintBatch.Status.PRINTING)
+               .select_related("printer", "product").order_by("started_at", "id"))
+    return [{"batch": b.batch_no, "printer": b.printer.code, "product": b.product.sku, "qty": b.qty_planned,
+             "started_at": b.started_at} for b in batches]
+
+
+def printers():
+    from apps.catalog.models import Printer
+
+    return [{"printer": p.code, "status": p.status}
+            for p in Printer.objects.filter(active=True).order_by("code")]
+
+
+def orders_by_status():
+    from apps.sales.models import SalesOrder
+
+    counts = dict(SalesOrder.objects.values_list("status").annotate(n=Count("id")).values_list("status", "n"))
+    return {status: counts.get(status, 0) for status in SalesOrder.Status.values}
+
+
+def ready_to_pack():
+    from apps.sales.models import SalesOrder
+
+    return SalesOrder.objects.filter(status=SalesOrder.Status.READY).count()
+
+
+def suggest_print(reorder_level: int, available: int) -> int:
+    """Print enough to reach twice the reorder level, so the alert does not come back straight away.
+    Only called below the level, so the answer is always more than the level itself."""
+    return 2 * reorder_level - available
+
+
+def low_stock(with_cost=False):
+    from apps.catalog.models import Product
+    from apps.inventory.models import StockLot
+    from apps.inventory.services import available_by_product
+
+    products = list(Product.objects.filter(active=True, deleted_at__isnull=True, reorder_level__gt=0,
+                                           tracking_level=Product.Tracking.BATCH).order_by("sku"))
+    available = available_by_product({p.pk for p in products})
+    low = [p for p in products if available[p.pk] < p.reorder_level]
+    costs = {}
+    if with_cost and low:
+        # the newest lot's unit cost (one subquery, only for the low products), as a guide to the next print
+        newest = StockLot.objects.filter(product=OuterRef("pk")).order_by("-created_at", "-id").values("unit_cost")[:1]
+        costs = dict(Product.objects.filter(pk__in=[p.pk for p in low])
+                     .annotate(cost=Subquery(newest, output_field=DecimalField(max_digits=12, decimal_places=2)))
+                     .values_list("pk", "cost"))
+    rows = []
+    for p in low:
+        have = available[p.pk]
+        row = {"product": p.sku, "name": p.name, "available": have, "reorder_level": p.reorder_level,
+               "print_more": suggest_print(p.reorder_level, have)}
+        if with_cost:
+            cost = costs.get(p.pk)
+            row["unit_cost"] = str(Decimal(cost).quantize(Decimal("0.01"))) if cost is not None else None
+        rows.append(row)
+    return rows
+
+
+def low_spools():
+    from apps.catalog.models import FilamentSpool
+
+    from .services import DEFAULTS, get_setting, parse_setting
+
+    try:
+        threshold = Decimal(parse_setting("spool_low_grams", get_setting("spool_low_grams")))
+    except ValueError:  # a bad stored value must not break the dashboard
+        threshold = Decimal(DEFAULTS["spool_low_grams"])
+    # an empty spool is used up, not "about to run out"
+    spools = FilamentSpool.objects.filter(grams_left__gt=0, grams_left__lt=threshold).order_by("grams_left", "id")
+    return [{"spool": s.pk, "material": s.material, "colour": s.colour, "grams_left": str(s.grams_left)}
+            for s in spools]
+
+
+def reject_rate(now=None):
+    from apps.production.models import PrintBatch
+
+    since = (now or timezone.now()) - REJECT_WINDOW
+    rows = (PrintBatch.objects.filter(status=PrintBatch.Status.QC_DONE, ended_at__gte=since)
+            .values("printer__code").annotate(batches=Count("id"), good=Sum("qty_good"), rejected=Sum("qty_rejected"))
+            .order_by("printer__code"))
+    result = []
+    for r in rows:
+        total = (r["good"] or 0) + (r["rejected"] or 0)
+        pct = (Decimal(r["rejected"] or 0) * 100 / total).quantize(Decimal("0.1")) if total else Decimal("0.0")
+        result.append({"printer": r["printer__code"], "batches": r["batches"], "good": r["good"] or 0,
+                       "rejected": r["rejected"] or 0, "reject_pct": str(pct)})
+    return result
+
+
+def ledger():
+    """The last nightly ledger check: {"at", "count", "mismatch"}, or None before the first run."""
+    from apps.inventory.services import last_ledger_check
+
+    return last_ledger_check()
+
+
+def stock_value():
+    from apps.inventory.models import StockLot
+
+    total = StockLot.objects.aggregate(v=Sum(F("on_hand") * F("unit_cost")))["v"] or Decimal("0")
+    return str(Decimal(total).quantize(Decimal("0.01")))
+
+
+def dashboard_for(role) -> dict:
+    sections = SECTIONS_BY_ROLE.get(role, ())
+    builders = {
+        "printing_now": printing_now, "printers": printers, "orders_by_status": orders_by_status,
+        "ready_to_pack": ready_to_pack, "low_stock": lambda: low_stock(with_cost=role == OWNER),
+        "low_spools": low_spools, "reject_rate": reject_rate, "stock_value": stock_value, "ledger": ledger,
+    }
+    return {"role": role, **{name: builders[name]() for name in sections}}

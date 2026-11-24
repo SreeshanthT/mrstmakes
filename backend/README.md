@@ -15,6 +15,41 @@ python manage.py test
 ```
 
 SQLite is used unless `POSTGRES_DB` is set (also `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_HOST`, `POSTGRES_PORT`).
+CI runs the suite on PostgreSQL 16 (a service container in `.github/workflows/backend-tests.yml`), because SQLite ignores `select_for_update` and some constraints. To do the same locally:
+
+```
+docker run -d --name mst-pg -e POSTGRES_DB=mstmakes -e POSTGRES_USER=mstmakes -e POSTGRES_PASSWORD=pw -p 5432:5432 postgres:16
+POSTGRES_DB=mstmakes POSTGRES_USER=mstmakes POSTGRES_PASSWORD=pw ./scripts/ci.sh
+```
+
+`scripts/ci.sh` prints the database backend it is using (`postgresql` or `sqlite`) at the start.
+Files (STL models, lithophane photos and previews, labels) go through `apps/core/storage.py`; the database keeps only keys.
+Without `AWS_STORAGE_BUCKET` they are written under `MEDIA_ROOT` (default `backend/media/`), which is enough for development and tests.
+For S3 set:
+
+| Variable | Meaning |
+|---|---|
+| `AWS_STORAGE_BUCKET` | Bucket name; setting it switches storage to S3 |
+| `AWS_REGION` | Default `ap-south-1` (Mumbai) |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Keys of an IAM user limited to this bucket (leave empty to use an instance role) |
+| `AWS_S3_ENDPOINT_URL` | Optional, for an S3-compatible store |
+| `STORAGE_LINK_SECONDS` | Lifetime of upload and download links, default 600 (10 minutes) |
+| `MEDIA_ROOT`, `MEDIA_URL` | Local storage folder and link prefix |
+
+Without a bucket, upload and download links point at `MEDIA_URL/<key>?token=...` on this server. The token is signed, names the key, the method (GET or PUT) and the upload Content-Type, and expires like a presigned URL.
+
+Shipping goes through `apps/fulfilment/carriers/`: `SHIPPING_CARRIER` picks the aggregator client (default `fake`, which needs no account), `SHIPPING_WEBHOOK_SECRET` verifies tracking webhooks, and `SHIPPING_FAKE_FAIL=1` makes the fake carrier fail so the 502 path can be tried. The fake carrier is refused when `DJANGO_DEBUG=0` unless `SHIPPING_ALLOW_FAKE=1`, so production cannot silently book fake labels or accept webhooks signed with the development secret.
+
+Background jobs use Celery with Redis. Without `CELERY_BROKER_URL` every task runs inline (tests, CI, plain `runserver`). With Redis:
+
+```
+export CELERY_BROKER_URL=redis://localhost:6379/0
+celery -A mstmakes worker -l info      # runs queued tasks (applying webhooks, ...)
+celery -A mstmakes beat -l info        # runs the schedule in CELERY_BEAT_SCHEDULE (times in IST)
+```
+
+Nightly and daily jobs: `retry_failed_sync_events` (02:00; retries `failed` events and `received` ones older than 15 minutes, then logs an "Owner alert" at ERROR on `apps.core.alerts` for any still failing) and `purge_idempotency_keys` (03:30). Logs go to the console of the web server and the worker (`APP_LOG_LEVEL`, default INFO). With `DJANGO_DEBUG=0` and no broker an Owner alert is logged at start-up, because webhooks would then be applied inside the request; set `CELERY_ALLOW_EAGER=1` to accept that.
+
 Add a staff user to one of the groups Owner, Production, Packing, Support in `/admin/` to give them a role.
 
 ## What is in this skeleton
@@ -28,5 +63,4 @@ Add a staff user to one of the groups Owner, Production, Packing, Support in `/a
 ## Not built yet
 
 - Orders, customers, channels, listings, shipments and lithophane endpoints (models exist; services and views come next).
-- Idempotency-Key handling, webhooks, S3 upload links, Celery, settings endpoint, dashboard.
-- Per-day batch number is not safe against two batches planned at the same instant; add a retry on the unique batch number when more than one person plans batches.
+- Webhooks, settings endpoint, dashboard.

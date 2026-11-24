@@ -23,6 +23,8 @@ class PrintBatch(TimeStamped):
     electricity_rate = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True)
     filament_cost = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     electricity_cost = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    wear_rate = models.DecimalField(max_digits=16, decimal_places=4, null=True, blank=True)  # per hour, at start
+    wear_cost = models.DecimalField(max_digits=12, decimal_places=2, default=0)
 
     class Meta:
         indexes = [models.Index(fields=["status", "printer"])]

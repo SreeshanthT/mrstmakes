@@ -1,0 +1,480 @@
+"""All sales rules. Views call these; webhooks and tasks can too."""
+from decimal import ROUND_HALF_UP, Decimal
+
+from django.db import IntegrityError, transaction
+from django.db.models import IntegerField, Max, Q
+from django.db.models.functions import Cast, Substr
+from django.forms.models import model_to_dict
+from django.utils import timezone
+
+from apps.catalog.models import Product
+from apps.core import audit
+from apps.core.exceptions import DomainError
+from apps.core.services import get_decimal
+from apps.inventory import services as inventory
+from apps.inventory.models import StockLot, StockReservation
+
+from .models import Channel, ChannelListing, Customer, OrderItem, SalesOrder
+
+TWO = Decimal("0.01")
+ORDER_PREFIX = "MST-"
+FIRST_ORDER_NO = 10001
+ORDER_NO_RETRIES = 5
+MAX_AMOUNT = Decimal("9999999999.99")  # numeric(12,2)
+
+
+def money(value) -> Decimal:
+    return Decimal(value).quantize(TWO, rounding=ROUND_HALF_UP)
+
+
+def _snapshot(obj, fields):
+    data = model_to_dict(obj, fields=fields)
+    return {k: str(v) if v is not None and not isinstance(v, (bool, int, dict, list)) else v for k, v in data.items()}
+
+
+def _create(actor, model, table, **data):
+    obj = model.objects.create(**data)
+    obj.refresh_from_db()  # log the values as saved (e.g. Decimal 0.00, not the raw default 0)
+    fields = [f.name for f in model._meta.concrete_fields if f.editable and not f.primary_key]
+    audit.log(actor, "create", table, obj.pk, after=_snapshot(obj, fields))
+    return obj
+
+
+def _update(actor, model, table, pk, **changes):
+    obj = model.objects.select_for_update().get(pk=pk)
+    changes = {f: v for f, v in changes.items() if getattr(obj, f) != v}
+    if not changes:
+        return obj  # nothing changed: no save, no empty audit row
+    before = _snapshot(obj, list(changes))
+    for field, value in changes.items():
+        setattr(obj, field, value)
+    obj.save()
+    audit.log(actor, "update", table, obj.pk, before=before, after=_snapshot(obj, list(changes)))
+    return obj
+
+
+@transaction.atomic
+def create_channel(*, actor, **data) -> Channel:
+    return _create(actor, Channel, "sales_channel", **data)
+
+
+@transaction.atomic
+def update_channel(*, actor, channel_id, **changes) -> Channel:
+    return _update(actor, Channel, "sales_channel", channel_id, **changes)
+
+
+def _duplicate_listing(product, channel):
+    return DomainError(
+        "duplicate_listing", f"{product.sku} already has a listing on {channel.code}",
+        {"product": product.pk, "channel": channel.pk},
+    )
+
+
+@transaction.atomic
+def create_listing(*, actor, product, channel, **data) -> ChannelListing:
+    if not product.active or product.deleted_at is not None:
+        raise DomainError("product_inactive", f"Product {product.sku} is not active", {"product": product.pk})
+    if not channel.active:
+        raise DomainError("channel_inactive", f"Channel {channel.code} is not active", {"channel": channel.pk})
+    if ChannelListing.objects.filter(product=product, channel=channel).exists():
+        raise _duplicate_listing(product, channel)
+    try:
+        with transaction.atomic():
+            return _create(actor, ChannelListing, "sales_channellisting", product=product, channel=channel, **data)
+    except IntegrityError:  # created by a concurrent request after our check
+        raise _duplicate_listing(product, channel)
+
+
+@transaction.atomic
+def update_listing(*, actor, listing_id, **changes) -> ChannelListing:
+    """Price and external id edits; the audit row keeps the old and new price."""
+    return _update(actor, ChannelListing, "sales_channellisting", listing_id, **changes)
+
+
+@transaction.atomic
+def create_customer(*, actor, **data) -> Customer:
+    return _create(actor, Customer, "sales_customer", **data)
+
+
+@transaction.atomic
+def update_customer(*, actor, customer_id, **changes) -> Customer:
+    return _update(actor, Customer, "sales_customer", customer_id, **changes)
+
+
+def next_order_no(skip: int = 0) -> str:
+    """MST-<n>: one more than the highest numeric order number so far, starting at 10001.
+
+    `skip` moves further on when the next number is already taken as a WhatsApp ref.
+    """
+    highest = (
+        SalesOrder.objects.filter(order_no__regex=r"^MST-[0-9]+$")
+        .annotate(n=Cast(Substr("order_no", len(ORDER_PREFIX) + 1), IntegerField()))
+        .aggregate(m=Max("n"))["m"]
+    )
+    return f"{ORDER_PREFIX}{max(highest or 0, FIRST_ORDER_NO - 1) + 1 + skip}"
+
+
+def _check_order_inputs(channel, customer, items):
+    if not channel.active:
+        raise DomainError("channel_inactive", f"Channel {channel.code} is not active")
+    if not customer.active:
+        raise DomainError("customer_inactive", "This customer is not active")
+    for item in items:
+        product = item["product"]
+        if not product.active or product.deleted_at is not None:
+            raise DomainError("product_inactive", f"Product {product.sku} is not active", {"product": product.pk})
+
+
+def _priced_items(channel, items):
+    """Snapshot unit_price (given, else the channel listing price, else base price) and gst_rate."""
+    listing_prices = dict(
+        ChannelListing.objects.filter(channel=channel, product__in=[i["product"] for i in items])
+        .values_list("product_id", "price")
+    )
+    priced = []
+    for item in items:
+        product = item["product"]
+        unit_price = item.get("unit_price")
+        if unit_price is None:
+            unit_price = listing_prices.get(product.pk, product.base_price)
+        priced.append(
+            {
+                "product": product,
+                "qty": item["qty"],
+                "unit_price": money(unit_price),
+                "gst_rate": Decimal(item.get("gst_rate") or 0),
+            }
+        )
+    return priced
+
+
+@transaction.atomic
+def create_order(
+    *, actor, channel, customer, items, channel_order_ref="", shipping_fee=0,
+    payment_status=SalesOrder.Payment.PENDING, placed_at=None,
+) -> SalesOrder:
+    """Record an order entered by hand (or imported). Prices are GST-exclusive."""
+    _check_order_inputs(channel, customer, items)
+    channel_order_ref = (channel_order_ref or "").strip()
+    if not channel_order_ref and channel.kind != Channel.Kind.WHATSAPP:
+        raise DomainError(
+            "channel_order_ref_required", "The marketplace order id is required for this channel",
+            {"channel_order_ref": ["This field is required."]}, status_code=400,
+        )
+    if channel_order_ref and SalesOrder.objects.filter(channel=channel, channel_order_ref=channel_order_ref).exists():
+        raise DomainError(
+            "duplicate_order", f"Order {channel_order_ref} from {channel.code} is already recorded",
+            {"channel_order_ref": channel_order_ref},
+        )
+
+    priced = _priced_items(channel, items)
+    subtotal = sum((i["unit_price"] * i["qty"] for i in priced), Decimal("0"))
+    gst_amount = sum((money(i["unit_price"] * i["qty"] * i["gst_rate"] / 100) for i in priced), Decimal("0"))
+    shipping_fee = money(shipping_fee)
+    if subtotal + shipping_fee + gst_amount > MAX_AMOUNT:
+        raise DomainError("amount_too_large", "The order total is too large", status_code=400)
+
+    order = None
+    skip = 0
+    for _ in range(ORDER_NO_RETRIES):
+        order_no = next_order_no(skip)
+        try:
+            with transaction.atomic():  # savepoint: a clash rolls back only this attempt
+                order = SalesOrder.objects.create(
+                    order_no=order_no,
+                    channel=channel,
+                    channel_order_ref=channel_order_ref or order_no,
+                    customer=customer,
+                    subtotal=money(subtotal),
+                    shipping_fee=shipping_fee,
+                    gst_amount=money(gst_amount),
+                    total=money(subtotal + shipping_fee + gst_amount),
+                    payment_status=payment_status,
+                    placed_at=placed_at or timezone.now(),
+                )
+            break
+        except IntegrityError:
+            if channel_order_ref:
+                if SalesOrder.objects.filter(channel=channel, channel_order_ref=channel_order_ref).exists():
+                    raise DomainError(
+                        "duplicate_order", f"Order {channel_order_ref} from {channel.code} is already recorded",
+                        {"channel_order_ref": channel_order_ref},
+                    )
+            elif SalesOrder.objects.filter(channel=channel, channel_order_ref=order_no).exists():
+                skip += 1  # this number is already used as a hand-typed WhatsApp ref; move past it
+            continue  # otherwise someone took this order number meanwhile; read the highest again
+    if order is None:
+        raise DomainError("order_no_unavailable", "Could not issue an order number, please retry")
+
+    OrderItem.objects.bulk_create(
+        [OrderItem(order=order, product=i["product"], qty=i["qty"], unit_price=i["unit_price"],
+                   gst_rate=i["gst_rate"]) for i in priced]
+    )
+    audit.log(
+        actor, "create", "sales_salesorder", order.pk,
+        after={"order_no": order.order_no, "channel": channel.code, "total": str(order.total), "items": len(priced)},
+    )
+    return order
+
+
+# ---- order status actions ---------------------------------------------------------------
+
+CANCELLABLE = (
+    SalesOrder.Status.NEW, SalesOrder.Status.CONFIRMED, SalesOrder.Status.IN_PRODUCTION, SalesOrder.Status.READY,
+)
+
+
+def _units_started():
+    """Lithophane unit statuses past the point of no return (imported late: fulfilment imports sales)."""
+    from apps.fulfilment.models import LithophaneUnit
+
+    U = LithophaneUnit.Status
+    return (U.PRINTING, U.QC_DONE, U.REJECTED)
+
+
+def _lock_order(order_id) -> SalesOrder:
+    return SalesOrder.objects.select_for_update().get(pk=order_id)
+
+
+def _expect_status(order, *allowed):
+    if order.status not in allowed:
+        raise DomainError(
+            "wrong_status", f"Order is {order.status}; this needs {' or '.join(allowed)}", {"status": order.status}
+        )
+
+
+def _set_status(actor, order, status):
+    before = order.status
+    order.status = status
+    order.save(update_fields=["status", "updated_at"])
+    audit.log(actor, "update", "sales_salesorder", order.pk, {"status": before}, {"status": status})
+
+
+def _batch_items(order):
+    return [i for i in order.items.select_related("product") if i.product.tracking_level == Product.Tracking.BATCH]
+
+
+def lock_order_lots(order) -> list[int]:
+    """Lock the lots behind the order's active reservations in id order (as confirm does) so that
+    confirm, cancel and ship never lock the same lots in different orders and deadlock."""
+    # ids first, then lock exactly those rows: PostgreSQL refuses FOR UPDATE with DISTINCT
+    lot_ids = set(StockReservation.objects.filter(order_item__order=order, status=StockReservation.Status.ACTIVE)
+                  .values_list("lot_id", flat=True))
+    return list(StockLot.objects.select_for_update().filter(pk__in=lot_ids).order_by("id").values_list("id", flat=True))
+
+
+def _item_done(item) -> bool:
+    """Batch item: fully reserved. Unit item (lithophane): every unit passed QC."""
+    if item.product.tracking_level == Product.Tracking.BATCH:
+        reserved = sum(item.reservations.filter(status=StockReservation.Status.ACTIVE).values_list("qty", flat=True))
+        return reserved >= item.qty
+    from apps.fulfilment.models import LithophaneUnit
+
+    return item.lithophane_units.filter(status=LithophaneUnit.Status.QC_DONE).count() >= item.qty
+
+
+def refresh_order_status(order, actor=None) -> SalesOrder:
+    """confirmed / in_production -> ready when every batch item is reserved and every unit is qc_done.
+    While a unit item is not done the order is in_production (docs/05, "ready" and "in_production" rules)."""
+    if order.status not in (SalesOrder.Status.CONFIRMED, SalesOrder.Status.IN_PRODUCTION):
+        return order
+    items = list(order.items.select_related("product"))
+    if all(_item_done(i) for i in items):
+        _set_status(actor, order, SalesOrder.Status.READY)
+    elif order.status == SalesOrder.Status.CONFIRMED and any(
+        i.product.tracking_level != Product.Tracking.BATCH and not _item_done(i) for i in items
+    ):
+        _set_status(actor, order, SalesOrder.Status.IN_PRODUCTION)
+    return order
+
+
+@transaction.atomic
+def confirm_order(*, actor, order_id) -> SalesOrder:
+    """new -> confirmed: reserve every batch-tracked item, oldest lot first (all or nothing), and
+    create one lithophane unit per qty for made-to-order items."""
+    order = _lock_order(order_id)
+    _expect_status(order, SalesOrder.Status.NEW)
+    items = _batch_items(order)
+
+    # Lock every lot involved (in id order, so two confirms cannot deadlock), then check all items first.
+    product_ids = sorted({i.product_id for i in items})
+    lots = list(StockLot.objects.select_for_update().filter(product_id__in=product_ids).order_by("id"))
+    available = {pid: 0 for pid in product_ids}
+    for lot in lots:
+        available[lot.product_id] += lot.available
+    shortfalls = []
+    for item in items:
+        have = available[item.product_id]
+        if have < item.qty:
+            shortfalls.append(
+                {"order_item_id": item.pk, "product_id": item.product_id, "sku": item.product.sku,
+                 "requested": item.qty, "available": max(have, 0), "shortfall": item.qty - max(have, 0)}
+            )
+        available[item.product_id] = have - item.qty
+    if shortfalls:
+        total = sum(s["shortfall"] for s in shortfalls)
+        raise DomainError(
+            "insufficient_stock", f"Not enough stock for {len(shortfalls)} item(s), {total} unit(s) short",
+            {"items": shortfalls},
+        )
+
+    for item in items:
+        inventory.reserve(actor=actor, order_item=item)
+    from apps.fulfilment.services import create_lithophane_units  # fulfilment imports sales, so import late
+
+    for item in order.items.select_related("product"):
+        if item.product.tracking_level != Product.Tracking.BATCH:
+            create_lithophane_units(actor=actor, order_item=item)  # made to order: no stock is reserved
+    _set_status(actor, order, SalesOrder.Status.CONFIRMED)
+    return refresh_order_status(order, actor)
+
+
+@transaction.atomic
+def cancel_order(*, actor, order_id) -> SalesOrder:
+    """Cancel before shipping and give back every reservation."""
+    order = _lock_order(order_id)
+    _expect_status(order, *CANCELLABLE)
+    from apps.fulfilment.models import LithophaneUnit
+
+    on_plate = Q(batch__status__in=("planned", "printing", "printed"))  # already on a print plate
+    # lock only the unit rows (PostgreSQL refuses FOR UPDATE with COUNT or on the nullable side of a join)
+    started = len(
+        LithophaneUnit.objects.select_for_update(of=("self",))
+        .filter(Q(status__in=_units_started()) | on_plate, order_item__order=order)
+        .values_list("pk", flat=True)
+    )
+    if started:
+        raise DomainError(
+            "units_in_production",
+            "A custom unit of this order is on a print plate or already printed; cancel that batch first",
+            {"units": started},
+        )
+    lock_order_lots(order)
+    for item in order.items.all():
+        inventory.release(actor=actor, order_item=item)
+    _set_status(actor, order, SalesOrder.Status.CANCELLED)
+    return order
+
+
+# ---- price suggestion (docs/05, "Cost snapshot and suggested price") -------------------------
+
+
+def latest_cost_batch(product):
+    from apps.production.models import PrintBatch
+
+    return (
+        PrintBatch.objects.filter(product=product, status=PrintBatch.Status.QC_DONE, qty_good__gt=0)
+        .order_by("-ended_at", "-id")
+        .first()
+    )
+
+
+def round_to_ending(value: Decimal, ending: int) -> Decimal:
+    """Round up to the next whole number whose last digit is `ending` (e.g. 137.20 -> 139)."""
+    whole = int(value.to_integral_value(rounding="ROUND_CEILING"))
+    return Decimal(whole + (ending - whole % 10) % 10)
+
+
+def _setting(key) -> Decimal:
+    """A numeric setting, or 409 invalid_setting instead of a 500 when the stored value is bad."""
+    from decimal import InvalidOperation
+
+    try:
+        value = get_decimal(key)
+    except (InvalidOperation, ValueError):
+        value = None
+    if value is None or not value.is_finite() or value < 0:
+        raise DomainError("invalid_setting", f"Setting {key} is not a valid non-negative number", {"key": key})
+    return value
+
+
+def suggest_price(product, channel) -> dict:
+    """Every step of the suggested price as Decimals; the named steps add up to `suggested_price`."""
+    from apps.production.services import cost_per_good_unit
+
+    batch = latest_cost_batch(product)
+    if batch is None:
+        raise DomainError(
+            "no_cost_data", f"{product.sku} has no QC'd batch with good units yet", {"product": product.pk}
+        )
+    commission_rate = Decimal(channel.commission_pct) / 100
+    gst_rate = _setting("gst_on_fees_pct") / 100
+    fee_rate = commission_rate * (1 + gst_rate)
+    if fee_rate >= 1:
+        raise DomainError("fees_too_high", "Commission plus GST on it take the whole price", {"channel": channel.pk})
+    ending = _setting("price_ending")
+    if ending != ending.to_integral_value() or ending > 9:
+        raise DomainError("invalid_setting", "Setting price_ending must be one digit, 0 to 9", {"key": "price_ending"})
+    ending = int(ending)
+
+    steps = {
+        "cost_per_good_unit": cost_per_good_unit(batch),
+        "wear": money(_setting("wear_per_unit")),
+        "packing": money(_setting("packing_cost")),
+        "own_time": money(_setting("own_time_per_unit")),
+    }
+    full_unit_cost = sum(steps.values(), Decimal("0"))
+    shipping = money(_setting("shipping_cost_per_unit"))
+    cost_to_cover = full_unit_cost + shipping
+    profit = money(cost_to_cover * _setting("profit_pct") / 100)
+    raw_price = (cost_to_cover + profit) / (1 - fee_rate)  # commission is a share of the selling price
+    suggested = round_to_ending(raw_price, ending)
+    # The channel charges its commission on the price the product actually sells at.
+    commission = money(suggested * commission_rate)
+    gst_on_commission = money(commission * gst_rate)
+    parts = full_unit_cost + shipping + profit + commission + gst_on_commission
+    return {
+        "batch_no": batch.batch_no,
+        **steps,
+        "full_unit_cost": full_unit_cost,
+        "shipping": shipping,
+        "profit": profit,
+        "commission": commission,
+        "gst_on_commission": gst_on_commission,
+        "rounding": suggested - parts,
+        "suggested_price": money(suggested),
+    }
+
+
+# ---- marketplace stock figures (docs/06 "Outbound") ------------------------------------
+
+
+def stock_buffer() -> int:
+    value = _setting("channel_stock_buffer")
+    if value != value.to_integral_value():
+        raise DomainError("invalid_setting", "Setting channel_stock_buffer must be a whole number",
+                          {"key": "channel_stock_buffer"})
+    return int(value)
+
+
+def qty_to_push(listing, available=None, buffer=None):
+    """The stock figure to show on the marketplace: available minus a small buffer, never below 0.
+    None for made-to-order products, which have no stock figure."""
+    if listing.product.tracking_level != Product.Tracking.BATCH:
+        return None
+    if available is None:
+        available = inventory.available_for(listing.product)
+    return max(0, available - (stock_buffer() if buffer is None else buffer))
+
+
+def needs_push(listing, to_push) -> bool:
+    """A figure is due when it differs from what was last entered, for active products on active channels."""
+    return (to_push is not None and to_push != listing.qty_pushed
+            and listing.product.active and listing.product.deleted_at is None and listing.channel.active)
+
+
+@transaction.atomic
+def mark_pushed(*, actor, listing_id, qty) -> ChannelListing:
+    """The Owner updated the figure on Amazon or Flipkart by hand: record exactly what they entered and when."""
+    stock_buffer()  # a bad setting is refused before anything is written
+    listing = ChannelListing.objects.select_for_update().select_related("product", "channel").get(pk=listing_id)
+    if listing.product.tracking_level != Product.Tracking.BATCH:
+        raise DomainError("no_stock_figure", f"{listing.product.sku} is made to order; it has no stock figure")
+    before = {"qty_pushed": listing.qty_pushed,
+              "last_synced_at": listing.last_synced_at.isoformat() if listing.last_synced_at else None}
+    listing.qty_pushed = qty
+    listing.last_synced_at = timezone.now()
+    listing.save(update_fields=["qty_pushed", "last_synced_at", "updated_at"])
+    audit.log(actor, "update", "sales_channellisting", listing.pk, before,
+              {"qty_pushed": qty, "last_synced_at": listing.last_synced_at.isoformat()})
+    return listing

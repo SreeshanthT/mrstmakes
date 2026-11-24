@@ -1,5 +1,7 @@
 from rest_framework import serializers
 
+from apps.core.permissions import context_is_owner
+
 from .models import FilamentSpool, Printer, Product
 
 
@@ -15,6 +17,26 @@ class PrinterSerializer(serializers.ModelSerializer):
         model = Printer
         fields = "__all__"
         read_only_fields = ["status", "created_at", "updated_at"]  # status changes only through batches
+
+    def validate(self, attrs):
+        def value(name):
+            if name in attrs:
+                return attrs[name]
+            if self.instance is not None:
+                return getattr(self.instance, name)
+            return Printer._meta.get_field(name).get_default()
+
+        errors = Printer.cost_errors(value("purchase_cost"), value("resale_value"), value("parts_budget"))
+        if errors:
+            raise serializers.ValidationError(errors)
+        return attrs
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if not context_is_owner(self.context):  # printer costs are owner-only, like every other cost figure
+            for name in Printer.COST_FIELDS:
+                data.pop(name, None)
+        return data
 
 
 class FilamentSpoolSerializer(serializers.ModelSerializer):

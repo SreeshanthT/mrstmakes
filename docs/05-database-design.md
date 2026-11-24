@@ -58,6 +58,7 @@ Every table also has `id`, `created_at` and `updated_at` (see conventions). Only
 | stl_key | text | S3 key of the print file |
 | weight_g | numeric(8,2) | Filament per good unit |
 | print_minutes | integer | Per unit, used for the cost estimate |
+| reorder_level | integer, default 0 | The dashboard suggests "print N more" when available stock falls below it (N = 2 × reorder level − available, so stock refills to twice the level); 0 turns the alert off |
 | active | boolean | Hidden from new listings when false |
 | deleted_at | timestamptz | Soft delete |
 
@@ -69,6 +70,8 @@ Every table also has `id`, `created_at` and `updated_at` (see conventions). Only
 | name, model, serial_no | text | Bambu Lab A1 to start |
 | status | text | `free`, `busy`, `maintenance` |
 | avg_watts | integer | Used for the electricity cost |
+| purchase_cost, parts_budget, resale_value | numeric(12,2), default 0 | For the wear cost: what the printer cost, the expected spend on spare parts (nozzles, plates, belts, fans) over its life, and what it can be sold for at the end. Checks: each 0 or more, and `resale_value <= purchase_cost + parts_budget`. Owner-only in API responses |
+| life_hours | integer, default 5000 | Expected print hours over the printer's life (placeholder; set the real figure). Check: more than 0 |
 | active | boolean | |
 
 **filament_spool**
@@ -84,13 +87,14 @@ Every table also has `id`, `created_at` and `updated_at` (see conventions). Only
 
 | Column | Type | Notes |
 |---|---|---|
-| batch_no | text, unique | For example `MSM-20261108-P1-01` |
+| batch_no | text, unique | For example `MSM-20261108-P1-01`: date, `P` + the printer's id, then the day's number on that printer (highest so far + 1, retried if two batches are planned at once). The id is used rather than the printer code because it is short, never changes and has no dashes, so labels stay valid if a printer is renamed |
 | printer_id, product_id | FK | One product per batch to start |
 | qty_planned, qty_good, qty_rejected | integer | Good and rejected are set at QC |
 | status | text | `planned`, `printing`, `printed`, `qc_done`, `cancelled` |
 | started_at, ended_at | timestamptz | Set by the Start and End buttons |
 | electricity_rate | numeric(8,2) | Rate per kWh copied from settings at start |
-| filament_cost, electricity_cost | numeric(12,2) | Snapshots, filled when the batch ends |
+| wear_rate | numeric(16,4) | Printer wear per print hour, copied from the printer at start; empty on batches started before wear was tracked (they get no wear) |
+| filament_cost, electricity_cost, wear_cost | numeric(12,2) | Snapshots, filled when the batch ends |
 
 **batch_spool_usage**
 
@@ -99,7 +103,7 @@ Every table also has `id`, `created_at` and `updated_at` (see conventions). Only
 | batch_id, spool_id | FK | Unique together |
 | grams_used | numeric(8,2) | Entered by Production at the end of the print |
 
-A batch moves to `qc_done` only when `qty_good + qty_rejected` equals the number of units that came off the plate. That step creates the stock lot (next section).
+A batch moves to `qc_done` only when `qty_good + qty_rejected` equals the number of units that came off the plate. That step creates the stock lot (next section). A lithophane batch is checked unit by unit instead: each unit on the plate becomes `qc_done` or `rejected`, the two counts are taken from them, and **no stock lot is created** (made-to-order units are never stock).
 
 ## Inventory and stock ledger
 
@@ -149,7 +153,7 @@ Available stock for a product is the sum of `on_hand - reserved` across its lots
 | return_in | + qty | no change |
 | adjust | + or - qty | no change |
 
-A nightly check recomputes each lot from its movements and raises an alert if the cached numbers differ.
+A nightly check recomputes each lot from its movements and raises an alert if the cached numbers differ (`check_stock_ledger`, 01:30 IST in Celery beat; also a management command that exits 1 on a mismatch). The last result is kept in the system setting row `ledger_check_last` (time, count, lot ids; not Owner-editable) and shown on the dashboard.
 
 ## Orders, customers and channels
 
@@ -159,7 +163,7 @@ A nightly check recomputes each lot from its movements and raises an alert if th
 |---|---|---|
 | code | text, unique | `amazon`, `flipkart`, `whatsapp`, `store` |
 | kind | text | `marketplace`, `store`, `whatsapp` |
-| commission_pct | numeric(5,2) | Used in the cost and price calculation |
+| commission_pct | numeric(5,2) | 0 to 100 (validated on the model, so the API and the admin share the rule); used in the cost and price calculation |
 | active | boolean | |
 
 **channel_listing**
@@ -204,9 +208,15 @@ Customers are separate from staff logins. A store account, if added in phase 2, 
 | qty | integer | |
 | unit_price | numeric(12,2) | Snapshot at order time |
 | gst_rate | numeric(5,2) | Snapshot |
-| unit_cost | numeric(12,2) | Snapshot from the lot at ship time, for margin reports |
+| unit_cost | numeric(12,2) | Snapshot at ship time, for margin reports: from the lot for stock items; for made-to-order (lithophane) items, the average cost per good unit of the batches that printed their units. A failed print that was reprinted stays a cost of its own batch, not of the shipped unit |
+
+Order numbers are `MST-<n>`, sequential from `MST-10001`. A WhatsApp order entered without a reference uses its order number as `channel_order_ref`.
+
+Prices are entered GST-exclusive. `unit_price` defaults to the channel listing price, else the product base price; `gst_rate` defaults to 0. `subtotal` = Σ qty × unit_price; `gst_amount` = Σ qty × unit_price × gst_rate / 100 (each line rounded to 0.01); `total` = subtotal + shipping_fee + gst_amount.
 
 An order is `ready` when every item is reserved from stock or, for custom items, has an approved lithophane unit that has been printed and passed QC.
+
+On confirm, a custom (unit-tracked) item gets one `lithophane_unit` per qty, status `awaiting_photo`, and no stock is reserved for it. While any custom item has fewer `qc_done` units than its qty, the order is `in_production`. An order can no longer be cancelled once one of its units is `printing`, `qc_done` or `rejected` (`409 units_in_production`).
 
 ## Shipping and lithophane
 
@@ -235,7 +245,7 @@ An order is `ready` when every item is reserved from stock or, for custom items,
 | Column | Type | Notes |
 |---|---|---|
 | order_item_id | FK | |
-| unit_code | text, unique | Printed on the back, for example `LP-0108` |
+| unit_code | text, unique | Printed on the back: `LP-` and at least 4 digits, one more than the highest so far, for example `LP-0108` |
 | photo_key | text | S3 key of the customer's photo |
 | consent_at | timestamptz | When the customer agreed to us using the photo for this order |
 | size | text | For example `15x20cm` |
@@ -245,7 +255,9 @@ An order is `ready` when every item is reserved from stock or, for custom items,
 | batch_id | FK, nullable | Batch that printed it |
 | photo_deleted_at | timestamptz | Photo is deleted after delivery and the return window |
 
-Printing is blocked until `approved_at` is set. A rejected unit goes back to `printing` through a new batch, and the old rejected print is counted in that batch's rejects.
+Customer photos are personal data (DPDP Act 2023): they are kept only as long as the order needs them. A nightly job (`purge_lithophane_photos`, 04:00 IST; also a management command) deletes the photo **and the preview made from it** and stamps `photo_deleted_at`: for a cancelled order right away; for a delivered order (even one returned later) `lithophane_return_window_days` (setting, default 7) after the delivery; for an order that was never delivered because every parcel came back or was lost (RTO or lost, whether recorded by staff or only by the carrier webhook), one window after the last parcel reached that state. A setting that is not a whole number of days raises an Owner alert and the default is used, so photos are never kept by mistake. A file that cannot be deleted raises an Owner alert and is retried the next night.
+
+Printing is blocked until `approved_at` is set. A rejected unit goes back to `printing` through a new batch, and the old rejected print is counted in that batch's rejects. A unit that passed QC but is found faulty later (`POST /lithophane/{id}/reject/`) moves one from its batch's `qty_good` to `qty_rejected`, so the batch's cost per good unit stays right.
 
 ## System tables
 
@@ -257,7 +269,7 @@ Printing is blocked until `approved_at` is set. A rejected unit goes back to `pr
 | value | text | Parsed by the app; typed per key |
 | updated_by | FK | Staff user |
 
-Changing a setting never rewrites old batches, because batches keep their own snapshots.
+Changing a setting never rewrites old batches, because batches keep their own snapshots. Besides the Owner's keys the table also holds system rows written by jobs (for example `ledger_check_last`); those are not listed or editable through `/settings/`.
 
 **audit_log** (append-only)
 
@@ -268,6 +280,17 @@ Changing a setting never rewrites old batches, because batches keep their own sn
 | table_name, row_id | text | What changed |
 | before_json, after_json | jsonb | Changed fields only |
 | occurred_at | timestamptz | |
+
+**idempotency_key** (replays of action calls, kept 24 hours)
+
+| Column | Type | Notes |
+|---|---|---|
+| user_id | FK | Keys are per user; unique together with key |
+| key | text | The `Idempotency-Key` header, at most 100 characters |
+| method, path | text | The request it was used for |
+| request_hash | text | sha256 of method, path, sorted query and body; a different request under the same key is refused |
+| response_status, response_body, response_headers | integer, jsonb, jsonb | The stored 2xx response (headers: `Location`). Empty while the first call is still running: the key is claimed before the action runs. Errors are never stored |
+| created_at | timestamptz | Rows older than 24 hours are ignored and purged daily |
 
 **sync_event** (marketplace and carrier imports)
 
@@ -290,15 +313,24 @@ The cost of a batch is fixed when the batch ends, using the rate and prices at t
 |---|---|
 | Filament cost | sum over spools of `grams_used / 1000 x cost_per_kg` |
 | Electricity cost | `(ended_at - started_at) in hours x avg_watts / 1000 x electricity_rate` |
-| Batch cost | filament cost + electricity cost |
-| Cost per good unit | batch cost / `qty_good`, so rejects are paid for by the good units |
-| Full unit cost | cost per good unit + wear share + packing + own time |
-| Channel cost | full unit cost + shipping + channel commission + GST handling |
-| Suggested price | channel cost x (1 + `profit_pct`), rounded to a price ending |
+| Wear rate | `(purchase_cost + parts_budget - resale_value) / life_hours` of the printer, copied at start |
+| Wear cost | `(ended_at - started_at) in hours x wear_rate` |
+| Batch cost | filament cost + electricity cost + wear cost |
+| Cost per good unit | batch cost / `qty_good`, so rejects are paid for by the good units (wear included) |
+| Full unit cost | cost per good unit + extra flat wear (`wear_per_unit`) + packing + own time |
+| Cost to cover | full unit cost + `shipping_cost_per_unit` |
+| Profit | cost to cover x `profit_pct` / 100 |
+| Raw price | (cost to cover + profit) / (1 - c x (1 + g)), with c = `channel.commission_pct` / 100 and g = `gst_on_fees_pct` / 100 |
+| Commission | suggested price x c: the channel takes a share of the price the product sells at (that is why the raw price is grossed up rather than adding a percentage of cost) |
+| GST on commission | commission x g (marketplaces charge GST on their fees) |
+| Suggested price | raw price rounded **up** to the next whole number ending in `price_ending` (for example 103.44 to 109) |
+| Rounding | suggested price - (full unit cost + shipping + profit + commission + GST on commission): the real extra kept after fees, so the shown steps add up exactly |
+
+Cost per good unit comes from the product's latest `qc_done` batch with good units; without one the answer is `409 no_cost_data`. If c x (1 + g) is 1 or more the answer is `409 fees_too_high`; a setting that is not a valid non-negative number (or a `price_ending` that is not one digit) gives `409 invalid_setting`. Printer wear is charged per print hour inside the batch cost; `wear_per_unit` is an optional flat extra per unit (default 0, so wear is not counted twice). Extra wear, packing, own time and shipping are settings: `wear_per_unit`, `packing_cost`, `own_time_per_unit`, `shipping_cost_per_unit`. Prices are GST-exclusive like order prices: output GST on the sale is added on the order (`order_item.gst_rate`), not here.
 
 `unit_cost` on the stock lot stores the cost per good unit. The suggested price is computed on screen and when a listing is edited; it is not stored, so the number the owner sets in `channel_listing.price` is always the real one.
 
-Example with made-up numbers: a 2-hour batch on a 100 W average printer at 8 per kWh costs 1.60 in electricity. With 90 g of PLA at 900 per kg (81.00) and 9 good units, the cost per good unit is about 9.18 before packing, wear, shipping, commission and profit.
+Example with made-up numbers: a 2-hour batch on a 100 W average printer at 8 per kWh costs 1.60 in electricity. With 90 g of PLA at 900 per kg (81.00) and 9 good units, the cost per good unit is about 9.18 before packing, wear, shipping, commission and profit. If the printer cost 30,000, has a 6,000 parts budget, can be sold for 6,000 and lasts 5,000 hours, wear is 6.00 per hour: 12.00 for the batch, and the cost per good unit becomes (81.00 + 1.60 + 12.00) / 9 = 10.51.
 
 ## Constraints and indexes
 
@@ -320,6 +352,7 @@ Example with made-up numbers: a 2-hour batch on a 100 W average printer at 8 per
 - `stock_lot`: `on_hand >= 0` and `reserved >= 0` and `reserved <= on_hand`.
 - `print_batch`: `qty_good >= 0`, `qty_rejected >= 0`; `ended_at >= started_at` when both are set.
 - `filament_spool`: `grams_left >= 0`.
+- `printer`: `life_hours > 0`; `purchase_cost`, `parts_budget`, `resale_value` each `>= 0`; `resale_value <= purchase_cost + parts_budget`.
 - Every status column has a check listing its allowed values.
 - `lithophane_unit`: status `printing` or later requires `approved_at` to be set.
 

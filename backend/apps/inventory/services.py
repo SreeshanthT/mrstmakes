@@ -32,6 +32,16 @@ def receive_batch(*, actor, batch, qty, unit_cost, location="") -> StockLot:
     return lot
 
 
+def available_by_product(product_ids) -> dict:
+    """{product_id: on hand minus reserved} for many products in one query (read only)."""
+    rows = (StockLot.objects.filter(product_id__in=list(product_ids)).values("product_id")
+            .annotate(on_hand=Sum("on_hand"), reserved=Sum("reserved")))
+    totals = {pid: 0 for pid in product_ids}
+    for row in rows:
+        totals[row["product_id"]] = (row["on_hand"] or 0) - (row["reserved"] or 0)
+    return totals
+
+
 def available_for(product) -> int:
     row = StockLot.objects.filter(product=product).aggregate(on_hand=Sum("on_hand"), reserved=Sum("reserved"))
     return (row["on_hand"] or 0) - (row["reserved"] or 0)
@@ -147,10 +157,59 @@ def recompute(lot) -> dict:
 
 
 def find_mismatches() -> list[dict]:
-    """Lots whose cached numbers differ from their ledger. A non-empty list should alert the Owner."""
+    """Lots whose cached numbers differ from their ledger. A non-empty list should alert the Owner.
+
+    Each lot is re-read under its row lock just before its movements are summed. Every stock write
+    holds that lock while it changes the lot and adds its movement, so a write that commits during the
+    scan is either fully before or fully after the comparison: no false alarm from a busy night.
+    """
     bad = []
-    for lot in StockLot.objects.all():
-        expected = recompute(lot)
-        if expected != {"on_hand": lot.on_hand, "reserved": lot.reserved}:
-            bad.append({"lot_id": lot.pk, "cached": {"on_hand": lot.on_hand, "reserved": lot.reserved}, "ledger": expected})
+    for lot_id in StockLot.objects.order_by("id").values_list("id", flat=True):
+        with transaction.atomic():
+            lot = StockLot.objects.select_for_update().get(pk=lot_id)
+            expected = recompute(lot)
+        cached = {"on_hand": lot.on_hand, "reserved": lot.reserved}
+        if expected != cached:
+            bad.append({"lot_id": lot.pk, "cached": cached, "ledger": expected})
     return bad
+
+
+LEDGER_CHECK_KEY = "ledger_check_last"  # a system setting row: not in DEFAULTS, so not Owner-editable
+
+
+def run_ledger_check() -> list[dict]:
+    """The nightly check (docs/05): rebuild every lot from its movements, keep the result for the
+    dashboard, and alert the Owner when any cached figure differs."""
+    import json
+    import logging
+
+    from django.utils import timezone
+
+    from apps.core.models import Setting
+
+    mismatches = find_mismatches()
+    result = {"at": timezone.now().isoformat(), "count": len(mismatches), "lots": [m["lot_id"] for m in mismatches]}
+    Setting.objects.update_or_create(key=LEDGER_CHECK_KEY, defaults={"value": json.dumps(result)})
+    if mismatches:
+        logging.getLogger("apps.core.alerts").error(
+            "Owner alert: stock ledger mismatch in %d lot(s): %s", len(mismatches),
+            "; ".join(f"lot {m['lot_id']} cached {m['cached']} ledger {m['ledger']}" for m in mismatches),
+        )
+    return mismatches
+
+
+def last_ledger_check() -> dict | None:
+    import json
+
+    from apps.core.models import Setting
+
+    row = Setting.objects.filter(key=LEDGER_CHECK_KEY).first()
+    if row is None:
+        return None
+    try:
+        data = json.loads(row.value)
+    except ValueError:
+        return None
+    if not isinstance(data, dict):  # e.g. edited by hand in the admin
+        return None
+    return {"at": data.get("at"), "count": data.get("count", 0), "mismatch": bool(data.get("count"))}

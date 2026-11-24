@@ -12,5 +12,5 @@ argument-hint: "[milestone title, optional]"
    - `status:in-progress` → resume with `/implement <n>`;
    - `status:approved` → ready to implement, offer `/implement <n>`;
    - `status:planned` → waiting for the user's plan approval.
-4. Otherwise choose the lowest-numbered issue with no `status:*` label whose "Depends on" issues are all closed. If several look equally good, show the top 3 and ask.
+4. Otherwise choose the lowest-numbered issue with no `status:*` label and no `blocked` label, whose "Depends on" issues are all closed. (A `blocked` issue waits on an open decision; mention it only if nothing else is left.) If several look equally good, show the top 3 and ask.
 5. Run the `/plan-issue` steps for the chosen issue.

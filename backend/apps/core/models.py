@@ -11,7 +11,8 @@ class TimeStamped(models.Model):
 
 
 class Setting(TimeStamped):
-    """Owner-editable values: electricity_rate_per_kwh, profit_pct, packing_cost, ..."""
+    """Key/value settings. Keys in core.services.DEFAULTS are Owner-editable (PATCH /settings/); other
+    keys are system rows written by jobs (e.g. ledger_check_last) and are neither listed nor editable."""
 
     key = models.CharField(max_length=80, unique=True)
     value = models.TextField()
@@ -76,3 +77,21 @@ class SyncEvent(TimeStamped):
                 name="sync_event_status_valid",
             ),
         ]
+
+
+class IdempotencyKey(models.Model):
+    """The stored 2xx response of an action called with an Idempotency-Key header (kept 24 hours)."""
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    key = models.CharField(max_length=100)
+    method = models.CharField(max_length=10)
+    path = models.CharField(max_length=300)
+    request_hash = models.CharField(max_length=64)  # sha256 of method, path, query and body
+    # Empty while the first call is still running (the key is claimed before the action runs).
+    response_status = models.PositiveSmallIntegerField(null=True, blank=True)
+    response_body = models.JSONField(null=True, blank=True)
+    response_headers = models.JSONField(default=dict, blank=True)  # e.g. Location
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["user", "key"], name="idempotency_key_unique_per_user")]
