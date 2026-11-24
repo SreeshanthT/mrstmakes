@@ -8,8 +8,8 @@ export default defineConfig({
     port: 5173,
     // the Django dev server; same origin for the browser, so no CORS is needed
     proxy: { '/api': 'http://127.0.0.1:8000' },
-    // brand tokens are read from ../branding (one source of truth)
-    fs: { allow: ['..'] },
+    // brand tokens are read from ../branding (one source of truth); nothing else outside admin/ is served
+    fs: { allow: ['.', '../branding'] },
   },
   test: {
     environment: 'jsdom',
