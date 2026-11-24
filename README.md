@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/SreeshanthT/mrstmakes/actions/workflows/backend-tests.yml"><img alt="backend tests" src="https://github.com/SreeshanthT/mrstmakes/actions/workflows/backend-tests.yml/badge.svg"></a>
+  <a href="https://github.com/SreeshanthT/mrstmakes/actions/workflows/backend-tests.yml"><img alt="ci" src="https://github.com/SreeshanthT/mrstmakes/actions/workflows/backend-tests.yml/badge.svg"></a>
   <img alt="Django" src="https://img.shields.io/badge/Django-6-092E20?logo=django&logoColor=white">
   <img alt="PostgreSQL" src="https://img.shields.io/badge/PostgreSQL-ready-4169E1?logo=postgresql&logoColor=white">
   <img alt="status" src="https://img.shields.io/badge/status-phase%201%20build-black">
@@ -55,6 +55,7 @@ flowchart LR
 |---|---|
 | [`docs/`](docs/README.md) | Architecture plan, tech stack, roles, user flows, database design, API design |
 | [`backend/`](backend/README.md) | Django + DRF Ops core: models, migrations, services, API, tests |
+| [`admin/`](admin/README.md) | React admin panel for staff (production screens first) |
 | [`website/`](website/README.md) | 3D landing page and category explorer |
 | [`branding/`](branding/brand-guide.md) | Logos, avatars, banners, colour palette, brand guide |
 | [`scripts/`](scripts) | CI entry point and helper scripts |
@@ -91,9 +92,20 @@ python manage.py runserver
 python manage.py test
 ```
 
+## Run the admin panel
+
+Needs Node 22 or newer. Start the backend first; the panel's dev server forwards `/api` to it.
+
+```bash
+cd admin
+npm ci
+npm run dev        # http://localhost:5173
+npm test
+```
+
 ## Working in this repo
 
-- Branch from `main`, open a pull request; tests run on every push (`scripts/ci.sh`).
+- Branch from `dev`, open a pull request to `dev`; `scripts/ci.sh` checks the backend and the admin panel on every push.
 - Business rules live in each app's `services.py`; views stay thin. See [API design](docs/06-api-design.md).
 - Stock changes only through `apps/inventory/services.py`.
 

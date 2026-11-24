@@ -6,9 +6,10 @@ A 3D-printing business from Kerala. This repo holds the brand, the website, the 
 |---|---|
 | `docs/` | Architecture, tech stack, roles, user flows, database design, API design (the source of truth for what to build) |
 | `backend/` | Django apps: `core`, `catalog`, `production`, `inventory`, `sales`, `fulfilment` |
+| `admin/` | React admin panel (Vite + TypeScript): staff screens on the API |
 | `website/` | Static landing page and category explorer |
 | `branding/` | Logos, colours, brand guide |
-| `scripts/ci.sh` | The only CI entry point (check, migrations check, tests) |
+| `scripts/ci.sh` | The only CI entry point (backend check, migrations check, tests; admin typecheck, lint, tests, build) |
 
 ## Engineering rules
 

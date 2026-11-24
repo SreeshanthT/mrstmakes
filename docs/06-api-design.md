@@ -222,7 +222,7 @@ The first skeleton (models, migrations, the inventory and production services, a
 
 - **Aggregator choice** decides the shipping call and the `/hooks/shipping/` payload; the code keeps it behind one small interface until two are tested.
 - **Marketplace connector:** a rented multichannel tool or manual entry first (see the plan). The `/hooks/marketplace/` shape is a guess until one is chosen.
-- **Admin screens:** React admin on these endpoints, or Django admin for phase 1 with the same services behind it. Not decided.
+- **Admin screens (decided):** a React admin panel in `admin/` on these endpoints (see `02-tech-stack.md`); Django admin stays as a superuser back office.
 - **Token lifetime:** one token per login that never expires is simplest; expiry after some days is safer. Decide with the roles document.
 - **Real-time printer status** (Bambu MQTT) is future scope and would add a worker, not new public endpoints.
 - **Public store API** (phase 2) is a separate, smaller set of endpoints for customers; it is not designed here.
