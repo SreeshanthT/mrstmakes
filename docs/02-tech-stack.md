@@ -14,7 +14,7 @@ Start with one Django app split into clean modules, not microservices. For a one
 | --- | --- | --- |
 | Backend | Django and Django REST Framework | Your daily stack; groups and permissions are built in |
 | Database | PostgreSQL | Relational data fits batches, lots and orders |
-| Admin panel | React | Dashboard, batch screens, order list |
+| Admin panel | React (Vite, TypeScript) in `admin/` | Dashboard, batch screens, order list |
 | Background jobs | Celery with Redis | Marketplace sync, tracking updates, notifications |
 | Files | S3 | Lithophane photos, STL files, labels |
 | Hosting | AWS | You already know it; a simple VPS is the cheaper alternative |
@@ -61,4 +61,4 @@ Use GitHub with GitHub Actions for now. Moving to GitLab later is possible: code
 ## Open questions
 
 - [ ] AWS or a simple VPS for hosting?
-- [ ] Do we build the admin panel in React from the start, or use Django admin for the first version?
+- [x] Admin panel: React from the start (decided Nov 24, 2026), in `admin/` with Vite and TypeScript, starting with the production screens. Django admin stays as a back office for superusers. In development Vite forwards `/api` to Django; how the built panel is served in production is decided with hosting.

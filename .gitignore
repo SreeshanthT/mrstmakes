@@ -5,6 +5,8 @@ __pycache__/
 db.sqlite3
 backend/media/
 node_modules/
+admin/dist/
+admin/coverage/
 .DS_Store
 Thumbs.db
 
