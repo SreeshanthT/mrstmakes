@@ -1,0 +1,91 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { api, setUnauthorizedHandler } from '../api/client'
+import type { Role } from './roles'
+import { readToken, writeToken } from './storage'
+
+export interface User {
+  id: number
+  username: string
+  role: Role | null
+}
+
+type AuthState = { status: 'checking' } | { status: 'anonymous' } | { status: 'signed-in'; user: User }
+
+interface AuthContextValue {
+  state: AuthState
+  login: (username: string, password: string) => Promise<void>
+  logout: () => Promise<void>
+}
+
+const AuthContext = createContext<AuthContextValue | null>(null)
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [state, setState] = useState<AuthState>(() => (readToken() ? { status: 'checking' } : { status: 'anonymous' }))
+
+  const endSession = useCallback(() => {
+    writeToken(null)
+    setState({ status: 'anonymous' })
+  }, [])
+
+  useEffect(() => {
+    setUnauthorizedHandler(endSession)
+    return () => setUnauthorizedHandler(null)
+  }, [endSession])
+
+  // a saved token is checked once on load; a stale one ends up on the login page
+  useEffect(() => {
+    if (state.status !== 'checking') return
+    let active = true
+    api
+      .get<User>('/me/')
+      .then((user) => active && setState({ status: 'signed-in', user }))
+      .catch(() => active && endSession())
+    return () => {
+      active = false
+    }
+  }, [state.status, endSession])
+
+  const login = useCallback(async (username: string, password: string) => {
+    const { token } = await api.post<{ token: string; role: Role | null }>(
+      '/auth/login/',
+      { username, password },
+      { anonymous: true },
+    )
+    writeToken(token)
+    try {
+      const user = await api.get<User>('/me/')
+      setState({ status: 'signed-in', user })
+    } catch (err) {
+      writeToken(null)
+      throw err
+    }
+  }, [])
+
+  const logout = useCallback(async () => {
+    try {
+      await api.post('/auth/logout/')
+    } catch {
+      // the token is dropped here either way
+    } finally {
+      endSession()
+    }
+  }, [endSession])
+
+  const value = useMemo(() => ({ state, login, logout }), [state, login, logout])
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
+}
+
+// eslint-disable-next-line react-refresh/only-export-components
+export function useAuth(): AuthContextValue {
+  const value = useContext(AuthContext)
+  if (!value) throw new Error('useAuth must be used inside AuthProvider')
+  return value
+}
+
+/** The signed-in user; only for components rendered behind RequireAuth. */
+// eslint-disable-next-line react-refresh/only-export-components
+export function useUser(): User {
+  const { state } = useAuth()
+  if (state.status !== 'signed-in') throw new Error('useUser needs a signed-in user')
+  return state.user
+}

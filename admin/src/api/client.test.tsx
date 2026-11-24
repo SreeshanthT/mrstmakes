@@ -1,0 +1,83 @@
+import { render, screen } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import { writeToken } from '../auth/storage'
+import { apiError, mockApi } from '../test/api'
+import { Field } from '../ui/Field'
+import { ApiError, api, fieldErrors, formErrorMessage, setUnauthorizedHandler } from './client'
+
+describe('api client', () => {
+  it('sends the token and query, and parses JSON', async () => {
+    writeToken('abc')
+    const { calls } = mockApi({ 'GET /batches/': { body: { count: 0, next: null, previous: null, results: [] } } })
+    const page = await api.get<{ count: number }>('/batches/', { query: { status: 'printing', page: undefined } })
+    expect(page.count).toBe(0)
+    expect(calls[0].headers.Authorization).toBe('Token abc')
+    expect(calls[0].query.get('status')).toBe('printing')
+    expect(calls[0].query.has('page')).toBe(false)
+  })
+
+  it('turns the shared error shape into an ApiError', async () => {
+    mockApi({ 'POST /batches/1/start/': apiError(409, 'printer_not_free', 'Printer A1-01 is busy') })
+    const err = await api.post('/batches/1/start/').catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(ApiError)
+    expect(err).toMatchObject({ status: 409, code: 'printer_not_free', message: 'Printer A1-01 is busy' })
+  })
+
+  it('calls the unauthorised handler on 401', async () => {
+    const handler = vi.fn()
+    setUnauthorizedHandler(handler)
+    mockApi({ 'GET /batches/': apiError(401, 'not_authenticated', 'Invalid token.') })
+    await expect(api.get('/batches/')).rejects.toBeInstanceOf(ApiError)
+    expect(handler).toHaveBeenCalledOnce()
+    setUnauthorizedHandler(null)
+  })
+
+  it('reports a network failure as an ApiError', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')))
+    await expect(api.get('/me/')).rejects.toMatchObject({ code: 'network_error' })
+  })
+
+  it('returns undefined for 204', async () => {
+    mockApi({ 'POST /auth/logout/': { status: 204 } })
+    await expect(api.post('/auth/logout/')).resolves.toBeUndefined()
+  })
+})
+
+describe('field errors', () => {
+  const error = new ApiError(400, 'validation_error', 'Some inputs are not valid', {
+    qty_planned: ['Ensure this value is greater than or equal to 1.'],
+    spools: [{}, { grams_used: ['A valid number is required.'] }],
+  })
+
+  it('maps flat and nested fields', () => {
+    expect(fieldErrors(error, 'qty_planned')).toEqual(['Ensure this value is greater than or equal to 1.'])
+    expect(fieldErrors(error, 'spools')).toEqual(['A valid number is required.'])
+    expect(fieldErrors(error, 'printer')).toEqual([])
+    expect(fieldErrors(new Error('x'), 'printer')).toEqual([])
+  })
+
+  it('keeps the banner for messages no input shows', () => {
+    expect(formErrorMessage(error, ['qty_planned', 'spools'])).toBeNull()
+    expect(formErrorMessage(error, ['qty_planned'])).toBe('Some inputs are not valid')
+    expect(formErrorMessage(new ApiError(409, 'wrong_status', 'Batch is printing'))).toBe('Batch is printing')
+    const general = new ApiError(400, 'validation_error', 'x', { non_field_errors: ['Pick a printer.'] })
+    expect(formErrorMessage(general, [])).toBe('Pick a printer.')
+  })
+
+  it('shows the message on the right input', () => {
+    render(
+      <>
+        <Field label="Quantity" errors={fieldErrors(error, 'qty_planned')}>
+          <input />
+        </Field>
+        <Field label="Printer" errors={fieldErrors(error, 'printer')}>
+          <input />
+        </Field>
+      </>,
+    )
+    const qty = screen.getByLabelText('Quantity')
+    expect(qty).toHaveAttribute('aria-invalid', 'true')
+    expect(qty).toHaveAccessibleDescription('Ensure this value is greater than or equal to 1.')
+    expect(screen.getByLabelText('Printer')).not.toHaveAttribute('aria-invalid')
+  })
+})
