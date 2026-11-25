@@ -379,3 +379,16 @@ class PlannableUnitsApiTests(LithophaneBatchFixture, APITestCase):
                                     lithophane_units=[r["id"] for r in rows])
         self.assertEqual(batch.qty_planned, 2)
         self.assertEqual(self.ids(self.litho.pk)[0], [])
+
+
+class BatchUnitsFilterTests(LithophaneBatchFixture, APITestCase):
+    def test_lists_the_units_of_one_batch(self):
+        _, first = self.units(2)
+        _, second = self.units(1)
+        batch = self.plan(first)
+        self.plan(second)
+        self.client.force_authenticate(make_user("maker", "Production"))
+        res = self.client.get("/api/v1/lithophane/", {"batch": batch.pk})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(sorted(r["id"] for r in res.data["results"]), sorted(u.pk for u in first))
+        self.assertEqual(self.client.get("/api/v1/lithophane/", {"batch": "x"}).data["count"], 0)

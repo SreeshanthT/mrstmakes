@@ -88,3 +88,24 @@ export interface LithophaneUnit {
   approved_at: string | null
   batch: number | null
 }
+
+/** GET /batches/{id}/cost/ (Owner only) */
+export interface BatchCost {
+  filament_cost: string
+  electricity_cost: string
+  wear_cost: string
+  batch_cost: string
+  cost_per_good_unit: string | null
+}
+
+export interface Lot {
+  id: number
+  product: number
+  batch: number
+  on_hand: number
+  reserved: number
+  available: number
+  location: string
+  unit_cost: string
+  created_at: string
+}
