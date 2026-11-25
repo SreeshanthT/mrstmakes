@@ -27,6 +27,15 @@ Staff sign in with their Ops core username and password (`POST /api/v1/auth/logi
 | Production | Production screens without costs |
 | Packing, Support | A "no access yet" page (their screens come later) |
 
+## Screens
+
+| Screen | Owner | Production |
+|---|---|---|
+| Printers | List, add, edit, including the wear figures (purchase cost, parts budget, resale value, life hours) and the wear per print hour | List without costs |
+| Spools | List with cost per kg, add, edit; spools under the low-filament setting are highlighted | List without cost per kg, add, edit |
+
+Grams left is never typed in: a new spool starts full and only batches reduce it.
+
 ## Code layout
 
 | Folder | What is in it |
@@ -34,7 +43,8 @@ Staff sign in with their Ops core username and password (`POST /api/v1/auth/logi
 | `src/api/` | Typed `fetch` client, `ApiError` (the shared error shape), field-error helpers |
 | `src/auth/` | Session (`AuthProvider`), token storage, route guard, role rules |
 | `src/layout/` | App shell: header and side menu |
-| `src/pages/` | One file per screen |
+| `src/pages/` | Screens, one folder per area (`printers/`, `spools/`) |
+| `src/hooks/` | `useApiData`: load, error, reload |
 | `src/ui/` | Shared pieces: Button, Field, ErrorBanner, Table, StatusBadge, Loading |
 | `src/test/` | Fake API and render helpers for tests |
 

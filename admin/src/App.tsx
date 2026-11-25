@@ -4,6 +4,8 @@ import RequireAuth from './auth/RequireAuth'
 import AppShell from './layout/AppShell'
 import ComingSoon from './pages/ComingSoon'
 import LoginPage from './pages/LoginPage'
+import PrintersPage from './pages/printers/PrintersPage'
+import SpoolsPage from './pages/spools/SpoolsPage'
 
 export default function App() {
   return (
@@ -19,8 +21,8 @@ export default function App() {
         >
           <Route index element={<ComingSoon title="Production" />} />
           <Route path="batches" element={<ComingSoon title="Batches" />} />
-          <Route path="printers" element={<ComingSoon title="Printers" />} />
-          <Route path="spools" element={<ComingSoon title="Spools" />} />
+          <Route path="printers" element={<PrintersPage />} />
+          <Route path="spools" element={<SpoolsPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>
