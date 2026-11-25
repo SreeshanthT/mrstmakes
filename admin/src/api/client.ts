@@ -100,12 +100,18 @@ async function request<T>(method: string, path: string, options: RequestOptions 
 
   if (!res.ok) {
     const error = await readError(res)
-    if (res.status === 401 && !options.anonymous) onUnauthorized?.()
+    // only the current session ends: a late 401 for a token replaced by a new login is ignored
+    if (res.status === 401 && token && readToken() === token) onUnauthorized?.()
     throw error
   }
   if (res.status === 204) return undefined as T
   const text = await res.text()
-  return (text ? JSON.parse(text) : undefined) as T
+  if (!text) return undefined as T
+  try {
+    return JSON.parse(text) as T
+  } catch {
+    throw new ApiError(res.status, 'bad_response', 'The server sent an unexpected answer. Try again.')
+  }
 }
 
 export const api = {

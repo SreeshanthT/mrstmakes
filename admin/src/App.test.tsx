@@ -1,5 +1,6 @@
-import { screen, waitFor } from '@testing-library/react'
+import { act, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
+import { api } from './api/client'
 import { readToken } from './auth/storage'
 import { apiError, mockApi } from './test/api'
 import { OWNER, PRODUCTION, renderApp } from './test/render'
@@ -45,6 +46,33 @@ describe('login and session', () => {
   it('drops a stale token and shows the login page', async () => {
     mockApi({ 'GET /me/': apiError(401, 'not_authenticated', 'Invalid token.') })
     renderApp('/batches', { token: 'stale' })
+    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument()
+    expect(readToken()).toBeNull()
+  })
+
+  it('keeps a saved token when the server cannot be reached, and retries', async () => {
+    let up = false
+    mockApi({
+      'GET /me/': () => (up ? { body: OWNER } : apiError(502, 'error', 'Bad gateway')),
+    })
+    const { user } = renderApp('/', { token: 'saved' })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Bad gateway')
+    expect(readToken()).toBe('saved')
+    up = true
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByRole('navigation', { name: 'Main' })).toBeInTheDocument()
+  })
+
+  it('goes back to login when a later call gets 401', async () => {
+    mockApi({
+      'GET /me/': { body: OWNER },
+      'GET /batches/': apiError(401, 'not_authenticated', 'Invalid token.'),
+    })
+    renderApp('/', { token: 'tok' })
+    await screen.findByRole('navigation', { name: 'Main' })
+    await act(async () => {
+      await api.get('/batches/').catch(() => undefined)
+    })
     expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument()
     expect(readToken()).toBeNull()
   })

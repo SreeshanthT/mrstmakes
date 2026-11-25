@@ -1,22 +1,26 @@
 import { useState, type FormEvent } from 'react'
-import { Navigate, useLocation, useNavigate } from 'react-router'
+import { Navigate, useLocation } from 'react-router'
 import { fieldErrors, formErrorMessage } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { Button } from '../ui/Button'
 import { ErrorBanner } from '../ui/ErrorBanner'
 import { Field } from '../ui/Field'
+import { Loading } from '../ui/Loading'
 
 export default function LoginPage() {
   const { state, login } = useAuth()
-  const navigate = useNavigate()
   const location = useLocation()
-  const from = (location.state as { from?: string } | null)?.from ?? '/'
+  const asked = (location.state as { from?: unknown } | null)?.from
+  // only paths inside the panel; never /login itself
+  const from = typeof asked === 'string' && asked.startsWith('/') && !asked.startsWith('/login') ? asked : '/'
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
 
+  // once signed in (here or by a saved token) this sends the user on; the form does not navigate itself
   if (state.status === 'signed-in') return <Navigate to={from} replace />
+  if (state.status === 'checking') return <Loading label="Checking your session" />
 
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -24,7 +28,6 @@ export default function LoginPage() {
     setError(null)
     try {
       await login(username.trim(), password)
-      navigate(from, { replace: true })
     } catch (err) {
       setError(err)
       setBusy(false)

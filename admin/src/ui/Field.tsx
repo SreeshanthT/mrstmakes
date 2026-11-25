@@ -10,10 +10,14 @@ interface FieldProps {
 }
 
 export function Field({ label, errors = [], hint, children }: FieldProps) {
-  const id = useId()
+  const generated = useId()
+  const id = children.props.id ?? generated
   const errorId = `${id}-error`
   const hintId = `${id}-hint`
-  const describedBy = [errors.length ? errorId : null, hint ? hintId : null].filter(Boolean).join(' ') || undefined
+  const describedBy =
+    [children.props['aria-describedby'], errors.length ? errorId : null, hint ? hintId : null]
+      .filter(Boolean)
+      .join(' ') || undefined
   return (
     <div className={errors.length ? 'field field-invalid' : 'field'}>
       <label htmlFor={id}>{label}</label>
@@ -24,7 +28,7 @@ export function Field({ label, errors = [], hint, children }: FieldProps) {
         </div>
       )}
       {errors.length > 0 && (
-        <div className="field-error" id={errorId}>
+        <div className="field-error" id={errorId} aria-live="polite">
           {errors.join(' ')}
         </div>
       )}

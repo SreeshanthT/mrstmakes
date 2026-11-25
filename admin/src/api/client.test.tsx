@@ -24,12 +24,31 @@ describe('api client', () => {
   })
 
   it('calls the unauthorised handler on 401', async () => {
+    writeToken('abc')
     const handler = vi.fn()
     setUnauthorizedHandler(handler)
     mockApi({ 'GET /batches/': apiError(401, 'not_authenticated', 'Invalid token.') })
     await expect(api.get('/batches/')).rejects.toBeInstanceOf(ApiError)
     expect(handler).toHaveBeenCalledOnce()
-    setUnauthorizedHandler(null)
+  })
+
+  it('ignores a late 401 for a token that a new login replaced', async () => {
+    writeToken('old')
+    const handler = vi.fn()
+    setUnauthorizedHandler(handler)
+    mockApi({
+      'GET /me/': () => {
+        writeToken('new') // the user signed in again while this request was out
+        return apiError(401, 'not_authenticated', 'Invalid token.')
+      },
+    })
+    await expect(api.get('/me/')).rejects.toBeInstanceOf(ApiError)
+    expect(handler).not.toHaveBeenCalled()
+  })
+
+  it('reports a non-JSON answer as an ApiError', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('<!doctype html>', { status: 200 })))
+    await expect(api.get('/me/')).rejects.toMatchObject({ code: 'bad_response' })
   })
 
   it('reports a network failure as an ApiError', async () => {

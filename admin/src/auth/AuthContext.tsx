@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { api, setUnauthorizedHandler } from '../api/client'
+import { ApiError, api, setUnauthorizedHandler } from '../api/client'
 import type { Role } from './roles'
 import { readToken, writeToken } from './storage'
 
@@ -9,10 +9,16 @@ export interface User {
   role: Role | null
 }
 
-type AuthState = { status: 'checking' } | { status: 'anonymous' } | { status: 'signed-in'; user: User }
+type AuthState =
+  | { status: 'checking' }
+  | { status: 'anonymous' }
+  | { status: 'signed-in'; user: User }
+  /** The saved token could not be checked (network or server error); it is kept so a retry can succeed. */
+  | { status: 'unreachable'; message: string }
 
 interface AuthContextValue {
   state: AuthState
+  retry: () => void
   login: (username: string, password: string) => Promise<void>
   logout: () => Promise<void>
 }
@@ -39,7 +45,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     api
       .get<User>('/me/')
       .then((user) => active && setState({ status: 'signed-in', user }))
-      .catch(() => active && endSession())
+      .catch((err: unknown) => {
+        if (!active) return
+        // only a refused token ends the session; other failures keep it for a retry
+        if (err instanceof ApiError && err.status === 401) endSession()
+        else setState({ status: 'unreachable', message: err instanceof Error ? err.message : 'Cannot reach the server' })
+      })
     return () => {
       active = false
     }
@@ -71,7 +82,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [endSession])
 
-  const value = useMemo(() => ({ state, login, logout }), [state, login, logout])
+  const retry = useCallback(() => setState(readToken() ? { status: 'checking' } : { status: 'anonymous' }), [])
+
+  const value = useMemo(() => ({ state, retry, login, logout }), [state, retry, login, logout])
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }
 
