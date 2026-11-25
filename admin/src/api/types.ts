@@ -41,3 +41,50 @@ export interface Dashboard {
   role: string
   low_spools?: LowSpool[]
 }
+
+export type BatchStatus = 'planned' | 'printing' | 'printed' | 'qc_done' | 'cancelled'
+
+export interface Batch {
+  id: number
+  batch_no: string
+  printer: number
+  product: number
+  qty_planned: number
+  qty_good: number
+  qty_rejected: number
+  status: BatchStatus
+  started_at: string | null
+  ended_at: string | null
+  /** unit codes of the lithophanes on this plate */
+  lithophane_units: string[]
+  // Owner only
+  electricity_rate?: string | null
+  filament_cost?: string
+  electricity_cost?: string
+  wear_rate?: string | null
+  wear_cost?: string
+}
+
+export interface Product {
+  id: number
+  sku: string
+  name: string
+  category: string
+  /** batch: printed in batches into stock; unit: made to order (lithophanes) */
+  tracking_level: 'batch' | 'unit'
+  base_price: string
+  reorder_level: number
+  active: boolean
+}
+
+export interface LithophaneUnit {
+  id: number
+  unit_code: string
+  order: number
+  order_no: string
+  product: number
+  status: string
+  size: string
+  approved_at: string | null
+  batch: number | null
+}

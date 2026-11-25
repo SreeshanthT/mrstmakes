@@ -25,3 +25,11 @@ export function wearRatePerHour(p: {
   const spend = Number(p.purchase_cost) + Number(p.parts_budget ?? 0) - Number(p.resale_value ?? 0)
   return spend / p.life_hours
 }
+
+const dateTime = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeStyle: 'short' })
+
+export function formatDateTime(value: string | null | undefined): string {
+  if (!value) return '—'
+  const d = new Date(value)
+  return Number.isNaN(d.getTime()) ? value : dateTime.format(d)
+}

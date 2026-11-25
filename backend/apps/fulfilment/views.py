@@ -83,6 +83,12 @@ class LithophaneViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewse
             qs = qs.filter(status=params["status"])
         if params.get("order"):
             qs = qs.filter(order_item__order_id=params["order"]) if _is_id(params["order"]) else qs.none()
+        if params.get("plannable_for"):
+            # units the plan screen may put on a plate for this product (rules in production/services.py)
+            from apps.production.services import plannable_units
+
+            plannable_for = params["plannable_for"]
+            qs = qs.filter(pk__in=plannable_units(plannable_for).values("pk")) if _is_id(plannable_for) else qs.none()
         return qs
 
     def _answer(self, unit, upload_url=None):

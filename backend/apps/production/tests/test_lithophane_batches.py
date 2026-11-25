@@ -321,3 +321,46 @@ class LithophaneQcTests(LithophaneBatchFixture, APITestCase):
         self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "order_not_active"))
         res = self.client.post(f"/api/v1/lithophane/{units[0].pk}/reject/", {}, format="json")
         self.assertEqual(res.status_code, 400)
+
+
+class PlannableUnitsApiTests(LithophaneBatchFixture, APITestCase):
+    def ids(self, product_id):
+        self.client.force_authenticate(self.owner)
+        res = self.client.get("/api/v1/lithophane/", {"plannable_for": product_id})
+        self.assertEqual(res.status_code, 200)
+        return sorted(row["id"] for row in res.data["results"]), res.data["results"]
+
+    def test_only_units_plan_batch_would_accept(self):
+        _, ready = self.units(2)
+        _, waiting = self.units(1, approved=False)  # awaiting photo
+        _, other = self.units(1, product=self.other_litho)
+        _, on_plate = self.units(1)
+        self.plan(on_plate)  # in an open batch now
+        cancelled_order, cancelled = self.units(1)
+        sales.cancel_order(actor=self.owner, order_id=cancelled_order.pk)
+
+        ids, rows = self.ids(self.litho.pk)
+        self.assertEqual(ids, sorted(u.pk for u in ready))
+        self.assertEqual({r["product"] for r in rows}, {self.litho.pk})
+        for unit in (*waiting, *other, *on_plate, *cancelled):
+            self.assertNotIn(unit.pk, ids)
+        self.assertEqual(self.ids(self.other_litho.pk)[0], [other[0].pk])
+
+    def test_rejected_unit_from_a_finished_batch_can_be_replanned(self):
+        _, (unit,) = self.units(1)
+        batch = self.plan([unit])
+        LithophaneUnit.objects.filter(pk=unit.pk).update(status="rejected")
+        PrintBatch.objects.filter(pk=batch.pk).update(status="qc_done")
+        self.assertEqual(self.ids(self.litho.pk)[0], [unit.pk])
+
+    def test_bad_id_gives_an_empty_list(self):
+        self.units(1)
+        self.assertEqual(self.ids("abc")[0], [])
+
+    def test_the_list_matches_what_plan_batch_accepts(self):
+        self.units(2)
+        _, rows = self.ids(self.litho.pk)
+        batch = services.plan_batch(actor=self.owner, printer=self.printer, product=self.litho,
+                                    lithophane_units=[r["id"] for r in rows])
+        self.assertEqual(batch.qty_planned, 2)
+        self.assertEqual(self.ids(self.litho.pk)[0], [])
