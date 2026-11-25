@@ -56,6 +56,16 @@ describe('api client', () => {
     await expect(api.get('/me/')).rejects.toMatchObject({ code: 'network_error' })
   })
 
+  it('getAll follows next links across pages', async () => {
+    const { calls } = mockApi({
+      'GET /printers/': { body: { count: 3, next: 'http://localhost/api/v1/printers/?page=2', previous: null, results: [{ id: 1 }, { id: 2 }] } },
+      'GET /printers/?page=2': { body: { count: 3, next: null, previous: 'x', results: [{ id: 3 }] } },
+    })
+    const rows = await api.getAll<{ id: number }>('/printers/')
+    expect(rows.map((r) => r.id)).toEqual([1, 2, 3])
+    expect(calls.map((c) => c.query.get('page'))).toEqual([null, '2'])
+  })
+
   it('returns undefined for 204', async () => {
     mockApi({ 'POST /auth/logout/': { status: 204 } })
     await expect(api.post('/auth/logout/')).resolves.toBeUndefined()

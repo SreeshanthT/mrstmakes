@@ -114,8 +114,23 @@ async function request<T>(method: string, path: string, options: RequestOptions 
   }
 }
 
+/** Every row of a paginated list: follows DRF `next` links until the last page (with a safety cap). */
+async function getAll<T>(path: string, options: Omit<RequestOptions, 'body'> = {}): Promise<T[]> {
+  const rows: T[] = []
+  let page = await request<Page<T>>('GET', path, options)
+  rows.push(...page.results)
+  for (let i = 0; page.next && i < 100; i++) {
+    const next = new URL(page.next, window.location.origin)
+    const nextPath = next.pathname.replace(new RegExp(`^${API_BASE}`), '') + next.search
+    page = await request<Page<T>>('GET', nextPath, { signal: options.signal })
+    rows.push(...page.results)
+  }
+  return rows
+}
+
 export const api = {
   get: <T>(path: string, options?: Omit<RequestOptions, 'body'>) => request<T>('GET', path, options),
+  getAll,
   post: <T>(path: string, body?: unknown, options?: RequestOptions) => request<T>('POST', path, { ...options, body }),
   patch: <T>(path: string, body: unknown, options?: RequestOptions) => request<T>('PATCH', path, { ...options, body }),
 }
