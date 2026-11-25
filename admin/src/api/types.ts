@@ -36,10 +36,52 @@ export interface LowSpool {
   grams_left: string
 }
 
+export interface PrintingNow {
+  id: number
+  batch: string
+  printer: string
+  product: string
+  qty: number
+  started_at: string | null
+}
+
+export interface LowStock {
+  product: string
+  name: string
+  available: number
+  reorder_level: number
+  print_more: number
+  /** Owner only */
+  unit_cost?: string | null
+}
+
+export interface RejectRate {
+  printer: string
+  batches: number
+  good: number
+  rejected: number
+  reject_pct: string
+}
+
+export interface LedgerCheck {
+  at: string | null
+  /** lots whose cached stock does not match the ledger */
+  count: number
+  mismatch: boolean
+}
+
 /** GET /dashboard/: each section is present only for the roles that see it. */
 export interface Dashboard {
   role: string
+  printing_now?: PrintingNow[]
+  printers?: { printer: string; status: PrinterStatus }[]
+  orders_by_status?: Record<string, number>
+  ready_to_pack?: number
+  low_stock?: LowStock[]
   low_spools?: LowSpool[]
+  reject_rate?: RejectRate[]
+  stock_value?: string
+  ledger?: LedgerCheck | null
 }
 
 export type BatchStatus = 'planned' | 'printing' | 'printed' | 'qc_done' | 'cancelled'
