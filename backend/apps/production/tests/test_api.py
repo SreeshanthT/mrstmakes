@@ -109,3 +109,32 @@ class BatchApiTests(APITestCase):
         res = self.client.post(f"/api/v1/lots/{lot.pk}/adjust/", {"qty": -1, "reason": "damaged"}, format="json")
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.data["on_hand"], 8)
+
+
+class LotCostVisibilityTests(APITestCase):
+    def setUp(self):
+        self.owner = make_user("owner", "Owner")
+        self.maker = make_user("maker", "Production")
+        self.packer = make_user("packer", "Packing")
+        self.product, self.printer, self.spool = make_product(), make_printer(), make_spool()
+
+    def test_qc_answer_and_lots_hide_unit_cost_from_other_roles(self):
+        from datetime import timedelta
+        from decimal import Decimal
+
+        from apps.production import services
+
+        batch = services.plan_batch(actor=self.owner, printer=self.printer, product=self.product, qty_planned=9)
+        batch = services.start_batch(actor=self.owner, batch_id=batch.pk)
+        services.finish_batch(actor=self.owner, batch_id=batch.pk, ended_at=batch.started_at + timedelta(hours=2),
+                              spools=[{"spool": self.spool, "grams_used": Decimal("90")}])
+        self.client.force_authenticate(self.maker)
+        res = self.client.post(f"/api/v1/batches/{batch.pk}/qc/", {"qty_good": 9, "qty_rejected": 0}, format="json")
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(res.data["lot"]["on_hand"], 9)
+        self.assertNotIn("unit_cost", res.data["lot"])
+        for user in (self.maker, self.packer):
+            self.client.force_authenticate(user)
+            self.assertNotIn("unit_cost", self.client.get("/api/v1/lots/").data["results"][0])
+        self.client.force_authenticate(self.owner)
+        self.assertEqual(self.client.get("/api/v1/lots/").data["results"][0]["unit_cost"], "9.18")

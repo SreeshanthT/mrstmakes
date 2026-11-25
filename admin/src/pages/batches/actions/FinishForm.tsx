@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { ApiError, api, fieldErrors, formErrorMessage } from '../../../api/client'
 import type { Batch, Spool } from '../../../api/types'
 import { formatGrams, toLocalInput } from '../../../format'
@@ -15,27 +15,48 @@ interface Row {
   grams: string
 }
 
-/** Problems found before sending, by row index ("" = the whole list). */
-function checkRows(rows: Row[]): Record<number, string> {
-  const problems: Record<number, string> = {}
+interface RowProblems {
+  spool?: string
+  grams?: string
+}
+
+/** Checks made before sending, by row key. */
+function checkRows(rows: Row[]): Record<number, RowProblems> {
+  const problems: Record<number, RowProblems> = {}
   const seen = new Set<string>()
-  rows.forEach((r, i) => {
-    if (!r.spool) problems[i] = 'Choose a spool.'
-    else if (seen.has(r.spool)) problems[i] = 'This spool is listed twice.'
-    else if (!(Number(r.grams) > 0)) problems[i] = 'Enter the grams used (more than 0).'
-    seen.add(r.spool)
-  })
+  for (const r of rows) {
+    const p: RowProblems = {}
+    if (!r.spool) p.spool = 'Choose a spool.'
+    else if (seen.has(r.spool)) p.spool = 'This spool is listed twice.'
+    if (!(Number(r.grams) > 0)) p.grams = 'Enter the grams used (more than 0).'
+    if (r.spool) seen.add(r.spool)
+    if (p.spool || p.grams) problems[r.key] = p
+  }
   return problems
 }
 
-/** Messages the API gave for one row: validation errors by index, or a service error naming the spool. */
-function rowErrorsFromApi(error: unknown, index: number, spoolId: string): string[] {
-  if (!(error instanceof ApiError)) return []
+/** API messages for one row: DRF nested errors by position, or a service error naming the spool. */
+function apiRowErrors(error: unknown, index: number, spoolId: string): { spool: string[]; grams: string[] } {
+  const none = { spool: [], grams: [] }
+  if (!(error instanceof ApiError)) return none
   if (error.code === 'validation_error') {
     const rows = error.fields.spools
-    return Array.isArray(rows) ? fieldErrors(new ApiError(400, 'x', '', { row: rows[index] }), 'row') : []
+    const row = Array.isArray(rows) ? (rows[index] as Record<string, unknown> | undefined) : undefined
+    if (!row || typeof row !== 'object') return none
+    const wrap = new ApiError(400, 'validation_error', '', row)
+    return { spool: fieldErrors(wrap, 'spool_id'), grams: fieldErrors(wrap, 'grams_used') }
   }
-  return String(error.fields.spool_id) === spoolId ? [error.message] : []
+  return String(error.fields.spool_id) === spoolId ? { spool: [error.message], grams: [] } : none
+}
+
+/** A clock for the default end time, so "now" stays now while the form is open. */
+function useMinuteClock(): Date {
+  const [now, setNow] = useState(() => new Date())
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 30_000)
+    return () => window.clearInterval(timer)
+  }, [])
+  return now
 }
 
 export function FinishForm({ batch, onDone }: { batch: Batch; onDone: (b: Batch) => void }) {
@@ -43,34 +64,43 @@ export function FinishForm({ batch, onDone }: { batch: Batch; onDone: (b: Batch)
     const all = await api.getAll<Spool>('/spools/', { signal })
     return all.filter((s) => Number(s.grams_left) > 0)
   })
-  const [endedAt, setEndedAt] = useState(() => toLocalInput(new Date()))
+  const now = useMinuteClock()
+  // null = "when Finish is pressed"; set once the user picks a time
+  const [endedAt, setEndedAt] = useState<string | null>(null)
   const [rows, setRows] = useState<Row[]>([{ key: 0, spool: '', grams: '' }])
   const [nextKey, setNextKey] = useState(1)
-  const [problems, setProblems] = useState<Record<number, string>>({})
+  const [problems, setProblems] = useState<Record<number, RowProblems>>({})
+  const [timeProblem, setTimeProblem] = useState<string | null>(null)
   const [error, setError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
 
-  const update = (key: number, change: Partial<Row>) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...change } : r)))
-  const remove = (key: number) => setRows((rs) => rs.filter((r) => r.key !== key))
+  function changeRows(next: Row[]) {
+    setRows(next)
+    setProblems({})
+    setError(null) // row positions and spools changed: old messages no longer fit
+  }
+  const update = (key: number, change: Partial<Row>) => changeRows(rows.map((r) => (r.key === key ? { ...r, ...change } : r)))
+  const remove = (key: number) => changeRows(rows.filter((r) => r.key !== key))
   function add() {
-    setRows((rs) => [...rs, { key: nextKey, spool: '', grams: '' }])
+    changeRows([...rows, { key: nextKey, spool: '', grams: '' }])
     setNextKey((k) => k + 1)
   }
 
-  const spoolErrorShownOnRow =
+  const spoolErrorOnRow =
     error instanceof ApiError && error.code !== 'validation_error' && rows.some((r) => String(error.fields.spool_id) === r.spool)
-  const banner = spoolErrorShownOnRow ? null : formErrorMessage(error, ['ended_at', 'spools'])
+  const banner = spoolErrorOnRow ? null : formErrorMessage(error, ['ended_at', 'spools'])
 
   async function submit(event: FormEvent) {
     event.preventDefault()
     const found = checkRows(rows)
     setProblems(found)
-    if (Object.keys(found).length) return
-    const ended = new Date(endedAt)
-    if (Number.isNaN(ended.getTime())) {
-      setError(new ApiError(400, 'validation_error', 'Enter the end time', { ended_at: ['Enter the end time.'] }))
-      return
-    }
+    const ended = endedAt === null ? new Date() : new Date(endedAt)
+    let badTime: string | null = null
+    if (Number.isNaN(ended.getTime())) badTime = 'Enter the end time.'
+    else if (batch.started_at && ended < new Date(batch.started_at)) badTime = 'The end time is before the start time.'
+    else if (ended.getTime() > Date.now() + 60_000) badTime = 'The end time is in the future.'
+    setTimeProblem(badTime)
+    if (Object.keys(found).length || badTime || rows.length === 0) return
     setBusy(true)
     setError(null)
     try {
@@ -92,19 +122,29 @@ export function FinishForm({ batch, onDone }: { batch: Batch; onDone: (b: Batch)
         <Loading label="Loading spools" />
       ) : (
         <form onSubmit={submit} noValidate>
-          <ErrorBanner message={spools.error ? formErrorMessage(spools.error) : banner} />
+          <ErrorBanner message={spools.error ? formErrorMessage(spools.error) : banner} onRetry={spools.error ? spools.reload : undefined} />
           <div className="form-grid">
-            <Field label="Ended at" errors={fieldErrors(error, 'ended_at')} hint="Your local time">
-              <input type="datetime-local" value={endedAt} onChange={(e) => setEndedAt(e.target.value)} required />
+            <Field
+              label="Ended at"
+              errors={[...(timeProblem ? [timeProblem] : []), ...fieldErrors(error, 'ended_at')]}
+              hint={endedAt === null ? 'Now, when you press Finish. Change it if printing ended earlier.' : 'Your local time'}
+            >
+              <input
+                type="datetime-local"
+                value={endedAt ?? toLocalInput(now)}
+                onChange={(e) => setEndedAt(e.target.value)}
+                required
+              />
             </Field>
           </div>
           <fieldset className="spool-rows">
             <legend>Filament used</legend>
             {rows.map((r, i) => {
-              const messages = [...(problems[i] ? [problems[i]] : []), ...rowErrorsFromApi(error, i, r.spool)]
+              const fromApi = apiRowErrors(error, i, r.spool)
+              const mine = problems[r.key] ?? {}
               return (
                 <div className="spool-row" key={r.key}>
-                  <Field label={`Spool ${i + 1}`} errors={messages}>
+                  <Field label={`Spool ${i + 1}`} errors={[...(mine.spool ? [mine.spool] : []), ...fromApi.spool]}>
                     <select value={r.spool} onChange={(e) => update(r.key, { spool: e.target.value })}>
                       <option value="">Choose a spool</option>
                       {(spools.data ?? []).map((s) => (
@@ -114,7 +154,7 @@ export function FinishForm({ batch, onDone }: { batch: Batch; onDone: (b: Batch)
                       ))}
                     </select>
                   </Field>
-                  <Field label={`Grams used, spool ${i + 1}`}>
+                  <Field label={`Grams used, spool ${i + 1}`} errors={[...(mine.grams ? [mine.grams] : []), ...fromApi.grams]}>
                     <input inputMode="decimal" value={r.grams} onChange={(e) => update(r.key, { grams: e.target.value })} />
                   </Field>
                   {rows.length > 1 && (

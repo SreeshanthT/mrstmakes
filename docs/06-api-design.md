@@ -63,7 +63,7 @@ O = Owner, Pr = Production, Pk = Packing, S = Support. Read means GET only. Ever
 | Method and path | What it does | Roles |
 |---|---|---|
 | GET `/stock/` | Available stock per product (on hand minus reserved) | all |
-| GET `/lots/`, `/lots/{id}/movements/` | Lots and their ledger | O, Pr, Pk |
+| GET `/lots/`, `/lots/{id}/movements/` | Lots and their ledger; `unit_cost` is returned to the Owner only (also in the QC answer's `lot`) | O, Pr, Pk |
 | POST `/lots/{id}/adjust/` | Correction with a required reason | O |
 
 **Orders and channels**

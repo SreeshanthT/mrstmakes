@@ -50,4 +50,4 @@ class LotViewSet(viewsets.ReadOnlyModelViewSet):
         data = AdjustSerializer(data=request.data)
         data.is_valid(raise_exception=True)
         lot = services.adjust(actor=request.user, lot=self.get_object(), **data.validated_data)
-        return Response(LotSerializer(lot).data)
+        return Response(LotSerializer(lot, context={"request": request}).data)

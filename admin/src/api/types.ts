@@ -106,6 +106,7 @@ export interface Lot {
   reserved: number
   available: number
   location: string
-  unit_cost: string
+  /** Owner only */
+  unit_cost?: string
   created_at: string
 }

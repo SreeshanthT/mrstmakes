@@ -17,45 +17,61 @@ import { CostPanel } from './CostPanel'
 import { loadLookups, printerCode, productLabel } from './lookups'
 import { Timeline } from './Timeline'
 
+/** The route: a new page (and fresh state) for every batch id. */
+export default function BatchDetailRoute() {
+  const { id = '' } = useParams()
+  return <BatchDetailPage key={id} id={id} />
+}
+
+interface Snapshot {
+  batch: Batch
+  /** the action count this batch was read after */
+  version: number
+}
+
 /** One batch, with the action its status allows: start, finish, QC or cancel. */
-export default function BatchDetailPage() {
-  const { id } = useParams()
+function BatchDetailPage({ id }: { id: string }) {
   const user = useUser()
   const showCost = canSeeCosts(user.role)
   const [version, setVersion] = useState(0)
-  const [latest, setLatest] = useState<Batch | null>(null)
+  // what the last action returned; newer than any load made before that action
+  const [latest, setLatest] = useState<Snapshot | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
-  const loaded = useApiData((signal) => api.get<Batch>(`/batches/${id}/`, { signal }), [id, version])
+  const loaded = useApiData(
+    async (signal): Promise<Snapshot> => ({ batch: await api.get<Batch>(`/batches/${id}/`, { signal }), version }),
+    [id, version],
+  )
   const lookups = useApiData(loadLookups)
-  // the batch an action returned is shown until the reload after it arrives
-  const fresh = latest && String(latest.id) === id ? latest : null
-  const b = (loaded.loading || !loaded.data) && fresh ? fresh : loaded.data
-  const hasUnits = (b?.lithophane_units.length ?? 0) > 0
+  const reloadIsNewer = loaded.data && (!latest || loaded.data.version >= latest.version) && !loaded.loading
+  const b = reloadIsNewer ? loaded.data!.batch : (latest?.batch ?? loaded.data?.batch ?? null)
+
+  const needsUnits = b?.status === 'printed' && b.lithophane_units.length > 0
   const units = useApiData(
     (signal) =>
-      hasUnits ? api.getAll<LithophaneUnit>('/lithophane/', { query: { batch: id }, signal }) : Promise.resolve([]),
-    [id, version, hasUnits],
+      needsUnits ? api.getAll<LithophaneUnit>('/lithophane/', { query: { batch: id }, signal }) : Promise.resolve([]),
+    [id, version, needsUnits],
   )
 
-  /** Show the batch the action returned at once, then reload it (and its units and cost) from the server. */
-  function done(next: Batch, message: string | null = null) {
-    setLatest(next)
+  /** Show the batch the action returned at once, then read it again from the server. */
+  function done(next: Batch, message: string | null) {
+    const nextVersion = version + 1
+    setLatest({ batch: next, version: nextVersion })
     setNotice(message)
-    setVersion((v) => v + 1)
+    setVersion(nextVersion)
   }
 
   function qcDone({ batch, lot }: { batch: Batch; lot: Lot | null }) {
     let message = `QC saved: ${batch.qty_good} good, ${batch.qty_rejected} rejected.`
     if (lot) {
       message += ` ${lot.on_hand} units added to stock${lot.location ? ` at ${lot.location}` : ''}`
-      message += showCost ? ` at ${formatMoney(lot.unit_cost)} each.` : '.'
+      message += showCost && lot.unit_cost ? `, ${formatMoney(lot.unit_cost)} each.` : '.'
     }
     done(batch, message)
   }
 
-  if (loaded.loading && !b) return <Loading label="Loading batch" />
   if (!b) {
+    if (loaded.loading) return <Loading label="Loading batch" />
     return (
       <section>
         <PageHeader title="Batch">
@@ -67,7 +83,7 @@ export default function BatchDetailPage() {
   }
 
   const product = lookups.data?.products.get(b.product)
-  const madeToOrder = product ? product.tracking_level === 'unit' : hasUnits
+  const madeToOrder = product ? product.tracking_level === 'unit' : b.lithophane_units.length > 0
   return (
     <section>
       <PageHeader title={b.batch_no}>
@@ -115,7 +131,7 @@ export default function BatchDetailPage() {
           <dt>Ended</dt>
           <dd>{formatDateTime(b.ended_at)}</dd>
         </div>
-        {hasUnits && (
+        {b.lithophane_units.length > 0 && (
           <div>
             <dt>Lithophane units</dt>
             <dd>{b.lithophane_units.join(', ')}</dd>
@@ -127,21 +143,24 @@ export default function BatchDetailPage() {
       {b.status === 'printing' && <FinishForm batch={b} onDone={(next) => done(next, 'Printing finished. Next: QC.')} />}
       {b.status === 'printed' &&
         (madeToOrder ? (
-          units.loading && !units.data ? (
+          units.error ? (
+            <ErrorBanner message={formErrorMessage(units.error)} onRetry={units.reload} />
+          ) : units.loading || !units.data ? (
             <Loading label="Loading units" />
           ) : (
-            <UnitQcForm batch={b} units={units.data ?? []} onDone={qcDone} />
+            <UnitQcForm batch={b} units={units.data} onDone={qcDone} />
           )
         ) : (
           <CountedQcForm batch={b} onDone={qcDone} />
         ))}
       {(b.status === 'planned' || b.status === 'printing') && (
         <div className="danger-zone">
-          <CancelAction batch={b} onDone={(next) => done(next, 'Batch cancelled.')} />
+          {/* the timeline announces the cancellation, so no notice is added */}
+          <CancelAction batch={b} onDone={(next) => done(next, null)} />
         </div>
       )}
 
-      {showCost && b.status !== 'planned' && b.status !== 'cancelled' && <CostPanel batchId={b.id} version={version} />}
+      {showCost && (b.status === 'printed' || b.status === 'qc_done') && <CostPanel batchId={b.id} version={version} />}
     </section>
   )
 }

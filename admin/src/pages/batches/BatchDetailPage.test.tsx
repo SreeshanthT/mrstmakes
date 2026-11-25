@@ -4,6 +4,8 @@ import type { Batch, LithophaneUnit, Printer, Product, Spool } from '../../api/t
 import { apiError, mockApi, page, type Call } from '../../test/api'
 import { OWNER, PRODUCTION, renderApp } from '../../test/render'
 
+const STARTED = '2026-01-10T04:30:00Z' // safely in the past for the end-time checks
+const ENDED = '2026-01-10T06:30:00Z'
 const PRINTER: Printer = { id: 1, code: 'A1-01', name: 'Bambu Lab A1', model: 'A1', serial_no: '', status: 'free', avg_watts: 100, active: true }
 const DINO: Product = { id: 10, sku: 'DSK-001', name: 'Desk dino', category: 'decor', tracking_level: 'batch', base_price: '149.00', reorder_level: 12, active: true }
 const LITHO: Product = { ...DINO, id: 11, sku: 'LTH-A5', name: 'Lithophane A5', category: 'lithophane', tracking_level: 'unit' }
@@ -33,7 +35,7 @@ function server(me: object, start: Batch, extra: Record<string, unknown> = {}) {
     'GET /products/': { body: page([DINO, LITHO]) },
     'GET /spools/': { body: page(SPOOLS) },
     'GET /batches/7/': () => ({ body: current }),
-    'POST /batches/7/start/': () => answer({ status: 'printing', started_at: '2026-11-25T04:30:00Z' }),
+    'POST /batches/7/start/': () => answer({ status: 'printing', started_at: STARTED }),
     'POST /batches/7/finish/': (call: Call) =>
       answer({ status: 'printed', ended_at: (call.body as { ended_at: string }).ended_at }),
     'POST /batches/7/cancel/': () => answer({ status: 'cancelled' }),
@@ -70,7 +72,7 @@ describe('batch detail', () => {
   })
 
   it('finishes with spool rows and checks them first', async () => {
-    const { calls } = server(PRODUCTION, makeBatch({ status: 'printing', started_at: '2026-11-25T04:30:00Z' }))
+    const { calls } = server(PRODUCTION, makeBatch({ status: 'printing', started_at: STARTED }))
     const { user } = renderApp('/batches/7', { token: 't' })
     const form = await screen.findByRole('region', { name: 'Finish printing' })
     const spool1 = await within(form).findByLabelText('Spool 1')
@@ -78,10 +80,12 @@ describe('batch detail', () => {
 
     await user.click(within(form).getByRole('button', { name: 'Finish printing' }))
     expect(within(form).getByLabelText('Spool 1')).toHaveAccessibleDescription('Choose a spool.')
+    expect(within(form).getByLabelText('Grams used, spool 1')).toHaveAccessibleDescription(/more than 0/)
     await user.selectOptions(spool1, '1')
     await user.type(within(form).getByLabelText('Grams used, spool 1'), '0')
     await user.click(within(form).getByRole('button', { name: 'Finish printing' }))
-    expect(within(form).getByLabelText('Spool 1')).toHaveAccessibleDescription(/more than 0/)
+    expect(within(form).getByLabelText('Grams used, spool 1')).toHaveAccessibleDescription(/more than 0/)
+    expect(within(form).getByLabelText('Spool 1')).not.toHaveAttribute('aria-invalid')
     expect(posts(calls)).toHaveLength(0)
 
     await user.clear(within(form).getByLabelText('Grams used, spool 1'))
@@ -98,10 +102,42 @@ describe('batch detail', () => {
       { spool_id: 2, grams_used: '4.5' },
     ])
     expect(new Date(body.ended_at).toISOString()).toBe(body.ended_at) // sent as ISO with offset
+    // untouched, the end time is the moment Finish was pressed, not when the form opened
+    expect(Math.abs(new Date(body.ended_at).getTime() - Date.now())).toBeLessThan(60_000)
+  })
+
+  it('refuses a spool listed twice and an end time before the start', async () => {
+    const { calls } = server(OWNER, makeBatch({ status: 'printing', started_at: STARTED }))
+    const { user } = renderApp('/batches/7', { token: 't' })
+    const form = await screen.findByRole('region', { name: 'Finish printing' })
+    await user.selectOptions(await within(form).findByLabelText('Spool 1'), '1')
+    await user.type(within(form).getByLabelText('Grams used, spool 1'), '10')
+    await user.click(within(form).getByRole('button', { name: 'Add another spool' }))
+    await user.selectOptions(within(form).getByLabelText('Spool 2'), '1')
+    await user.type(within(form).getByLabelText('Grams used, spool 2'), '5')
+    const ended = within(form).getByLabelText('Ended at')
+    await user.clear(ended)
+    await user.type(ended, '2026-01-09T10:00')
+    await user.click(within(form).getByRole('button', { name: 'Finish printing' }))
+    expect(within(form).getByLabelText('Spool 2')).toHaveAccessibleDescription('This spool is listed twice.')
+    expect(within(form).getByLabelText('Ended at')).toHaveAccessibleDescription(/before the start time/)
+    expect(posts(calls)).toHaveLength(0)
+  })
+
+  it('shows a server error that belongs to no field in the banner', async () => {
+    server(OWNER, makeBatch({ status: 'printing', started_at: STARTED }), {
+      'POST /batches/7/finish/': apiError(409, 'wrong_status', 'Batch is printed, expected printing'),
+    })
+    const { user } = renderApp('/batches/7', { token: 't' })
+    const form = await screen.findByRole('region', { name: 'Finish printing' })
+    await user.selectOptions(await within(form).findByLabelText('Spool 1'), '1')
+    await user.type(within(form).getByLabelText('Grams used, spool 1'), '10')
+    await user.click(within(form).getByRole('button', { name: 'Finish printing' }))
+    expect(await within(form).findByRole('alert')).toHaveTextContent('Batch is printed, expected printing')
   })
 
   it('shows spool_too_low on the row of that spool', async () => {
-    server(OWNER, makeBatch({ status: 'printing', started_at: '2026-11-25T04:30:00Z' }), {
+    server(OWNER, makeBatch({ status: 'printing', started_at: STARTED }), {
       'POST /batches/7/finish/': apiError(409, 'spool_too_low', 'Spool #2 has only 60.00 g left', { spool_id: 2 }),
     })
     const { user } = renderApp('/batches/7', { token: 't' })
@@ -115,7 +151,7 @@ describe('batch detail', () => {
   })
 
   it('checks the QC counts against the plate and shows the new stock lot', async () => {
-    const { calls } = server(PRODUCTION, makeBatch({ status: 'printed', started_at: '2026-11-25T04:30:00Z', ended_at: '2026-11-25T06:30:00Z' }), {
+    const { calls } = server(PRODUCTION, makeBatch({ status: 'printed', started_at: STARTED, ended_at: ENDED }), {
       'POST /batches/7/qc/': (call: Call) => {
         const { qty_good, qty_rejected } = call.body as { qty_good: number; qty_rejected: number }
         return {
@@ -140,9 +176,57 @@ describe('batch detail', () => {
     await user.type(rejected, '2')
     await user.type(within(form).getByLabelText('Shelf location'), 'Shelf A2')
     await user.click(within(form).getByRole('button', { name: 'Save QC' }))
-    expect(await screen.findByText(/8 units added to stock at Shelf A2\./)).toBeInTheDocument()
+    expect(await screen.findByText('QC saved: 8 good, 2 rejected. 8 units added to stock at Shelf A2.')).toBeInTheDocument()
     expect(screen.queryByText(/₹10.51/)).not.toBeInTheDocument() // Production sees no cost
     expect(posts(calls)[0].body).toEqual({ qty_good: 8, qty_rejected: 2, location: 'Shelf A2' })
+  })
+
+  it('tells the Owner the unit cost of the new lot', async () => {
+    server(OWNER, makeBatch({ status: 'printed', started_at: STARTED, ended_at: ENDED }), {
+      'POST /batches/7/qc/': {
+        body: {
+          batch: makeBatch({ status: 'qc_done', qty_good: 10, qty_rejected: 0 }),
+          lot: { id: 4, product: 10, batch: 7, on_hand: 10, reserved: 0, available: 10, location: '', unit_cost: '9.46', created_at: ENDED },
+        },
+      },
+    })
+    const { user } = renderApp('/batches/7', { token: 't' })
+    const form = await screen.findByRole('region', { name: 'Quality check' })
+    await user.click(within(form).getByRole('button', { name: 'Save QC' }))
+    expect(await screen.findByText('QC saved: 10 good, 0 rejected. 10 units added to stock, ₹9.46 each.')).toBeInTheDocument()
+  })
+
+  it('explains when the lithophane units cannot be loaded', async () => {
+    let up = false
+    const printed = makeBatch({ product: 11, qty_planned: 1, status: 'printed', lithophane_units: ['LP-0001'] })
+    server(PRODUCTION, printed, {
+      'GET /lithophane/': () =>
+        up
+          ? { body: page([{ id: 21, unit_code: 'LP-0001', order: 5, order_no: 'MST-10003', product: 11, status: 'printing', size: '', approved_at: null, batch: 7 }]) }
+          : apiError(503, 'error', 'Service unavailable'),
+    })
+    const { user } = renderApp('/batches/7', { token: 't' })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Service unavailable')
+    expect(screen.queryByText(/All 0 pass/)).not.toBeInTheDocument()
+    up = true
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByRole('checkbox', { name: /LP-0001/ })).toBeInTheDocument()
+  })
+
+  it('keeps the new status when the reload after an action fails', async () => {
+    let reads = 0
+    server(PRODUCTION, makeBatch(), {
+      'GET /batches/7/': () => {
+        reads += 1
+        return reads === 1 ? { body: makeBatch() } : apiError(503, 'error', 'Service unavailable')
+      },
+      'POST /batches/7/start/': { body: makeBatch({ status: 'printing', started_at: STARTED }) },
+    })
+    const { user } = renderApp('/batches/7', { token: 't' })
+    await user.click(await screen.findByRole('button', { name: 'Start printing' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Service unavailable')
+    expect(screen.getByRole('region', { name: 'Finish printing' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Start printing' })).not.toBeInTheDocument()
   })
 
   it('sends the failed lithophane units by id', async () => {
@@ -166,7 +250,7 @@ describe('batch detail', () => {
   })
 
   it('asks before cancelling', async () => {
-    const { calls } = server(PRODUCTION, makeBatch({ status: 'printing', started_at: '2026-11-25T04:30:00Z' }))
+    const { calls } = server(PRODUCTION, makeBatch({ status: 'printing', started_at: STARTED }))
     const { user } = renderApp('/batches/7', { token: 't' })
     await user.click(await screen.findByRole('button', { name: 'Cancel batch' }))
     const confirm = screen.getByRole('group', { name: 'Confirm cancel' })
@@ -176,12 +260,13 @@ describe('batch detail', () => {
     await user.click(screen.getByRole('button', { name: 'Cancel batch' }))
     await user.click(screen.getByRole('button', { name: 'Yes, cancel the batch' }))
     expect(await screen.findByText('This batch was cancelled.')).toBeInTheDocument()
+    expect(screen.getAllByRole('status')).toHaveLength(1) // announced once
     expect(screen.queryByRole('button', { name: 'Cancel batch' })).not.toBeInTheDocument()
     expect(posts(calls).map((c) => c.path)).toEqual(['/batches/7/cancel/'])
   })
 
   it('shows the Owner the cost and never asks for it as Production', async () => {
-    const printing = makeBatch({ status: 'printed', started_at: '2026-11-25T04:30:00Z', ended_at: '2026-11-25T06:30:00Z' })
+    const printing = makeBatch({ status: 'printed', started_at: STARTED, ended_at: ENDED })
     server(OWNER, printing)
     const { unmount } = renderApp('/batches/7', { token: 't' })
     const cost = await screen.findByRole('region', { name: 'Cost' })
@@ -194,6 +279,19 @@ describe('batch detail', () => {
     await screen.findByRole('region', { name: 'Quality check' })
     expect(screen.queryByRole('region', { name: 'Cost' })).not.toBeInTheDocument()
     expect(calls.some((c) => c.path === '/batches/7/cost/')).toBe(false)
+  })
+
+  it('shows only the action of each status', async () => {
+    for (const [status, present, absent] of [
+      ['printing', 'Finish printing', /Start printing|Save QC/],
+      ['printed', 'Save QC', /Start printing|Finish printing|Cancel batch/],
+    ] as const) {
+      server(PRODUCTION, makeBatch({ status, started_at: STARTED, ended_at: status === 'printed' ? ENDED : null }))
+      const { unmount } = renderApp('/batches/7', { token: 't' })
+      expect(await screen.findByRole('button', { name: present })).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: absent })).not.toBeInTheDocument()
+      unmount()
+    }
   })
 
   it('shows no actions for a finished batch', async () => {

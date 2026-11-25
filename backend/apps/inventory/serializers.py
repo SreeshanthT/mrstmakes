@@ -1,5 +1,7 @@
 from rest_framework import serializers
 
+from apps.core.permissions import context_is_owner
+
 from .models import StockLot, StockMovement
 
 
@@ -10,6 +12,12 @@ class LotSerializer(serializers.ModelSerializer):
         model = StockLot
         fields = ["id", "product", "batch", "on_hand", "reserved", "available", "location", "unit_cost", "created_at"]
         read_only_fields = fields
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if not context_is_owner(self.context):  # the cost per good unit is an Owner figure
+            data.pop("unit_cost", None)
+        return data
 
 
 class MovementSerializer(serializers.ModelSerializer):
