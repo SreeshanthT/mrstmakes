@@ -26,7 +26,7 @@ def printing_now():
 
     batches = (PrintBatch.objects.filter(status=PrintBatch.Status.PRINTING)
                .select_related("printer", "product").order_by("started_at", "id"))
-    return [{"batch": b.batch_no, "printer": b.printer.code, "product": b.product.sku, "qty": b.qty_planned,
+    return [{"id": b.pk, "batch": b.batch_no, "printer": b.printer.code, "product": b.product.sku, "qty": b.qty_planned,
              "started_at": b.started_at} for b in batches]
 
 

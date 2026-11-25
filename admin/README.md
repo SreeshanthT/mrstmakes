@@ -31,7 +31,7 @@ Staff sign in with their Ops core username and password (`POST /api/v1/auth/logi
 
 | Screen | Owner | Production |
 |---|---|---|
-| Production (home) | Printing now, printers, low stock with "print N more" and a plan link, low spools, rejects (30 days), ledger check, orders, stock value | Same, without orders, stock value and unit costs |
+| Dashboard (home) | Printing now, printers, low stock with "print N more" and a plan link, low spools, rejects (30 days), ledger check, orders, stock value | Same, without orders, stock value and unit costs |
 | Printers | List, add, edit, including the wear figures (purchase cost, parts budget, resale value, life hours) and the wear per print hour | List without costs |
 | Spools | List with cost per kg, add, edit; spools under the low-filament setting are highlighted | List without cost per kg, add, edit |
 | Batches | List filtered by status, with pages; plan a batch (quantity, or approved lithophane units for made-to-order products) | Same |

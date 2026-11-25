@@ -62,6 +62,7 @@ class DashboardTests(APITestCase):
     def test_owner_sees_every_section_with_numbers(self):
         data = self.get("Owner")
         self.assertEqual(set(data) - {"role"}, set(dashboard.SECTIONS_BY_ROLE["Owner"]))
+        self.assertTrue(all(isinstance(b["id"], int) for b in data["printing_now"]))  # for a link to the batch
         self.assertEqual([(b["batch"], b["printer"], b["qty"]) for b in data["printing_now"]],
                          [(self.printing.batch_no, "A1-01", 6)])
         self.assertEqual({p["printer"]: p["status"] for p in data["printers"]}, {"A1-01": "busy", "A1-02": "free"})

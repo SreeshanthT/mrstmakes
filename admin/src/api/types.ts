@@ -37,11 +37,12 @@ export interface LowSpool {
 }
 
 export interface PrintingNow {
+  id: number
   batch: string
   printer: string
   product: string
   qty: number
-  started_at: string
+  started_at: string | null
 }
 
 export interface LowStock {

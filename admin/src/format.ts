@@ -40,9 +40,11 @@ export function toLocalInput(d: Date): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
-/** Time between two moments as "2 h 10 min" (or "35 min"). */
-export function formatDuration(from: string, to: Date = new Date()): string {
-  const minutes = Math.max(0, Math.floor((to.getTime() - new Date(from).getTime()) / 60000))
+/** Time between two moments as "2 h 10 min" (or "35 min"); "—" without a valid start. */
+export function formatDuration(from: string | null | undefined, to: Date = new Date()): string {
+  const start = from ? new Date(from).getTime() : Number.NaN
+  if (Number.isNaN(start)) return '—'
+  const minutes = Math.max(0, Math.floor((to.getTime() - start) / 60000))
   const h = Math.floor(minutes / 60)
   const m = minutes % 60
   return h ? `${h} h ${m} min` : `${m} min`

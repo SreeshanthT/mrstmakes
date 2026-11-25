@@ -1,7 +1,7 @@
-import type { ReactNode } from 'react'
+import { useMemo, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { api, formErrorMessage } from '../../api/client'
-import type { Dashboard, LowSpool, LowStock, PrintingNow, RejectRate } from '../../api/types'
+import type { Dashboard, LowSpool, LowStock, PrintingNow, Product, RejectRate } from '../../api/types'
 import { formatDateTime, formatDuration, formatGrams, formatMoney } from '../../format'
 import { useApiData } from '../../hooks/useApiData'
 import { Button } from '../../ui/Button'
@@ -10,7 +10,6 @@ import { Loading } from '../../ui/Loading'
 import { PageHeader } from '../../ui/Panel'
 import { StatusBadge } from '../../ui/StatusBadge'
 import { Table } from '../../ui/Table'
-import { loadLookups } from '../batches/lookups'
 
 function Card({ title, children, wide = false }: { title: string; children: ReactNode; wide?: boolean }) {
   return (
@@ -29,16 +28,20 @@ const ORDER_LABELS: Record<string, string> = {
 /** The production home page: what is printing, what to print next, what is running low. */
 export default function DashboardPage() {
   const dash = useApiData((signal) => api.get<Dashboard>('/dashboard/', { signal }))
-  const lookups = useApiData(loadLookups)
+  // only for the low-stock plan links: the dashboard names products by SKU
+  const products = useApiData((signal) => api.getAll<Product>('/products/', { signal }))
   const d = dash.data
+  const idBySku = useMemo(() => new Map((products.data ?? []).map((p) => [p.sku, p.id])), [products.data])
 
-  /** Product id for a low-stock SKU, for the plan link. */
-  const productId = (sku: string) => [...(lookups.data?.products.values() ?? [])].find((p) => p.sku === sku)?.id
+  function refresh() {
+    dash.reload()
+    products.reload()
+  }
 
   return (
     <section>
-      <PageHeader title="Production">
-        <Button variant="secondary" onClick={dash.reload} busy={dash.loading && !!d}>
+      <PageHeader title="Dashboard">
+        <Button variant="secondary" onClick={refresh} busy={dash.loading && !!d}>
           Refresh
         </Button>
       </PageHeader>
@@ -52,10 +55,10 @@ export default function DashboardPage() {
               <Table<PrintingNow>
                 caption="Printing now"
                 rows={d.printing_now}
-                rowKey={(r) => r.batch}
+                rowKey={(r) => r.id}
                 empty="Nothing is printing."
                 columns={[
-                  { key: 'batch', header: 'Batch', render: (r) => <Link to="/batches?status=printing">{r.batch}</Link> },
+                  { key: 'batch', header: 'Batch', render: (r) => <Link to={`/batches/${r.id}`}>{r.batch}</Link> },
                   { key: 'printer', header: 'Printer', render: (r) => r.printer },
                   { key: 'product', header: 'Product', render: (r) => r.product },
                   { key: 'qty', header: 'Qty', align: 'right', render: (r) => r.qty },
@@ -90,9 +93,10 @@ export default function DashboardPage() {
               {d.ledger === null ? (
                 <p className="muted">The nightly check has not run yet.</p>
               ) : d.ledger.mismatch ? (
-                <p className="alert-text" role="alert">
-                  {d.ledger.count} {d.ledger.count === 1 ? 'lot does' : 'lots do'} not match the ledger. Checked{' '}
-                  {formatDateTime(d.ledger.at)}.
+                // a standing state, not an event: highlighted, but not an interrupting alert
+                <p className="alert-text">
+                  Mismatch: {d.ledger.count} {d.ledger.count === 1 ? 'lot does' : 'lots do'} not match the ledger.
+                  Checked {formatDateTime(d.ledger.at)}.
                 </p>
               ) : (
                 <p>All lots match the ledger. Checked {formatDateTime(d.ledger.at)}.</p>
@@ -102,6 +106,14 @@ export default function DashboardPage() {
 
           {d.low_stock && (
             <Card title="Low stock: print next" wide>
+              {!!products.error && (
+                <p className="muted">
+                  Plan links are missing: products could not be loaded.{' '}
+                  <button type="button" className="link-button" onClick={products.reload}>
+                    Try again
+                  </button>
+                </p>
+              )}
               <Table<LowStock>
                 caption="Low stock"
                 rows={d.low_stock}
@@ -119,7 +131,7 @@ export default function DashboardPage() {
                     key: 'plan',
                     header: '',
                     render: (r) => {
-                      const id = productId(r.product)
+                      const id = idBySku.get(r.product)
                       return id ? (
                         <Link to={`/batches/new?product=${id}`}>
                           Plan batch<span className="visually-hidden"> of {r.product}</span>
@@ -169,6 +181,11 @@ export default function DashboardPage() {
 
           {d.orders_by_status && (
             <Card title="Orders">
+              {d.ready_to_pack !== undefined && (
+                <p>
+                  <span className="big-number">{d.ready_to_pack}</span> ready to pack
+                </p>
+              )}
               <dl className="facts facts-compact">
                 {Object.entries(d.orders_by_status).map(([status, n]) => (
                   <div key={status}>

@@ -16,10 +16,10 @@ const started = new Date(Date.now() - (2 * 60 + 10) * 60000).toISOString()
 
 const OWNER_DASH: Dashboard = {
   role: 'Owner',
-  printing_now: [{ batch: 'MSM-20261125-P1-02', printer: 'A1-01', product: 'DSK-001', qty: 10, started_at: started }],
+  printing_now: [{ id: 7, batch: 'MSM-20261125-P1-02', printer: 'A1-01', product: 'DSK-001', qty: 10, started_at: started }],
   printers: [{ printer: 'A1-01', status: 'busy' }],
   orders_by_status: { new: 1, confirmed: 0, in_production: 0, ready: 1, shipped: 0, delivered: 0, returned: 0, cancelled: 0 },
-  ready_to_pack: 1,
+  ready_to_pack: 3,
   low_stock: [{ product: 'DSK-001', name: 'Desk dino', available: 7, reorder_level: 12, print_more: 17, unit_cost: '10.18' }],
   low_spools: [{ spool: 2, material: 'PLA', colour: 'black', grams_left: '60.00' }],
   reject_rate: [{ printer: 'A1-01', batches: 1, good: 9, rejected: 1, reject_pct: '10.0' }],
@@ -52,7 +52,7 @@ describe('dashboard', () => {
     mockApi(routes(OWNER, OWNER_DASH))
     renderApp('/', { token: 't' })
     const printing = await screen.findByRole('region', { name: 'Printing now' })
-    expect(within(printing).getByText('MSM-20261125-P1-02')).toBeInTheDocument()
+    expect(within(printing).getByRole('link', { name: 'MSM-20261125-P1-02' })).toHaveAttribute('href', '/batches/7')
     expect(within(printing).getByText('2 h 10 min')).toBeInTheDocument()
     expect(within(screen.getByRole('region', { name: 'Printers' })).getByText('busy')).toBeInTheDocument()
 
@@ -63,7 +63,9 @@ describe('dashboard', () => {
     expect(within(screen.getByRole('region', { name: 'Low spools' })).getByText('60 g')).toBeInTheDocument()
     expect(within(screen.getByRole('region', { name: 'Rejects, last 30 days' })).getByText('10.0%')).toBeInTheDocument()
     expect(within(screen.getByRole('region', { name: 'Stock ledger check' })).getByText(/All lots match/)).toBeInTheDocument()
-    expect(within(screen.getByRole('region', { name: 'Orders' })).getByText('Ready to pack')).toBeInTheDocument()
+    const orders = screen.getByRole('region', { name: 'Orders' })
+    expect(within(orders).getByText('3')).toHaveClass('big-number') // ready_to_pack
+    expect(within(orders).getByText('ready to pack')).toBeInTheDocument()
     expect(within(screen.getByRole('region', { name: 'Stock value' })).getByText('₹91.62')).toBeInTheDocument()
   })
 
@@ -91,15 +93,20 @@ describe('dashboard', () => {
     mockApi(routes(OWNER, { ...OWNER_DASH, ledger: { at: '2026-11-25T01:30:00Z', count: 2, mismatch: true } }))
     renderApp('/', { token: 't' })
     const ledger = await screen.findByRole('region', { name: 'Stock ledger check' })
-    expect(within(ledger).getByRole('alert')).toHaveTextContent('2 lots do not match the ledger')
+    expect(within(ledger).getByText(/Mismatch: 2 lots do not match the ledger/)).toHaveClass('alert-text')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument() // a standing state does not interrupt
   })
 
   it('says when sections are empty', async () => {
-    mockApi(routes(PRODUCTION, { ...PRODUCTION_DASH, printing_now: [], low_stock: [], low_spools: [], reject_rate: [] }))
+    mockApi(
+      routes(PRODUCTION, { ...PRODUCTION_DASH, printing_now: [], printers: [], low_stock: [], low_spools: [], reject_rate: [] }),
+    )
     renderApp('/', { token: 't' })
     expect(await screen.findByText('Nothing is printing.')).toBeInTheDocument()
+    expect(screen.getByText('No active printers.')).toBeInTheDocument()
     expect(screen.getByText('No product is below its reorder level.')).toBeInTheDocument()
     expect(screen.getByText('No spool is running low.')).toBeInTheDocument()
+    expect(screen.getByText("No QC'd batches in the last 30 days.")).toBeInTheDocument()
   })
 
   it('refreshes on demand and retries after an error', async () => {
@@ -107,14 +114,44 @@ describe('dashboard', () => {
     mockApi(
       routes(OWNER, () => {
         calls += 1
-        return calls === 1 ? apiError(503, 'error', 'Service unavailable') : { body: OWNER_DASH }
+        if (calls === 1) return apiError(503, 'error', 'Service unavailable')
+        return { body: calls === 2 ? OWNER_DASH : { ...OWNER_DASH, stock_value: '120.00' } }
       }),
     )
     const { user } = renderApp('/', { token: 't' })
     expect(await screen.findByRole('alert')).toHaveTextContent('Service unavailable')
     await user.click(screen.getByRole('button', { name: 'Try again' }))
-    expect(await screen.findByRole('region', { name: 'Printing now' })).toBeInTheDocument()
+    expect(await screen.findByText('₹91.62')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Refresh' }))
-    await waitFor(() => expect(calls).toBe(3))
+    expect(await screen.findByText('₹120.00')).toBeInTheDocument() // new data replaces the old
+    expect(calls).toBe(3)
+  })
+
+  it('keeps the dashboard and explains missing plan links when products fail', async () => {
+    let up = false
+    mockApi(
+      routes(OWNER, OWNER_DASH, {
+        'GET /products/': () => (up ? { body: page([DINO]) } : apiError(503, 'error', 'Service unavailable')),
+      }),
+    )
+    const { user } = renderApp('/', { token: 't' })
+    expect(await screen.findByText(/Plan links are missing/)).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /Plan batch of/ })).not.toBeInTheDocument()
+    up = true
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByRole('link', { name: 'Plan batch of DSK-001' })).toBeInTheDocument()
+  })
+
+  it('keeps the unit cost column for the Owner when a cost is unknown', async () => {
+    mockApi(
+      routes(OWNER, {
+        ...OWNER_DASH,
+        low_stock: [{ product: 'DSK-001', name: 'Desk dino', available: 0, reorder_level: 12, print_more: 24, unit_cost: null }],
+      }),
+    )
+    renderApp('/', { token: 't' })
+    const low = await screen.findByRole('region', { name: 'Low stock: print next' })
+    expect(within(low).getByText('Unit cost')).toBeInTheDocument()
+    expect(within(low).getByText('—')).toBeInTheDocument()
   })
 })
