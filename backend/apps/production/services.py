@@ -49,13 +49,30 @@ def _lock(batch_id) -> PrintBatch:
 
 
 OPEN_BATCH = (PrintBatch.Status.PLANNED, PrintBatch.Status.PRINTING, PrintBatch.Status.PRINTED)
+PLANNABLE_UNIT = ("approved", "rejected")  # rejected units go onto a new plate to be reprinted
+ACTIVE_ORDER = ("confirmed", "in_production")
+
+
+def plannable_units(product_id):
+    """Lithophane units that plan_batch would accept for this product (the same rules as _check_units),
+    for the plan screen's picker. Read-only; plan_batch still checks each unit under a lock."""
+    from apps.fulfilment.models import LithophaneUnit
+
+    return (
+        LithophaneUnit.objects.filter(
+            status__in=PLANNABLE_UNIT,
+            order_item__product_id=product_id,
+            order_item__product__active=True,  # plan_batch refuses an inactive product
+            order_item__order__status__in=ACTIVE_ORDER,
+        )
+        .exclude(batch__status__in=OPEN_BATCH)
+    )
 
 
 def _check_units(product, unit_ids):
     """Lock and check the lithophane units for a new batch. Returns them in id order."""
     from apps.fulfilment.models import LithophaneUnit
 
-    U = LithophaneUnit.Status
     units = list(
         LithophaneUnit.objects.select_for_update(of=("self",))  # batch is nullable: lock only the units
         .select_related("order_item__order", "batch")
@@ -66,7 +83,7 @@ def _check_units(product, unit_ids):
     if missing:
         raise DomainError("unit_not_found", "Unknown lithophane unit", {"lithophane_units": missing}, status_code=400)
     for unit in units:
-        if unit.status not in (U.APPROVED, U.REJECTED):
+        if unit.status not in PLANNABLE_UNIT:
             raise DomainError(
                 "lithophane_not_approved", f"{unit.unit_code} is {unit.status}; only approved (or rejected, to "
                 "reprint) units can be planned", {"unit": unit.unit_code, "status": unit.status},
@@ -74,7 +91,7 @@ def _check_units(product, unit_ids):
         if unit.order_item.product_id != product.pk:
             raise DomainError("unit_product_mismatch", f"{unit.unit_code} is not a {product.sku}",
                               {"unit": unit.unit_code})
-        if unit.order_item.order.status not in ("confirmed", "in_production"):
+        if unit.order_item.order.status not in ACTIVE_ORDER:
             raise DomainError("order_not_active", f"The order of {unit.unit_code} is {unit.order_item.order.status}",
                               {"unit": unit.unit_code})
         if unit.batch_id and unit.batch.status in OPEN_BATCH:
