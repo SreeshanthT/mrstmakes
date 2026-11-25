@@ -66,6 +66,15 @@ describe('api client', () => {
     expect(calls.map((c) => c.query.get('page'))).toEqual([null, '2'])
   })
 
+  it('getAll keeps the path after /api/v1 when the link has a prefix', async () => {
+    const { calls } = mockApi({
+      'GET /spools/': { body: { count: 2, next: 'https://ops.example/ops/api/v1/spools/?page=2', previous: null, results: [{ id: 1 }] } },
+      'GET /spools/?page=2': { body: { count: 2, next: null, previous: null, results: [{ id: 2 }] } },
+    })
+    expect((await api.getAll<{ id: number }>('/spools/')).map((r) => r.id)).toEqual([1, 2])
+    expect(calls[1].path).toBe('/spools/')
+  })
+
   it('returns undefined for 204', async () => {
     mockApi({ 'POST /auth/logout/': { status: 204 } })
     await expect(api.post('/auth/logout/')).resolves.toBeUndefined()

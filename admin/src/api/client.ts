@@ -114,14 +114,19 @@ async function request<T>(method: string, path: string, options: RequestOptions 
   }
 }
 
-/** Every row of a paginated list: follows DRF `next` links until the last page (with a safety cap). */
+const MAX_PAGES = 100
+
+/** Every row of a paginated list: follows DRF `next` links until the last page. */
 async function getAll<T>(path: string, options: Omit<RequestOptions, 'body'> = {}): Promise<T[]> {
   const rows: T[] = []
   let page = await request<Page<T>>('GET', path, options)
   rows.push(...page.results)
-  for (let i = 0; page.next && i < 100; i++) {
+  for (let pages = 1; page.next; pages++) {
+    if (pages >= MAX_PAGES) throw new ApiError(0, 'too_many_pages', `The list has more than ${MAX_PAGES} pages`)
     const next = new URL(page.next, window.location.origin)
-    const nextPath = next.pathname.replace(new RegExp(`^${API_BASE}`), '') + next.search
+    // keep what follows /api/v1, so a prefix in front of it (or another host in the link) does not matter
+    const at = next.pathname.indexOf(API_BASE)
+    const nextPath = (at >= 0 ? next.pathname.slice(at + API_BASE.length) : next.pathname) + next.search
     page = await request<Page<T>>('GET', nextPath, { signal: options.signal })
     rows.push(...page.results)
   }

@@ -23,14 +23,17 @@ function initial(s?: Spool): Values {
 
 /**
  * Add or edit a spool (Owner and Production). Grams left is never typed in: a new spool starts full and
- * only batches reduce it, so the edit form has no such input.
+ * only batches reduce it. On edit the full weight is fixed too, because the API sets grams left from it
+ * only when the spool is added. The cost per kg is needed to add a spool; on edit only the Owner sees it.
  */
 export default function SpoolForm({
   spool,
+  showCost,
   onSaved,
   onCancel,
 }: {
   spool?: Spool
+  showCost: boolean
   onSaved: (s: Spool) => void
   onCancel: () => void
 }) {
@@ -45,12 +48,16 @@ export default function SpoolForm({
     event.preventDefault()
     setBusy(true)
     setError(null)
-    const body = {
+    const body: Partial<Record<Name, string | null>> = {
       ...values,
       material: values.material.trim(),
       colour: values.colour.trim(),
       brand: values.brand.trim(),
       opened_at: values.opened_at || null,
+    }
+    if (spool) {
+      delete body.grams_initial
+      if (!showCost) delete body.cost_per_kg
     }
     try {
       const saved = spool ? await api.patch<Spool>(`/spools/${spool.id}/`, body) : await api.post<Spool>('/spools/', body)
@@ -75,12 +82,20 @@ export default function SpoolForm({
           <Field label="Brand" errors={errors('brand')}>
             <input value={values.brand} onChange={set('brand')} />
           </Field>
-          <Field label="Grams when full" errors={errors('grams_initial')}>
-            <input inputMode="decimal" value={values.grams_initial} onChange={set('grams_initial')} required />
-          </Field>
-          <Field label="Cost per kg (₹)" errors={errors('cost_per_kg')}>
-            <input inputMode="decimal" value={values.cost_per_kg} onChange={set('cost_per_kg')} required />
-          </Field>
+          {spool ? (
+            <Field label="Grams when full" hint="Fixed once the spool is added">
+              <input value={values.grams_initial} readOnly />
+            </Field>
+          ) : (
+            <Field label="Grams when full" errors={errors('grams_initial')}>
+              <input inputMode="decimal" value={values.grams_initial} onChange={set('grams_initial')} required />
+            </Field>
+          )}
+          {(!spool || showCost) && (
+            <Field label="Cost per kg (₹)" errors={errors('cost_per_kg')}>
+              <input inputMode="decimal" value={values.cost_per_kg} onChange={set('cost_per_kg')} required />
+            </Field>
+          )}
           <Field label="Opened on" errors={errors('opened_at')}>
             <input type="date" value={values.opened_at} onChange={set('opened_at')} />
           </Field>

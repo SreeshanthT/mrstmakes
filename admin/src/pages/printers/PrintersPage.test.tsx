@@ -31,6 +31,7 @@ describe('printers page', () => {
     expect(screen.queryByText('Purchase cost')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Add printer' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Edit/ })).not.toBeInTheDocument()
+    expect(screen.getByText('Printers are added and edited by the Owner.')).toBeInTheDocument()
   })
 
   it('adds a printer and reloads the list', async () => {
@@ -82,11 +83,15 @@ describe('printers page', () => {
     expect(within(form).queryByRole('alert')).not.toBeInTheDocument() // every message sits on its input
   })
 
-  it('edits a printer with PATCH', async () => {
+  it('edits a printer with PATCH and reloads the list', async () => {
+    let printers = [A1]
     const { calls } = mockApi({
       'GET /me/': { body: OWNER },
-      'GET /printers/': { body: page([A1]) },
-      'PATCH /printers/1/': (call) => ({ body: { ...A1, ...(call.body as object) } }),
+      'GET /printers/': () => ({ body: page(printers) }),
+      'PATCH /printers/1/': (call) => {
+        printers = [{ ...A1, ...(call.body as object) } as Printer]
+        return { body: printers[0] }
+      },
     })
     const { user } = renderApp('/printers', { token: 't' })
     await user.click(await screen.findByRole('button', { name: 'Edit A1-01' }))
@@ -96,6 +101,7 @@ describe('printers page', () => {
     await user.type(life, '6000')
     await user.click(within(form).getByRole('button', { name: 'Save printer' }))
     await screen.findByRole('button', { name: 'Add printer' }) // form closed
+    expect(await screen.findByText('₹5.00')).toBeInTheDocument() // 30,000 / 6,000 h after the reload
     expect(calls.find((c) => c.method === 'PATCH')!.body).toMatchObject({ life_hours: 6000, code: 'A1-01' })
   })
 })

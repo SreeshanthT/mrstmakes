@@ -10,6 +10,9 @@ interface ApiData<T> {
 /**
  * Load data on mount and whenever `deps` change; `reload()` fetches again. The loader receives an
  * AbortSignal so a superseded request never overwrites newer data.
+ *
+ * `deps` must list every value the loader reads from props or state (like useEffect deps); a loader
+ * defined at module level needs none.
  */
 export function useApiData<T>(loader: (signal: AbortSignal) => Promise<T>, deps: readonly unknown[] = []): ApiData<T> {
   const [data, setData] = useState<T | null>(null)

@@ -21,11 +21,15 @@ interface SpoolsData {
 }
 
 async function loadSpools(signal: AbortSignal): Promise<SpoolsData> {
+  // the low-spool highlight is a bonus: if the dashboard fails, the list still shows
   const [spools, dashboard] = await Promise.all([
     api.getAll<Spool>('/spools/', { signal }),
-    api.get<Dashboard>('/dashboard/', { signal }),
+    api.get<Dashboard>('/dashboard/', { signal }).catch((err: unknown) => {
+      if (err instanceof DOMException && err.name === 'AbortError') throw err
+      return null
+    }),
   ])
-  return { spools, low: new Set((dashboard.low_spools ?? []).map((s) => s.spool)) }
+  return { spools, low: new Set((dashboard?.low_spools ?? []).map((s) => s.spool)) }
 }
 
 function GramsLeft({ spool }: { spool: Spool }) {
@@ -90,6 +94,7 @@ export default function SpoolsPage() {
       {editing && (
         <SpoolForm
           key={editing.mode === 'edit' ? editing.spool.id : 'new'}
+          showCost={canSeeCosts(user.role)}
           spool={editing.mode === 'edit' ? editing.spool : undefined}
           onSaved={saved}
           onCancel={() => setEditing(null)}

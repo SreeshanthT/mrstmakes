@@ -434,6 +434,14 @@ a {
   background: var(--surface-200);
 }
 
+.panel h2:focus {
+  outline: none;
+}
+
+.panel h2:focus-visible {
+  outline: 2px solid var(--focus);
+}
+
 .panel form {
   display: flex;
   flex-direction: column;
@@ -450,10 +458,6 @@ a {
   align-items: center;
   gap: var(--space-2);
   font-weight: 500;
-}
-
-.section-gap {
-  margin-top: var(--space-6);
 }
 
 .row-low td {

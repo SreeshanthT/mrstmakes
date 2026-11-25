@@ -64,20 +64,70 @@ describe('spools page', () => {
     })
   })
 
-  it('edits a spool without a grams-left input', async () => {
-    const { calls } = mockApi(routes(OWNER, { 'PATCH /spools/1/': { body: { ...WHITE, brand: 'eSun' } } }))
+  it('edits a spool without touching its grams, and reloads the list', async () => {
+    let spools = [WHITE, BLACK]
+    const { calls } = mockApi(
+      routes(OWNER, {
+        'GET /spools/': () => ({ body: page(spools) }),
+        'PATCH /spools/1/': () => {
+          spools = [{ ...WHITE, brand: 'eSun' }, BLACK]
+          return { body: spools[0] }
+        },
+      }),
+    )
     const { user } = renderApp('/spools', { token: 't' })
     await user.click(await screen.findByRole('button', { name: 'Edit spool 1' }))
     const form = screen.getByRole('region', { name: 'Edit spool #1' })
+    expect(within(form).getByRole('heading', { name: 'Edit spool #1' })).toHaveFocus()
     expect(within(form).queryByLabelText(/grams left/i)).not.toBeInTheDocument()
+    expect(within(form).getByLabelText('Grams when full')).toHaveAttribute('readonly')
     const brand = within(form).getByLabelText('Brand')
     await user.clear(brand)
     await user.type(brand, 'eSun')
     await user.click(within(form).getByRole('button', { name: 'Save spool' }))
-    await screen.findByRole('button', { name: 'Add spool' })
+    expect(await screen.findByText('eSun')).toBeInTheDocument() // list reloaded
     const patch = calls.find((c) => c.method === 'PATCH')!
-    expect(patch.body).toMatchObject({ brand: 'eSun' })
+    expect(patch.body).toMatchObject({ brand: 'eSun', cost_per_kg: '900.00' })
     expect(patch.body).not.toHaveProperty('grams_left')
+    expect(patch.body).not.toHaveProperty('grams_initial')
+  })
+
+  it('does not show or send the cost when Production edits a spool', async () => {
+    const { calls } = mockApi(
+      routes(PRODUCTION, {
+        'GET /dashboard/': { body: { role: 'Production', low_spools: [] } },
+        'PATCH /spools/1/': { body: WHITE },
+      }),
+    )
+    const { user } = renderApp('/spools', { token: 't' })
+    await user.click(await screen.findByRole('button', { name: 'Edit spool 1' }))
+    const form = screen.getByRole('region', { name: 'Edit spool #1' })
+    expect(within(form).queryByLabelText('Cost per kg (₹)')).not.toBeInTheDocument()
+    await user.click(within(form).getByRole('button', { name: 'Save spool' }))
+    await screen.findByRole('button', { name: 'Add spool' })
+    expect(calls.find((c) => c.method === 'PATCH')!.body).not.toHaveProperty('cost_per_kg')
+  })
+
+  it('still lists spools when the dashboard fails', async () => {
+    mockApi(routes(OWNER, { 'GET /dashboard/': apiError(500, 'error', 'Server error') }))
+    renderApp('/spools', { token: 't' })
+    expect(await screen.findByText('black')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('shows a banner with retry when the list cannot load', async () => {
+    let up = false
+    mockApi(
+      routes(OWNER, {
+        'GET /spools/': () => (up ? { body: page([WHITE]) } : apiError(503, 'error', 'Service unavailable')),
+      }),
+    )
+    const { user } = renderApp('/spools', { token: 't' })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Service unavailable')
+    up = true
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText('white')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it('shows field errors on the inputs', async () => {
