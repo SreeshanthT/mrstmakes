@@ -2,7 +2,7 @@ import { Navigate, Route, Routes } from 'react-router'
 import { AuthProvider } from './auth/AuthContext'
 import RequireAuth from './auth/RequireAuth'
 import AppShell from './layout/AppShell'
-import ComingSoon from './pages/ComingSoon'
+import DashboardPage from './pages/dashboard/DashboardPage'
 import LoginPage from './pages/LoginPage'
 import BatchDetailPage from './pages/batches/BatchDetailPage'
 import BatchesPage from './pages/batches/BatchesPage'
@@ -22,7 +22,7 @@ export default function App() {
             </RequireAuth>
           }
         >
-          <Route index element={<ComingSoon title="Production" />} />
+          <Route index element={<DashboardPage />} />
           <Route path="batches" element={<BatchesPage />} />
           <Route path="batches/new" element={<PlanBatchPage />} />
           <Route path="batches/:id" element={<BatchDetailPage />} />

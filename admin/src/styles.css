@@ -691,3 +691,48 @@ a.btn {
 .facts-compact {
   margin-bottom: var(--space-4);
 }
+
+/* ---- dashboard ---- */
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: var(--space-4);
+}
+
+.card {
+  min-width: 0;
+  padding: var(--space-4) var(--space-6) var(--space-6);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface-100);
+}
+
+.card h2 {
+  font-size: 18px;
+  margin-bottom: var(--space-4);
+}
+
+.card-wide {
+  grid-column: 1 / -1;
+}
+
+.plain-list {
+  list-style: none;
+  margin: 0 0 var(--space-4);
+  padding: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+
+.alert-text {
+  color: var(--error);
+  font-weight: 600;
+}
+
+.big-number {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 32px;
+  font-weight: 700;
+  color: var(--ink-100);
+}

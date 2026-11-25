@@ -1,0 +1,193 @@
+import type { ReactNode } from 'react'
+import { Link } from 'react-router'
+import { api, formErrorMessage } from '../../api/client'
+import type { Dashboard, LowSpool, LowStock, PrintingNow, RejectRate } from '../../api/types'
+import { formatDateTime, formatDuration, formatGrams, formatMoney } from '../../format'
+import { useApiData } from '../../hooks/useApiData'
+import { Button } from '../../ui/Button'
+import { ErrorBanner } from '../../ui/ErrorBanner'
+import { Loading } from '../../ui/Loading'
+import { PageHeader } from '../../ui/Panel'
+import { StatusBadge } from '../../ui/StatusBadge'
+import { Table } from '../../ui/Table'
+import { loadLookups } from '../batches/lookups'
+
+function Card({ title, children, wide = false }: { title: string; children: ReactNode; wide?: boolean }) {
+  return (
+    <section className={wide ? 'card card-wide' : 'card'} aria-label={title}>
+      <h2>{title}</h2>
+      {children}
+    </section>
+  )
+}
+
+const ORDER_LABELS: Record<string, string> = {
+  new: 'New', confirmed: 'Confirmed', in_production: 'In production', ready: 'Ready to pack', shipped: 'Shipped',
+  delivered: 'Delivered', returned: 'Returned', cancelled: 'Cancelled',
+}
+
+/** The production home page: what is printing, what to print next, what is running low. */
+export default function DashboardPage() {
+  const dash = useApiData((signal) => api.get<Dashboard>('/dashboard/', { signal }))
+  const lookups = useApiData(loadLookups)
+  const d = dash.data
+
+  /** Product id for a low-stock SKU, for the plan link. */
+  const productId = (sku: string) => [...(lookups.data?.products.values() ?? [])].find((p) => p.sku === sku)?.id
+
+  return (
+    <section>
+      <PageHeader title="Production">
+        <Button variant="secondary" onClick={dash.reload} busy={dash.loading && !!d}>
+          Refresh
+        </Button>
+      </PageHeader>
+      <ErrorBanner message={dash.error ? formErrorMessage(dash.error) : null} onRetry={dash.reload} />
+      {dash.loading && !d ? (
+        <Loading label="Loading the dashboard" />
+      ) : !d ? null : (
+        <div className="cards">
+          {d.printing_now && (
+            <Card title="Printing now" wide>
+              <Table<PrintingNow>
+                caption="Printing now"
+                rows={d.printing_now}
+                rowKey={(r) => r.batch}
+                empty="Nothing is printing."
+                columns={[
+                  { key: 'batch', header: 'Batch', render: (r) => <Link to="/batches?status=printing">{r.batch}</Link> },
+                  { key: 'printer', header: 'Printer', render: (r) => r.printer },
+                  { key: 'product', header: 'Product', render: (r) => r.product },
+                  { key: 'qty', header: 'Qty', align: 'right', render: (r) => r.qty },
+                  {
+                    key: 'since',
+                    header: 'Printing for',
+                    render: (r) => <span title={formatDateTime(r.started_at)}>{formatDuration(r.started_at)}</span>,
+                  },
+                ]}
+              />
+            </Card>
+          )}
+
+          {d.printers && (
+            <Card title="Printers">
+              {d.printers.length === 0 ? (
+                <p className="muted">No active printers.</p>
+              ) : (
+                <ul className="plain-list">
+                  {d.printers.map((p) => (
+                    <li key={p.printer}>
+                      <strong>{p.printer}</strong> <StatusBadge status={p.status} />
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Card>
+          )}
+
+          {d.ledger !== undefined && (
+            <Card title="Stock ledger check">
+              {d.ledger === null ? (
+                <p className="muted">The nightly check has not run yet.</p>
+              ) : d.ledger.mismatch ? (
+                <p className="alert-text" role="alert">
+                  {d.ledger.count} {d.ledger.count === 1 ? 'lot does' : 'lots do'} not match the ledger. Checked{' '}
+                  {formatDateTime(d.ledger.at)}.
+                </p>
+              ) : (
+                <p>All lots match the ledger. Checked {formatDateTime(d.ledger.at)}.</p>
+              )}
+            </Card>
+          )}
+
+          {d.low_stock && (
+            <Card title="Low stock: print next" wide>
+              <Table<LowStock>
+                caption="Low stock"
+                rows={d.low_stock}
+                rowKey={(r) => r.product}
+                empty="No product is below its reorder level."
+                columns={[
+                  { key: 'product', header: 'Product', render: (r) => `${r.product} ${r.name}` },
+                  { key: 'available', header: 'Available', align: 'right', render: (r) => r.available },
+                  { key: 'level', header: 'Reorder level', align: 'right', render: (r) => r.reorder_level },
+                  { key: 'more', header: 'Print', align: 'right', render: (r) => <strong>{r.print_more} more</strong> },
+                  ...(d.low_stock.some((r) => 'unit_cost' in r)
+                    ? [{ key: 'cost', header: 'Unit cost', align: 'right' as const, render: (r: LowStock) => formatMoney(r.unit_cost) }]
+                    : []),
+                  {
+                    key: 'plan',
+                    header: '',
+                    render: (r) => {
+                      const id = productId(r.product)
+                      return id ? (
+                        <Link to={`/batches/new?product=${id}`}>
+                          Plan batch<span className="visually-hidden"> of {r.product}</span>
+                        </Link>
+                      ) : null
+                    },
+                  },
+                ]}
+              />
+            </Card>
+          )}
+
+          {d.low_spools && (
+            <Card title="Low spools">
+              {d.low_spools.length === 0 ? (
+                <p className="muted">No spool is running low.</p>
+              ) : (
+                <ul className="plain-list">
+                  {d.low_spools.map((s: LowSpool) => (
+                    <li key={s.spool}>
+                      #{s.spool} {s.material} {s.colour}: <strong>{formatGrams(s.grams_left)}</strong> left
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <Link to="/spools">All spools</Link>
+            </Card>
+          )}
+
+          {d.reject_rate && (
+            <Card title="Rejects, last 30 days">
+              <Table<RejectRate>
+                caption="Reject rate per printer"
+                rows={d.reject_rate}
+                rowKey={(r) => r.printer}
+                empty="No QC'd batches in the last 30 days."
+                columns={[
+                  { key: 'printer', header: 'Printer', render: (r) => r.printer },
+                  { key: 'batches', header: 'Batches', align: 'right', render: (r) => r.batches },
+                  { key: 'good', header: 'Good', align: 'right', render: (r) => r.good },
+                  { key: 'rejected', header: 'Rejected', align: 'right', render: (r) => r.rejected },
+                  { key: 'pct', header: 'Reject %', align: 'right', render: (r) => `${r.reject_pct}%` },
+                ]}
+              />
+            </Card>
+          )}
+
+          {d.orders_by_status && (
+            <Card title="Orders">
+              <dl className="facts facts-compact">
+                {Object.entries(d.orders_by_status).map(([status, n]) => (
+                  <div key={status}>
+                    <dt>{ORDER_LABELS[status] ?? status}</dt>
+                    <dd>{n}</dd>
+                  </div>
+                ))}
+              </dl>
+            </Card>
+          )}
+
+          {d.stock_value !== undefined && (
+            <Card title="Stock value">
+              <p className="big-number">{formatMoney(d.stock_value)}</p>
+              <p className="muted">On-hand units at their cost per good unit.</p>
+            </Card>
+          )}
+        </div>
+      )}
+    </section>
+  )
+}
