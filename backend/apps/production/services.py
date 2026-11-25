@@ -62,6 +62,7 @@ def plannable_units(product_id):
         LithophaneUnit.objects.filter(
             status__in=PLANNABLE_UNIT,
             order_item__product_id=product_id,
+            order_item__product__active=True,  # plan_batch refuses an inactive product
             order_item__order__status__in=ACTIVE_ORDER,
         )
         .exclude(batch__status__in=OPEN_BATCH)

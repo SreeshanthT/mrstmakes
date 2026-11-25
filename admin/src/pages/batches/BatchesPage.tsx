@@ -32,7 +32,8 @@ function query(status: string, page: number): string {
 export default function BatchesPage() {
   const [params, setParams] = useSearchParams()
   const status = STATUSES.some((s) => s.value === params.get('status')) ? (params.get('status') ?? '') : ''
-  const page = Math.max(1, Number(params.get('page')) || 1)
+  const asked = Number.parseInt(params.get('page') ?? '', 10)
+  const page = Number.isInteger(asked) && asked > 1 ? asked : 1
 
   const batches = useApiData(
     (signal) => api.get<Page<Batch>>('/batches/', { query: { status, page: page > 1 ? page : undefined }, signal }),
@@ -73,9 +74,14 @@ export default function BatchesPage() {
         tabs={STATUSES.map((s) => ({ label: s.label, to: query(s.value, 1), active: s.value === status }))}
       />
       <ErrorBanner message={batches.error ? formErrorMessage(batches.error) : null} onRetry={batches.reload} />
+      {!!batches.error && page > 1 && (
+        <p>
+          <Link to={query(status, 1)}>Go to the first page</Link>
+        </p>
+      )}
       {batches.loading && !data ? (
         <Loading label="Loading batches" />
-      ) : (
+      ) : batches.error ? null : (
         <>
           <Table
             caption="Batches"

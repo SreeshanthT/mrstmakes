@@ -324,8 +324,8 @@ class LithophaneQcTests(LithophaneBatchFixture, APITestCase):
 
 
 class PlannableUnitsApiTests(LithophaneBatchFixture, APITestCase):
-    def ids(self, product_id):
-        self.client.force_authenticate(self.owner)
+    def ids(self, product_id, user=None):
+        self.client.force_authenticate(user or self.owner)
         res = self.client.get("/api/v1/lithophane/", {"plannable_for": product_id})
         self.assertEqual(res.status_code, 200)
         return sorted(row["id"] for row in res.data["results"]), res.data["results"]
@@ -352,6 +352,21 @@ class PlannableUnitsApiTests(LithophaneBatchFixture, APITestCase):
         LithophaneUnit.objects.filter(pk=unit.pk).update(status="rejected")
         PrintBatch.objects.filter(pk=batch.pk).update(status="qc_done")
         self.assertEqual(self.ids(self.litho.pk)[0], [unit.pk])
+
+    def test_production_can_list_and_order_status_counts(self):
+        from apps.sales.models import SalesOrder
+
+        in_production, (a,) = self.units(1)
+        SalesOrder.objects.filter(pk=in_production.pk).update(status="in_production")
+        new_order, (b,) = self.units(1)
+        SalesOrder.objects.filter(pk=new_order.pk).update(status="new")  # not confirmed yet
+        maker = make_user("maker", "Production")
+        self.assertEqual(self.ids(self.litho.pk, maker)[0], [a.pk])
+
+    def test_inactive_product_lists_nothing(self):
+        self.units(1)
+        type(self.litho).objects.filter(pk=self.litho.pk).update(active=False)
+        self.assertEqual(self.ids(self.litho.pk)[0], [])
 
     def test_bad_id_gives_an_empty_list(self):
         self.units(1)

@@ -53,6 +53,20 @@ describe('batches list', () => {
     expect(calls.filter((c) => c.path === '/batches/').at(-1)!.query.get('status')).toBe('printing')
   })
 
+  it('offers the first page when a page is out of range', async () => {
+    mockApi({
+      'GET /me/': { body: OWNER },
+      ...LOOKUPS,
+      'GET /batches/': (call) =>
+        call.query.get('page') === '5' ? apiError(404, 'not_found', 'Invalid page.') : { body: page([batch({})]) },
+    })
+    const { user } = renderApp('/batches?page=5', { token: 't' })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Invalid page.')
+    expect(screen.queryByText('No batches yet. Plan the first one.')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('link', { name: 'Go to the first page' }))
+    expect(await screen.findByText('MSM-20261125-P1-01')).toBeInTheDocument()
+  })
+
   it('pages with Next and Previous', async () => {
     const { calls } = mockApi({
       'GET /me/': { body: OWNER },
@@ -137,6 +151,111 @@ describe('plan batch', () => {
     answer = apiError(409, 'batch_no_unavailable', 'Could not issue a batch number; try again')
     await user.click(screen.getByRole('button', { name: 'Plan batch' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not issue a batch number')
+  })
+
+  it('shows unit errors under the picker and reloads it', async () => {
+    const unit: LithophaneUnit = {
+      id: 21, unit_code: 'LP-0001', order: 5, order_no: 'MST-10003', product: 11, status: 'approved', size: 'A5',
+      approved_at: '2026-11-24T10:00:00Z', batch: null,
+    }
+    let listed = [unit]
+    let answer = apiError(409, 'unit_in_other_batch', 'LP-0001 is already in batch MSM-20261125-P2-01', {
+      unit: 'LP-0001', batch: 'MSM-20261125-P2-01',
+    })
+    const { calls } = mockApi({
+      'GET /me/': { body: OWNER },
+      ...LOOKUPS,
+      'GET /lithophane/': () => ({ body: page(listed) }),
+      'POST /batches/': () => {
+        listed = [] // someone else planned it
+        return answer
+      },
+    })
+    const { user } = renderApp('/batches/new', { token: 't' })
+    await user.selectOptions(await screen.findByLabelText('Printer'), '1')
+    await user.selectOptions(screen.getByLabelText('Product'), '11')
+    await user.click(await screen.findByRole('checkbox', { name: /LP-0001/ }))
+    await user.click(screen.getByRole('button', { name: 'Plan batch of 1' }))
+
+    const picker = screen.getByRole('group', { name: 'Lithophane units on this plate' })
+    expect(await within(picker).findByText(/already in batch MSM-20261125-P2-01/)).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(await within(picker).findByText('No approved units are waiting for this product.')).toBeInTheDocument()
+    expect(calls.filter((c) => c.path === '/lithophane/')).toHaveLength(2)
+    expect(await screen.findByRole('button', { name: 'Plan batch' })).toBeDisabled() // the stale tick was dropped
+
+    answer = apiError(400, 'validation_error', 'Some inputs are not valid', { lithophane_units: ['This list may not be empty.'] })
+    listed = [unit]
+  })
+
+  it('shows a units_required message under the picker', async () => {
+    const unit: LithophaneUnit = {
+      id: 21, unit_code: 'LP-0001', order: 5, order_no: 'MST-10003', product: 11, status: 'approved', size: 'A5',
+      approved_at: null, batch: null,
+    }
+    mockApi({
+      'GET /me/': { body: OWNER },
+      ...LOOKUPS,
+      'GET /lithophane/': { body: page([unit]) },
+      'POST /batches/': apiError(400, 'units_required', 'List the lithophane units on this plate', {
+        lithophane_units: ['This field is required.'],
+      }),
+    })
+    const { user } = renderApp('/batches/new', { token: 't' })
+    await user.selectOptions(await screen.findByLabelText('Printer'), '1')
+    await user.selectOptions(screen.getByLabelText('Product'), '11')
+    await user.click(await screen.findByRole('checkbox', { name: /LP-0001/ }))
+    await user.click(screen.getByRole('button', { name: 'Plan batch of 1' }))
+    const picker = screen.getByRole('group', { name: 'Lithophane units on this plate' })
+    expect(await within(picker).findByText('List the lithophane units on this plate')).toBeInTheDocument()
+  })
+
+  it('does not show the previous product units while switching', async () => {
+    const other: Product = { ...LITHO, id: 12, sku: 'LTH-A4', name: 'Lithophane A4' }
+    const a5: LithophaneUnit = {
+      id: 21, unit_code: 'LP-0001', order: 5, order_no: 'MST-10003', product: 11, status: 'approved', size: 'A5',
+      approved_at: null, batch: null,
+    }
+    let release: () => void = () => {}
+    const slow = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    mockApi({
+      'GET /me/': { body: OWNER },
+      'GET /printers/': { body: page(PRINTERS) },
+      'GET /products/': { body: page([DINO, LITHO, other]) },
+      'GET /lithophane/': (call) => (call.query.get('plannable_for') === '11' ? { body: page([a5]) } : { body: page([]) }),
+    })
+    const { user } = renderApp('/batches/new', { token: 't' })
+    await user.selectOptions(await screen.findByLabelText('Product'), '11')
+    expect(await screen.findByRole('checkbox', { name: /LP-0001/ })).toBeInTheDocument()
+    await user.selectOptions(screen.getByLabelText('Product'), '12')
+    expect(screen.queryByRole('checkbox', { name: /LP-0001/ })).not.toBeInTheDocument()
+    release()
+    await slow
+    expect(await screen.findByText('No approved units are waiting for this product.')).toBeInTheDocument()
+  })
+
+  it('needs a quantity before planning a stock product', async () => {
+    mockApi({ 'GET /me/': { body: OWNER }, ...LOOKUPS })
+    const { user } = renderApp('/batches/new', { token: 't' })
+    await user.selectOptions(await screen.findByLabelText('Printer'), '1')
+    await user.selectOptions(screen.getByLabelText('Product'), '10')
+    expect(screen.getByRole('button', { name: 'Plan batch' })).toBeDisabled()
+    await user.type(screen.getByLabelText('Quantity on the plate'), '3')
+    expect(screen.getByRole('button', { name: 'Plan batch' })).toBeEnabled()
+  })
+
+  it('ignores a link to an inactive product', async () => {
+    const retired: Product = { ...DINO, id: 13, sku: 'OLD-001', active: false }
+    mockApi({
+      'GET /me/': { body: OWNER },
+      'GET /printers/': { body: page(PRINTERS) },
+      'GET /products/': { body: page([DINO, retired]) },
+    })
+    renderApp('/batches/new?product=13', { token: 't' })
+    expect(await screen.findByLabelText('Product')).toHaveValue('')
+    expect(screen.queryByLabelText('Quantity on the plate')).not.toBeInTheDocument()
   })
 
   it('preselects the product from the link', async () => {
