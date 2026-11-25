@@ -581,3 +581,113 @@ a.btn {
   margin: var(--space-1) 0 0;
   color: var(--ink-100);
 }
+
+/* ---- batch detail ---- */
+.timeline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  list-style: none;
+  margin: 0 0 var(--space-6);
+  padding: 0;
+  counter-reset: step;
+}
+
+.timeline li {
+  counter-increment: step;
+  padding: var(--space-1) var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.timeline li::before {
+  content: counter(step) '. ';
+}
+
+.timeline li.done {
+  color: var(--ink-200);
+  border-color: var(--ink-200);
+}
+
+.timeline li.current {
+  background: var(--surface-inverse);
+  border-color: var(--surface-inverse);
+  color: var(--ink-inverse);
+  font-weight: 600;
+}
+
+.timeline-cancelled {
+  margin: 0 0 var(--space-6);
+  color: var(--error);
+  font-weight: 600;
+}
+
+.notice {
+  margin: 0 0 var(--space-4);
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--success);
+  border-left-width: 4px;
+  border-radius: var(--radius-md);
+  color: var(--success);
+}
+
+.action-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+  margin-bottom: var(--space-6);
+}
+
+.action-row .error-banner {
+  flex-basis: 100%;
+}
+
+.danger-zone {
+  margin: var(--space-6) 0;
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line);
+}
+
+.confirm p {
+  margin: 0 0 var(--space-2);
+}
+
+.spool-rows {
+  margin: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-100);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  align-items: flex-start;
+}
+
+.spool-rows legend {
+  padding: 0 var(--space-1);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-100);
+}
+
+.spool-row {
+  display: grid;
+  grid-template-columns: minmax(220px, 2fr) minmax(120px, 1fr) auto;
+  gap: var(--space-4);
+  align-items: end;
+  width: 100%;
+}
+
+@media (max-width: 720px) {
+  .spool-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+.facts-compact {
+  margin-bottom: var(--space-4);
+}

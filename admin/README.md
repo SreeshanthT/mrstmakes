@@ -34,6 +34,7 @@ Staff sign in with their Ops core username and password (`POST /api/v1/auth/logi
 | Printers | List, add, edit, including the wear figures (purchase cost, parts budget, resale value, life hours) and the wear per print hour | List without costs |
 | Spools | List with cost per kg, add, edit; spools under the low-filament setting are highlighted | List without cost per kg, add, edit |
 | Batches | List filtered by status, with pages; plan a batch (quantity, or approved lithophane units for made-to-order products) | Same |
+| Batch page | Start, finish (end time and grams per spool), QC (good and rejected counts with shelf location, or failed lithophane units), cancel; cost panel (filament, electricity, wear, per good unit) | Same, without the cost panel |
 
 Grams left is never typed in: a new spool starts full and only batches reduce it.
 

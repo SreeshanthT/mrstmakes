@@ -47,7 +47,7 @@ class BatchViewSet(
         data = QcSerializer(data=request.data)
         data.is_valid(raise_exception=True)
         batch, lot = services.qc_batch(actor=request.user, batch_id=pk, **data.validated_data)
-        return Response({"batch": BatchSerializer(batch, context={"request": request}).data, "lot": LotSerializer(lot).data if lot else None})
+        return Response({"batch": BatchSerializer(batch, context={"request": request}).data, "lot": LotSerializer(lot, context={"request": request}).data if lot else None})
 
     @action(detail=True, methods=["post"])
     def cancel(self, request, pk=None):
