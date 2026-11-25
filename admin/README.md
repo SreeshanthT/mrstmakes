@@ -17,6 +17,27 @@ npm ci
 npm run dev          # http://localhost:5173, /api is forwarded to Django
 ```
 
+## Sign in and roles
+
+Staff sign in with their Ops core username and password (`POST /api/v1/auth/login/`). The token is kept in the browser's `localStorage` and sent as `Authorization: Token <key>`; a saved token is checked with `GET /api/v1/me/` when the panel opens, and any 401 ends the session and shows the login page.
+
+| Role | In this panel |
+|---|---|
+| Owner | Every production screen, including cost figures |
+| Production | Production screens without costs |
+| Packing, Support | A "no access yet" page (their screens come later) |
+
+## Code layout
+
+| Folder | What is in it |
+|---|---|
+| `src/api/` | Typed `fetch` client, `ApiError` (the shared error shape), field-error helpers |
+| `src/auth/` | Session (`AuthProvider`), token storage, route guard, role rules |
+| `src/layout/` | App shell: header and side menu |
+| `src/pages/` | One file per screen |
+| `src/ui/` | Shared pieces: Button, Field, ErrorBanner, Table, StatusBadge, Loading |
+| `src/test/` | Fake API and render helpers for tests |
+
 ## Scripts
 
 | Command | What it does |
