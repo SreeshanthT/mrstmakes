@@ -1,5 +1,5 @@
 import { screen, within } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { SettingRow, Settings } from '../../api/types'
 import { apiError, mockApi } from '../../test/api'
 import { OWNER, PRODUCTION, renderApp } from '../../test/render'
@@ -46,6 +46,18 @@ describe('settings', () => {
     expect(await screen.findByText('Saved 1 setting.')).toBeInTheDocument()
     expect(calls.find((c) => c.method === 'PATCH')!.body).toEqual({ electricity_rate_per_kwh: '8.5' })
     expect(screen.getByLabelText('Electricity rate (₹ per kWh)')).toHaveValue('8.50')
+    expect(within(screen.getByRole('group', { name: 'Costs' })).getByText(/Changed by owner/)).toBeInTheDocument()
+  })
+
+  it('treats 30 and 30.00 as the same value', async () => {
+    const stored = { ...SETTINGS, profit_pct: row('30.00', { default: '30' }) }
+    mockApi({ 'GET /me/': { body: OWNER }, 'GET /settings/': { body: stored } })
+    const { user } = renderApp('/settings', { token: 't' })
+    const input = await screen.findByLabelText('Profit (%)')
+    expect(screen.queryByRole('button', { name: 'Use the defaults for pricing' })).not.toBeInTheDocument()
+    await user.clear(input)
+    await user.type(input, '30')
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
   })
 
   it('puts each API error under its field and keeps the typed values', async () => {
@@ -64,6 +76,22 @@ describe('settings', () => {
     expect(await screen.findByText('Must be between 0 and 9.')).toBeInTheDocument()
     expect(screen.getByLabelText('Price ending (digit)')).toHaveValue('12')
     expect(screen.getByLabelText('Price ending (digit)')).toHaveAttribute('aria-invalid', 'true')
+    await user.click(screen.getByRole('button', { name: 'Undo changes' }))
+    expect(screen.getByLabelText('Price ending (digit)')).toHaveValue('9')
+    expect(screen.queryByText('Must be between 0 and 9.')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+  })
+
+  it('shows a network failure in the banner', async () => {
+    mockApi({ 'GET /me/': { body: OWNER }, 'GET /settings/': { body: SETTINGS } })
+    const { user } = renderApp('/settings', { token: 't' })
+    const input = await screen.findByLabelText('Profit (%)')
+    vi.stubGlobal('fetch', () => Promise.reject(new TypeError('Failed to fetch')))
+    await user.clear(input)
+    await user.type(input, '40')
+    await user.click(screen.getByRole('button', { name: 'Save 1 change' }))
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(screen.getByLabelText('Profit (%)')).toHaveValue('40')
   })
 
   it('fills in a group’s defaults without saving', async () => {
@@ -81,7 +109,7 @@ describe('settings', () => {
     renderApp('/settings', { token: 't' })
     expect(await screen.findByLabelText('Profit (%)')).toBeDisabled()
     expect(screen.queryByRole('button', { name: /Save/ })).not.toBeInTheDocument()
-    expect(screen.getByText('Only the Owner can change these.')).toBeInTheDocument()
+    expect(screen.getByText('You can view these settings but not change them.')).toBeInTheDocument()
   })
 
   it('is not offered to the Production Manager', async () => {

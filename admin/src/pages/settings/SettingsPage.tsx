@@ -12,6 +12,14 @@ import { Loading } from '../../ui/Loading'
 import { PageHeader } from '../../ui/Panel'
 import { GROUPS, metaFor } from './settingsMeta'
 
+/** Same value? Stored decimals carry 2 places ("30.00") while some defaults do not ("30"). */
+function sameValue(a: string, b: string) {
+  const x = a.trim()
+  const y = b.trim()
+  if (x === y) return true
+  return x !== '' && y !== '' && Number.isFinite(Number(x)) && Number(x) === Number(y)
+}
+
 function hint(row: SettingRow, extra?: string) {
   const parts = [`Default ${row.default}, allowed ${row.min} to ${row.max}.`]
   if (row.updated_by || row.updated_at) {
@@ -35,11 +43,16 @@ export default function SettingsPage() {
   const [notice, setNotice] = useState<string | null>(null)
 
   const keys = settings ? Object.keys(settings) : []
-  const changed = keys.filter((k) => k in edits && edits[k] !== settings![k].value)
+  const changed = keys.filter((k) => k in edits && !sameValue(edits[k], settings![k].value))
 
   function set(key: string, value: string) {
     setEdits((e) => ({ ...e, [key]: value }))
     setNotice(null)
+  }
+
+  function undo() {
+    setEdits({})
+    setError(null)
   }
 
   async function submit(event: FormEvent) {
@@ -73,7 +86,7 @@ export default function SettingsPage() {
               {notice}
             </p>
           )}
-          {!canChange && <p className="muted">Only the Owner can change these.</p>}
+          {!canChange && <p className="muted">You can view these settings but not change them.</p>}
           {GROUPS.map((group) => {
             const inGroup = keys.filter((k) => metaFor(k).group === group)
             if (!inGroup.length) return null
@@ -101,7 +114,7 @@ export default function SettingsPage() {
                   )
                 })}
                 {canChange &&
-                  inGroup.some((k) => (edits[k] ?? settings[k].value) !== settings[k].default) && (
+                  inGroup.some((k) => !sameValue(edits[k] ?? settings[k].value, settings[k].default)) && (
                     <button
                       type="button"
                       className="link-button"
@@ -119,7 +132,7 @@ export default function SettingsPage() {
                 {changed.length ? `Save ${changed.length} ${changed.length === 1 ? 'change' : 'changes'}` : 'Save'}
               </Button>
               {changed.length > 0 && (
-                <Button variant="secondary" onClick={() => setEdits({})} disabled={busy}>
+                <Button variant="secondary" onClick={undo} disabled={busy}>
                   Undo changes
                 </Button>
               )}

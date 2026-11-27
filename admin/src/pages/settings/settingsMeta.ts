@@ -18,7 +18,12 @@ export const SETTING_META: Record<string, SettingMeta> = {
     unit: '₹ per kWh',
     hint: 'Charged on every print hour. Running batches keep the rate they started with.',
   },
-  packing_cost: { label: 'Packing cost', group: 'Costs', unit: '₹ per order' },
+  packing_cost: {
+    label: 'Packing cost',
+    group: 'Costs',
+    unit: '₹ per unit',
+    hint: 'Added to every unit’s full cost.',
+  },
   own_time_per_unit: { label: 'Own time', group: 'Costs', unit: '₹ per unit', hint: 'Your labour per unit, added to the cost.' },
   wear_per_unit: {
     label: 'Extra wear per unit',
