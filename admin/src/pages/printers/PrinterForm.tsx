@@ -1,7 +1,7 @@
 import { useState, type ChangeEvent, type FormEvent } from 'react'
 import { api, fieldErrors, formErrorMessage } from '../../api/client'
 import type { Printer } from '../../api/types'
-import { formatMoney, wearRatePerHour } from '../../format'
+import { formatDateTime, formatMoney, wearRatePerHour } from '../../format'
 import { Button } from '../../ui/Button'
 import { ErrorBanner } from '../../ui/ErrorBanner'
 import { Field } from '../../ui/Field'
@@ -9,7 +9,7 @@ import { Panel } from '../../ui/Panel'
 
 const FIELDS = [
   'code', 'name', 'model', 'serial_no', 'avg_watts', 'purchase_cost', 'resale_value', 'parts_budget', 'life_hours',
-  'active',
+  'active', 'connection', 'host', 'access_code',
 ] as const
 
 interface Values {
@@ -23,6 +23,11 @@ interface Values {
   parts_budget: string
   life_hours: string
   active: boolean
+  connection: 'none' | 'bambu_lan'
+  host: string
+  /** a new code to store; empty keeps the stored one */
+  access_code: string
+  remove_code: boolean
 }
 
 function initial(p?: Printer): Values {
@@ -37,6 +42,10 @@ function initial(p?: Printer): Values {
     parts_budget: p?.parts_budget ?? '0',
     life_hours: String(p?.life_hours ?? 5000),
     active: p?.active ?? true,
+    connection: p?.connection ?? 'none',
+    host: p?.host ?? '',
+    access_code: '',
+    remove_code: false,
   }
 }
 
@@ -45,16 +54,19 @@ export default function PrinterForm({
   printer,
   onSaved,
   onCancel,
+  canConnect = false,
 }: {
   printer?: Printer
   onSaved: (p: Printer) => void
   onCancel: () => void
+  /** may set the LAN connection (catalog.change_printer) */
+  canConnect?: boolean
 }) {
   const [values, setValues] = useState<Values>(() => initial(printer))
   const [error, setError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
 
-  const set = (name: keyof Values) => (e: ChangeEvent<HTMLInputElement>) =>
+  const set = (name: keyof Values) => (e: ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
     setValues((v) => ({ ...v, [name]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }))
   const errors = (name: string) => fieldErrors(error, name)
 
@@ -64,12 +76,23 @@ export default function PrinterForm({
     event.preventDefault()
     setBusy(true)
     setError(null)
-    const body = {
-      ...values,
+    const { access_code, remove_code, connection, host, ...rest } = values
+    const body: Record<string, unknown> = {
+      ...rest,
       code: values.code.trim(),
       name: values.name.trim(),
       avg_watts: values.avg_watts === '' ? null : Number(values.avg_watts),
       life_hours: values.life_hours === '' ? null : Number(values.life_hours),
+    }
+    if (canConnect) {
+      body.connection = connection
+      body.host = host.trim()
+      body.serial_no = values.serial_no.trim()
+      // the stored code is never shown: send one only when typed, or "" to remove it (LAN printers only)
+      if (connection === 'bambu_lan') {
+        if (remove_code) body.access_code = ''
+        else if (access_code.trim()) body.access_code = access_code.trim()
+      }
     }
     try {
       const saved = printer
@@ -96,7 +119,7 @@ export default function PrinterForm({
           <Field label="Model" errors={errors('model')}>
             <input value={values.model} onChange={set('model')} />
           </Field>
-          <Field label="Serial number" errors={errors('serial_no')}>
+          <Field label="Serial number" errors={errors('serial_no')} hint={values.connection === 'bambu_lan' ? 'Needed for the live connection' : undefined}>
             <input value={values.serial_no} onChange={set('serial_no')} />
           </Field>
           <Field label="Average watts" errors={errors('avg_watts')} hint="Used for the electricity cost">
@@ -122,6 +145,61 @@ export default function PrinterForm({
         <p className="muted" aria-live="polite">
           Wear per print hour: <strong>{rate !== null && Number.isFinite(rate) ? `${formatMoney(rate)}/h` : '—'}</strong>
         </p>
+
+        {canConnect && (
+          <>
+            <h3 className="form-section">Connection</h3>
+            <div className="form-grid">
+              <Field
+                label="Connection"
+                errors={errors('connection')}
+                hint="A Bambu Lab printer on the shop network is read live by the printer bridge."
+              >
+                <select value={values.connection} onChange={set('connection')}>
+                  <option value="none">Not connected</option>
+                  <option value="bambu_lan">Bambu Lab on the shop network</option>
+                </select>
+              </Field>
+              {values.connection === 'bambu_lan' && (
+                <>
+                  <Field label="IP address" errors={errors('host')} hint="From the printer: Settings → WLAN">
+                    <input value={values.host} onChange={set('host')} autoComplete="off" />
+                  </Field>
+                  <Field
+                    label="Access code"
+                    errors={errors('access_code')}
+                    hint={
+                      printer?.access_code_set
+                        ? 'Set. Leave empty to keep it; type a new one to replace it.'
+                        : 'Not set. The 8 characters shown in LAN mode on the printer.'
+                    }
+                  >
+                    <input
+                      type="password"
+                      value={values.access_code}
+                      onChange={set('access_code')}
+                      autoComplete="new-password"
+                      disabled={values.remove_code}
+                    />
+                  </Field>
+                </>
+              )}
+            </div>
+            {values.connection === 'bambu_lan' && printer?.access_code_set && (
+              <label className="checkbox">
+                <input type="checkbox" checked={values.remove_code} onChange={set('remove_code')} /> Remove the stored
+                access code
+              </label>
+            )}
+            {printer && printer.connection === 'bambu_lan' && (
+              <p className="muted">
+                {printer.live
+                  ? `The bridge last heard from this printer ${formatDateTime(printer.live.last_seen)}${printer.live.online ? '' : ' (offline now)'}.`
+                  : 'The bridge has not reached this printer yet.'}
+              </p>
+            )}
+          </>
+        )}
 
         <label className="checkbox">
           <input type="checkbox" checked={values.active} onChange={set('active')} /> Active

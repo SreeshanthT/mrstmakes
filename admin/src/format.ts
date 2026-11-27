@@ -49,3 +49,11 @@ export function formatDuration(from: string | null | undefined, to: Date = new D
   const m = minutes % 60
   return h ? `${h} h ${m} min` : `${m} min`
 }
+
+/** 61 -> "1 h 1 min", 5 -> "5 min"; null when unknown. */
+export function minutesLabel(min: number | null | undefined): string | null {
+  if (min === null || min === undefined) return null
+  const h = Math.floor(min / 60)
+  const m = min % 60
+  return h ? `${h} h ${m} min` : `${m} min`
+}

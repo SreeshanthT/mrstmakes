@@ -1,11 +1,13 @@
-import { useMemo, type ReactNode } from 'react'
+import { useCallback, useMemo, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { api, formErrorMessage } from '../../api/client'
-import type { Dashboard, LowSpool, LowStock, PrintingNow, Product, RejectRate } from '../../api/types'
+import type { Dashboard, LowSpool, LowStock, Printer, PrintingNow, Product, RejectRate } from '../../api/types'
 import { useUser } from '../../auth/AuthContext'
 import { can, PERM } from '../../auth/permissions'
 import { formatDateTime, formatDuration, formatGrams, formatMoney } from '../../format'
 import { useApiData } from '../../hooks/useApiData'
+import { usePolling } from '../../hooks/usePolling'
+import { LiveBadge, LiveProgress } from '../printers/live'
 import { Button } from '../../ui/Button'
 import { ErrorBanner } from '../../ui/ErrorBanner'
 import { Loading } from '../../ui/Loading'
@@ -35,10 +37,25 @@ export default function DashboardPage() {
   const products = useApiData((signal) => api.getAll<Product>('/products/', { signal }))
   const d = dash.data
   const idBySku = useMemo(() => new Map((products.data ?? []).map((p) => [p.sku, p.id])), [products.data])
+  // the live state of each printer (printer bridge), by printer code
+  const canSeePrinters = can(useUser(), PERM.viewPrinters)
+  const printerList = useApiData(
+    (signal) => (canSeePrinters ? api.getAll<Printer>('/printers/', { signal }) : Promise.resolve([])),
+    [canSeePrinters],
+  )
+  const byCode = useMemo(() => new Map((printerList.data ?? []).map((p) => [p.code, p])), [printerList.data])
+  const liveReload = useCallback(() => {
+    dash.reload()
+    printerList.reload()
+  }, [dash, printerList])
+  // only the production sections change by the second; other roles' dashboards are not polled
+  const live = !!(dash.data?.printers || dash.data?.printing_now)
+  usePolling(liveReload, { enabled: live, busy: dash.loading || printerList.loading })
 
   function refresh() {
     dash.reload()
     products.reload()
+    printerList.reload()
   }
 
   return (
@@ -65,6 +82,7 @@ export default function DashboardPage() {
                   { key: 'printer', header: 'Printer', render: (r) => r.printer },
                   { key: 'product', header: 'Product', render: (r) => r.product },
                   { key: 'qty', header: 'Qty', align: 'right', render: (r) => r.qty },
+                  { key: 'live', header: 'Progress', render: (r) => <LiveProgress live={byCode.get(r.printer)?.live} /> },
                   {
                     key: 'since',
                     header: 'Printing for',
@@ -83,7 +101,8 @@ export default function DashboardPage() {
                 <ul className="plain-list">
                   {d.printers.map((p) => (
                     <li key={p.printer}>
-                      <strong>{p.printer}</strong> <StatusBadge status={p.status} />
+                      <strong>{p.printer}</strong> <StatusBadge status={p.status} />{' '}
+                      {byCode.get(p.printer) && <LiveBadge printer={byCode.get(p.printer)!} />}
                     </li>
                   ))}
                 </ul>

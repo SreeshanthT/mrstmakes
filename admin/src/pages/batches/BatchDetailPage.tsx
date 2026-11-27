@@ -1,11 +1,13 @@
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { api, formErrorMessage } from '../../api/client'
-import type { Batch, LithophaneUnit, Lot } from '../../api/types'
+import type { Batch, LithophaneUnit, Lot, Printer, PrinterReport } from '../../api/types'
 import { useUser } from '../../auth/AuthContext'
 import { can, PERM } from '../../auth/permissions'
 import { formatDateTime, formatMoney } from '../../format'
 import { useApiData } from '../../hooks/useApiData'
+import { usePolling } from '../../hooks/usePolling'
+import { LiveBadge, LiveDetails, LiveProgress } from '../printers/live'
 import { ErrorBanner } from '../../ui/ErrorBanner'
 import { Loading } from '../../ui/Loading'
 import { PageHeader } from '../../ui/Panel'
@@ -45,7 +47,8 @@ function BatchDetailPage({ id }: { id: string }) {
     [id, version],
   )
   const lookups = useApiData(loadLookups)
-  const reloadIsNewer = loaded.data && (!latest || loaded.data.version >= latest.version) && !loaded.loading
+  // the loaded batch wins once it was read after the last action, also while a poll reloads it
+  const reloadIsNewer = loaded.data && (!latest || loaded.data.version >= latest.version)
   const b = reloadIsNewer ? loaded.data!.batch : (latest?.batch ?? loaded.data?.batch ?? null)
 
   const canSeeUnits = can(user, PERM.viewLithophane)
@@ -55,6 +58,19 @@ function BatchDetailPage({ id }: { id: string }) {
       needsUnits ? api.getAll<LithophaneUnit>('/lithophane/', { query: { batch: id }, signal }) : Promise.resolve([]),
     [id, version, needsUnits],
   )
+
+  // while printing on a connected printer: its live state, and the batch itself (the printer may finish it)
+  const printerId = b?.printer
+  const followed = b?.status === 'printing' && lookups.data?.printers.get(b.printer)?.connection === 'bambu_lan'
+  const livePrinter = useApiData(
+    (signal) => (followed && printerId ? api.get<Printer>(`/printers/${printerId}/`, { signal }) : Promise.resolve(null)),
+    [followed, printerId],
+  )
+  const reloadLive = useCallback(() => {
+    livePrinter.reload()
+    loaded.reload()
+  }, [livePrinter, loaded])
+  usePolling(reloadLive, { enabled: !!followed, busy: livePrinter.loading || loaded.loading })
 
   /** Show the batch the action returned at once, then read it again from the server. */
   function done(next: Batch, message: string | null) {
@@ -142,8 +158,21 @@ function BatchDetailPage({ id }: { id: string }) {
         )}
       </dl>
 
+      {followed && livePrinter.data && (
+        <section className="panel live-panel" aria-label="Printer now">
+          <div>
+            <h2>Printer now</h2>
+            <LiveBadge printer={livePrinter.data} />
+            <LiveDetails live={livePrinter.data.live} />
+          </div>
+          <LiveProgress live={livePrinter.data.live} />
+          <p className="muted">When the printer finishes this job, the batch is finished from its report.</p>
+        </section>
+      )}
+      {hasReport(b) && <FromPrinter report={b.printer_report as PrinterReport} finishedBy={b.finished_by ?? ''} />}
+
       {canRun && b.status === 'planned' && <StartAction batch={b} onDone={(next) => done(next, 'Printing started.')} />}
-      {canRun && b.status === 'printing' && <FinishForm batch={b} onDone={(next) => done(next, 'Printing finished. Next: QC.')} />}
+      {canRun && b.status === 'printing' && <FinishForm key={reportKey(b)} batch={b} onDone={(next) => done(next, 'Printing finished. Next: QC.')} />}
       {canQc &&
         b.status === 'printed' &&
         (madeToOrder ? (
@@ -167,6 +196,66 @@ function BatchDetailPage({ id }: { id: string }) {
       )}
 
       {showCost && (b.status === 'printed' || b.status === 'qc_done') && <CostPanel batchId={b.id} version={version} />}
+    </section>
+  )
+}
+
+/** A new key when the printer's end report arrives, so the Finish form is filled in from it. */
+function reportKey(b: Batch): string {
+  return b.printer_report && 'ended_at' in b.printer_report ? b.printer_report.ended_at : 'manual'
+}
+
+function hasReport(b: Batch): boolean {
+  return !!b.printer_report && 'ended_at' in b.printer_report
+}
+
+const PENDING: Record<string, string> = {
+  no_estimate: 'the printer gave no filament estimate for this job',
+  no_filament_used: 'no filament was used',
+  spools_not_matched: 'not every filament has a spool from Start',
+  spool_too_low: 'a spool has less filament left than the job used',
+}
+
+/** What the printer said at the end of the job, and why a person must confirm it, if so. */
+function FromPrinter({ report, finishedBy }: { report: PrinterReport; finishedBy: string }) {
+  const grams = Object.entries(report.grams ?? {})
+  return (
+    <section className="panel" aria-label="From the printer">
+      <h2>From the printer</h2>
+      {report.pending_reason && finishedBy !== 'manual' && (
+        <p className="alert-text" role="status">
+          Confirm below: {PENDING[report.pending_reason] ?? report.pending_reason}. The Finish form is filled in with the
+          printer&apos;s figures.
+        </p>
+      )}
+      <dl className="facts facts-compact">
+        <div>
+          <dt>Job</dt>
+          <dd>{report.state === 'stopped' ? 'Stopped on the printer' : report.state === 'failed' ? 'Failed' : 'Finished'}</dd>
+        </div>
+        <div>
+          <dt>Ended</dt>
+          <dd>{formatDateTime(report.ended_at)}</dd>
+        </div>
+        <div>
+          <dt>Print time</dt>
+          <dd>{report.hours} h</dd>
+        </div>
+        <div>
+          <dt>Printed</dt>
+          <dd>{report.progress_pct} %</dd>
+        </div>
+        <div>
+          <dt>Filament</dt>
+          <dd>{grams.length ? grams.map(([slot, g]) => `filament ${slot}: ${g} g`).join(', ') : '—'}</dd>
+        </div>
+        {finishedBy && (
+          <div>
+            <dt>Finished by</dt>
+            <dd>{finishedBy === 'printer' ? 'The printer' : 'Hand'}</dd>
+          </div>
+        )}
+      </dl>
     </section>
   )
 }

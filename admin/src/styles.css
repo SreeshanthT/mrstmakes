@@ -755,3 +755,55 @@ fieldset.panel legend {
 fieldset.panel .link-button {
   align-self: flex-start;
 }
+
+/* Live printer status (printer bridge) */
+.badge-offline {
+  border-style: dashed;
+  color: var(--ink-200);
+  background: var(--surface-100);
+}
+
+.badge-live-printing,
+.badge-live-preparing,
+.badge-live-paused {
+  background: var(--surface-inverse);
+  color: var(--ink-inverse);
+  border-color: var(--surface-inverse);
+}
+
+.badge-live-finished,
+.badge-live-idle {
+  color: var(--success);
+  border-color: var(--success);
+  background: var(--surface-100);
+}
+
+.badge-live-failed {
+  color: var(--error);
+  border-color: var(--error);
+  background: var(--surface-100);
+}
+
+.live-progress {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 10rem;
+}
+
+.live-progress progress {
+  width: 100%;
+  height: 0.6rem;
+}
+
+.live-job {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.live-panel {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  align-items: flex-start;
+}
