@@ -5,6 +5,7 @@ import { useUser } from '../../auth/AuthContext'
 import { can, PERM } from '../../auth/permissions'
 import { formatMoney, wearRatePerHour } from '../../format'
 import { useApiData } from '../../hooks/useApiData'
+import { usePolling } from '../../hooks/usePolling'
 import { Button } from '../../ui/Button'
 import { ErrorBanner } from '../../ui/ErrorBanner'
 import { Loading } from '../../ui/Loading'
@@ -12,6 +13,7 @@ import { PageHeader } from '../../ui/Panel'
 import { StatusBadge } from '../../ui/StatusBadge'
 import { Table, type Column } from '../../ui/Table'
 import PrinterForm from './PrinterForm'
+import { LiveBadge, LiveDetails, LiveProgress } from './live'
 
 type Editing = { mode: 'add' } | { mode: 'edit'; printer: Printer } | null
 
@@ -23,12 +25,25 @@ export default function PrintersPage() {
   const canEdit = showCost && can(user, PERM.changePrinter)
   const { data, error, loading, reload } = useApiData((signal) => api.getAll<Printer>('/printers/', { signal }))
   const [editing, setEditing] = useState<Editing>(null)
+  // live status from the shop bridge; paused while a form is open so typing is never disturbed
+  usePolling(reload, { busy: loading, enabled: editing === null })
 
   const columns: Column<Printer>[] = [
     { key: 'code', header: 'Code', render: (p) => <strong>{p.code}</strong> },
     { key: 'name', header: 'Name', render: (p) => p.name },
     { key: 'model', header: 'Model', render: (p) => p.model || '—' },
     { key: 'status', header: 'Status', render: (p) => <StatusBadge status={p.status} /> },
+    {
+      key: 'live',
+      header: 'Live',
+      render: (p) => (
+        <>
+          <LiveBadge printer={p} />
+          <LiveProgress live={p.live} />
+          <LiveDetails live={p.live} />
+        </>
+      ),
+    },
     { key: 'watts', header: 'Avg watts', align: 'right', render: (p) => p.avg_watts },
     { key: 'active', header: 'Active', render: (p) => (p.active ? 'Yes' : 'No') },
   ]
@@ -77,6 +92,7 @@ export default function PrintersPage() {
           printer={editing.mode === 'edit' ? editing.printer : undefined}
           onSaved={saved}
           onCancel={() => setEditing(null)}
+          canConnect={can(user, PERM.changePrinter)}
         />
       )}
       <ErrorBanner message={error ? formErrorMessage(error) : null} onRetry={reload} />

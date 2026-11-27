@@ -59,16 +59,35 @@ function useMinuteClock(): Date {
   return now
 }
 
+/** The printer's figures, when it ended the job but a person must confirm (docs/04). */
+function fromPrinter(batch: Batch): { endedAt: string | null; rows: Row[] } {
+  const report = batch.printer_report
+  if (!report || !('ended_at' in report)) return { endedAt: null, rows: [{ key: 0, spool: '', grams: '' }] }
+  const mapping = batch.slot_spools ?? {}
+  const spoolIds = Object.values(mapping)
+  const grams = Object.entries(report.grams ?? {})
+  const single = spoolIds.length === 1 && grams.length === 1
+  const rows = grams.map(([slot, g], i) => {
+    const spool = mapping[slot] ?? (single ? spoolIds[0] : undefined)
+    return { key: i, spool: spool === undefined ? '' : String(spool), grams: g }
+  })
+  return {
+    endedAt: toLocalInput(new Date(report.ended_at)),
+    rows: rows.length ? rows : [{ key: 0, spool: spoolIds.length === 1 ? String(spoolIds[0]) : '', grams: '' }],
+  }
+}
+
 export function FinishForm({ batch, onDone }: { batch: Batch; onDone: (b: Batch) => void }) {
+  const [prefill] = useState(() => fromPrinter(batch))
   const spools = useApiData(async (signal) => {
     const all = await api.getAll<Spool>('/spools/', { signal })
     return all.filter((s) => Number(s.grams_left) > 0)
   })
   const now = useMinuteClock()
   // null = "when Finish is pressed"; set once the user picks a time
-  const [endedAt, setEndedAt] = useState<string | null>(null)
-  const [rows, setRows] = useState<Row[]>([{ key: 0, spool: '', grams: '' }])
-  const [nextKey, setNextKey] = useState(1)
+  const [endedAt, setEndedAt] = useState<string | null>(prefill.endedAt)
+  const [rows, setRows] = useState<Row[]>(prefill.rows)
+  const [nextKey, setNextKey] = useState(prefill.rows.length)
   const [problems, setProblems] = useState<Record<number, RowProblems>>({})
   const [timeProblem, setTimeProblem] = useState<string | null>(null)
   const [error, setError] = useState<unknown>(null)
@@ -127,7 +146,13 @@ export function FinishForm({ batch, onDone }: { batch: Batch; onDone: (b: Batch)
             <Field
               label="Ended at"
               errors={[...(timeProblem ? [timeProblem] : []), ...fieldErrors(error, 'ended_at')]}
-              hint={endedAt === null ? 'Now, when you press Finish. Change it if printing ended earlier.' : 'Your local time'}
+              hint={
+                endedAt === null
+                  ? 'Now, when you press Finish. Change it if printing ended earlier.'
+                  : prefill.endedAt && endedAt === prefill.endedAt
+                    ? 'When the printer reported the end (your local time)'
+                    : 'Your local time'
+              }
             >
               <input
                 type="datetime-local"

@@ -29,7 +29,7 @@ Turning LAN mode off and on again can give a new access code. If that happens, e
 
 ## 2. Enter the printers in the panel
 
-In the admin panel, open **Printers → edit printer → Connection** (the Connection section arrives with #85; until then the Owner can set it through `PATCH /api/v1/printers/{id}/`). Choose "Bambu Lab (LAN)" and enter the IP, the serial and the access code. The code is stored encrypted and is never shown again; only the bridge receives it.
+In the admin panel, open **Printers → edit printer → Connection**. Choose "Bambu Lab (LAN)" and enter the IP, the serial and the access code. The code is stored encrypted and is never shown again; only the bridge receives it.
 
 ## 3. Make a bridge token
 

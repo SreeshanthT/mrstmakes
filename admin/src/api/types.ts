@@ -2,6 +2,28 @@
 
 export type PrinterStatus = 'free' | 'busy' | 'maintenance'
 
+export type LiveState = 'idle' | 'preparing' | 'printing' | 'paused' | 'finished' | 'failed' | 'unknown'
+
+/** The printer's latest report through the shop bridge (GET /printers/ `live`). */
+export interface LiveStatus {
+  /** a report came within the last minute */
+  online: boolean
+  last_seen: string
+  reported_at: string
+  state: LiveState
+  job_name: string
+  job_file: string
+  progress_pct: number | null
+  layer: number | null
+  total_layers: number | null
+  remaining_min: number | null
+  nozzle_temp: string | null
+  bed_temp: string | null
+  error_code: string
+  estimate_minutes: number | null
+  estimate_grams: Record<string, string>
+}
+
 export interface Printer {
   id: number
   code: string
@@ -11,6 +33,12 @@ export interface Printer {
   status: PrinterStatus
   avg_watts: number
   active: boolean
+  /** "bambu_lan": read live by the printer bridge */
+  connection?: 'none' | 'bambu_lan'
+  host?: string
+  /** the LAN access code itself is never sent to the panel */
+  access_code_set?: boolean
+  live?: LiveStatus | null
   // Owner only (the API leaves these out for other roles)
   purchase_cost?: string
   resale_value?: string
@@ -106,6 +134,24 @@ export interface Batch {
   electricity_cost?: string
   wear_rate?: string | null
   wear_cost?: string
+  // following a connected printer
+  job_name?: string
+  job_file?: string
+  /** slicer filament number -> spool id, given at Start */
+  slot_spools?: Record<string, number>
+  printer_report?: PrinterReport | Record<string, never>
+  finished_by?: '' | 'manual' | 'printer'
+}
+
+/** What the printer said when the batch's job ended. */
+export interface PrinterReport {
+  ended_at: string
+  state: 'finished' | 'failed' | 'stopped'
+  progress_pct: number
+  grams: Record<string, string>
+  hours: string
+  estimate_minutes: number | null
+  pending_reason?: 'no_estimate' | 'no_filament_used' | 'spools_not_matched' | 'spool_too_low' | string
 }
 
 export interface Product {
