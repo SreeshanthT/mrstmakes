@@ -50,6 +50,8 @@ celery -A mstmakes beat -l info        # runs the schedule in CELERY_BEAT_SCHEDU
 
 Nightly and daily jobs: `retry_failed_sync_events` (02:00; retries `failed` events and `received` ones older than 15 minutes, then logs an "Owner alert" at ERROR on `apps.core.alerts` for any still failing) and `purge_idempotency_keys` (03:30). Logs go to the console of the web server and the worker (`APP_LOG_LEVEL`, default INFO). With `DJANGO_DEBUG=0` and no broker an Owner alert is logged at start-up, because webhooks would then be applied inside the request; set `CELERY_ALLOW_EAGER=1` to accept that.
 
+Printer bridge: `python manage.py create_bridge shop-pc` prints the bridge's token once (`--rotate` for a new one, which keeps the bridge active or inactive as it was; `--deactivate` and `--activate` switch it off and on). Printer access codes are encrypted with `PRINTER_CODE_KEY` (a Fernet key; without it one is derived from `DJANGO_SECRET_KEY`). Changing the key means entering the codes again. `PRINTER_ONLINE_SECONDS` (default 60) is how long a printer counts as online after its last report.
+
 Add a staff user to one of the groups Owner, Production Manager, Packing, Support in `/admin/` to give them a role. Roles are groups of Django permissions (docs/03): the Owner can tick or untick a group's permissions in `/admin/`, and `python manage.py create_roles --reset` puts the default sets back. `create_roles` without `--reset` only creates missing groups.
 
 ## What is in this skeleton

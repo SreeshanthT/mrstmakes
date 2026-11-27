@@ -10,7 +10,7 @@ from apps.core.exceptions import DomainError
 from apps.core.services import get_decimal
 from apps.inventory import services as inventory
 
-from .models import BatchSpoolUsage, PrintBatch
+from .models import BatchSpoolUsage, PrintBatch, PrinterLiveStatus
 
 TWO = Decimal("0.01")
 
@@ -326,3 +326,59 @@ def cancel_batch(*, actor, batch_id) -> PrintBatch:
     audit.log(actor, "update", "production_printbatch", batch.pk, {"status": before},
               {"status": "cancelled", "units_released": released})
     return batch
+
+
+STATUS_FIELDS = ("state", "job_name", "job_file", "progress_pct", "layer", "total_layers", "remaining_min",
+                 "nozzle_temp", "bed_temp", "error_code", "estimate_minutes", "estimate_grams")
+
+
+@transaction.atomic
+def record_statuses(*, bridge, reports: list[dict]) -> int:
+    """Store the bridge's printer reports (docs/06 "Printer bridge"). Every printer must be an active
+    LAN printer, or nothing is stored. A report older than the stored one is skipped (they can arrive
+    out of order after a reconnect). Returns how many reports were applied."""
+    ids = {r["printer"] for r in reports}
+    # lock the printers first: their status rows may not exist yet, and two posts must not both create one
+    printers = {p.pk: p for p in Printer.objects.select_for_update()
+                .filter(pk__in=ids, active=True, connection=Printer.Connection.BAMBU_LAN).order_by("pk")}
+    unknown = sorted(ids - set(printers))
+    if unknown:
+        raise DomainError("validation_error", "Some printers are not connected printers",
+                          {"reports": [f"Printer {i} is not an active LAN printer." for i in unknown]}, status_code=400)
+    current = {s.printer_id: s for s in PrinterLiveStatus.objects.select_for_update().filter(printer_id__in=ids)}
+    applied = 0
+    for report in sorted(reports, key=lambda r: r["reported_at"]):
+        row = current.get(report["printer"])
+        if row is not None and row.reported_at >= report["reported_at"]:
+            # nothing newer, but the bridge did hear from the printer: keep it shown online
+            PrinterLiveStatus.objects.filter(pk=row.pk).update(received_at=timezone.now())
+            continue
+        values = {f: report[f] for f in STATUS_FIELDS}
+        values["estimate_grams"] = {str(k): str(v) for k, v in values["estimate_grams"].items()}
+        if row is None:
+            row = PrinterLiveStatus(printer=printers[report["printer"]])
+            current[report["printer"]] = row
+        for name, value in values.items():
+            setattr(row, name, value)
+        row.reported_at = report["reported_at"]
+        row.bridge = bridge
+        row.save()
+        applied += 1
+    return applied
+
+
+def live_block(status, now=None) -> dict | None:
+    """The `live` block of a printer answer: the latest report and whether it is recent."""
+    if status is None:
+        return None
+    from django.conf import settings
+
+    now = now or timezone.now()
+    online = (now - status.received_at).total_seconds() <= settings.PRINTER_ONLINE_SECONDS
+    return {
+        "online": online, "last_seen": status.received_at, "reported_at": status.reported_at,
+        "state": status.state,  # the last state reported; check "online" before trusting it
+        **{f: getattr(status, f) for f in STATUS_FIELDS if f != "state"},
+        "nozzle_temp": str(status.nozzle_temp) if status.nozzle_temp is not None else None,
+        "bed_temp": str(status.bed_temp) if status.bed_temp is not None else None,
+    }

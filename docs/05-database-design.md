@@ -73,6 +73,9 @@ Every table also has `id`, `created_at` and `updated_at` (see conventions). Only
 | purchase_cost, parts_budget, resale_value | numeric(12,2), default 0 | For the wear cost: what the printer cost, the expected spend on spare parts (nozzles, plates, belts, fans) over its life, and what it can be sold for at the end. Checks: each 0 or more, and `resale_value <= purchase_cost + parts_budget`. Owner-only in API responses |
 | life_hours | integer, default 5000 | Expected print hours over the printer's life (placeholder; set the real figure). Check: more than 0 |
 | active | boolean | |
+| connection | text, default `none` | `none` or `bambu_lan` (read live by the printer bridge). Check: `bambu_lan` needs `host` and `serial_no` |
+| host | text | LAN IP or host name of the printer |
+| access_code_enc | text | The printer's LAN access code, encrypted (Fernet, key `PRINTER_CODE_KEY`). Never returned to staff; sent only to the bridge |
 
 **filament_spool**
 
@@ -102,6 +105,32 @@ Every table also has `id`, `created_at` and `updated_at` (see conventions). Only
 |---|---|---|
 | batch_id, spool_id | FK | Unique together |
 | grams_used | numeric(8,2) | Entered by Production at the end of the print |
+
+**bridge**
+
+| Column | Type | Notes |
+|---|---|---|
+| name | text, unique | For example `shop-pc` |
+| token_hash | text, unique | SHA-256 of the bridge token; the token itself is shown once by `create_bridge` |
+| active | boolean | An inactive bridge is refused |
+| last_seen_at | timestamptz | Last call from the bridge |
+
+**printer_live_status**
+
+| Column | Type | Notes |
+|---|---|---|
+| printer_id | FK, unique | One row per printer: only the latest report is kept |
+| bridge_id | FK, nullable | Which bridge sent it |
+| state | text | `idle`, `preparing`, `printing`, `paused`, `finished`, `failed`, `unknown` |
+| job_name, job_file | text | The print job on the printer |
+| progress_pct | smallint, nullable | 0 to 100 |
+| layer, total_layers, remaining_min | integer, nullable | |
+| nozzle_temp, bed_temp | numeric(5,1), nullable | °C |
+| error_code | text | The printer's error, if any |
+| estimate_minutes | integer, nullable | Print time from the sliced file |
+| estimate_grams | jsonb | Grams per filament slot from the sliced file, e.g. `{"1": "88.50"}` |
+| reported_at | timestamptz | The bridge's time of the report; an older report than the stored one is ignored |
+| received_at | timestamptz | When the Ops core stored it; the printer is shown offline when this is more than `PRINTER_ONLINE_SECONDS` (60) old |
 
 A batch moves to `qc_done` only when `qty_good + qty_rejected` equals the number of units that came off the plate. That step creates the stock lot (next section). A lithophane batch is checked unit by unit instead: each unit on the plate becomes `qc_done` or `rejected`, the two counts are taken from them, and **no stock lot is created** (made-to-order units are never stock).
 

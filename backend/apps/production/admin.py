@@ -2,7 +2,7 @@ from django.contrib import admin
 
 from apps.core.admin_base import ReadOnlyAdmin
 
-from .models import BatchSpoolUsage, PrintBatch
+from .models import BatchSpoolUsage, Bridge, PrintBatch, PrinterLiveStatus
 
 
 class SpoolUsageInline(admin.TabularInline):
@@ -29,3 +29,16 @@ class PrintBatchAdmin(ReadOnlyAdmin):
 class BatchSpoolUsageAdmin(ReadOnlyAdmin):
     list_display = ["batch", "spool", "grams_used"]
     search_fields = ["batch__batch_no"]
+
+
+@admin.register(Bridge)
+class BridgeAdmin(ReadOnlyAdmin):
+    # tokens are made with `manage.py create_bridge`; only their hash is stored, and it is not shown
+    list_display = ["name", "active", "last_seen_at", "created_at"]
+    exclude = ["token_hash"]
+
+
+@admin.register(PrinterLiveStatus)
+class PrinterLiveStatusAdmin(ReadOnlyAdmin):
+    list_display = ["printer", "state", "progress_pct", "job_name", "reported_at", "received_at"]
+    list_filter = ["state"]

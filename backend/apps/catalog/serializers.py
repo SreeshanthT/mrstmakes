@@ -3,6 +3,7 @@ from rest_framework import serializers
 from apps.core.permissions import can_see_costs
 
 from .models import FilamentSpool, Printer, Product
+from .secrets import encrypt_code
 
 
 class ProductSerializer(serializers.ModelSerializer):
@@ -13,10 +14,24 @@ class ProductSerializer(serializers.ModelSerializer):
 
 
 class PrinterSerializer(serializers.ModelSerializer):
+    # the LAN access code is write-only: "" clears it; the answer only says whether one is stored
+    access_code = serializers.RegexField(r"^[A-Za-z0-9]{8}$", write_only=True, required=False, allow_blank=True,
+                                         error_messages={"invalid": "The access code is 8 letters or digits."})
+    access_code_set = serializers.SerializerMethodField()
+    live = serializers.SerializerMethodField()
+
     class Meta:
         model = Printer
-        fields = "__all__"
+        exclude = ["access_code_enc"]
         read_only_fields = ["status", "created_at", "updated_at"]  # status changes only through batches
+
+    def get_access_code_set(self, printer):
+        return bool(printer.access_code_enc)
+
+    def get_live(self, printer):
+        from apps.production.services import live_block
+
+        return live_block(getattr(printer, "live_status", None))
 
     def validate(self, attrs):
         def value(name):
@@ -27,8 +42,14 @@ class PrinterSerializer(serializers.ModelSerializer):
             return Printer._meta.get_field(name).get_default()
 
         errors = Printer.cost_errors(value("purchase_cost"), value("resale_value"), value("parts_budget"))
+        if value("connection") == Printer.Connection.BAMBU_LAN:
+            for name, label in (("host", "IP address"), ("serial_no", "serial number")):
+                if not (value(name) or "").strip():
+                    errors[name] = [f"A LAN printer needs its {label}."]
         if errors:
             raise serializers.ValidationError(errors)
+        if "access_code" in attrs:
+            attrs["access_code_enc"] = encrypt_code(attrs.pop("access_code"))
         return attrs
 
     def to_representation(self, instance):
