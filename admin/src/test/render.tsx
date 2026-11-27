@@ -30,7 +30,10 @@ export const PRODUCTION_PERMS = [
   'inventory.view_stocklot', 'production.add_printbatch', 'production.qc_printbatch', 'production.run_printbatch',
   'production.view_printbatch',
 ]
-const OWNER_PERMS = [...PRODUCTION_PERMS, 'catalog.add_printer', 'catalog.change_printer', 'core.view_costs'].sort()
+const OWNER_PERMS = [
+  ...PRODUCTION_PERMS, 'catalog.add_printer', 'catalog.change_printer', 'core.change_setting', 'core.view_costs',
+  'core.view_setting',
+].sort()
 
 export const OWNER = { id: 1, username: 'owner', role: 'Owner', permissions: OWNER_PERMS }
 export const PRODUCTION = { id: 2, username: 'maker', role: 'Production Manager', permissions: PRODUCTION_PERMS }

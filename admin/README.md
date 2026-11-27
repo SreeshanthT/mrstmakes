@@ -45,6 +45,7 @@ With the default roles:
 | Spools | List with cost per kg, add, edit; spools under the low-filament setting are highlighted | List without cost per kg, add, edit |
 | Batches | List filtered by status, with pages; plan a batch (quantity, or approved lithophane units for made-to-order products) | Same |
 | Batch page | Start, finish (end time and grams per spool), QC (good and rejected counts with shelf location, or failed lithophane units), cancel; cost panel (filament, electricity, wear, per good unit) | Same, without the cost panel |
+| Settings | Every Owner setting from `/settings/` in groups (Costs, Pricing, Stock, Printing, Lithophane, and Other for keys the panel does not know yet), with default, allowed range and who changed it last; one Save sends only the changed keys; errors show under each field; a group can be reset to its defaults. Needs `core.view_setting` to open, `core.change_setting` to save | Not shown |
 
 Grams left is never typed in: a new spool starts full and only batches reduce it.
 
@@ -55,7 +56,7 @@ Grams left is never typed in: a new spool starts full and only batches reduce it
 | `src/api/` | Typed `fetch` client, `ApiError` (the shared error shape), field-error helpers |
 | `src/auth/` | Session (`AuthProvider`), token storage, route guards, permission rules |
 | `src/layout/` | App shell: header and side menu |
-| `src/pages/` | Screens, one folder per area (`dashboard/`, `printers/`, `spools/`, `batches/`) |
+| `src/pages/` | Screens, one folder per area (`dashboard/`, `printers/`, `spools/`, `batches/`, `settings/`) |
 | `src/hooks/` | `useApiData`: load, error, reload |
 | `src/ui/` | Shared pieces: Button, Field, ErrorBanner, Table, StatusBadge, Loading |
 | `src/test/` | Fake API and render helpers for tests |
