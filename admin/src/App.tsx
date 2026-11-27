@@ -10,6 +10,7 @@ import BatchDetailPage from './pages/batches/BatchDetailPage'
 import BatchesPage from './pages/batches/BatchesPage'
 import PlanBatchPage from './pages/batches/PlanBatchPage'
 import PrintersPage from './pages/printers/PrintersPage'
+import SettingsPage from './pages/settings/SettingsPage'
 import SpoolsPage from './pages/spools/SpoolsPage'
 
 export default function App() {
@@ -48,6 +49,14 @@ export default function App() {
             element={
               <RequirePerm perm={PERM.viewSpools}>
                 <SpoolsPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="settings"
+            element={
+              <RequirePerm perm={PERM.viewSettings}>
+                <SettingsPage />
               </RequirePerm>
             }
           />

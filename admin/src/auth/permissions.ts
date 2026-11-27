@@ -16,6 +16,8 @@ export const PERM = {
   viewSpools: 'catalog.view_filamentspool',
   addSpool: 'catalog.add_filamentspool',
   changeSpool: 'catalog.change_filamentspool',
+  viewSettings: 'core.view_setting',
+  changeSettings: 'core.change_setting',
 } as const
 
 export type Perm = (typeof PERM)[keyof typeof PERM]

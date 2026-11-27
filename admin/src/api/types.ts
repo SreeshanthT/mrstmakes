@@ -153,3 +153,17 @@ export interface Lot {
   unit_cost?: string
   created_at: string
 }
+
+/** One row of GET /settings/ (the Owner's rates and rules). Values are strings, as stored. */
+export interface SettingRow {
+  value: string
+  default: string
+  kind: 'decimal' | 'integer'
+  min: string
+  max: string
+  updated_at: string | null
+  updated_by: string | null
+}
+
+/** GET and PATCH /settings/: every Owner-editable key. */
+export type Settings = Record<string, SettingRow>
