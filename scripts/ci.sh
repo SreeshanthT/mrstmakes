@@ -12,6 +12,11 @@ python manage.py check
 python manage.py makemigrations --check --dry-run
 python manage.py test
 
+# Printer bridge (Python package for the shop LAN): tests
+cd "$root"
+python -m pip install --quiet -e "printer-bridge[dev]"
+python -m pytest printer-bridge -q
+
 # Admin panel (React): typecheck, lint, tests, build
 cd "$root/admin"
 if command -v npm >/dev/null 2>&1; then

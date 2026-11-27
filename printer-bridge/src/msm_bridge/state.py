@@ -1,0 +1,90 @@
+"""One printer's state, built from Bambu reports. The A1 sends partial reports: each one carries only
+the keys that changed, so they are merged into what is already known."""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+STATES = {
+    "IDLE": "idle", "PREPARE": "preparing", "SLICING": "preparing", "INIT": "preparing",
+    "RUNNING": "printing", "PAUSE": "paused", "FINISH": "finished", "FAILED": "failed",
+}
+ACTIVE = {"preparing", "printing", "paused"}
+
+
+def _num(value, cast=float):
+    try:
+        return cast(value) if value is not None and value != "" else None
+    except (TypeError, ValueError):
+        return None
+
+
+class PrinterState:
+    def __init__(self, printer_id: int):
+        self.printer_id = printer_id
+        self.raw: dict = {}
+        self.estimate_minutes: int | None = None
+        self.estimate_grams: dict[str, float] = {}
+        self._estimate_job: tuple | None = None
+        self.changed = False
+        self.updated_at: datetime | None = None
+
+    def merge(self, message: dict) -> bool:
+        """Merge one MQTT message. Returns True when anything that is reported changed."""
+        part = message.get("print") if isinstance(message, dict) else None
+        if not isinstance(part, dict):
+            return False
+        before = self.report_fields()
+        self.raw.update({k: v for k, v in part.items() if k != "command"})
+        self.updated_at = datetime.now(timezone.utc)
+        if self.job_key() != self._estimate_job:
+            self.estimate_minutes, self.estimate_grams = None, {}
+        if self.report_fields() != before:
+            self.changed = True
+        return self.changed
+
+    @property
+    def state(self) -> str:
+        return STATES.get(str(self.raw.get("gcode_state", "")).upper(), "unknown")
+
+    def job_key(self) -> tuple | None:
+        """Identifies the current job; a new key means a new print."""
+        name, file = self.raw.get("subtask_name") or "", self.raw.get("gcode_file") or ""
+        if not (name or file):
+            return None
+        return name, file, str(self.raw.get("job_id") or self.raw.get("task_id") or "")
+
+    def needs_estimate(self) -> bool:
+        return self.state in ACTIVE and self.job_key() is not None and self._estimate_job != self.job_key()
+
+    def set_estimate(self, minutes: int | None, grams: dict[str, float]):
+        self._estimate_job = self.job_key()
+        self.estimate_minutes, self.estimate_grams = minutes, dict(grams)
+        self.updated_at = datetime.now(timezone.utc)  # newer than the stored report, so the API applies it
+        self.changed = True
+
+    def report_fields(self) -> dict:
+        r = self.raw
+        error = _num(r.get("print_error"), int)
+        return {
+            "state": self.state,
+            "job_name": str(r.get("subtask_name") or "")[:255],
+            "job_file": str(r.get("gcode_file") or "")[:255],
+            "progress_pct": min(100, max(0, p)) if (p := _num(r.get("mc_percent"), int)) is not None else None,
+            "layer": _num(r.get("layer_num"), int),
+            "total_layers": _num(r.get("total_layer_num"), int),
+            "remaining_min": max(0, m) if (m := _num(r.get("mc_remaining_time"), int)) is not None else None,
+            "nozzle_temp": _round(r.get("nozzle_temper")),
+            "bed_temp": _round(r.get("bed_temper")),
+            "error_code": f"{error:08X}" if error else "",
+            "estimate_minutes": self.estimate_minutes,
+            "estimate_grams": {k: f"{v:.2f}" for k, v in self.estimate_grams.items()},
+        }
+
+    def to_report(self) -> dict:
+        return {"printer": self.printer_id, "reported_at": (self.updated_at or datetime.now(timezone.utc)).isoformat(),
+                **self.report_fields()}
+
+
+def _round(value):
+    n = _num(value)
+    return f"{n:.1f}" if n is not None else None
