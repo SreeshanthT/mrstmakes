@@ -167,3 +167,25 @@ export interface SettingRow {
 
 /** GET and PATCH /settings/: every Owner-editable key. */
 export type Settings = Record<string, SettingRow>
+
+/** GET /users/: a staff login. `role` is "Owner" for a superuser, else the user's group. */
+export interface StaffUser {
+  id: number
+  username: string
+  first_name: string
+  last_name: string
+  email: string
+  role: string | null
+  is_active: boolean
+  is_superuser: boolean
+  last_login: string | null
+  date_joined: string
+}
+
+/** GET /roles/: a role (group), its active users and the permissions it gives. */
+export interface RoleRow {
+  id: number
+  name: string
+  users: number
+  permissions: string[]
+}

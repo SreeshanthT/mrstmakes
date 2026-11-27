@@ -35,6 +35,18 @@ Set by the roles migration and by `manage.py create_roles` (which `--reset` puts
 | Packing | View products, orders, shipments, stock and lots; `ship_salesorder`, `mark_return_shipment`, `restock_shipment` |
 | Support | View products, orders and shipments; create orders, `confirm_salesorder`, `cancel_salesorder`; view, add and change customers; `mark_return_shipment`; view lithophane units, `upload_lithophane`, `approve_lithophane`; view stock and lots |
 
+## Managing users
+
+The Owner adds and changes staff logins in the admin panel (Users), through `/users/` (docs/06). These need `auth.view_user`, `auth.add_user` and `auth.change_user`, which only the Owner role has by default. The rules, from `apps/core/users.py`:
+
+- Each user has one role (group). Changing it replaces the user's groups.
+- Superuser status is never given or removed through the panel, and only a superuser can change a superuser's login.
+- Nobody can change their own role or deactivate themselves, and the last active superuser cannot be deactivated.
+- Passwords must pass Django's checks: at least 10 characters, not only digits, not a common password, not too close to the username. They are never shown or written to the audit log.
+- Deactivating a login, or setting a new password for someone else, signs that person out at once (their tokens are deleted).
+- Users made in the panel are not `is_staff`, so they cannot open Django admin, which is for superusers only.
+- Every change writes an audit row (`auth_user`).
+
 ## Rules
 
 - Every login uses a token, so access can be revoked per person.

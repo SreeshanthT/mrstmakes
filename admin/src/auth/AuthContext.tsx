@@ -9,6 +9,7 @@ export interface User {
   role: string | null
   /** "app_label.codename" Django permissions; screens and buttons follow these */
   permissions: string[]
+  is_superuser?: boolean
 }
 
 type AuthState =

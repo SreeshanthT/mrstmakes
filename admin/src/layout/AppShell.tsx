@@ -8,6 +8,7 @@ const MENU: { to: string; label: string; perm: Perm; end?: boolean }[] = [
   { to: '/batches', label: 'Batches', perm: PERM.viewBatches },
   { to: '/printers', label: 'Printers', perm: PERM.viewPrinters },
   { to: '/spools', label: 'Spools', perm: PERM.viewSpools },
+  { to: '/users', label: 'Users', perm: PERM.viewUsers },
   { to: '/settings', label: 'Settings', perm: PERM.viewSettings },
 ]
 

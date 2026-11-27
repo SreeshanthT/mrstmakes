@@ -37,6 +37,18 @@ DEFAULT_ROLES = {
 }
 
 
+def role_of(user) -> str | None:
+    """The role name to show: "Owner" for a superuser, else the user's group (a default role first).
+    Display only: access is decided by permissions, never by this name. Uses prefetched groups."""
+    if user.is_superuser:
+        return OWNER
+    names = sorted(g.name for g in user.groups.all())
+    for role in ROLES:
+        if role in names:
+            return role
+    return names[0] if names else None
+
+
 def _permissions(Permission, names):
     if names == ALL:
         return list(Permission.objects.all())

@@ -1,5 +1,9 @@
 from django.contrib.auth import authenticate
 from rest_framework.authtoken.models import Token
+from django.contrib.auth.models import Group, User
+from django.db.models import Count, Q
+from rest_framework import mixins, viewsets
+from rest_framework.decorators import action
 from rest_framework.generics import ListAPIView
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -8,21 +12,13 @@ from . import audit
 from .exceptions import DomainError
 from .models import AuditLog
 from . import dashboard, services
-from .serializers import AuditLogSerializer
+from . import users
+from .serializers import (
+    AuditLogSerializer, PasswordSerializer, RoleSerializer, UserCreateSerializer, UserSerializer,
+    UserUpdateSerializer,
+)
 from .permissions import SIGNED_IN
-from .roles import OWNER, ROLES
-
-
-def role_of(user) -> str | None:
-    """The role name to show: "Owner" for a superuser, else the user's group (a default role first).
-    Display only: access is decided by permissions, never by this name."""
-    if user.is_superuser:
-        return OWNER
-    names = sorted(user.groups.values_list("name", flat=True))
-    for role in ROLES:
-        if role in names:
-            return role
-    return names[0] if names else None
+from .roles import role_of
 
 
 def permissions_of(user) -> list[str]:
@@ -35,7 +31,7 @@ def permissions_of(user) -> list[str]:
 
 
 def who(user) -> dict:
-    return {"role": role_of(user), "permissions": permissions_of(user)}
+    return {"role": role_of(user), "is_superuser": user.is_superuser, "permissions": permissions_of(user)}
 
 
 class LoginView(APIView):
@@ -113,3 +109,57 @@ class DashboardView(APIView):
         if not user.is_superuser and not user.get_all_permissions():
             raise DomainError("no_role", "This account has no staff role", status_code=403)
         return Response({"role": role_of(user), **dashboard.dashboard_for(user)})
+
+
+class UserViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
+    """Staff logins (docs/06 "Users and roles"). Rules live in core/users.py."""
+
+    queryset = User.objects.prefetch_related("groups").order_by("-is_active", "username")
+    serializer_class = UserSerializer
+    search_fields = ["username", "first_name", "last_name", "email"]
+    perms_by_action = {
+        "list": "auth.view_user", "retrieve": "auth.view_user", "create": "auth.add_user",
+        "partial_update": "auth.change_user", "set_password": "auth.change_user",
+        "deactivate": "auth.change_user", "reactivate": "auth.change_user",
+    }
+
+    def _answer(self, user, status=200):
+        user = User.objects.prefetch_related("groups").get(pk=user.pk)
+        return Response(UserSerializer(user).data, status=status)
+
+    def create(self, request):
+        data = UserCreateSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        return self._answer(users.create_user(actor=request.user, **data.validated_data), status=201)
+
+    def partial_update(self, request, pk=None):
+        data = UserUpdateSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        return self._answer(users.update_user(actor=request.user, user_id=pk, **data.validated_data))
+
+    @action(detail=True, methods=["post"], url_path="set-password")
+    def set_password(self, request, pk=None):
+        data = PasswordSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        return self._answer(users.set_password(actor=request.user, user_id=pk, **data.validated_data))
+
+    @action(detail=True, methods=["post"])
+    def deactivate(self, request, pk=None):
+        return self._answer(users.set_active(actor=request.user, user_id=pk, active=False))
+
+    @action(detail=True, methods=["post"])
+    def reactivate(self, request, pk=None):
+        return self._answer(users.set_active(actor=request.user, user_id=pk, active=True))
+
+
+class RolesView(ListAPIView):
+    """The roles (groups) a user can be given, with what each allows."""
+
+    serializer_class = RoleSerializer
+    perms_by_action = {"*": "auth.view_user"}
+    pagination_class = None
+    filter_backends = []
+
+    def get_queryset(self):
+        return (Group.objects.annotate(users=Count("user", filter=Q(user__is_active=True)))
+                .prefetch_related("permissions__content_type").order_by("name"))
