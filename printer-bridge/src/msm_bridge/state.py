@@ -59,6 +59,7 @@ class PrinterState:
     def set_estimate(self, minutes: int | None, grams: dict[str, float]):
         self._estimate_job = self.job_key()
         self.estimate_minutes, self.estimate_grams = minutes, dict(grams)
+        self.updated_at = datetime.now(timezone.utc)  # newer than the stored report, so the API applies it
         self.changed = True
 
     def report_fields(self) -> dict:

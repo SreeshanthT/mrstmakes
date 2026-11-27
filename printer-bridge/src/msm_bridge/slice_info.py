@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 from xml.etree import ElementTree
 
@@ -18,15 +19,19 @@ class Estimate:
 
 
 def read_estimate(data: bytes, plate: int | None = None) -> Estimate | None:
-    """The estimate for `plate` (or the first plate), or None when the file has none."""
+    """The estimate for `plate` (or the first plate), or None when the file has none.
+
+    The grams are keyed by the slicer's filament number (`<filament id>`), the project's filament,
+    not the AMS tray it is loaded from; the batch's Start maps each filament number to a spool."""
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             info = archive.getinfo(SLICE_INFO)
             if info.file_size > MAX_XML:
                 return None
             root = ElementTree.fromstring(archive.read(info))
-    except (zipfile.BadZipFile, KeyError, ElementTree.ParseError, OSError):
-        return None
+    except (zipfile.BadZipFile, KeyError, ElementTree.ParseError, OSError, zlib.error, EOFError,
+            NotImplementedError, RuntimeError, ValueError):
+        return None  # broken, encrypted or unusual file: no estimate
     plates = root.findall("plate")
     if not plates:
         return None

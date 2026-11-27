@@ -12,7 +12,7 @@ Every connection starts from the shop. No port needs to be opened on the router.
 
 - **State:** idle, preparing, printing, paused, finished or failed.
 - **The job:** name and file, progress %, layer, remaining minutes, nozzle and bed temperature, and the printer's error code.
-- **The slicer's estimate**, when a job starts. The bridge downloads the job's `.3mf` from the printer and reads the predicted print time and the grams of each filament slot. This is the slicer's estimate, not a weighed amount. If the file can't be fetched, the job is still reported, just without an estimate.
+- **The slicer's estimate**, when a job starts. Grams are given per *filament number* in the sliced project (1, 2, ...), not per AMS tray; when a batch is started, each filament number is matched to a spool. The bridge downloads the job's `.3mf` from the printer and reads the predicted print time and the grams of each filament slot. This is the slicer's estimate, not a weighed amount. If the file can't be fetched, the job is still reported, just without an estimate.
 
 The bridge only reads. It never starts, pauses or stops a print.
 

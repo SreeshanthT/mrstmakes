@@ -70,8 +70,12 @@ class Runner:
             with printer.lock:
                 job = printer.state.job_key()
                 name, gcode_file = printer.state.raw.get("subtask_name") or "", printer.state.raw.get("gcode_file") or ""
-            data = self.fetcher(printer.info.host, printer.info.access_code, candidate_paths(name, gcode_file))
-            estimate = read_estimate(data, plate_from_gcode_file(gcode_file)) if data else None
+            try:
+                data = self.fetcher(printer.info.host, printer.info.access_code, candidate_paths(name, gcode_file))
+                estimate = read_estimate(data, plate_from_gcode_file(gcode_file)) if data else None
+            except Exception as exc:  # noqa: BLE001 - best effort: never retry the same job in a loop
+                log.info("Reading the slicer estimate for %s failed: %s", printer.info.code, exc.__class__.__name__)
+                estimate = None
             with printer.lock:
                 if printer.state.job_key() != job:
                     return  # another job started meanwhile
@@ -90,6 +94,9 @@ class Runner:
             with printer.lock:
                 if printer.state.updated_at is None:
                     continue  # nothing heard yet
+                if not printer.connected:
+                    # no heartbeat for a printer we cannot reach: the panel shows it offline after 60 s
+                    continue
                 if force or printer.state.changed:
                     reports.append(printer.state.to_report())
                     pushed.append(printer)
@@ -97,15 +104,46 @@ class Runner:
             return False
         try:
             self.api.post_status(reports)
-        except (ConnectionError, ApiError) as exc:
+        except ConnectionError as exc:
             # keep only the newest state: it is reported again on the next push
             log.warning("Could not send printer status: %s", exc)
             return False
+        except ApiError as exc:
+            # one bad report refuses the whole batch: read the printer list again (a printer may have
+            # been removed), then send each printer on its own so the others still get through
+            log.warning("The API refused the printer status: %s", exc)
+            self.refresh()
+            pushed = self._push_one_by_one(pushed)
         for printer in pushed:
             with printer.lock:
                 printer.state.changed = False
         self._last_push = now
         return True
+
+    def _push_one_by_one(self, printers):
+        done = []
+        for printer in printers:
+            if self.printers.get(printer.info.id) is not printer:
+                continue  # removed by the refresh
+            with printer.lock:
+                report = printer.state.to_report()
+            try:
+                self.api.post_status([report])
+            except ConnectionError as exc:
+                log.warning("Could not send printer status: %s", exc)
+                break
+            except ApiError as exc:
+                # not retried: the same report would be refused again (fix the cause, e.g. the PC clock)
+                log.error("The API refused the status of %s: %s", printer.info.code, exc)
+            done.append(printer)
+        return done
+
+    def next_wait(self) -> float:
+        """How long the loop may sleep: less than a second when a change is waiting for the push gap."""
+        waiting = any(p.state.changed and p.connected for p in self.printers.values())
+        if waiting:
+            return max(0.05, MIN_PUSH_GAP - (self.clock() - self._last_push))
+        return min(self.push_seconds, MIN_PUSH_GAP * 5)
 
     def tick(self):
         """One pass of the loop; run() calls it until stopped."""
@@ -122,7 +160,7 @@ class Runner:
         try:
             while not self.stopping.is_set():
                 self.tick()
-                self.wake.wait(timeout=min(self.push_seconds, MIN_PUSH_GAP * 5))
+                self.wake.wait(timeout=self.next_wait())
                 self.wake.clear()
         finally:
             for printer in self.printers.values():

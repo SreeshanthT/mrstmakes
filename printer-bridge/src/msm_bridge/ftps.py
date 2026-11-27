@@ -5,6 +5,7 @@ import ftplib
 import io
 import logging
 import ssl
+import zipfile
 
 log = logging.getLogger("msm_bridge.ftps")
 MAX_FILE = 200 * 1024 * 1024
@@ -64,7 +65,7 @@ def fetch_3mf(host: str, access_code: str, paths: list[str], timeout: float = 20
         ftp.connect(host, 990, timeout=timeout)
         ftp.login("bblp", access_code)
         ftp.prot_p()
-    except (OSError, ftplib.Error) as exc:
+    except ftplib.all_errors as exc:
         log.info("FTPS to %s failed: %s", host, exc.__class__.__name__)
         return None
     try:
@@ -80,12 +81,16 @@ def fetch_3mf(host: str, access_code: str, paths: list[str], timeout: float = 20
                 return buf.getvalue()
             except ftplib.error_perm:
                 continue
-            except (OSError, ftplib.Error) as exc:
+            except ftplib.all_errors as exc:
+                data = buf.getvalue()
+                # Bambu printers often break the TLS close after sending the whole file: keep a complete file
+                if data and zipfile.is_zipfile(io.BytesIO(data)):
+                    return data
                 log.info("FTPS download of %s from %s failed: %s", path, host, exc.__class__.__name__)
                 return None
         return None
     finally:
         try:
             ftp.quit()
-        except (OSError, ftplib.Error):
+        except ftplib.all_errors:
             pass

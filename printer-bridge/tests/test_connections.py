@@ -163,3 +163,45 @@ def test_fetch_tries_each_path_and_survives_a_refused_login():
     assert fetch_3mf("h", "code", ["/x.3mf"], ftp_factory=lambda: FakeFtp({}, refuse_login=True)) is None
     assert fetch_3mf("h", "code", ["/x.3mf"], ftp_factory=lambda: FakeFtp({})) is None
     assert candidate_paths("", "sub/job.3mf")[0] == "/sub/job.3mf"
+
+
+def test_fetch_keeps_a_whole_file_when_the_tls_close_fails_and_survives_eof():
+    import ftplib
+
+    from conftest import make_3mf
+
+    good = make_3mf()
+
+    class CloseFails(FakeFtp):
+        def retrbinary(self, cmd, callback):
+            callback(good)
+            raise OSError("TLS close failed")
+
+    assert fetch_3mf("h", "c", ["/a.3mf"], ftp_factory=lambda: CloseFails({})) == good
+
+    class Eof(FakeFtp):
+        def login(self, user, password):
+            raise EOFError()
+
+    assert fetch_3mf("h", "c", ["/a.3mf"], ftp_factory=lambda: Eof({})) is None
+
+    class Partial(FakeFtp):
+        def retrbinary(self, cmd, callback):
+            callback(good[:20])
+            raise ftplib.error_temp("426 broken")
+
+    assert fetch_3mf("h", "c", ["/a.3mf"], ftp_factory=lambda: Partial({})) is None
+
+
+def test_odd_zip_files_give_no_estimate():
+    import io
+    import zipfile
+
+    from msm_bridge.slice_info import read_estimate
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as z:
+        z.writestr("Metadata/slice_info.config", "<config>" + "x" * 1000 + "</config>")
+    data = bytearray(buf.getvalue())
+    data[60:70] = b"\x00" * 10  # corrupt the compressed bytes
+    assert read_estimate(bytes(data)) is None

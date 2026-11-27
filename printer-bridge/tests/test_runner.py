@@ -176,3 +176,85 @@ def test_check_reports_each_printer():
             raise ConnectionError("down")
 
     assert check(Down([]), out=lines.append) == 1
+
+
+def test_no_heartbeat_for_a_printer_that_dropped_off():
+    runner, api, clock = make([info(1), info(2, "A1-02")])
+    runner.refresh()
+    for p in runner.printers.values():
+        p.feed({"print": {"gcode_state": "RUNNING", "mc_percent": 37}})
+    clock.now += 2
+    runner.tick()
+    runner.printers[1].connected = False
+    clock.now += 11
+    runner.tick()
+    assert [r["printer"] for r in api.posts[-1]] == [2]
+
+
+def test_one_refused_report_does_not_block_the_others():
+    runner, api, clock = make([info(1), info(2, "A1-02")])
+    runner.refresh()
+    for p in runner.printers.values():
+        p.feed({"print": {"gcode_state": "IDLE"}})
+    refreshed = []
+    real_refresh = runner.refresh
+
+    def refresh():
+        refreshed.append(True)
+        real_refresh()
+
+    runner.refresh = refresh
+
+    def post_status(reports):
+        if len(reports) > 1 or reports[0]["printer"] == 2:
+            raise ApiError("400 printer 2 is not an active LAN printer")
+        api.posts.append(reports)
+        return 1
+
+    api.post_status = post_status
+    clock.now += 2
+    runner.tick()
+    assert refreshed and [r[0]["printer"] for r in api.posts] == [1]
+    assert not runner.printers[2].state.changed  # not resent every tick
+
+
+def test_a_change_inside_the_push_gap_is_sent_soon():
+    runner, api, clock = make([info(1)])
+    runner.refresh()
+    printer = runner.printers[1]
+    printer.feed({"print": {"gcode_state": "RUNNING"}})
+    clock.now += 2
+    runner.tick()
+    printer.feed({"print": {"gcode_state": "FAILED"}})
+    clock.now += 0.3
+    runner.tick()  # inside the gap: not sent yet
+    assert runner.next_wait() <= 0.7 + 1e-9
+    clock.now += 0.8
+    runner.tick()
+    assert api.posts[-1][0]["state"] == "failed"
+
+
+def test_a_crashing_estimate_is_not_retried_for_the_same_job():
+    calls = []
+
+    def fetcher(*args):
+        calls.append(args)
+        raise EOFError("server closed")
+
+    runner, api, clock = make([info(1)], fetcher=fetcher)
+    runner.refresh()
+    printer = runner.printers[1]
+    printer.state.merge({"print": {"gcode_state": "RUNNING", "subtask_name": "a", "gcode_file": "a.3mf"}})
+    runner.load_estimate(printer)
+    assert not printer.state.needs_estimate() and len(calls) == 1
+    assert runner._fetching == set()
+
+
+def test_the_estimate_report_is_newer_than_the_last_one():
+    from msm_bridge.state import PrinterState
+
+    state = PrinterState(7)
+    state.merge({"print": {"gcode_state": "RUNNING", "subtask_name": "a"}})
+    before = state.updated_at
+    state.set_estimate(10, {"1": 5.0})
+    assert state.updated_at > before
