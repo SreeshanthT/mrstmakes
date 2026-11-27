@@ -12,3 +12,7 @@ Thumbs.db
 # Claude Code: personal overrides and local drafts
 .claude/settings.local.json
 .claude/plans/
+*.egg-info/
+.pytest_cache/
+printer-bridge/bridge.toml
+*.log

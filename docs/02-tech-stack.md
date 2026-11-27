@@ -56,6 +56,7 @@ printers (LAN, MQTT over TLS)  <--  printer bridge (shop PC)  -->  Ops core API 
 - All connections start from the shop, so no port is opened on the shop router, and it works the same when the Ops core moves to hosting.
 - The bridge signs in with its own token (`manage.py create_bridge`), which works on the bridge endpoints only. Only its hash is stored.
 - Printer access codes are stored encrypted (`PRINTER_CODE_KEY`) and are sent only to the bridge.
+- It reads only: state, job, progress, temperatures and errors over MQTT, and the slicer's time and filament estimate from the job's `.3mf` over FTPS. It never controls a printer. Setup, printer settings (LAN mode, Developer mode) and running it as a service: [printer-bridge/README.md](../printer-bridge/README.md).
 
 ## CI and source hosting (decided)
 

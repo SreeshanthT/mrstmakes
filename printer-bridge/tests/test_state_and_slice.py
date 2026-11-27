@@ -1,0 +1,82 @@
+from conftest import SLICE_INFO, make_3mf
+
+from msm_bridge.slice_info import plate_from_gcode_file, read_estimate
+from msm_bridge.state import PrinterState
+
+
+def test_partial_reports_merge_through_a_whole_print(a1_messages):
+    state = PrinterState(7)
+    seen = []
+    for message in a1_messages:
+        if state.merge(message):
+            seen.append(state.report_fields())
+            state.changed = False
+    assert [r["state"] for r in seen] == ["idle", "preparing", "preparing", "printing", "finished"]
+    printing = seen[3]
+    assert (printing["progress_pct"], printing["remaining_min"], printing["layer"], printing["total_layers"]) == (
+        42, 61, 88, 210)
+    assert (printing["nozzle_temp"], printing["bed_temp"]) == ("219.6", "64.9")  # kept from an earlier report
+    assert (printing["job_name"], printing["job_file"]) == ("dino plate", "dino plate.3mf")
+    assert seen[-1]["progress_pct"] == 100
+
+
+def test_a_message_that_changes_nothing_reported_is_not_a_change(a1_messages):
+    state = PrinterState(7)
+    for message in a1_messages[:4]:
+        state.merge(message)
+    state.changed = False
+    assert state.merge(a1_messages[4]) is False  # only wifi_signal changed
+
+
+def test_failed_job_and_error_code():
+    state = PrinterState(7)
+    state.merge({"print": {"gcode_state": "FAILED", "print_error": 50348044, "mc_percent": 37}})
+    fields = state.report_fields()
+    assert (fields["state"], fields["error_code"], fields["progress_pct"]) == ("failed", "0300400C", 37)
+
+
+def test_unknown_states_and_bad_numbers_are_safe():
+    state = PrinterState(7)
+    state.merge({"print": {"gcode_state": "SOMETHING_NEW", "mc_percent": "n/a", "nozzle_temper": None}})
+    fields = state.report_fields()
+    assert (fields["state"], fields["progress_pct"], fields["nozzle_temp"]) == ("unknown", None, None)
+    assert state.merge({"info": {"x": 1}}) is False
+
+
+def test_estimate_belongs_to_one_job():
+    state = PrinterState(7)
+    state.merge({"print": {"gcode_state": "RUNNING", "subtask_name": "dino", "gcode_file": "dino.3mf"}})
+    assert state.needs_estimate()
+    state.set_estimate(121, {"1": 88.52})
+    assert not state.needs_estimate()
+    assert state.to_report()["estimate_grams"] == {"1": "88.52"}
+    state.merge({"print": {"subtask_name": "cube", "gcode_file": "cube.3mf"}})  # a new job
+    assert state.report_fields()["estimate_minutes"] is None
+    assert state.needs_estimate()
+
+
+def test_report_has_the_api_shape():
+    state = PrinterState(7)
+    state.merge({"print": {"gcode_state": "IDLE"}})
+    report = state.to_report()
+    assert report["printer"] == 7 and report["state"] == "idle" and "reported_at" in report
+
+
+def test_slice_info_gives_time_and_grams_per_slot():
+    estimate = read_estimate(make_3mf())
+    assert estimate.minutes == 121
+    assert estimate.grams == {"1": 88.52, "3": 2.85}
+    second = read_estimate(make_3mf(), plate=2)
+    assert (second.minutes, second.grams) == (30, {"2": 20.0})
+
+
+def test_broken_or_missing_slice_info_gives_no_estimate():
+    assert read_estimate(b"not a zip") is None
+    assert read_estimate(make_3mf(None)) is None
+    assert read_estimate(make_3mf("<config><plate>")) is None
+    assert read_estimate(make_3mf(SLICE_INFO.replace("<plate>", "<other>").replace("</plate>", "</other>"))) is None
+
+
+def test_plate_number_from_gcode_path():
+    assert plate_from_gcode_file("/data/Metadata/plate_2.gcode") == 2
+    assert plate_from_gcode_file("dino.3mf") is None

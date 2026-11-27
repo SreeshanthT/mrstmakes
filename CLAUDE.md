@@ -7,9 +7,10 @@ A 3D-printing business from Kerala. This repo holds the brand, the website, the 
 | `docs/` | Architecture, tech stack, roles, user flows, database design, API design (the source of truth for what to build) |
 | `backend/` | Django apps: `core`, `catalog`, `production`, `inventory`, `sales`, `fulfilment` |
 | `admin/` | React admin panel (Vite + TypeScript): staff screens on the API |
+| `printer-bridge/` | Python package for the shop PC: reads the Bambu printers on the LAN and reports them to the API |
 | `website/` | Static landing page and category explorer |
 | `branding/` | Logos, colours, brand guide |
-| `scripts/ci.sh` | The only CI entry point (backend check, migrations check, tests; admin typecheck, lint, tests, build) |
+| `scripts/ci.sh` | The only CI entry point (backend check, migrations check, tests; printer-bridge tests; admin typecheck, lint, tests, build) |
 
 ## Engineering rules
 
@@ -46,6 +47,6 @@ Hard rules:
 - Status labels move forward only: `status:planned` → `status:approved` → `status:in-progress` → `status:in-review`. Remove the previous one when adding the next.
 - If something in the issue is unclear or the plan turns out wrong while coding, stop and comment on the issue instead of guessing.
 
-Labels: `phase:1`..`phase:4`, `area:core|catalog|production|inventory|sales|fulfilment|website|docs`, `status:*` above, plus `task` / `bug`.
+Labels: `phase:1`..`phase:4`, `area:core|catalog|production|inventory|sales|fulfilment|admin|bridge|website|docs`, `status:*` above, plus `task` / `bug`.
 
 The user writes in Malayalam or English; reply in the same language. Keep code, commits, issues and PRs in English.
