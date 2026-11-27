@@ -26,14 +26,19 @@ class PrinterCostApiTests(APITestCase):
         row = self.client.get("/api/v1/printers/").data["results"][0]
         self.assertEqual((row["purchase_cost"], row["life_hours"]), ("30000.00", 5000))
 
-    def test_other_roles_do_not_see_cost_fields(self):
-        for username in ("maker", "packer", "helper"):
+    def test_production_manager_does_not_see_cost_fields(self):
+        for username in ("maker",):
             self.login(username)
             row = self.client.get("/api/v1/printers/").data["results"][0]
             self.assertEqual(row["code"], "A1-01")
             self.assertFalse(set(COSTS) & set(row), username)
             detail = self.client.get(f"/api/v1/printers/{self.printer.pk}/").data
             self.assertFalse(set(COSTS) & set(detail), username)
+
+    def test_packing_and_support_cannot_read_printers(self):
+        for username in ("packer", "helper"):  # no screen of theirs uses printers
+            self.login(username)
+            self.assertEqual(self.client.get("/api/v1/printers/").status_code, 403, username)
 
     def test_zero_life_hours_is_refused(self):
         self.login("owner")

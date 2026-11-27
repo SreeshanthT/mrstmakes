@@ -167,13 +167,13 @@ class OrderApiTests(ApiTestCase):
                 [("DSK-001", 2, "150.00"), ("BRN-002", 1, "299.00")],
             )
 
-    def test_production_and_packing_cannot_create_but_can_read(self):
-        for role in ("Production", "Packing"):
+    def test_production_and_packing_cannot_create(self):
+        for role, can_read in (("Production", False), ("Packing", True)):
             self.login(role)
             res = self.client.post("/api/v1/orders/", self.payload(), format="json")
             self.assertEqual(res.status_code, 403, role)
             self.assertEqual(res.data["error"]["code"], "permission_denied")
-            self.assertEqual(self.client.get("/api/v1/orders/").status_code, 200, role)
+            self.assertEqual(self.client.get("/api/v1/orders/").status_code, 200 if can_read else 403, role)
 
     def test_duplicate_ref_returns_409(self):
         self.login("Owner")
@@ -559,6 +559,7 @@ class QtyToPushTests(ApiTestCase):
 
         from apps.sales.models import ChannelListing
 
+        self.row()  # warm-up: the user's permissions are cached on it after the first request
         with CaptureQueriesContext(connection) as first:
             self.row()
         with CaptureQueriesContext(connection) as first_filtered:

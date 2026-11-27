@@ -102,7 +102,7 @@ describe('login and session', () => {
 })
 
 describe('roles', () => {
-  it('gives Owner and Production the menu', async () => {
+  it('gives the Owner and the Production Manager the menu', async () => {
     for (const me of [OWNER, PRODUCTION]) {
       mockApi({ 'GET /me/': { body: me } })
       const { unmount } = renderApp('/', { token: 'tok' })
@@ -120,6 +120,30 @@ describe('roles', () => {
     expect(await screen.findByRole('heading', { name: 'No access yet' })).toBeInTheDocument()
     expect(screen.queryByRole('navigation', { name: 'Main' })).not.toBeInTheDocument()
     expect(screen.getByText(new RegExp(`The ${role} role`))).toBeInTheDocument()
+  })
+
+  it('opens the panel by permission, whatever the role is called', async () => {
+    mockApi({
+      'GET /me/': { body: { id: 4, username: 'viewer', role: 'Batch viewer', permissions: ['production.view_printbatch'] } },
+      'GET /batches/': { body: { count: 0, next: null, previous: null, results: [] } },
+      'GET /printers/': { body: { count: 0, next: null, previous: null, results: [] } },
+      'GET /products/': { body: { count: 0, next: null, previous: null, results: [] } },
+    })
+    renderApp('/batches', { token: 'tok' })
+    const nav = await screen.findByRole('navigation', { name: 'Main' })
+    expect(nav).toHaveTextContent('Batches')
+    expect(nav).not.toHaveTextContent('Printers')
+    expect(nav).not.toHaveTextContent('Spools')
+    expect(await screen.findByRole('heading', { name: 'Batches' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Plan batch' })).not.toBeInTheDocument()
+  })
+
+  it('shows a no-access screen for a route the user lacks the permission for', async () => {
+    mockApi({
+      'GET /me/': { body: { id: 4, username: 'viewer', role: 'Batch viewer', permissions: ['production.view_printbatch'] } },
+    })
+    renderApp('/printers', { token: 'tok' })
+    expect(await screen.findByRole('heading', { name: 'No access' })).toBeInTheDocument()
   })
 
   it('sends a signed-in user away from the login page', async () => {

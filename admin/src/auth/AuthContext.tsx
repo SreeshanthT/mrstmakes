@@ -1,12 +1,14 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ApiError, api, setUnauthorizedHandler } from '../api/client'
-import type { Role } from './roles'
 import { readToken, writeToken } from './storage'
 
 export interface User {
   id: number
   username: string
-  role: Role | null
+  /** display only: "Owner" for a superuser, else the user's group */
+  role: string | null
+  /** "app_label.codename" Django permissions; screens and buttons follow these */
+  permissions: string[]
 }
 
 type AuthState =
@@ -57,7 +59,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [state.status, endSession])
 
   const login = useCallback(async (username: string, password: string) => {
-    const { token } = await api.post<{ token: string; role: Role | null }>(
+    const { token } = await api.post<{ token: string }>(
       '/auth/login/',
       { username, password },
       { anonymous: true },

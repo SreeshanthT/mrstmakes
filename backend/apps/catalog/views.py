@@ -1,4 +1,4 @@
-from apps.core.permissions import ANY, OWNER, PRODUCTION
+from apps.core.permissions import crud_perms
 from apps.core.viewsets import NoDeleteViewSet
 
 from .models import FilamentSpool, Printer, Product
@@ -9,16 +9,16 @@ class ProductViewSet(NoDeleteViewSet):
     queryset = Product.objects.filter(deleted_at__isnull=True).order_by("sku")
     serializer_class = ProductSerializer
     search_fields = ["sku", "name"]
-    roles_by_action = {"list": ANY, "retrieve": ANY, "*": {OWNER}}
+    perms_by_action = crud_perms("catalog", "product")
 
 
 class PrinterViewSet(NoDeleteViewSet):
     queryset = Printer.objects.order_by("code")
     serializer_class = PrinterSerializer
-    roles_by_action = {"list": ANY, "retrieve": ANY, "*": {OWNER}}
+    perms_by_action = crud_perms("catalog", "printer")
 
 
 class FilamentSpoolViewSet(NoDeleteViewSet):
     queryset = FilamentSpool.objects.order_by("-id")
     serializer_class = FilamentSpoolSerializer
-    roles_by_action = {"list": ANY, "retrieve": ANY, "*": {OWNER, PRODUCTION}}
+    perms_by_action = crud_perms("catalog", "filamentspool")

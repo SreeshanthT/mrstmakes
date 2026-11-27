@@ -1,13 +1,15 @@
-from django.contrib.auth.models import Group
 from django.core.management.base import BaseCommand
 
-from apps.core.permissions import ROLES
+from apps.core.roles import sync_roles
 
 
 class Command(BaseCommand):
-    help = "Create the four staff role groups (Owner, Production, Packing, Support)."
+    help = ("Create the staff role groups (Owner, Production Manager, Packing, Support) with their default "
+            "permissions. Existing groups are kept as they are unless --reset is given.")
 
-    def handle(self, *args, **options):
-        for name in ROLES:
-            _, created = Group.objects.get_or_create(name=name)
-            self.stdout.write(f"{'created' if created else 'exists'}: {name}")
+    def add_arguments(self, parser):
+        parser.add_argument("--reset", action="store_true", help="put every default group back to its default permissions")
+
+    def handle(self, *args, reset=False, **options):
+        for name, state in sync_roles(reset=reset).items():
+            self.stdout.write(f"{state}: {name}")

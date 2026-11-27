@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { api, formErrorMessage } from '../../api/client'
 import type { Dashboard, Spool } from '../../api/types'
 import { useUser } from '../../auth/AuthContext'
-import { canSeeCosts } from '../../auth/roles'
+import { can, PERM } from '../../auth/permissions'
 import { formatGrams, formatMoney } from '../../format'
 import { useApiData } from '../../hooks/useApiData'
 import { Button } from '../../ui/Button'
@@ -68,10 +68,11 @@ export default function SpoolsPage() {
       ),
     },
   ]
-  if (canSeeCosts(user.role)) {
+  const showCost = can(user, PERM.viewCosts)
+  if (showCost) {
     columns.push({ key: 'cost', header: 'Cost per kg', align: 'right', render: (s) => formatMoney(s.cost_per_kg) })
   }
-  columns.push({
+  if (can(user, PERM.changeSpool)) columns.push({
     key: 'edit',
     header: '',
     render: (s) => (
@@ -89,12 +90,12 @@ export default function SpoolsPage() {
   return (
     <section>
       <PageHeader title="Spools">
-        {!editing && <Button onClick={() => setEditing({ mode: 'add' })}>Add spool</Button>}
+        {!editing && can(user, PERM.addSpool) && <Button onClick={() => setEditing({ mode: 'add' })}>Add spool</Button>}
       </PageHeader>
       {editing && (
         <SpoolForm
           key={editing.mode === 'edit' ? editing.spool.id : 'new'}
-          showCost={canSeeCosts(user.role)}
+          showCost={showCost}
           spool={editing.mode === 'edit' ? editing.spool : undefined}
           onSaved={saved}
           onCancel={() => setEditing(null)}

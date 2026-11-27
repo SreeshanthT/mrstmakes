@@ -85,6 +85,8 @@ class SalesOrder(TimeStamped):
     placed_at = models.DateTimeField()
 
     class Meta:
+        permissions = [("confirm_salesorder", "Can confirm sales orders"), ("cancel_salesorder", "Can cancel sales orders"),
+                       ("ship_salesorder", "Can ship sales orders")]
         indexes = [models.Index(fields=["status", "placed_at"])]
         constraints = [
             models.UniqueConstraint(fields=["channel", "channel_order_ref"], name="order_unique_channel_ref"),

@@ -4,7 +4,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from apps.core.idempotency import idempotent
-from apps.core.permissions import ANY, OWNER, PACKING, PRODUCTION, SUPPORT
+from apps.core.permissions import crud_perms
 
 from . import services
 
@@ -25,9 +25,9 @@ class ShipmentViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets
     queryset = Shipment.objects.select_related("order").order_by(F("shipped_at").desc(nulls_last=True), "-id")
     search_fields = ["awb", "order__order_no"]
     ordering_fields = ["shipped_at", "delivered_at", "status", "awb", "created_at"]
-    roles_by_action = {
-        "list": ANY, "retrieve": ANY,
-        "mark_return": {OWNER, PACKING, SUPPORT}, "restock": {OWNER, PACKING},
+    perms_by_action = {
+        **crud_perms("fulfilment", "shipment", read_only=True),
+        "mark_return": "fulfilment.mark_return_shipment", "restock": "fulfilment.restock_shipment",
     }
 
     def get_serializer_class(self):
@@ -67,10 +67,10 @@ class LithophaneViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewse
     queryset = LithophaneUnit.objects.select_related("order_item__order").order_by("-id")
     search_fields = ["unit_code", "order_item__order__order_no"]
     ordering_fields = ["created_at", "status", "unit_code", "approved_at"]
-    roles_by_action = {
-        "list": {OWNER, PRODUCTION, SUPPORT}, "retrieve": {OWNER, PRODUCTION, SUPPORT},
-        "photo": {OWNER, SUPPORT}, "preview": {OWNER, SUPPORT}, "approve": {OWNER, SUPPORT},
-        "reject": {OWNER, PRODUCTION},
+    perms_by_action = {
+        **crud_perms("fulfilment", "lithophaneunit", read_only=True),
+        "photo": "fulfilment.upload_lithophane", "preview": "fulfilment.upload_lithophane",
+        "approve": "fulfilment.approve_lithophane", "reject": "fulfilment.reject_lithophane",
     }
 
     def get_serializer_class(self):

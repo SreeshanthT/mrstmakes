@@ -1,6 +1,8 @@
 import { Link, useSearchParams } from 'react-router'
 import { api, formErrorMessage, type Page } from '../../api/client'
 import type { Batch, BatchStatus } from '../../api/types'
+import { useUser } from '../../auth/AuthContext'
+import { can, PERM } from '../../auth/permissions'
 import { formatDateTime } from '../../format'
 import { useApiData } from '../../hooks/useApiData'
 import { Button } from '../../ui/Button'
@@ -30,6 +32,7 @@ function query(status: string, page: number): string {
 }
 
 export default function BatchesPage() {
+  const user = useUser()
   const [params, setParams] = useSearchParams()
   const status = STATUSES.some((s) => s.value === params.get('status')) ? (params.get('status') ?? '') : ''
   const asked = Number.parseInt(params.get('page') ?? '', 10)
@@ -65,9 +68,11 @@ export default function BatchesPage() {
   return (
     <section>
       <PageHeader title="Batches">
-        <Link className="btn btn-primary" to="/batches/new">
-          Plan batch
-        </Link>
+        {can(user, PERM.planBatch) && (
+          <Link className="btn btn-primary" to="/batches/new">
+            Plan batch
+          </Link>
+        )}
       </PageHeader>
       <Tabs
         label="Batch status"

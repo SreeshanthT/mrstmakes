@@ -10,14 +10,14 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 from apps.core.exceptions import DomainError
 from apps.core.idempotency import idempotent, purge_expired_keys
 from apps.core.models import IdempotencyKey
-from apps.core.permissions import ANY
+from apps.core.permissions import SIGNED_IN
 from apps.core.tests.factories import make_user
 
 CALLS = []
 
 
 class CounterViewSet(viewsets.ViewSet):
-    roles_by_action = {"*": ANY}
+    perms_by_action = {"*": SIGNED_IN}
 
     @action(detail=True, methods=["post"])
     @idempotent

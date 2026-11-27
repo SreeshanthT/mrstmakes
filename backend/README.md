@@ -50,14 +50,14 @@ celery -A mstmakes beat -l info        # runs the schedule in CELERY_BEAT_SCHEDU
 
 Nightly and daily jobs: `retry_failed_sync_events` (02:00; retries `failed` events and `received` ones older than 15 minutes, then logs an "Owner alert" at ERROR on `apps.core.alerts` for any still failing) and `purge_idempotency_keys` (03:30). Logs go to the console of the web server and the worker (`APP_LOG_LEVEL`, default INFO). With `DJANGO_DEBUG=0` and no broker an Owner alert is logged at start-up, because webhooks would then be applied inside the request; set `CELERY_ALLOW_EAGER=1` to accept that.
 
-Add a staff user to one of the groups Owner, Production, Packing, Support in `/admin/` to give them a role.
+Add a staff user to one of the groups Owner, Production Manager, Packing, Support in `/admin/` to give them a role. Roles are groups of Django permissions (docs/03): the Owner can tick or untick a group's permissions in `/admin/`, and `python manage.py create_roles --reset` puts the default sets back. `create_roles` without `--reset` only creates missing groups.
 
 ## What is in this skeleton
 
 - All tables from the database design, with check and unique constraints, and migrations.
 - Services with the rules: batch plan, start, finish, QC, cancel; stock receive, reserve, release, ship out, return, adjust, ledger check.
 - API: login, logout, me; products, printers, spools; batches with start, finish, qc, cancel, cost; stock, lots, movements, adjust.
-- Role check on every endpoint (deny by default) and the shared error shape.
+- Permission check on every endpoint (`perms_by_action`, Django `has_perm`, deny by default) and the shared error shape.
 - 21 tests (services and HTTP).
 
 ## Not built yet

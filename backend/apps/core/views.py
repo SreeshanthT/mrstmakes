@@ -9,17 +9,33 @@ from .exceptions import DomainError
 from .models import AuditLog
 from . import dashboard, services
 from .serializers import AuditLogSerializer
-from .permissions import ANY, OWNER, ROLES
+from .permissions import SIGNED_IN
+from .roles import OWNER, ROLES
 
 
 def role_of(user) -> str | None:
+    """The role name to show: "Owner" for a superuser, else the user's group (a default role first).
+    Display only: access is decided by permissions, never by this name."""
     if user.is_superuser:
-        return "Owner"
-    names = set(user.groups.values_list("name", flat=True))
+        return OWNER
+    names = sorted(user.groups.values_list("name", flat=True))
     for role in ROLES:
         if role in names:
             return role
-    return None
+    return names[0] if names else None
+
+
+def permissions_of(user) -> list[str]:
+    """Every permission the user has, as sorted "app_label.codename" strings (a superuser has all)."""
+    if user.is_superuser:
+        from django.contrib.auth.models import Permission
+
+        return sorted(f"{a}.{c}" for a, c in Permission.objects.values_list("content_type__app_label", "codename"))
+    return sorted(user.get_all_permissions())
+
+
+def who(user) -> dict:
+    return {"role": role_of(user), "permissions": permissions_of(user)}
 
 
 class LoginView(APIView):
@@ -34,11 +50,11 @@ class LoginView(APIView):
             raise DomainError("bad_credentials", "Wrong username or password", status_code=401)
         token, _ = Token.objects.get_or_create(user=user)
         audit.log(user, "login", "auth_user", user.pk)
-        return Response({"token": token.key, "role": role_of(user)})
+        return Response({"token": token.key, **who(user)})
 
 
 class LogoutView(APIView):
-    roles_by_action = {"*": ANY}
+    perms_by_action = {"*": SIGNED_IN}
 
     def post(self, request):
         Token.objects.filter(user=request.user).delete()
@@ -46,17 +62,17 @@ class LogoutView(APIView):
 
 
 class MeView(APIView):
-    roles_by_action = {"*": ANY}
+    perms_by_action = {"*": SIGNED_IN}
 
     def get(self, request):
         u = request.user
-        return Response({"id": u.pk, "username": u.get_username(), "role": role_of(u)})
+        return Response({"id": u.pk, "username": u.get_username(), **who(u)})
 
 
 class SettingsView(APIView):
     """Owner-editable values (rates, costs, buffers). docs/06 "System and reports"."""
 
-    roles_by_action = {"get": {OWNER}, "patch": {OWNER}}
+    perms_by_action = {"get": "core.view_setting", "patch": "core.change_setting"}
 
     def get(self, request):
         return Response(services.all_settings())
@@ -69,7 +85,7 @@ class AuditLogView(ListAPIView):
     """Who changed what and when. Read only: audit_log is append-only (only GET is offered)."""
 
     serializer_class = AuditLogSerializer
-    roles_by_action = {"*": {OWNER}}  # the Owner gets 405 on writes, everyone else 403
+    perms_by_action = {"*": "core.view_auditlog"}  # writes then get 405, users without the permission 403
     filter_backends = []  # explicit filters below; no free search over JSON
 
     def get_queryset(self):
@@ -88,12 +104,12 @@ class AuditLogView(ListAPIView):
 
 
 class DashboardView(APIView):
-    """What to print, pack and reorder; each role sees its own sections (docs/06 "System and reports")."""
+    """What to print, pack and reorder; each section needs its own permission (docs/06 "System and reports")."""
 
-    roles_by_action = {"get": ANY}
+    perms_by_action = {"get": SIGNED_IN}
 
     def get(self, request):
-        role = role_of(request.user)
-        if role is None:
+        user = request.user
+        if not user.is_superuser and not user.get_all_permissions():
             raise DomainError("no_role", "This account has no staff role", status_code=403)
-        return Response(dashboard.dashboard_for(role))
+        return Response({"role": role_of(user), **dashboard.dashboard_for(user)})

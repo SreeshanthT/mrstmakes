@@ -167,6 +167,7 @@ class LithophaneBatchApiTests(LithophaneBatchFixture, APITestCase):
         from django.db import connection
         from django.test.utils import CaptureQueriesContext
 
+        self.client.get("/api/v1/batches/")  # warm-up: the user's permissions are cached on it after the first request
         with CaptureQueriesContext(connection) as first:
             self.client.get("/api/v1/batches/")
         for _ in range(3):

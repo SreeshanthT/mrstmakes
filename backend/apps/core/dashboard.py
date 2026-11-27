@@ -1,6 +1,7 @@
 """Read-only figures for GET /dashboard/: what to print, pack and reorder (docs/01 "Reorder signal").
 
-Each role gets only the sections it works with; cost figures are for the Owner only (docs/03).
+Each section needs a permission, so a role sees only what it works with; cost figures need
+core.view_costs (docs/03).
 """
 from datetime import timedelta
 from decimal import Decimal
@@ -8,16 +9,21 @@ from decimal import Decimal
 from django.db.models import Count, DecimalField, F, OuterRef, Subquery, Sum
 from django.utils import timezone
 
-from .permissions import OWNER, PACKING, PRODUCTION, SUPPORT
+from .permissions import VIEW_COSTS
 
 REJECT_WINDOW = timedelta(days=30)
 
-SECTIONS_BY_ROLE = {
-    OWNER: ("printing_now", "printers", "orders_by_status", "ready_to_pack", "low_stock", "low_spools",
-            "reject_rate", "stock_value", "ledger"),
-    PRODUCTION: ("printing_now", "printers", "low_stock", "low_spools", "reject_rate", "ledger"),
-    PACKING: ("orders_by_status", "ready_to_pack"),
-    SUPPORT: ("orders_by_status",),
+# the permission each section needs, in answer order
+SECTION_PERMS = {
+    "printing_now": "production.view_printbatch",
+    "printers": "production.view_printbatch",
+    "orders_by_status": "sales.view_salesorder",
+    "ready_to_pack": "sales.view_salesorder",
+    "low_stock": "production.view_printbatch",
+    "low_spools": "production.view_printbatch",
+    "reject_rate": "production.view_printbatch",
+    "stock_value": VIEW_COSTS,
+    "ledger": "production.view_printbatch",
 }
 
 
@@ -129,11 +135,11 @@ def stock_value():
     return str(Decimal(total).quantize(Decimal("0.01")))
 
 
-def dashboard_for(role) -> dict:
-    sections = SECTIONS_BY_ROLE.get(role, ())
+def dashboard_for(user) -> dict:
+    with_cost = user.has_perm(VIEW_COSTS)
     builders = {
         "printing_now": printing_now, "printers": printers, "orders_by_status": orders_by_status,
-        "ready_to_pack": ready_to_pack, "low_stock": lambda: low_stock(with_cost=role == OWNER),
+        "ready_to_pack": ready_to_pack, "low_stock": lambda: low_stock(with_cost=with_cost),
         "low_spools": low_spools, "reject_rate": reject_rate, "stock_value": stock_value, "ledger": ledger,
     }
-    return {"role": role, **{name: builders[name]() for name in sections}}
+    return {name: builders[name]() for name, perm in SECTION_PERMS.items() if user.has_perm(perm)}

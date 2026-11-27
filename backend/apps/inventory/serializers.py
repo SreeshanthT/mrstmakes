@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from apps.core.permissions import context_is_owner
+from apps.core.permissions import can_see_costs
 
 from .models import StockLot, StockMovement
 
@@ -15,7 +15,7 @@ class LotSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        if not context_is_owner(self.context):  # the cost per good unit is an Owner figure
+        if not can_see_costs(self.context):  # the cost per good unit needs core.view_costs
             data.pop("unit_cost", None)
         return data
 

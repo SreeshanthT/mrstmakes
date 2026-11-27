@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router'
 import { api, formErrorMessage } from '../../api/client'
 import type { Batch, LithophaneUnit, Lot } from '../../api/types'
 import { useUser } from '../../auth/AuthContext'
-import { canSeeCosts } from '../../auth/roles'
+import { can, PERM } from '../../auth/permissions'
 import { formatDateTime, formatMoney } from '../../format'
 import { useApiData } from '../../hooks/useApiData'
 import { ErrorBanner } from '../../ui/ErrorBanner'
@@ -32,7 +32,9 @@ interface Snapshot {
 /** One batch, with the action its status allows: start, finish, QC or cancel. */
 function BatchDetailPage({ id }: { id: string }) {
   const user = useUser()
-  const showCost = canSeeCosts(user.role)
+  const showCost = can(user, PERM.viewCosts)
+  const canRun = can(user, PERM.runBatch)
+  const canQc = can(user, PERM.qcBatch)
   const [version, setVersion] = useState(0)
   // what the last action returned; newer than any load made before that action
   const [latest, setLatest] = useState<Snapshot | null>(null)
@@ -139,9 +141,10 @@ function BatchDetailPage({ id }: { id: string }) {
         )}
       </dl>
 
-      {b.status === 'planned' && <StartAction batch={b} onDone={(next) => done(next, 'Printing started.')} />}
-      {b.status === 'printing' && <FinishForm batch={b} onDone={(next) => done(next, 'Printing finished. Next: QC.')} />}
-      {b.status === 'printed' &&
+      {canRun && b.status === 'planned' && <StartAction batch={b} onDone={(next) => done(next, 'Printing started.')} />}
+      {canRun && b.status === 'printing' && <FinishForm batch={b} onDone={(next) => done(next, 'Printing finished. Next: QC.')} />}
+      {canQc &&
+        b.status === 'printed' &&
         (madeToOrder ? (
           units.error ? (
             <ErrorBanner message={formErrorMessage(units.error)} onRetry={units.reload} />
@@ -153,7 +156,7 @@ function BatchDetailPage({ id }: { id: string }) {
         ) : (
           <CountedQcForm batch={b} onDone={qcDone} />
         ))}
-      {(b.status === 'planned' || b.status === 'printing') && (
+      {canRun && (b.status === 'planned' || b.status === 'printing') && (
         <div className="danger-zone">
           {/* the timeline announces the cancellation, so no notice is added */}
           <CancelAction batch={b} onDone={(next) => done(next, null)} />

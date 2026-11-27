@@ -20,6 +20,10 @@ class Setting(TimeStamped):
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
     )
 
+    class Meta:
+        # the one permission for every cost figure (batch costs, lot unit costs, printer costs, stock value)
+        permissions = [("view_costs", "Can see cost figures")]
+
     def __str__(self):
         return self.key
 

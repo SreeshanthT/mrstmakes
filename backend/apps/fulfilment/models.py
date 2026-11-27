@@ -21,6 +21,8 @@ class Shipment(TimeStamped):
     delivered_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
+        permissions = [("mark_return_shipment", "Can mark a shipment as returned"),
+                       ("restock_shipment", "Can restock returned items")]
         constraints = [
             models.CheckConstraint(
                 condition=models.Q(status__in=["created", "picked_up", "in_transit", "delivered", "rto", "lost"]),
@@ -62,6 +64,9 @@ class LithophaneUnit(TimeStamped):
     photo_deleted_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
+        permissions = [("upload_lithophane", "Can upload lithophane photos and previews"),
+                       ("approve_lithophane", "Can record a customer's lithophane approval"),
+                       ("reject_lithophane", "Can reject a lithophane unit after QC")]
         constraints = [
             models.CheckConstraint(
                 condition=models.Q(

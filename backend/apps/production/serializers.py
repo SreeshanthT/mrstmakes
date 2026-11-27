@@ -3,7 +3,7 @@ from decimal import Decimal
 from rest_framework import serializers
 
 from apps.catalog.models import FilamentSpool, Printer, Product
-from apps.core.permissions import context_is_owner
+from apps.core.permissions import can_see_costs
 
 from .models import PrintBatch
 
@@ -25,7 +25,7 @@ class BatchSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        if not context_is_owner(self.context):  # the wear rate would reveal the printer's cost
+        if not can_see_costs(self.context):  # the wear rate would reveal the printer's cost
             for name in self.COST_FIELDS:
                 data.pop(name, None)
         return data

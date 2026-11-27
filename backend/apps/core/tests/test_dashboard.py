@@ -61,7 +61,7 @@ class DashboardTests(APITestCase):
 
     def test_owner_sees_every_section_with_numbers(self):
         data = self.get("Owner")
-        self.assertEqual(set(data) - {"role"}, set(dashboard.SECTIONS_BY_ROLE["Owner"]))
+        self.assertEqual(set(data) - {"role"}, set(dashboard.SECTION_PERMS))
         self.assertTrue(all(isinstance(b["id"], int) for b in data["printing_now"]))  # for a link to the batch
         self.assertEqual([(b["batch"], b["printer"], b["qty"]) for b in data["printing_now"]],
                          [(self.printing.batch_no, "A1-01", 6)])
@@ -81,11 +81,13 @@ class DashboardTests(APITestCase):
         self.assertEqual(Decimal(data["stock_value"]), expected_value.quantize(Decimal("0.01")))
 
     def test_sections_and_no_costs_for_other_roles(self):
-        for role in ("Production", "Packing", "Support"):
+        production = {"printing_now", "printers", "low_stock", "low_spools", "reject_rate", "ledger"}
+        sales = {"orders_by_status", "ready_to_pack"}
+        for role, sections in (("Production", production), ("Packing", sales), ("Support", sales)):
             data = self.get(role)
-            self.assertEqual(set(data) - {"role"}, set(dashboard.SECTIONS_BY_ROLE[role]), role)
+            self.assertEqual(set(data) - {"role"}, sections, role)
             self.assertFalse(keys_deep(data) & COST_KEYS, role)
-        self.assertEqual(set(self.get("Support")) - {"role"}, {"orders_by_status"})
+        self.assertEqual(self.get("Production")["role"], "Production Manager")
         self.assertEqual(self.get("Production")["low_stock"][0]["print_more"], 16)
 
     def test_low_stock_rules(self):
@@ -127,6 +129,7 @@ class DashboardTests(APITestCase):
         from django.db import connection
         from django.test.utils import CaptureQueriesContext
 
+        self.get("Owner")  # warm-up: the user's permissions are cached on it after the first request
         with CaptureQueriesContext(connection) as first:
             self.get("Owner")
         for i in range(5):

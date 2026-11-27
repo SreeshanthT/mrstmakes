@@ -27,6 +27,8 @@ class PrintBatch(TimeStamped):
     wear_cost = models.DecimalField(max_digits=12, decimal_places=2, default=0)
 
     class Meta:
+        permissions = [("run_printbatch", "Can start, finish and cancel print batches"),
+                       ("qc_printbatch", "Can record QC for print batches")]
         indexes = [models.Index(fields=["status", "printer"])]
         constraints = [
             models.CheckConstraint(
