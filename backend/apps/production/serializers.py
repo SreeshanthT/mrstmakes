@@ -41,7 +41,8 @@ class BatchCreateSerializer(serializers.Serializer):
 
 
 class SlotSpoolSerializer(serializers.Serializer):
-    slot = serializers.RegexField(r"^[0-9]{1,3}$", error_messages={"invalid": "The filament number from the slicer, e.g. 1."})
+    slot = serializers.RegexField(r"^[1-9][0-9]{0,2}$",
+                                  error_messages={"invalid": "The filament number from the slicer, e.g. 1."})
     spool = serializers.PrimaryKeyRelatedField(queryset=FilamentSpool.objects.all())
 
     def validate_spool(self, spool):

@@ -137,6 +137,15 @@ The server sets the electricity and filament cost snapshots and reduces `grams_l
 
 Response: the batch plus the new lot, for example `{ "lot": { "id": 31, "on_hand": 8, "unit_cost": "9.18" } }`. Refused if `qty_good + qty_rejected` is not what the plate held, or if a lithophane unit in the batch is not approved.
 
+**Batches follow the printer**
+
+On a connected printer the bridge's reports move a printing batch (full rules in `04-user-flows.md`):
+- **Link.** The first job seen preparing or printing after Start is linked, and `started_at` moves to it.
+- **End.** When that job finishes, fails or is stopped, `finish_batch` runs with the report's end time and the slicer grams × the share printed, taken from the spools given at Start.
+- **Waiting for a person.** If that can't be done, `printer_report.pending_reason` says why, and the usual finish confirms it.
+- **End time.** A late estimate finishes the batch at the first recorded end time.
+- **Lock order.** Start, finish and cancel lock the printer before the batch, as the bridge does.
+
 **Confirm an order**
 
 `POST /orders/{id}/confirm/` (status `new` to `confirmed`)

@@ -1,4 +1,5 @@
 """All production rules. Views call these; Celery tasks and webhooks can too."""
+from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import IntegrityError, transaction
@@ -49,6 +50,17 @@ def _lock(batch_id) -> PrintBatch:
         return PrintBatch.objects.select_for_update().select_related("printer", "product").get(pk=batch_id)
     except (PrintBatch.DoesNotExist, ValueError, TypeError):
         raise DomainError("not_found", "No such batch", status_code=404) from None
+
+
+def _lock_printer_then_batch(batch_id) -> PrintBatch:
+    """Start, finish and cancel change the printer too. They lock it before the batch, in the same order
+    as the bridge's reports (printer, then its batch), so the two can never deadlock."""
+    try:
+        printer_id = PrintBatch.objects.values_list("printer_id", flat=True).get(pk=batch_id)
+    except (PrintBatch.DoesNotExist, ValueError, TypeError):
+        raise DomainError("not_found", "No such batch", status_code=404) from None
+    list(Printer.objects.select_for_update().filter(pk=printer_id))
+    return _lock(batch_id)
 
 
 OPEN_BATCH = (PrintBatch.Status.PLANNED, PrintBatch.Status.PRINTING, PrintBatch.Status.PRINTED)
@@ -158,7 +170,7 @@ def plan_batch(*, actor, printer, product, qty_planned=None, lithophane_units=No
 
 @transaction.atomic
 def start_batch(*, actor, batch_id, slot_spools=None) -> PrintBatch:
-    batch = _lock(batch_id)
+    batch = _lock_printer_then_batch(batch_id)
     _expect_status(batch, PrintBatch.Status.PLANNED)
     printer = Printer.objects.select_for_update().get(pk=batch.printer_id)
     if printer.status != Printer.Status.FREE:
@@ -192,7 +204,7 @@ def start_batch(*, actor, batch_id, slot_spools=None) -> PrintBatch:
 @transaction.atomic
 def finish_batch(*, actor, batch_id, ended_at, spools, finished_by="manual") -> PrintBatch:
     """spools: list of {"spool": FilamentSpool, "grams_used": Decimal}."""
-    batch = _lock(batch_id)
+    batch = _lock_printer_then_batch(batch_id)
     _expect_status(batch, PrintBatch.Status.PRINTING)
     if ended_at < batch.started_at:
         raise DomainError("bad_end_time", "End time is before the start time")
@@ -314,7 +326,7 @@ def _qc_units(actor, batch, rejected_ids) -> PrintBatch:
 
 @transaction.atomic
 def cancel_batch(*, actor, batch_id) -> PrintBatch:
-    batch = _lock(batch_id)
+    batch = _lock_printer_then_batch(batch_id)
     _expect_status(batch, PrintBatch.Status.PLANNED, PrintBatch.Status.PRINTING)
     if batch.status == PrintBatch.Status.PRINTING:
         Printer.objects.filter(pk=batch.printer_id).update(status=Printer.Status.FREE)
@@ -361,7 +373,7 @@ def record_statuses(*, bridge, reports: list[dict]) -> int:
         if row is None:
             row = PrinterLiveStatus(printer=printers[report["printer"]])
             current[report["printer"]] = row
-        previous = (row.state, row.progress_pct) if row.pk else (None, None)
+        previous = (row.state, row.progress_pct, row.job_name, row.job_file) if row.pk else (None, None, "", "")
         for name, value in values.items():
             setattr(row, name, value)
         row.reported_at = report["reported_at"]
@@ -399,33 +411,47 @@ def _same_job(batch, status) -> bool:
 
 
 def follow_printer(status, previous):
-    """previous: (state, progress_pct) before this report, or (None, None) for the first one."""
-    previous_state, previous_progress = previous
-    # Move the batch printing on this printer along with the printer's own report: link its job,
-    # take the real start time, and finish it when the job ends. QC stays with people.
-    batch = (PrintBatch.objects.select_for_update().select_related("printer")
+    """previous: (state, progress_pct, job_name, job_file) before this report.
+
+    Moves the batch printing on this printer along with the printer's own report: link its job, take
+    the real start time, and finish it when the job ends. QC stays with people. The printer row is
+    already locked (record_statuses); finish_batch locks the batch, in that same order."""
+    previous_state, previous_progress, previous_job, previous_file = previous
+    batch = (PrintBatch.objects.select_related("printer")
              .filter(printer_id=status.printer_id, status=PrintBatch.Status.PRINTING).order_by("id").first())
     if batch is None:
         return
     if not batch.job_name and not batch.job_file:
-        if status.state in JOB_RUNNING and (status.job_name or status.job_file):
+        # only a job seen after Start was pressed: an older report may be another job
+        if (status.state in JOB_RUNNING and (status.job_name or status.job_file)
+                and batch.started_at is not None and status.reported_at >= batch.started_at):
             _link_job(batch, status)
         return
-    if not _same_job(batch, status) and status.state != "idle":
-        return  # another job on this printer: only one job is ever linked to a batch
-    ended = status.state in JOB_ENDED or (status.state == "idle" and previous_state in JOB_RUNNING)
-    if ended and (not batch.printer_report or batch.printer_report.get("pending_reason") == "no_estimate"):
-        _end_job(batch, status, previous_progress)
+    pending = batch.printer_report.get("pending_reason") if batch.printer_report else None
+    if batch.printer_report and pending != "no_estimate":
+        return  # already ended, or waiting for a person
+    if pending == "no_estimate":
+        # the job already ended: only a late estimate for that same job can finish it
+        if _same_job(batch, status) and status.estimate_grams:
+            _finish_from_report(batch, status)
+        return
+    if status.state in JOB_ENDED and _same_job(batch, status):
+        _end_job(batch, status, status.progress_pct, stopped=False)
+    elif (status.state == "idle" and previous_state in JOB_RUNNING
+          and (batch.job_name, batch.job_file) == (previous_job, previous_file)):
+        # stopped on the printer: idle often clears the job and resets progress, so use the last report
+        _end_job(batch, status, previous_progress, stopped=True)
 
 
 def _link_job(batch, status):
     before = {"started_at": batch.started_at.isoformat() if batch.started_at else None}
     batch.job_name, batch.job_file = status.job_name, status.job_file
     fields = ["job_name", "job_file", "updated_at"]
-    if batch.started_at is None or status.reported_at > batch.started_at:
+    if status.reported_at > batch.started_at:
         batch.started_at = status.reported_at  # the print really began now, not when Start was pressed
         fields.append("started_at")
-    batch.save(update_fields=fields)
+    PrintBatch.objects.filter(pk=batch.pk, status=PrintBatch.Status.PRINTING).update(
+        **{f: getattr(batch, f) for f in fields if f != "updated_at"}, updated_at=timezone.now())
     audit.log(None, "update", "production_printbatch", batch.pk, before,
               {"job_name": batch.job_name, "started_at": batch.started_at.isoformat(), "via": "bridge"})
 
@@ -455,19 +481,29 @@ def _match_spools(batch, grams) -> list[dict] | None:
     return [{"spool": spools[pk], "grams_used": amount} for pk, amount in per_spool.items()]
 
 
-def _end_job(batch, status, previous_progress):
-    stopped = status.state == "idle"
-    # a stopped printer often resets its progress to 0 when it goes idle: use the last one it reported
-    progress = (previous_progress if stopped else status.progress_pct) or 0
-    fraction = Decimal("1") if status.state == "finished" else Decimal(progress) / 100
-    grams = _grams_by_slot(status, fraction)
+def _end_job(batch, status, progress, stopped):
+    """Record what the printer said at the end (once), then finish the batch from it if possible."""
+    progress = progress or 0
     ended_at = max(status.reported_at, batch.started_at)
-    report = {
+    batch.printer_report = {
         "ended_at": ended_at.isoformat(), "state": "stopped" if stopped else status.state,
         "progress_pct": 100 if status.state == "finished" else progress,
-        "grams": {k: str(v) for k, v in grams.items()}, "estimate_minutes": status.estimate_minutes,
+        "estimate_minutes": status.estimate_minutes,
         "hours": str((Decimal((ended_at - batch.started_at).total_seconds()) / 3600).quantize(TWO)),
     }
+    _finish_from_report(batch, status)
+
+
+def _finish_from_report(batch, status):
+    """Grams from the estimate x the share printed, at the end time already recorded (a late estimate
+    never moves it). Finishes the batch, or leaves it with a reason for a person to confirm."""
+    report = dict(batch.printer_report)
+    ended_at = datetime.fromisoformat(report["ended_at"])
+    fraction = Decimal(report["progress_pct"]) / 100
+    grams = _grams_by_slot(status, fraction)
+    report["grams"] = {k: str(v) for k, v in grams.items()}
+    report["estimate_minutes"] = status.estimate_minutes or report.get("estimate_minutes")
+    previous_reason = report.pop("pending_reason", None)
     reason = None
     if not status.estimate_grams:
         reason = "no_estimate"
@@ -479,16 +515,14 @@ def _end_job(batch, status, previous_progress):
             reason = "spools_not_matched"
         else:
             try:
-                with transaction.atomic():  # a refused finish must not undo the stored report
-                    finish_batch(actor=None, batch_id=batch.pk, ended_at=ended_at, spools=spools,
-                                 finished_by="printer")
+                # finish_batch is atomic on its own (a savepoint here): a refusal leaves nothing behind.
+                # Only rule refusals are caught; anything else is a bug and should fail loudly.
+                finish_batch(actor=None, batch_id=batch.pk, ended_at=ended_at, spools=spools, finished_by="printer")
             except DomainError as exc:
                 reason = exc.code  # e.g. spool_too_low
-    batch.refresh_from_db()
     if reason:
         report["pending_reason"] = reason
-    batch.printer_report = report
-    batch.save(update_fields=["printer_report", "updated_at"])
-    if reason:
+    PrintBatch.objects.filter(pk=batch.pk).update(printer_report=report, updated_at=timezone.now())
+    if reason and reason != previous_reason:
         audit.log(None, "update", "production_printbatch", batch.pk, {},
                   {"printer_report": report, "via": "bridge"})

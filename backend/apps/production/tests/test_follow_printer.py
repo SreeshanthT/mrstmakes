@@ -44,10 +44,9 @@ class FollowPrinterTests(APITestCase):
 
     def test_job_is_linked_and_start_moves_to_the_real_start(self):
         self.start()
-        self.report(-3, "printing")  # before Start was pressed: not taken as the start
+        self.report(-3, "printing", job_name="old job")  # from before Start was pressed: not linked
         batch = self.batch_now()
-        self.assertEqual((batch.job_name, batch.started_at), ("dino plate", T0))
-        PrintBatch.objects.filter(pk=batch.pk).update(job_name="", job_file="")
+        self.assertEqual((batch.job_name, batch.started_at), ("", T0))
         self.report(4, "preparing")
         self.assertEqual(self.batch_now().started_at, T0 + timedelta(minutes=4))
         self.assertTrue(AuditLog.objects.filter(row_id=str(batch.pk), after_json__via="bridge").exists())
@@ -123,8 +122,33 @@ class FollowPrinterTests(APITestCase):
         batch = self.batch_now()
         self.assertEqual((batch.status, batch.printer_report["pending_reason"]), ("printing", "no_estimate"))
         self.assertEqual(batch.printer_report["hours"], "1.42")  # the hours are still suggested
-        self.report(91, "finished")  # the estimate arrived late
-        self.assertEqual(self.batch_now().status, "printed")
+        audits = AuditLog.objects.filter(row_id=str(batch.pk)).count()
+        for minute in (91, 92, 93):  # the printer keeps saying FINISH: nothing moves, no new audit rows
+            self.report(minute, "finished", estimate_grams={})
+        batch = self.batch_now()
+        self.assertEqual((batch.printer_report["ended_at"], batch.printer_report["hours"]),
+                         ((T0 + timedelta(minutes=90)).isoformat(), "1.42"))
+        self.assertEqual(AuditLog.objects.filter(row_id=str(batch.pk)).count(), audits)
+        self.report(95, "finished")  # the estimate arrived late
+        batch = self.batch_now()
+        self.assertEqual((batch.status, batch.ended_at), ("printed", T0 + timedelta(minutes=90)))
+
+    def test_another_job_stopped_later_never_finishes_this_batch(self):
+        self.start()
+        self.report(5, "printing")
+        self.report(90, "finished", estimate_grams={})  # waits: no estimate
+        self.report(100, "printing", job_name="job B", job_file="b.3mf", progress_pct=30)
+        self.report(110, "idle", job_name="", job_file="", progress_pct=0)
+        batch = self.batch_now()
+        self.assertEqual((batch.status, batch.printer_report["pending_reason"]), ("printing", "no_estimate"))
+
+    def test_idle_after_a_different_job_is_not_this_batch_ending(self):
+        self.start()
+        self.report(5, "printing")
+        self.report(10, "printing", job_name="job B", job_file="b.3mf", progress_pct=30)
+        self.report(20, "idle", job_name="", job_file="", progress_pct=0)
+        self.assertEqual(self.batch_now().status, "printing")
+        self.assertEqual(self.batch_now().printer_report, {})
 
     def test_spool_too_low_waits_and_writes_nothing(self):
         small = make_spool(grams=10)
@@ -157,6 +181,7 @@ class FollowPrinterTests(APITestCase):
         self.assertEqual((lot.on_hand, batch.status), (8, "qc_done"))
         other = services.plan_batch(actor=self.owner, printer=self.printer, product=self.product, qty_planned=5)
         services.start_batch(actor=self.owner, batch_id=other.pk, slot_spools={"1": self.spool.pk})
+        PrintBatch.objects.filter(pk=other.pk).update(started_at=T0 + timedelta(minutes=95))
         self.report(100, "printing", job_name="second")
         self.report(160, "failed", job_name="second", progress_pct=10)
         _, none = services.qc_batch(actor=self.owner, batch_id=other.pk, qty_good=0, qty_rejected=5)
@@ -187,6 +212,7 @@ class StartWithSpoolsApiTests(APITestCase):
         empty = make_spool(grams=0)
         for body in ({"spools": [{"slot": "1", "spool": self.spool.pk}, {"slot": "1", "spool": self.spool.pk}]},
                      {"spools": [{"slot": "x", "spool": self.spool.pk}]},
+                     {"spools": [{"slot": "01", "spool": self.spool.pk}]},
                      {"spools": [{"slot": "1", "spool": empty.pk}]},
                      {"spools": [{"slot": "1", "spool": 99999}]}):
             with self.subTest(body=body):
