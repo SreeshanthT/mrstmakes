@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Batch, Dashboard, LiveStatus, Printer, Product, Spool } from '../../api/types'
 import { apiError, mockApi, page, type Call } from '../../test/api'
 import { OWNER, PRODUCTION, renderApp } from '../../test/render'
+import { toLocalInput } from '../../format'
 
 const now = () => new Date().toISOString()
 
@@ -232,5 +233,83 @@ describe('batch page with a connected printer', () => {
     expect(within(report).getByText('filament 1: 36.00 g')).toBeInTheDocument()
     expect(within(report).getByText('The printer')).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Printer now' })).not.toBeInTheDocument()
+  })
+})
+
+describe('live follow-ups', () => {
+  it('fills the Finish form when the printer report arrives on a poll, without flicker', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let current = batch({ status: 'printing', started_at: STARTED, job_name: 'dino plate', slot_spools: { '1': 1 } })
+    batchServer(current, { 'GET /batches/7/': () => ({ body: current }) })
+    renderApp('/batches/7', { token: 't' })
+    const finish = await screen.findByRole('region', { name: 'Finish printing' })
+    expect(await within(finish).findByLabelText('Grams used, spool 1')).toHaveValue('')
+    current = {
+      ...current,
+      printer_report: {
+        ended_at: '2026-01-10T06:30:20Z', state: 'finished', progress_pct: 100, hours: '2.00', estimate_minutes: 120,
+        grams: { '1': '50.00' }, pending_reason: 'spool_too_low',
+      },
+    }
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000)
+    })
+    const form = await screen.findByRole('region', { name: 'Finish printing' })
+    expect(await within(form).findByLabelText('Grams used, spool 1')).toHaveValue('50.00')
+    expect(within(form).getByLabelText('Spool 1')).toHaveValue('1')
+    // the end time is rounded up to the minute, so it is never before the start
+    expect(within(form).getByLabelText('Ended at')).toHaveValue(toLocalInput(new Date('2026-01-10T06:31:00Z')))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000)
+    })
+    expect(screen.getByRole('region', { name: 'From the printer' })).toBeInTheDocument()
+  })
+
+  it('adds up grams when two filaments share a spool', async () => {
+    batchServer(batch({
+      status: 'printing', started_at: STARTED, slot_spools: { '1': 2, '2': 2 },
+      printer_report: {
+        ended_at: '2026-01-10T06:30:00Z', state: 'finished', progress_pct: 100, hours: '2.00', estimate_minutes: 120,
+        grams: { '1': '50.00', '2': '20.00' }, pending_reason: 'spool_too_low',
+      },
+    }))
+    renderApp('/batches/7', { token: 't' })
+    const finish = await screen.findByRole('region', { name: 'Finish printing' })
+    expect(await within(finish).findByLabelText('Grams used, spool 1')).toHaveValue('70.00')
+    expect(within(finish).queryByLabelText('Grams used, spool 2')).not.toBeInTheDocument()
+  })
+
+  it('does not poll a dashboard without production sections', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    // a dashboard without production sections is not polled
+    const dash: Dashboard = { role: 'Owner', orders_by_status: { new: 1 } }
+    const { calls } = mockApi({
+      'GET /me/': { body: OWNER },
+      'GET /dashboard/': { body: dash },
+      'GET /printers/': { body: page([LAN]) },
+      'GET /products/': { body: page([]) },
+    })
+    renderApp('/', { token: 't' })
+    await screen.findByRole('region', { name: 'Orders' })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000)
+    })
+    expect(calls.filter((c) => c.path === '/printers/').length).toBe(1)
+    expect(calls.filter((c) => c.path === '/dashboard/').length).toBe(1)
+  })
+
+  it('never removes the code when the printer is switched to not connected', async () => {
+    const { calls } = mockApi({
+      'GET /me/': { body: OWNER },
+      'GET /printers/': { body: page([LAN]) },
+      'PATCH /printers/1/': (c: Call) => ({ body: { ...LAN, ...(c.body as object) } }),
+    })
+    const { user } = renderApp('/printers', { token: 't' })
+    await user.click(await screen.findByRole('button', { name: 'Edit A1-01' }))
+    await user.click(screen.getByLabelText(/Remove the stored/))
+    await user.selectOptions(screen.getByLabelText('Connection'), 'none')
+    await user.click(screen.getByRole('button', { name: 'Save printer' }))
+    await screen.findByRole('button', { name: 'Add printer' })
+    expect(calls.find((c) => c.method === 'PATCH')!.body).not.toHaveProperty('access_code')
   })
 })

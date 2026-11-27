@@ -67,12 +67,24 @@ function fromPrinter(batch: Batch): { endedAt: string | null; rows: Row[] } {
   const spoolIds = Object.values(mapping)
   const grams = Object.entries(report.grams ?? {})
   const single = spoolIds.length === 1 && grams.length === 1
-  const rows = grams.map(([slot, g], i) => {
+  // grams per spool, added up when two filament numbers share a spool (as the API does)
+  const perSpool = new Map<string, number>()
+  const unmatched: string[] = []
+  for (const [slot, g] of grams) {
     const spool = mapping[slot] ?? (single ? spoolIds[0] : undefined)
-    return { key: i, spool: spool === undefined ? '' : String(spool), grams: g }
-  })
+    if (spool === undefined) unmatched.push(g)
+    else perSpool.set(String(spool), (perSpool.get(String(spool)) ?? 0) + Number(g))
+  }
+  const rows: Row[] = [
+    ...[...perSpool].map(([spool, g], i) => ({ key: i, spool, grams: g.toFixed(2) })),
+    ...unmatched.map((g, i) => ({ key: perSpool.size + i, spool: '', grams: g })),
+  ]
+  // the input holds minutes only: round the end up, so it is never before a start inside that minute
+  const end = new Date(report.ended_at)
+  if (end.getSeconds() || end.getMilliseconds()) end.setSeconds(60, 0)
+  const capped = end.getTime() > Date.now() ? new Date() : end
   return {
-    endedAt: toLocalInput(new Date(report.ended_at)),
+    endedAt: toLocalInput(capped),
     rows: rows.length ? rows : [{ key: 0, spool: spoolIds.length === 1 ? String(spoolIds[0]) : '', grams: '' }],
   }
 }

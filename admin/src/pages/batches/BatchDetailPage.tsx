@@ -47,7 +47,8 @@ function BatchDetailPage({ id }: { id: string }) {
     [id, version],
   )
   const lookups = useApiData(loadLookups)
-  const reloadIsNewer = loaded.data && (!latest || loaded.data.version >= latest.version) && !loaded.loading
+  // the loaded batch wins once it was read after the last action, also while a poll reloads it
+  const reloadIsNewer = loaded.data && (!latest || loaded.data.version >= latest.version)
   const b = reloadIsNewer ? loaded.data!.batch : (latest?.batch ?? loaded.data?.batch ?? null)
 
   const canSeeUnits = can(user, PERM.viewLithophane)
@@ -171,7 +172,7 @@ function BatchDetailPage({ id }: { id: string }) {
       {hasReport(b) && <FromPrinter report={b.printer_report as PrinterReport} finishedBy={b.finished_by ?? ''} />}
 
       {canRun && b.status === 'planned' && <StartAction batch={b} onDone={(next) => done(next, 'Printing started.')} />}
-      {canRun && b.status === 'printing' && <FinishForm batch={b} onDone={(next) => done(next, 'Printing finished. Next: QC.')} />}
+      {canRun && b.status === 'printing' && <FinishForm key={reportKey(b)} batch={b} onDone={(next) => done(next, 'Printing finished. Next: QC.')} />}
       {canQc &&
         b.status === 'printed' &&
         (madeToOrder ? (
@@ -197,6 +198,11 @@ function BatchDetailPage({ id }: { id: string }) {
       {showCost && (b.status === 'printed' || b.status === 'qc_done') && <CostPanel batchId={b.id} version={version} />}
     </section>
   )
+}
+
+/** A new key when the printer's end report arrives, so the Finish form is filled in from it. */
+function reportKey(b: Batch): string {
+  return b.printer_report && 'ended_at' in b.printer_report ? b.printer_report.ended_at : 'manual'
 }
 
 function hasReport(b: Batch): boolean {

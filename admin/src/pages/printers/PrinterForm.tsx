@@ -88,9 +88,11 @@ export default function PrinterForm({
       body.connection = connection
       body.host = host.trim()
       body.serial_no = values.serial_no.trim()
-      // the stored code is never shown: send one only when typed, or "" to remove it
-      if (remove_code) body.access_code = ''
-      else if (access_code.trim()) body.access_code = access_code.trim()
+      // the stored code is never shown: send one only when typed, or "" to remove it (LAN printers only)
+      if (connection === 'bambu_lan') {
+        if (remove_code) body.access_code = ''
+        else if (access_code.trim()) body.access_code = access_code.trim()
+      }
     }
     try {
       const saved = printer

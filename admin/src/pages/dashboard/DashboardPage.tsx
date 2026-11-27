@@ -38,13 +38,19 @@ export default function DashboardPage() {
   const d = dash.data
   const idBySku = useMemo(() => new Map((products.data ?? []).map((p) => [p.sku, p.id])), [products.data])
   // the live state of each printer (printer bridge), by printer code
-  const printerList = useApiData((signal) => api.getAll<Printer>('/printers/', { signal }))
+  const canSeePrinters = can(useUser(), PERM.viewPrinters)
+  const printerList = useApiData(
+    (signal) => (canSeePrinters ? api.getAll<Printer>('/printers/', { signal }) : Promise.resolve([])),
+    [canSeePrinters],
+  )
   const byCode = useMemo(() => new Map((printerList.data ?? []).map((p) => [p.code, p])), [printerList.data])
   const liveReload = useCallback(() => {
     dash.reload()
     printerList.reload()
   }, [dash, printerList])
-  usePolling(liveReload, { busy: dash.loading || printerList.loading })
+  // only the production sections change by the second; other roles' dashboards are not polled
+  const live = !!(dash.data?.printers || dash.data?.printing_now)
+  usePolling(liveReload, { enabled: live, busy: dash.loading || printerList.loading })
 
   function refresh() {
     dash.reload()
