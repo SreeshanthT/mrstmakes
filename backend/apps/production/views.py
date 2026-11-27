@@ -8,7 +8,7 @@ from apps.inventory.serializers import LotSerializer
 from . import services
 from .models import PrintBatch
 from .serializers import (
-    BatchCreateSerializer, BatchSerializer, FinishSerializer, QcSerializer,
+    BatchCreateSerializer, BatchSerializer, FinishSerializer, QcSerializer, StartSerializer,
 )
 
 
@@ -38,7 +38,11 @@ class BatchViewSet(
 
     @action(detail=True, methods=["post"])
     def start(self, request, pk=None):
-        return Response(BatchSerializer(services.start_batch(actor=request.user, batch_id=pk), context={"request": request}).data)
+        data = StartSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        slot_spools = {r["slot"]: r["spool"].pk for r in data.validated_data.get("spools", [])}
+        batch = services.start_batch(actor=request.user, batch_id=pk, slot_spools=slot_spools)
+        return Response(BatchSerializer(batch, context={"request": request}).data)
 
     @action(detail=True, methods=["post"])
     def finish(self, request, pk=None):

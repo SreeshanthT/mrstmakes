@@ -98,6 +98,10 @@ Every table also has `id`, `created_at` and `updated_at` (see conventions). Only
 | electricity_rate | numeric(8,2) | Rate per kWh copied from settings at start |
 | wear_rate | numeric(16,4) | Printer wear per print hour, copied from the printer at start; empty on batches started before wear was tracked (they get no wear) |
 | filament_cost, electricity_cost, wear_cost | numeric(12,2) | Snapshots, filled when the batch ends |
+| job_name, job_file | text | The printer job linked to the batch (connected printers, docs/04 "Batches follow the printer") |
+| slot_spools | jsonb, default `{}` | Which spool feeds each slicer filament number, given at Start: `{"1": 12}` |
+| printer_report | jsonb, default `{}` | What the printer said at the end: `ended_at`, `state` (`finished`, `failed`, `stopped`), `progress_pct`, `grams` per filament number, `hours`, `estimate_minutes`, and `pending_reason` when a person must confirm (`no_estimate`, `no_filament_used`, `spools_not_matched`, `spool_too_low`) |
+| finished_by | text | `manual` (Finish form) or `printer`; empty until finished |
 
 **batch_spool_usage**
 

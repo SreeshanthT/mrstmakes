@@ -59,6 +59,21 @@ flowchart LR
   D --> E
 ```
 
+### Batches follow the printer
+
+When the batch's printer is connected through the printer bridge (docs/02), the printer's own report moves the batch along:
+
+1. **Start.** The Production Manager presses Start and says which spool feeds each filament number of the sliced job. A single-colour print needs just one spool.
+2. **Link.** The first job the printer reports as preparing or printing becomes the batch's job, and the batch's start time moves to that report. The real start counts, not the button.
+3. **End.** When that job finishes, fails, or is stopped on the printer (it goes idle), the batch is finished from the printer's figures:
+   - the end time is the report time;
+   - the hours are start to end (so electricity and wear follow);
+   - the filament is the slicer's grams per filament number, times the share printed (100 % when finished, else the last progress), taken from the matching spools.
+4. **Waiting for a person.** When the figures cannot be used, the batch stays printing and the panel shows the figures to confirm with the usual Finish form. This happens when there is no estimate, nothing was used, a filament number has no spool, or a spool has too little filament left.
+5. **QC stays with people.** Only the good units counted at QC become stock. A failed print is QC'd as all rejected, and nothing reaches inventory.
+
+Printers without a connection, or a bridge that is down, use the Finish form as before.
+
 ## Marketplace order
 
 Amazon and Flipkart orders enter the same Ops core, so the stock count is shared with the website.

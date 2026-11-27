@@ -25,6 +25,12 @@ class PrintBatch(TimeStamped):
     electricity_cost = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     wear_rate = models.DecimalField(max_digits=16, decimal_places=4, null=True, blank=True)  # per hour, at start
     wear_cost = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    # following a connected printer (docs/04 "Batches follow the printer")
+    job_name = models.CharField(max_length=255, blank=True)  # the printer job linked to this batch
+    job_file = models.CharField(max_length=255, blank=True)
+    slot_spools = models.JSONField(default=dict, blank=True)  # {"<slicer filament number>": spool id}, set at start
+    printer_report = models.JSONField(default=dict, blank=True)  # what the printer said at the end
+    finished_by = models.CharField(max_length=8, blank=True)  # "manual" or "printer"
 
     class Meta:
         permissions = [("run_printbatch", "Can start, finish and cancel print batches"),
