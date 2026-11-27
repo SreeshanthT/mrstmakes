@@ -58,3 +58,70 @@ class BatchSpoolUsage(models.Model):
             models.UniqueConstraint(fields=["batch", "spool"], name="usage_unique_batch_spool"),
             models.CheckConstraint(condition=models.Q(grams_used__gt=0), name="usage_grams_positive"),
         ]
+
+
+class Bridge(models.Model):
+    """The program on the shop LAN that reads the printers and reports their state (printer-bridge/).
+    Only a SHA-256 of its token is kept; `manage.py create_bridge` prints the token once."""
+
+    name = models.CharField(max_length=80, unique=True)
+    token_hash = models.CharField(max_length=64, unique=True)
+    active = models.BooleanField(default=True)
+    last_seen_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return self.name
+
+    # DRF reads these on request.user: a bridge is "signed in", but holds no staff permission
+    is_authenticated = True
+    is_active = True
+    is_superuser = False
+
+    def has_perm(self, perm, obj=None):
+        return False
+
+    def has_perms(self, perms, obj=None):
+        return False
+
+
+class PrinterLiveStatus(models.Model):
+    """The latest report for one printer. Only the newest is kept (by the bridge's own report time)."""
+
+    class State(models.TextChoices):
+        IDLE = "idle"
+        PREPARING = "preparing"
+        PRINTING = "printing"
+        PAUSED = "paused"
+        FINISHED = "finished"
+        FAILED = "failed"
+        UNKNOWN = "unknown"
+
+    printer = models.OneToOneField("catalog.Printer", on_delete=models.CASCADE, related_name="live_status")
+    bridge = models.ForeignKey(Bridge, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    state = models.CharField(max_length=12, choices=State.choices, default=State.UNKNOWN)
+    job_name = models.CharField(max_length=255, blank=True)
+    job_file = models.CharField(max_length=255, blank=True)
+    progress_pct = models.PositiveSmallIntegerField(null=True, blank=True)
+    layer = models.PositiveIntegerField(null=True, blank=True)
+    total_layers = models.PositiveIntegerField(null=True, blank=True)
+    remaining_min = models.PositiveIntegerField(null=True, blank=True)
+    nozzle_temp = models.DecimalField(max_digits=5, decimal_places=1, null=True, blank=True)
+    bed_temp = models.DecimalField(max_digits=5, decimal_places=1, null=True, blank=True)
+    error_code = models.CharField(max_length=40, blank=True)
+    estimate_minutes = models.PositiveIntegerField(null=True, blank=True)  # from the sliced file
+    estimate_grams = models.JSONField(default=dict, blank=True)  # {"<filament slot>": grams} from the sliced file
+    reported_at = models.DateTimeField()  # the bridge's time of the report
+    received_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(state__in=["idle", "preparing", "printing", "paused", "finished", "failed", "unknown"]),
+                name="live_state_valid",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(progress_pct__isnull=True) | models.Q(progress_pct__lte=100),
+                name="live_progress_max_100",
+            ),
+        ]

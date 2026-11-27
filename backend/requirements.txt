@@ -4,3 +4,4 @@ psycopg[binary]>=3.2
 boto3>=1.35
 celery>=5.4
 redis>=5.0
+cryptography>=44

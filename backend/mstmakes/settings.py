@@ -119,6 +119,11 @@ SHIPPING_FAKE_FAIL = os.environ.get("SHIPPING_FAKE_FAIL", "0") == "1"
 # The fake carrier hands out fake AWBs and labels; refuse it in production unless asked for explicitly.
 SHIPPING_ALLOW_FAKE = os.environ.get("SHIPPING_ALLOW_FAKE", "1" if DEBUG else "0") == "1"
 
+# Encrypts printer LAN access codes (catalog/secrets.py); derived from SECRET_KEY when empty.
+PRINTER_CODE_KEY = os.environ.get("PRINTER_CODE_KEY", "")
+# A printer counts as online when the bridge reported it within this many seconds.
+PRINTER_ONLINE_SECONDS = int(os.environ.get("PRINTER_ONLINE_SECONDS", "60"))
+
 # Checked when a password is set from the panel (POST /users/, set-password) or by createsuperuser.
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},

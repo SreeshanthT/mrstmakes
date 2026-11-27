@@ -19,7 +19,10 @@ class PrinterAdmin(AuditedAdmin):
     list_display = ["code", "name", "model", "status", "life_hours", "active"]
     list_filter = ["status", "active"]
     search_fields = ["code", "name", "serial_no"]
-    readonly_fields = ["status"]  # free / busy changes only through batches
+    # free / busy changes only through batches; the LAN connection is set in the panel, where the
+    # access code is encrypted, and the encrypted code is never shown
+    readonly_fields = ["status", "connection", "host"]
+    exclude = ["access_code_enc"]
 
 
 @admin.register(FilamentSpool)

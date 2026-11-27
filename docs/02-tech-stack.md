@@ -44,6 +44,19 @@ Running parts: the Django backend, the React admin panel, the customer store fro
 - **Recommendation:** one monorepo with a folder each for backend, admin, store and landing page. One change can touch backend and frontend together, with one CI pipeline and one history. It can be split later if the team grows.
 - **Alternative:** two repositories, one for the backend and one for the frontends.
 
+## Printer bridge
+
+The Bambu Lab printers report their state only on the shop's local network. A small program of our own, the **printer bridge** (`printer-bridge/`, Python), runs on a PC or Raspberry Pi on that network and connects them to the Ops core:
+
+```
+printers (LAN, MQTT over TLS)  <--  printer bridge (shop PC)  -->  Ops core API (HTTPS, outbound only)
+```
+
+- The bridge reads its printer list (IP, serial, access code) from `GET /bridge/printers/` and posts each printer's state to `POST /bridge/status/` (docs/06 "Printer bridge").
+- All connections start from the shop, so no port is opened on the shop router, and it works the same when the Ops core moves to hosting.
+- The bridge signs in with its own token (`manage.py create_bridge`), which works on the bridge endpoints only. Only its hash is stored.
+- Printer access codes are stored encrypted (`PRINTER_CODE_KEY`) and are sent only to the bridge.
+
 ## CI and source hosting (decided)
 
 Use GitHub with GitHub Actions for now. Moving to GitLab later is possible: code and commit history move as they are, and only the CI files need rewriting.

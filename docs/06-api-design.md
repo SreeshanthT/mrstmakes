@@ -44,7 +44,7 @@ Each endpoint needs the Django permission shown (`app_label.codename`; "view" is
 | Method and path | What it does | Permission |
 |---|---|---|
 | GET, POST `/products/`; GET, PATCH `/products/{id}/` | Product list, create, edit; no delete, set `active` false | `catalog.view_product`; create `add_product`; edit `change_product` |
-| GET, POST `/printers/`; GET, PATCH `/printers/{id}/` | Printers and their status. The wear fields (`purchase_cost`, `resale_value`, `parts_budget`, `life_hours`) are returned only with `core.view_costs`; 400 when `life_hours` is 0 or the resale value is above the price plus the parts budget | `catalog.view_printer`; create `add_printer`; edit `change_printer` |
+| GET, POST `/printers/`; GET, PATCH `/printers/{id}/` | Printers and their status. Connection fields `connection` (`none` or `bambu_lan`, which needs `host` and `serial_no`), `host`, write-only `access_code` (8 letters or digits; `""` clears it) and read-only `access_code_set`. `live` is `null` or the latest bridge report: `online` (a report in the last 60 s), `last_seen`, `reported_at`, `state`, `job_name`, `job_file`, `progress_pct`, `layer`, `total_layers`, `remaining_min`, `nozzle_temp`, `bed_temp`, `error_code`, `estimate_minutes`, `estimate_grams`. The wear fields (`purchase_cost`, `resale_value`, `parts_budget`, `life_hours`) are returned only with `core.view_costs`; 400 when `life_hours` is 0 or the resale value is above the price plus the parts budget | `catalog.view_printer`; create `add_printer`; edit `change_printer` |
 | GET, POST `/spools/`; GET, PATCH `/spools/{id}/` | Filament spools | `catalog.view_filamentspool`; create `add_filamentspool`; edit `change_filamentspool` |
 
 **Production**
@@ -173,6 +173,15 @@ The server asks the aggregator for a courier and label, stores the AWB and label
 `POST /lithophane/{id}/approve/` (status `preview_sent` to `approved`)
 
 Empty body; the server stamps `approved_at`. Until then, a batch containing this unit cannot start.
+
+## Printer bridge
+
+The shop's printer bridge (docs/02) calls these with `Authorization: Bridge <token>` (from `manage.py create_bridge <name>`). A bridge token works only here, and staff tokens do not work here (401 both ways).
+
+| Method and path | What it does |
+|---|---|
+| GET `/bridge/printers/` | Active printers with `connection=bambu_lan`: `id`, `code`, `model`, `host`, `serial_no`, `access_code` (decrypted; `null` when it can no longer be read because the key changed) |
+| POST `/bridge/status/` | Body `{"reports": [...]}`, 1 to 50 reports, each `printer` (id), `state`, `reported_at`, and optional `job_name`, `job_file`, `progress_pct`, `layer`, `total_layers`, `remaining_min`, `nozzle_temp`, `bed_temp`, `error_code`, `estimate_minutes`, `estimate_grams` (`{slot: grams}`). All or nothing: a printer that is not an active LAN printer is a 400 and nothing is stored. A report older than the stored one is skipped. Answers `{"applied": n}` |
 
 ## Webhooks and integrations
 

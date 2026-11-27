@@ -1,0 +1,167 @@
+"""Printer connection details and the printer bridge API (docs/06 "Printer bridge")."""
+from datetime import timedelta
+from io import StringIO
+
+from django.core.management import call_command
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
+from rest_framework.authtoken.models import Token
+from rest_framework.test import APITestCase
+
+from apps.catalog.models import Printer
+from apps.catalog.secrets import decrypt_code, encrypt_code
+from apps.core.tests.factories import make_printer, make_user
+from apps.production.models import Bridge, PrinterLiveStatus
+
+LAN = {"connection": "bambu_lan", "host": "192.168.1.40", "serial_no": "01P00A123456789", "access_code": "a1B2c3D4"}
+
+
+def new_bridge(name="shop-pc"):
+    out = StringIO()
+    call_command("create_bridge", name, stdout=out)
+    return out.getvalue().strip().splitlines()[-1]
+
+
+class PrinterConnectionTests(APITestCase):
+    def setUp(self):
+        self.client.force_authenticate(make_user("owner"))
+        self.printer = make_printer()
+
+    def patch(self, body):
+        return self.client.patch(f"/api/v1/printers/{self.printer.pk}/", body, format="json")
+
+    def test_access_code_is_encrypted_and_never_returned(self):
+        res = self.patch(LAN)
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertNotIn("access_code", res.data)
+        self.assertNotIn("access_code_enc", res.data)
+        self.assertTrue(res.data["access_code_set"])
+        stored = Printer.objects.get(pk=self.printer.pk).access_code_enc
+        self.assertNotIn("a1B2c3D4", stored)
+        self.assertEqual(decrypt_code(stored), "a1B2c3D4")
+        listed = self.client.get("/api/v1/printers/").data["results"][0]
+        self.assertNotIn("a1B2c3D4", str(listed))
+        self.assertFalse(self.patch({"access_code": ""}).data["access_code_set"])
+
+    def test_lan_printer_needs_host_and_serial_and_a_valid_code(self):
+        res = self.patch({"connection": "bambu_lan"})
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(set(res.data["error"]["fields"]), {"host", "serial_no"})
+        res = self.patch({**LAN, "access_code": "short"})
+        self.assertEqual(list(res.data["error"]["fields"]), ["access_code"])
+
+    def test_only_change_printer_may_set_the_connection(self):
+        self.client.force_authenticate(make_user("maker", "Production"))
+        self.assertEqual(self.patch(LAN).status_code, 403)
+
+
+class BridgeApiTests(APITestCase):
+    def setUp(self):
+        self.token = new_bridge()
+        self.lan = make_printer("A1-01", connection="bambu_lan", host="192.168.1.40", serial_no="SN1")
+        self.lan.access_code_enc = encrypt_code("a1B2c3D4")
+        self.lan.save()
+        make_printer("A1-02")  # not connected
+
+    def as_bridge(self, token=None):
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bridge {token or self.token}")
+
+    def report(self, **over):
+        return {"printer": self.lan.pk, "state": "printing", "reported_at": timezone.now().isoformat(),
+                "job_name": "dino plate", "progress_pct": 42, "remaining_min": 61, "nozzle_temp": "220.0",
+                "bed_temp": "65.0", "estimate_minutes": 120, "estimate_grams": {"1": "88.5"}, **over}
+
+    def post(self, *reports):
+        return self.client.post("/api/v1/bridge/status/", {"reports": list(reports)}, format="json")
+
+    def test_bridge_reads_its_printers_with_the_code(self):
+        self.as_bridge()
+        res = self.client.get("/api/v1/bridge/printers/")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.data, [{"id": self.lan.pk, "code": "A1-01", "model": "", "host": "192.168.1.40",
+                                     "serial_no": "SN1", "access_code": "a1B2c3D4"}])
+        self.assertIsNotNone(Bridge.objects.get().last_seen_at)
+
+    def test_status_is_stored_and_shown_as_live(self):
+        self.as_bridge()
+        res = self.post(self.report())
+        self.assertEqual((res.status_code, res.data["applied"]), (200, 1))
+        self.client.credentials()
+        self.client.force_authenticate(make_user("maker", "Production"))
+        live = self.client.get(f"/api/v1/printers/{self.lan.pk}/").data["live"]
+        self.assertEqual((live["online"], live["state"], live["progress_pct"], live["job_name"]),
+                         (True, "printing", 42, "dino plate"))
+        self.assertEqual((live["nozzle_temp"], live["estimate_grams"]), ("220.0", {"1": "88.50"}))
+        self.assertIsNone(self.client.get("/api/v1/printers/").data["results"][1]["live"])
+
+    def test_printer_goes_offline_when_reports_stop(self):
+        self.as_bridge()
+        self.post(self.report())
+        PrinterLiveStatus.objects.update(received_at=timezone.now() - timedelta(seconds=61))
+        self.client.credentials()
+        self.client.force_authenticate(make_user("owner"))
+        live = self.client.get(f"/api/v1/printers/{self.lan.pk}/").data["live"]
+        self.assertFalse(live["online"])
+
+    def test_older_reports_are_skipped(self):
+        self.as_bridge()
+        now = timezone.now()
+        self.post(self.report(progress_pct=50, reported_at=now.isoformat()))
+        res = self.post(self.report(progress_pct=40, reported_at=(now - timedelta(seconds=5)).isoformat()))
+        self.assertEqual(res.data["applied"], 0)
+        self.assertEqual(PrinterLiveStatus.objects.get().progress_pct, 50)
+
+    def test_unknown_or_unconnected_printer_stores_nothing(self):
+        self.as_bridge()
+        other = Printer.objects.get(code="A1-02")
+        res = self.post(self.report(), self.report(printer=other.pk))
+        self.assertEqual(res.status_code, 400)
+        self.assertFalse(PrinterLiveStatus.objects.exists())
+
+    def test_bad_values_and_too_many_reports_are_refused(self):
+        self.as_bridge()
+        self.assertEqual(self.post(self.report(progress_pct=101)).status_code, 400)
+        self.assertEqual(self.post(self.report(state="melting")).status_code, 400)
+        self.assertEqual(self.post(*[self.report()] * 51).status_code, 400)
+        self.assertEqual(self.client.post("/api/v1/bridge/status/", {"reports": []}, format="json").status_code, 400)
+
+    def test_tokens_work_only_where_they_belong(self):
+        owner = make_user("owner")
+        staff = Token.objects.create(user=owner)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {staff.key}")
+        self.assertEqual(self.client.get("/api/v1/bridge/printers/").status_code, 401)
+        self.assertEqual(self.post(self.report()).status_code, 401)
+        self.as_bridge()
+        for path in ("/api/v1/printers/", "/api/v1/batches/", "/api/v1/me/", "/api/v1/dashboard/"):
+            self.assertEqual(self.client.get(path).status_code, 401, path)
+        self.as_bridge("wrong-token")
+        self.assertEqual(self.client.get("/api/v1/bridge/printers/").status_code, 401)
+        self.client.credentials()
+        self.assertEqual(self.client.get("/api/v1/bridge/printers/").status_code, 401)
+
+    def test_rotate_and_deactivate(self):
+        out = StringIO()
+        call_command("create_bridge", "shop-pc", "--rotate", stdout=out)
+        fresh = out.getvalue().strip().splitlines()[-1]
+        self.as_bridge()
+        self.assertEqual(self.client.get("/api/v1/bridge/printers/").status_code, 401)
+        self.as_bridge(fresh)
+        self.assertEqual(self.client.get("/api/v1/bridge/printers/").status_code, 200)
+        call_command("create_bridge", "shop-pc", "--deactivate", stdout=StringIO())
+        self.assertEqual(self.client.get("/api/v1/bridge/printers/").status_code, 401)
+        self.assertNotIn(fresh, Bridge.objects.get().token_hash)
+
+    def test_printer_list_query_count_does_not_grow(self):
+        self.as_bridge()
+        self.post(self.report())
+        self.client.credentials()
+        self.client.force_authenticate(make_user("owner"))
+        self.client.get("/api/v1/printers/")  # warm-up: permissions are cached on the user
+        with CaptureQueriesContext(connection) as first:
+            self.client.get("/api/v1/printers/")
+        for i in range(3):
+            p = make_printer(f"A1-1{i}", connection="bambu_lan", host="10.0.0.1", serial_no=f"S{i}")
+            PrinterLiveStatus.objects.create(printer=p, state="idle", reported_at=timezone.now())
+        with self.assertNumQueries(len(first.captured_queries)):
+            self.client.get("/api/v1/printers/")

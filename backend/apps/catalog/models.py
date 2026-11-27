@@ -52,6 +52,10 @@ class Printer(TimeStamped):
         BUSY = "busy"
         MAINTENANCE = "maintenance"
 
+    class Connection(models.TextChoices):
+        NONE = "none"
+        BAMBU_LAN = "bambu_lan"  # Bambu Lab printer on the shop LAN, read by the printer bridge
+
     code = models.CharField(max_length=20, unique=True)
     name = models.CharField(max_length=80)
     model = models.CharField(max_length=80, blank=True)
@@ -64,6 +68,10 @@ class Printer(TimeStamped):
     parts_budget = models.DecimalField(max_digits=12, decimal_places=2, default=0, validators=[MinValueValidator(0)])
     life_hours = models.PositiveIntegerField(default=5000, validators=[MinValueValidator(1)])
     active = models.BooleanField(default=True)
+    # live connection through the shop's printer bridge (docs/02 "Printer bridge")
+    connection = models.CharField(max_length=12, choices=Connection.choices, default=Connection.NONE)
+    host = models.CharField(max_length=255, blank=True)  # LAN IP or host name
+    access_code_enc = models.TextField(blank=True)  # Fernet token (catalog/secrets.py), never sent to staff
 
     COST_FIELDS = ("purchase_cost", "resale_value", "parts_budget", "life_hours")
 
@@ -80,6 +88,13 @@ class Printer(TimeStamped):
             models.CheckConstraint(
                 condition=models.Q(resale_value__lte=models.F("purchase_cost") + models.F("parts_budget")),
                 name="printer_resale_within_cost",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(connection__in=["none", "bambu_lan"]), name="printer_connection_valid"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(connection="none") | (~models.Q(host="") & ~models.Q(serial_no="")),
+                name="printer_lan_needs_host_and_serial",
             ),
         ]
 

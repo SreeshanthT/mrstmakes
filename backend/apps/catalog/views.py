@@ -13,7 +13,7 @@ class ProductViewSet(NoDeleteViewSet):
 
 
 class PrinterViewSet(NoDeleteViewSet):
-    queryset = Printer.objects.order_by("code")
+    queryset = Printer.objects.select_related("live_status").order_by("code")
     serializer_class = PrinterSerializer
     perms_by_action = crud_perms("catalog", "printer")
 
