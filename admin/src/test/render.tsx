@@ -32,8 +32,8 @@ export const PRODUCTION_PERMS = [
 ]
 const OWNER_PERMS = [
   ...PRODUCTION_PERMS, 'catalog.add_printer', 'catalog.change_printer', 'core.change_setting', 'core.view_costs',
-  'core.view_setting',
+  'core.view_setting', 'auth.view_user', 'auth.add_user', 'auth.change_user',
 ].sort()
 
-export const OWNER = { id: 1, username: 'owner', role: 'Owner', permissions: OWNER_PERMS }
+export const OWNER = { id: 1, username: 'owner', role: 'Owner', is_superuser: true, permissions: OWNER_PERMS }
 export const PRODUCTION = { id: 2, username: 'maker', role: 'Production Manager', permissions: PRODUCTION_PERMS }

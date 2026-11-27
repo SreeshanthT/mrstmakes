@@ -119,6 +119,14 @@ SHIPPING_FAKE_FAIL = os.environ.get("SHIPPING_FAKE_FAIL", "0") == "1"
 # The fake carrier hands out fake AWBs and labels; refuse it in production unless asked for explicitly.
 SHIPPING_ALLOW_FAKE = os.environ.get("SHIPPING_ALLOW_FAKE", "1" if DEBUG else "0") == "1"
 
+# Checked when a password is set from the panel (POST /users/, set-password) or by createsuperuser.
+AUTH_PASSWORD_VALIDATORS = [
+    {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
+    {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator", "OPTIONS": {"min_length": 10}},
+    {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
+    {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
+]
+
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": ["rest_framework.authentication.TokenAuthentication"],
     # Deny by default: every view must declare perms_by_action (Django permissions per action).
