@@ -10,24 +10,21 @@ Rules:
 from django.contrib.auth.models import Group, User
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from rest_framework.authtoken.models import Token
 
 from . import audit
 from .exceptions import DomainError
+from .roles import role_of
 
 PROFILE_FIELDS = ("first_name", "last_name", "email")
-
-
-def _role_of(user) -> str | None:
-    names = sorted(user.groups.values_list("name", flat=True))
-    return names[0] if names else None
 
 
 def snapshot(user) -> dict:
     """What the audit log keeps about a user: never the password."""
     return {"username": user.username, **{f: getattr(user, f) for f in PROFILE_FIELDS},
-            "role": _role_of(user), "is_active": user.is_active}
+            "role": role_of(user), "groups": sorted(user.groups.values_list("name", flat=True)),
+            "is_active": user.is_active}
 
 
 def _group(role: str) -> Group:
@@ -61,14 +58,19 @@ def _guard(actor, user):
 @transaction.atomic
 def create_user(*, actor, username: str, password: str, role: str, first_name="", last_name="", email="") -> User:
     username = username.strip()
+    taken = DomainError("validation_error", "This username is taken",
+                        {"username": ["A user with this username already exists."]}, status_code=400)
     if User.objects.filter(username__iexact=username).exists():
-        raise DomainError("validation_error", "This username is taken",
-                          {"username": ["A user with this username already exists."]}, status_code=400)
+        raise taken
     group = _group(role)
     user = User(username=username, first_name=first_name, last_name=last_name, email=email, is_staff=False)
     _check_password(password, user)
     user.set_password(password)
-    user.save()
+    try:
+        with transaction.atomic():  # the same name added at the same moment: a 400, not a 500
+            user.save()
+    except IntegrityError:
+        raise taken from None
     user.groups.set([group])
     audit.log(actor, "create", "auth_user", user.pk, {}, {**snapshot(user), "via": "panel"})
     return user
@@ -80,9 +82,13 @@ def update_user(*, actor, user_id, **changes) -> User:
     _guard(actor, user)
     before = snapshot(user)
     role = changes.pop("role", None)
-    if role is not None and role != before["role"]:
+    # compare with every group: "one role per user" also strips extra groups given in Django admin
+    if role is not None and before["groups"] != [role]:
         if user.pk == actor.pk:
             raise DomainError("self_change", "You cannot change your own role", status_code=409)
+        if user.is_superuser:
+            raise DomainError("superuser_role", "A superuser has every permission; change superusers in Django admin",
+                              status_code=409)
         user.groups.set([_group(role)])
     for field in PROFILE_FIELDS:
         if field in changes:

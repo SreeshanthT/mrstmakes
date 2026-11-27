@@ -18,19 +18,7 @@ from .serializers import (
     UserUpdateSerializer,
 )
 from .permissions import SIGNED_IN
-from .roles import OWNER, ROLES
-
-
-def role_of(user) -> str | None:
-    """The role name to show: "Owner" for a superuser, else the user's group (a default role first).
-    Display only: access is decided by permissions, never by this name."""
-    if user.is_superuser:
-        return OWNER
-    names = sorted(user.groups.values_list("name", flat=True))
-    for role in ROLES:
-        if role in names:
-            return role
-    return names[0] if names else None
+from .roles import role_of
 
 
 def permissions_of(user) -> list[str]:

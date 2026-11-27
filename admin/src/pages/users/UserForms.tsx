@@ -120,11 +120,13 @@ export function ManageUser({ user, roles, isSelf, canChange, onSaved, onClose }:
   const errs = (part: string, k: string) =>
     error?.part === part && error.err instanceof ApiError ? fieldErrors(error.err, k) : []
 
-  async function run(part: string, call: () => Promise<StaffUser>, message: string) {
+  async function run(part: string, call: () => Promise<StaffUser>, message: string, after?: () => void) {
     setBusy(part)
     setError(null)
     try {
-      onSaved(await call(), message)
+      const saved = await call()
+      after?.()
+      onSaved(saved, message)
     } catch (err) {
       setError({ part, err })
     } finally {
@@ -136,7 +138,7 @@ export function ManageUser({ user, roles, isSelf, canChange, onSaved, onClose }:
     event.preventDefault()
     const body: Record<string, string> = {}
     for (const k of PROFILE) if (profile[k] !== user[k]) body[k] = profile[k].trim()
-    if (!isSelf && profile.role && profile.role !== user.role) body.role = profile.role
+    if (!isSelf && !user.is_superuser && profile.role && profile.role !== user.role) body.role = profile.role
     if (!Object.keys(body).length) return
     void run('profile', () => api.patch<StaffUser>(`/users/${user.id}/`, body), `Saved ${user.username}.`)
   }
@@ -151,6 +153,7 @@ export function ManageUser({ user, roles, isSelf, canChange, onSaved, onClose }:
       'password',
       () => api.post<StaffUser>(`/users/${user.id}/set-password/`, { password: password.password }),
       `New password set for ${user.username}.${isSelf ? '' : ' They are signed out and use it next time.'}`,
+      () => setPassword({ password: '', confirm: '' }),
     )
   }
 
@@ -174,9 +177,20 @@ export function ManageUser({ user, roles, isSelf, canChange, onSaved, onClose }:
         <Field
           label="Role"
           errors={errs('profile', 'role')}
-          hint={isSelf ? 'You cannot change your own role.' : undefined}
+          hint={
+            user.is_superuser
+              ? 'A superuser has every permission. Superusers are changed in Django admin.'
+              : isSelf
+                ? 'You cannot change your own role.'
+                : undefined
+          }
         >
-          <RoleSelect roles={roles} value={profile.role} onChange={(role) => setProfile({ ...profile, role })} disabled={disabled || isSelf} />
+          <RoleSelect
+            roles={roles}
+            value={user.is_superuser ? 'Owner' : profile.role}
+            onChange={(role) => setProfile({ ...profile, role })}
+            disabled={disabled || isSelf || user.is_superuser}
+          />
         </Field>
         {canChange && (
           <div className="form-actions">

@@ -2,6 +2,7 @@ from django.contrib.auth.models import Group, User
 from rest_framework import serializers
 
 from .models import AuditLog
+from .roles import role_of
 
 
 class AuditLogSerializer(serializers.ModelSerializer):
@@ -29,10 +30,7 @@ class UserSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
     def get_role(self, user):
-        if user.is_superuser:
-            return "Owner"
-        names = sorted(g.name for g in user.groups.all())  # prefetched
-        return names[0] if names else None
+        return role_of(user)  # groups are prefetched
 
 
 class UserCreateSerializer(serializers.Serializer):

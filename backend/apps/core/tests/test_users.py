@@ -30,7 +30,7 @@ class UsersApiTests(APITestCase):
         self.assertFalse(user.is_staff)  # Django admin stays superuser-only
         self.client.force_authenticate(None)
         login = self.client.post("/api/v1/auth/login/", {"username": "anu", "password": STRONG}, format="json")
-        self.assertEqual(login.data["role"], "Production Manager")
+        self.assertEqual((login.data["role"], login.data["is_superuser"]), ("Production Manager", False))
         self.assertIn("production.run_printbatch", login.data["permissions"])
         row = AuditLog.objects.get(table_name="auth_user", row_id=str(user.pk), action="create")
         self.assertEqual(row.actor, self.boss)
@@ -114,6 +114,34 @@ class UsersApiTests(APITestCase):
         with self.assertRaises(DomainError) as ctx:
             users.set_active(actor=retired, user_id=self.boss.pk, active=False)
         self.assertEqual(ctx.exception.code, "last_superuser")
+
+    def test_me_says_who_is_a_superuser(self):
+        self.assertTrue(self.client.get("/api/v1/me/").data["is_superuser"])
+
+    def test_setting_the_same_role_strips_extra_groups(self):
+        from django.contrib.auth.models import Group
+
+        uid = self.create(role="Packing").data["id"]
+        User.objects.get(pk=uid).groups.add(Group.objects.get(name="Support"))
+        res = self.client.patch(f"{URL}{uid}/", {"role": "Packing"}, format="json")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(list(User.objects.get(pk=uid).groups.values_list("name", flat=True)), ["Packing"])
+        row = AuditLog.objects.filter(table_name="auth_user", row_id=str(uid), action="update").latest("id")
+        self.assertEqual(row.after_json["groups"], ["Packing"])
+
+    def test_role_of_a_superuser_is_not_changed_here(self):
+        other = User.objects.create_superuser("boss2", password=STRONG)
+        res = self.client.patch(f"{URL}{other.pk}/", {"role": "Packing"}, format="json")
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "superuser_role"))
+
+    def test_same_name_at_the_same_moment_is_a_400(self):
+        from unittest import mock
+
+        with mock.patch("apps.core.users.User.objects.filter") as flt:
+            flt.return_value.exists.return_value = False  # both requests passed the check
+            User.objects.create_user("anu", password=STRONG)
+            res = self.create()
+        self.assertEqual((res.status_code, list(res.data["error"]["fields"])), (400, ["username"]))
 
     def test_list_shows_roles_and_superusers_as_owner(self):
         self.create()

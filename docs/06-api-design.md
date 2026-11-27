@@ -104,7 +104,7 @@ Each endpoint needs the Django permission shown (`app_label.codename`; "view" is
 |---|---|---|
 | GET `/users/`, `/users/{id}/` | Staff logins: `id`, `username`, `first_name`, `last_name`, `email`, `role` ("Owner" for a superuser), `is_active`, `is_superuser`, `last_login`, `date_joined`. Never the password | `auth.view_user` |
 | POST `/users/` | Add a login: `username`, `password`, `role` (a group name), optional `first_name`, `last_name`, `email`. 400 for a taken username (any case), unknown role or weak password (Django's validators). Not `is_staff` | `auth.add_user` |
-| PATCH `/users/{id}/` | Change `first_name`, `last_name`, `email`, `role`. 409 `self_change` for your own role; 403 `superuser_protected` when a non-superuser changes a superuser | `auth.change_user` |
+| PATCH `/users/{id}/` | Change `first_name`, `last_name`, `email`, `role`. 409 `self_change` for your own role, 409 `superuser_role` for a superuser's role (changed in Django admin); 403 `superuser_protected` when a non-superuser changes a superuser. Setting a role removes every other group | `auth.change_user` |
 | POST `/users/{id}/set-password/` | Body `password`. Someone else's tokens are deleted, so they sign in again | `auth.change_user` |
 | POST `/users/{id}/deactivate/`, `/users/{id}/reactivate/` | Switch a login off (its tokens are deleted) or on. 409 `self_change` for yourself, 409 `last_superuser` | `auth.change_user` |
 | GET `/roles/` | Every role (group) with its active `users` count and `permissions` (`app_label.codename`), for the role picker | `auth.view_user` |

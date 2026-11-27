@@ -117,8 +117,38 @@ describe('users', () => {
     expect(screen.getByLabelText('Role')).toBeDisabled()
     expect(screen.getByText('You cannot change your own role.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Deactivate login' })).not.toBeInTheDocument()
-    // a non-superuser cannot manage the superuser's login
+  })
+
+  it('lets only a superuser manage a superuser, and never their role', async () => {
+    server({}, { ...OWNER, id: 5, username: 'anu', is_superuser: false })
+    const { unmount } = renderApp('/users', { token: 't' })
+    await screen.findByRole('button', { name: 'Manage anu' })
     expect(screen.queryByRole('button', { name: 'Manage owner' })).not.toBeInTheDocument()
+    unmount()
+
+    const second = staff({ id: 7, username: 'boss2', role: 'Owner', is_superuser: true })
+    mockApi({
+      'GET /me/': { body: OWNER },
+      'GET /users/': { body: page([ME, second]) },
+      'GET /roles/': { body: ROLES },
+    })
+    const { user } = renderApp('/users', { token: 't' })
+    await user.click(await screen.findByRole('button', { name: 'Manage boss2' }))
+    expect(screen.getByLabelText('Role')).toBeDisabled()
+    expect(screen.getByText(/Superusers are changed in Django admin/)).toBeInTheDocument()
+  })
+
+  it('clears the password fields after a password is set', async () => {
+    server()
+    const { user } = renderApp('/users', { token: 't' })
+    await user.click(await screen.findByRole('button', { name: 'Manage anu' }))
+    const pw = screen.getByRole('form', { name: 'New password' })
+    await user.type(within(pw).getByLabelText('New password'), 'Fresh-pass-2026')
+    await user.type(within(pw).getByLabelText('New password again'), 'Fresh-pass-2026')
+    await user.click(within(pw).getByRole('button', { name: 'Set password' }))
+    await screen.findByText(/New password set for anu/)
+    expect(within(pw).getByLabelText('New password')).toHaveValue('')
+    expect(within(pw).getByRole('button', { name: 'Set password' })).toBeDisabled()
   })
 
   it('is not offered to the Production Manager', async () => {
