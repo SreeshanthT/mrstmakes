@@ -52,7 +52,7 @@ Each endpoint needs the Django permission shown (`app_label.codename`; "view" is
 | Method and path | What it does | Permission |
 |---|---|---|
 | GET, POST `/batches/`; GET `/batches/{id}/` | Plan a batch; the server issues the batch number. For a lithophane product send `lithophane_units` (ids) instead of `qty_planned`: each unit must be `approved` (or `rejected`, to reprint), of this product, of an active order, and not in another open batch (409 `lithophane_not_approved`, `unit_product_mismatch`, `order_not_active`, `unit_in_other_batch`, `qty_mismatch`, `batch_no_unavailable` (retry); 400 `units_required`, `units_not_allowed`, `duplicate_unit`, `unit_not_found`, `qty_required`). Start moves the units to `printing` (409 `order_not_active` if an order was cancelled meanwhile); cancel puts them back to `approved`. An order whose units are on an open batch cannot be cancelled until that batch is | `production.view_printbatch`; plan `add_printbatch` |
-| POST `/batches/{id}/start/` | Print started; printer becomes busy | `production.run_printbatch` |
+| POST `/batches/{id}/start/` | Print started; printer becomes busy. Optional body `spools: [{"slot": "1", "spool": <id>}]` (up to 16, each filament number once, spools not empty): which spool feeds each slicer filament number, so a connected printer can finish the batch itself (docs/04). Batch answers carry `job_name`, `job_file`, `slot_spools`, `printer_report` and `finished_by` | `production.run_printbatch` |
 | POST `/batches/{id}/finish/` | Print ended; takes grams used per spool | `production.run_printbatch` |
 | POST `/batches/{id}/qc/` | Good and rejected counts; creates the stock lot. For a lithophane batch send `rejected_units` (ids; empty means all passed) instead: passed units become `qc_done`, the rest `rejected`, the counts follow, **no stock lot is created**, and the orders move to `ready` when all their units passed. Errors: 400 `unit_qc_required` (counts sent for a lithophane batch), `units_not_allowed`, `qty_required`, `unit_not_in_batch` | `production.qc_printbatch` |
 | POST `/batches/{id}/cancel/` | Cancel before QC | `production.run_printbatch` |
@@ -136,6 +136,15 @@ The server sets the electricity and filament cost snapshots and reduces `grams_l
 ```
 
 Response: the batch plus the new lot, for example `{ "lot": { "id": 31, "on_hand": 8, "unit_cost": "9.18" } }`. Refused if `qty_good + qty_rejected` is not what the plate held, or if a lithophane unit in the batch is not approved.
+
+**Batches follow the printer**
+
+On a connected printer the bridge's reports move a printing batch (full rules in `04-user-flows.md`):
+- **Link.** The first job seen preparing or printing after Start is linked, and `started_at` moves to it.
+- **End.** When that job finishes, fails or is stopped, `finish_batch` runs with the report's end time and the slicer grams × the share printed, taken from the spools given at Start.
+- **Waiting for a person.** If that can't be done, `printer_report.pending_reason` says why, and the usual finish confirms it.
+- **End time.** A late estimate finishes the batch at the first recorded end time.
+- **Lock order.** Start, finish and cancel lock the printer before the batch, as the bridge does.
 
 **Confirm an order**
 

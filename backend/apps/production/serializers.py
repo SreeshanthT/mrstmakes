@@ -17,7 +17,7 @@ class BatchSerializer(serializers.ModelSerializer):
             "id", "batch_no", "printer", "product", "qty_planned", "qty_good", "qty_rejected",
             "status", "started_at", "ended_at", "electricity_rate", "filament_cost", "electricity_cost",
             "wear_rate", "wear_cost",
-            "lithophane_units",
+            "lithophane_units", "job_name", "job_file", "slot_spools", "printer_report", "finished_by",
         ]
         read_only_fields = [f for f in fields if f not in ("printer", "product", "qty_planned")]
 
@@ -38,6 +38,29 @@ class BatchCreateSerializer(serializers.Serializer):
     lithophane_units = serializers.ListField(
         child=serializers.IntegerField(min_value=1), required=False, allow_empty=False, max_length=200
     )
+
+
+class SlotSpoolSerializer(serializers.Serializer):
+    slot = serializers.RegexField(r"^[1-9][0-9]{0,2}$",
+                                  error_messages={"invalid": "The filament number from the slicer, e.g. 1."})
+    spool = serializers.PrimaryKeyRelatedField(queryset=FilamentSpool.objects.all())
+
+    def validate_spool(self, spool):
+        if spool.grams_left <= 0:
+            raise serializers.ValidationError(f"Spool #{spool.pk} is empty.")
+        return spool
+
+
+class StartSerializer(serializers.Serializer):
+    """Optional: which spool feeds each slicer filament number, so the printer can finish the batch."""
+
+    spools = SlotSpoolSerializer(many=True, required=False, max_length=16)
+
+    def validate_spools(self, rows):
+        slots = [r["slot"] for r in rows]
+        if len(slots) != len(set(slots)):
+            raise serializers.ValidationError("Each filament number can be given once.")
+        return rows
 
 
 class SpoolUsageSerializer(serializers.Serializer):
