@@ -25,7 +25,8 @@ export interface Spool {
   brand: string
   grams_initial: string
   grams_left: string
-  cost_per_kg: string
+  /** only with core.view_costs */
+  cost_per_kg?: string
   opened_at: string | null
 }
 

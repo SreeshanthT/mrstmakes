@@ -48,3 +48,9 @@ class FilamentSpoolSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         validated_data["grams_left"] = validated_data["grams_initial"]
         return super().create(validated_data)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if not can_see_costs(self.context):  # entered when a spool is added, read back only with core.view_costs
+            data.pop("cost_per_kg", None)
+        return data

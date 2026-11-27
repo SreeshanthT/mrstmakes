@@ -32,9 +32,9 @@ MATRIX = {
     ("post", f"/batches/{MISSING}/cancel/"): {"Production"},
     ("post", f"/batches/{MISSING}/qc/"): {"Production"},
     ("get", f"/batches/{MISSING}/cost/"): set(),
-    ("get", "/stock/"): {"Production", "Packing"},
-    ("get", "/lots/"): {"Production", "Packing"},
-    ("get", f"/lots/{MISSING}/movements/"): {"Production", "Packing"},
+    ("get", "/stock/"): {"Production", "Packing", "Support"},
+    ("get", "/lots/"): {"Production", "Packing", "Support"},
+    ("get", f"/lots/{MISSING}/movements/"): {"Production", "Packing", "Support"},
     ("post", f"/lots/{MISSING}/adjust/"): set(),
     ("get", "/orders/"): {"Packing", "Support"},
     ("get", f"/orders/{MISSING}/"): {"Packing", "Support"},
@@ -209,3 +209,42 @@ class RoleAuditTests(TestCase):
         self.assertEqual(res.status_code, 302, getattr(res, "context", None) and res.context["adminform"].form.errors)
         row = AuditLog.objects.get(table_name="auth_user", row_id=str(user.pk))
         self.assertEqual(row.after_json["groups"], [PRODUCTION])
+
+
+class ReviewFollowUpTests(APITestCase):
+    def test_spool_cost_is_read_only_with_view_costs(self):
+        from .factories import make_spool
+
+        spool = make_spool()
+        self.client.force_authenticate(make_user("maker", "Production"))
+        self.assertNotIn("cost_per_kg", self.client.get(f"/api/v1/spools/{spool.pk}/").data)
+        res = self.client.post("/api/v1/spools/", {"material": "PLA", "colour": "red", "grams_initial": "1000",
+                                                   "cost_per_kg": "950"}, format="json")
+        self.assertEqual(res.status_code, 201, res.data)  # still entered when a spool is added
+        self.assertNotIn("cost_per_kg", res.data)
+        self.client.force_authenticate(make_user("owner"))
+        self.assertEqual(self.client.get(f"/api/v1/spools/{spool.pk}/").data["cost_per_kg"], "900.00")
+
+    def test_django_admin_is_for_superusers_only(self):
+        staff = make_user("second-owner", "Owner")
+        staff.is_staff = True
+        staff.save()
+        self.client.force_login(staff)
+        self.assertEqual(self.client.get("/admin/").status_code, 302)  # sent to the admin login
+        self.client.force_login(User.objects.create_superuser("boss", password="pw12345"))
+        self.assertEqual(self.client.get("/admin/").status_code, 200)
+
+    def test_migration_backwards_restores_the_old_name(self):
+        migration = importlib.import_module("apps.core.migrations.0004_default_roles")
+        migration.backwards(django_apps, None)
+        self.assertTrue(Group.objects.filter(name="Production").exists())
+        self.assertFalse(Group.objects.filter(name=PRODUCTION).exists())
+
+    def test_create_roles_reset_is_audited(self):
+        group = Group.objects.get(name=PRODUCTION)
+        group.permissions.add(Permission.objects.get(codename="view_salesorder"))
+        call_command("create_roles", "--reset", stdout=StringIO())
+        row = AuditLog.objects.get(table_name="auth_group", row_id=str(group.pk))
+        self.assertEqual(row.after_json["via"], "create_roles --reset")
+        call_command("create_roles", "--reset", stdout=StringIO())  # nothing changed: no second row
+        self.assertEqual(AuditLog.objects.filter(table_name="auth_group", row_id=str(group.pk)).count(), 1)

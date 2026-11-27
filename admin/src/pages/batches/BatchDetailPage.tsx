@@ -48,7 +48,8 @@ function BatchDetailPage({ id }: { id: string }) {
   const reloadIsNewer = loaded.data && (!latest || loaded.data.version >= latest.version) && !loaded.loading
   const b = reloadIsNewer ? loaded.data!.batch : (latest?.batch ?? loaded.data?.batch ?? null)
 
-  const needsUnits = b?.status === 'printed' && b.lithophane_units.length > 0
+  const canSeeUnits = can(user, PERM.viewLithophane)
+  const needsUnits = canQc && canSeeUnits && b?.status === 'printed' && b.lithophane_units.length > 0
   const units = useApiData(
     (signal) =>
       needsUnits ? api.getAll<LithophaneUnit>('/lithophane/', { query: { batch: id }, signal }) : Promise.resolve([]),
@@ -146,7 +147,9 @@ function BatchDetailPage({ id }: { id: string }) {
       {canQc &&
         b.status === 'printed' &&
         (madeToOrder ? (
-          units.error ? (
+          !canSeeUnits ? (
+            <p className="muted">QC of lithophane units needs access to the lithophane list. Ask the Owner.</p>
+          ) : units.error ? (
             <ErrorBanner message={formErrorMessage(units.error)} onRetry={units.reload} />
           ) : units.loading || !units.data ? (
             <Loading label="Loading units" />

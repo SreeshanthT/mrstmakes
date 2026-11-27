@@ -63,7 +63,7 @@ describe('batch detail', () => {
   })
 
   it('hides the actions from a user who may only look at batches', async () => {
-    const viewer = { id: 9, username: 'viewer', role: 'Viewer', permissions: ['production.view_printbatch'] }
+    const viewer = { id: 9, username: 'viewer', role: 'Viewer', permissions: ['production.view_printbatch', 'catalog.view_product', 'catalog.view_printer'] }
     server(viewer, makeBatch())
     renderApp('/batches/7', { token: 't' })
     expect(await screen.findByRole('heading', { name: 'MSM-20261125-P1-02' })).toBeInTheDocument()

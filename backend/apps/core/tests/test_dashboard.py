@@ -82,8 +82,9 @@ class DashboardTests(APITestCase):
 
     def test_sections_and_no_costs_for_other_roles(self):
         production = {"printing_now", "printers", "low_stock", "low_spools", "reject_rate", "ledger"}
-        sales = {"orders_by_status", "ready_to_pack"}
-        for role, sections in (("Production", production), ("Packing", sales), ("Support", sales)):
+        sales = {"orders_by_status"}
+        for role, sections in (("Production", production), ("Packing", sales | {"ready_to_pack"}),
+                               ("Support", sales)):
             data = self.get(role)
             self.assertEqual(set(data) - {"role"}, sections, role)
             self.assertFalse(keys_deep(data) & COST_KEYS, role)

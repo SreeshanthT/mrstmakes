@@ -8,7 +8,9 @@ export const PERM = {
   runBatch: 'production.run_printbatch',
   qcBatch: 'production.qc_printbatch',
   viewCosts: 'core.view_costs',
+  viewProducts: 'catalog.view_product',
   viewPrinters: 'catalog.view_printer',
+  viewLithophane: 'fulfilment.view_lithophaneunit',
   addPrinter: 'catalog.add_printer',
   changePrinter: 'catalog.change_printer',
   viewSpools: 'catalog.view_filamentspool',
@@ -22,7 +24,7 @@ export function can(user: { permissions?: readonly string[] } | null | undefined
   return !!user?.permissions?.includes(perm)
 }
 
-/** The panel is the production module for now: it opens for anyone who can see batches. */
+/** The panel is the production module for now. Every screen reads batches, products and printers. */
 export function canUsePanel(user: { permissions?: readonly string[] } | null | undefined): boolean {
-  return can(user, PERM.viewBatches)
+  return can(user, PERM.viewBatches) && can(user, PERM.viewProducts) && can(user, PERM.viewPrinters)
 }

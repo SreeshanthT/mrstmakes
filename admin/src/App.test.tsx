@@ -124,7 +124,7 @@ describe('roles', () => {
 
   it('opens the panel by permission, whatever the role is called', async () => {
     mockApi({
-      'GET /me/': { body: { id: 4, username: 'viewer', role: 'Batch viewer', permissions: ['production.view_printbatch'] } },
+      'GET /me/': { body: { id: 4, username: 'viewer', role: 'Batch viewer', permissions: ['production.view_printbatch', 'catalog.view_product', 'catalog.view_printer'] } },
       'GET /batches/': { body: { count: 0, next: null, previous: null, results: [] } },
       'GET /printers/': { body: { count: 0, next: null, previous: null, results: [] } },
       'GET /products/': { body: { count: 0, next: null, previous: null, results: [] } },
@@ -132,7 +132,7 @@ describe('roles', () => {
     renderApp('/batches', { token: 'tok' })
     const nav = await screen.findByRole('navigation', { name: 'Main' })
     expect(nav).toHaveTextContent('Batches')
-    expect(nav).not.toHaveTextContent('Printers')
+    expect(nav).toHaveTextContent('Printers')
     expect(nav).not.toHaveTextContent('Spools')
     expect(await screen.findByRole('heading', { name: 'Batches' })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Plan batch' })).not.toBeInTheDocument()
@@ -140,9 +140,9 @@ describe('roles', () => {
 
   it('shows a no-access screen for a route the user lacks the permission for', async () => {
     mockApi({
-      'GET /me/': { body: { id: 4, username: 'viewer', role: 'Batch viewer', permissions: ['production.view_printbatch'] } },
+      'GET /me/': { body: { id: 4, username: 'viewer', role: 'Batch viewer', permissions: ['production.view_printbatch', 'catalog.view_product', 'catalog.view_printer'] } },
     })
-    renderApp('/printers', { token: 'tok' })
+    renderApp('/spools', { token: 'tok' })
     expect(await screen.findByRole('heading', { name: 'No access' })).toBeInTheDocument()
   })
 

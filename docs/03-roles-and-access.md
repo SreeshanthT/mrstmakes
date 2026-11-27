@@ -18,7 +18,7 @@ Permissions are Django's own `view_`, `add_` and `change_` for each model (nothi
 | --- | --- |
 | `production.run_printbatch` | Start, finish and cancel a print batch |
 | `production.qc_printbatch` | Record QC (good and rejected counts) |
-| `core.view_costs` | Every cost figure: batch costs and `/cost/`, lot `unit_cost`, printer cost and wear fields, stock value, price suggestion |
+| `core.view_costs` | Every cost figure: batch costs and `/cost/`, lot `unit_cost`, printer cost and wear fields, spool `cost_per_kg` (it can still be entered when adding a spool), stock value, price suggestion |
 | `inventory.adjust_stocklot` | Adjust a lot's count |
 | `sales.confirm_salesorder`, `sales.cancel_salesorder`, `sales.ship_salesorder` | The order actions |
 | `fulfilment.mark_return_shipment`, `fulfilment.restock_shipment` | Returns |
@@ -33,7 +33,7 @@ Set by the roles migration and by `manage.py create_roles` (which `--reset` puts
 | Owner | Everything. The owner's own login is a superuser; the group is for a second owner login |
 | Production Manager | The production module only: view products and printers; view, add and change spools; view and plan batches, `run_printbatch`, `qc_printbatch`; view stock and lots; view lithophane units and `reject_lithophane`. No orders, shipments, customers, channels, listings, settings, audit or costs |
 | Packing | View products, orders, shipments, stock and lots; `ship_salesorder`, `mark_return_shipment`, `restock_shipment` |
-| Support | View products, orders and shipments; create orders, `confirm_salesorder`, `cancel_salesorder`; view, add and change customers; `mark_return_shipment`; view lithophane units, `upload_lithophane`, `approve_lithophane` |
+| Support | View products, orders and shipments; create orders, `confirm_salesorder`, `cancel_salesorder`; view, add and change customers; `mark_return_shipment`; view lithophane units, `upload_lithophane`, `approve_lithophane`; view stock and lots |
 
 ## Rules
 
@@ -41,7 +41,7 @@ Set by the roles migration and by `manage.py create_roles` (which `--reset` puts
 - An audit log records who did what and when, for batches, stock changes and order edits.
 - Customer logins are handled by the store platform and are kept completely separate from staff logins.
 - New roles are added by combining permissions, not by changing code.
-- Changes to a role's permissions, or to a user's roles, made in Django admin are written to the audit log (`auth_group`, `auth_user`).
+- Changes to a role's permissions, or to a user's roles, made in Django admin, and group changes made by `create_roles`, are written to the audit log (`auth_group`, `auth_user`).
 - The Django admin (`/admin/`, superusers) is a back office only: catalog, channels and customers can be added and edited there (each save is audited, nothing is deleted); stock, batches, orders, shipments, lithophane units, listings, settings and the logs are view-only, so it can never bypass the stock services, the status actions or the audit log.
 
 ## Open questions

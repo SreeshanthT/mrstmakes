@@ -18,7 +18,7 @@ SECTION_PERMS = {
     "printing_now": "production.view_printbatch",
     "printers": "production.view_printbatch",
     "orders_by_status": "sales.view_salesorder",
-    "ready_to_pack": "sales.view_salesorder",
+    "ready_to_pack": "sales.ship_salesorder",  # the packing queue
     "low_stock": "production.view_printbatch",
     "low_spools": "production.view_printbatch",
     "reject_rate": "production.view_printbatch",

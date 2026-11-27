@@ -32,6 +32,7 @@ DEFAULT_ROLES = {
         "sales.cancel_salesorder", "sales.view_customer", "sales.add_customer", "sales.change_customer",
         "fulfilment.view_shipment", "fulfilment.mark_return_shipment",
         "fulfilment.view_lithophaneunit", "fulfilment.upload_lithophane", "fulfilment.approve_lithophane",
+        "inventory.view_stocklot",
     ),
 }
 
@@ -49,11 +50,12 @@ def _permissions(Permission, names):
     return found
 
 
-def sync_roles(*, reset=False, Group=None, Permission=None) -> dict:
+def sync_roles(*, reset=False, Group=None, Permission=None, audit_log=None) -> dict:
     """Create the default groups. A new group gets its default set; with reset=True an existing group
     is put back to exactly its default set. Otherwise existing groups are left as the Owner set them,
     except the Owner group, which is always topped up to every permission.
-    Returns {group name: "created" | "reset" | "kept"}. Group/Permission can be historical models."""
+    Returns {group name: "created" | "reset" | "kept"}. Group/Permission can be historical models.
+    With audit_log (apps.core.audit.log), every group whose set changed gets an audit row."""
     if Group is None:
         from django.contrib.auth.models import Group
     if Permission is None:
@@ -63,6 +65,12 @@ def sync_roles(*, reset=False, Group=None, Permission=None) -> dict:
         for name, perms in DEFAULT_ROLES.items():
             group, created = Group.objects.get_or_create(name=name)
             if created or reset or perms == ALL:  # the Owner always has every permission
-                group.permissions.set(_permissions(Permission, perms))
+                wanted = _permissions(Permission, perms)
+                before = set(group.permissions.values_list("pk", flat=True))
+                group.permissions.set(wanted)
+                if audit_log is not None and before != {p.pk for p in wanted}:
+                    audit_log(None, "update", "auth_group", group.pk, {"permission_count": len(before)},
+                              {"permission_count": len(wanted),
+                               "via": "create_roles --reset" if reset else "create_roles"})
             result[name] = "created" if created else ("reset" if reset else "kept")
     return result

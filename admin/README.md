@@ -23,7 +23,7 @@ Staff sign in with their Ops core username and password (`POST /api/v1/auth/logi
 
 One panel serves every role. What a user sees follows their Django permissions from `/me/` (`src/auth/permissions.ts`), not the role name, so a role changed in Django admin changes the panel too:
 
-- the panel opens with `production.view_printbatch`; without it the user sees a "no access yet" page;
+- the panel opens with `production.view_printbatch`, `catalog.view_product` and `catalog.view_printer` (every screen reads them); without them the user sees a "no access yet" page;
 - each menu item and screen needs its view permission, and a screen opened by URL without it shows "No access";
 - buttons follow their permission: Plan batch (`add_printbatch`), Start, Finish and Cancel (`run_printbatch`), QC (`qc_printbatch`), add and edit spool, add and edit printer (also `core.view_costs`, since the printer form holds the cost figures);
 - cost figures and the cost panel need `core.view_costs`.

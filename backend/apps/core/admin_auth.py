@@ -53,6 +53,14 @@ class AuditedUserAdmin(_AuditListChange, UserAdmin):
                       {"user_permissions": perms_after, "via": "admin"})
 
 
+def _superusers_only(request):
+    # the back office is for superusers (docs/03): an is_staff login, even one in the Owner group, cannot
+    # open it, so nobody can make themselves a superuser through a role
+    return request.user.is_active and request.user.is_superuser
+
+
+admin.site.has_permission = _superusers_only
+
 admin.site.unregister(Group)
 admin.site.register(Group, AuditedGroupAdmin)
 admin.site.unregister(User)
