@@ -181,7 +181,7 @@ The shop's printer bridge (docs/02) calls these with `Authorization: Bridge <tok
 | Method and path | What it does |
 |---|---|
 | GET `/bridge/printers/` | Active printers with `connection=bambu_lan`: `id`, `code`, `model`, `host`, `serial_no`, `access_code` (decrypted; `null` when it can no longer be read because the key changed) |
-| POST `/bridge/status/` | Body `{"reports": [...]}`, 1 to 50 reports, each `printer` (id), `state`, `reported_at`, and optional `job_name`, `job_file`, `progress_pct`, `layer`, `total_layers`, `remaining_min`, `nozzle_temp`, `bed_temp`, `error_code`, `estimate_minutes`, `estimate_grams` (`{slot: grams}`). All or nothing: a printer that is not an active LAN printer is a 400 and nothing is stored. A report older than the stored one is skipped. Answers `{"applied": n}` |
+| POST `/bridge/status/` | Body `{"reports": [...]}`, 1 to 50 reports, each `printer` (id), `state`, `reported_at`, and optional `job_name`, `job_file`, `progress_pct`, `layer`, `total_layers`, `remaining_min`, `nozzle_temp`, `bed_temp`, `error_code`, `estimate_minutes`, `estimate_grams` (`{slot: grams}`). All or nothing: a printer that is not an active LAN printer is a 400 and nothing is stored. A report older than the stored one is skipped (the printer still counts as heard from); one dated more than 2 minutes ahead of the server is a 400. Answers `{"applied": n}`. Changes to a printer's connection, host, serial or access code are audited (the code only as set, not set or replaced) |
 
 ## Webhooks and integrations
 

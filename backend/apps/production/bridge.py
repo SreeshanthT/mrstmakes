@@ -2,6 +2,7 @@
 (`Authorization: Bridge <token>`), which works here only; staff tokens do not work here."""
 import hashlib
 import secrets
+from datetime import timedelta
 
 from django.utils import timezone
 from rest_framework import serializers
@@ -19,6 +20,7 @@ from .models import Bridge, PrinterLiveStatus
 
 KEYWORD = "Bridge"
 MAX_REPORTS = 50
+MAX_CLOCK_AHEAD = timedelta(minutes=2)  # a report dated later than this is refused
 
 
 def hash_token(token: str) -> str:
@@ -88,6 +90,12 @@ class ReportSerializer(serializers.Serializer):
     estimate_minutes = serializers.IntegerField(min_value=0, required=False, allow_null=True, default=None)
     estimate_grams = serializers.DictField(child=serializers.DecimalField(max_digits=8, decimal_places=2, min_value=0),
                                            required=False, default=dict)
+
+    def validate_reported_at(self, value):
+        # a report from the future would block every real report after it (newest wins)
+        if value > timezone.now() + MAX_CLOCK_AHEAD:
+            raise serializers.ValidationError("This report is dated in the future: check the bridge PC's clock.")
+        return value
 
 
 class StatusSerializer(serializers.Serializer):

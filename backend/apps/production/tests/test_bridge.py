@@ -54,6 +54,31 @@ class PrinterConnectionTests(APITestCase):
     def test_only_change_printer_may_set_the_connection(self):
         self.client.force_authenticate(make_user("maker", "Production"))
         self.assertEqual(self.patch(LAN).status_code, 403)
+        printer = Printer.objects.get(pk=self.printer.pk)
+        self.assertEqual((printer.connection, printer.access_code_enc), ("none", ""))
+
+    def test_connection_changes_are_audited_without_the_code(self):
+        from apps.core.models import AuditLog
+
+        self.patch(LAN)
+        row = AuditLog.objects.filter(table_name="catalog_printer", row_id=str(self.printer.pk)).latest("id")
+        self.assertEqual((row.after_json["connection"], row.after_json["access_code_set"]), ("bambu_lan", True))
+        self.assertNotIn("a1B2c3D4", str(row.after_json) + str(row.before_json))
+        self.patch({"access_code": "Z9y8X7w6"})  # replaced: same "set" flag, still recorded
+        row = AuditLog.objects.filter(table_name="catalog_printer", row_id=str(self.printer.pk)).latest("id")
+        self.assertTrue(row.after_json["access_code_replaced"])
+        count = AuditLog.objects.filter(table_name="catalog_printer").count()
+        self.patch({"name": "Renamed"})  # not a connection change
+        self.assertEqual(AuditLog.objects.filter(table_name="catalog_printer").count(), count)
+
+    def test_a_bad_code_key_fails_the_system_check(self):
+        from django.test import override_settings
+
+        from apps.catalog.apps import check_printer_code_key
+
+        with override_settings(PRINTER_CODE_KEY="not-a-fernet-key"):
+            self.assertEqual([e.id for e in check_printer_code_key()], ["catalog.E001"])
+        self.assertEqual(check_printer_code_key(), [])
 
 
 class BridgeApiTests(APITestCase):
@@ -112,6 +137,16 @@ class BridgeApiTests(APITestCase):
         self.assertEqual(res.data["applied"], 0)
         self.assertEqual(PrinterLiveStatus.objects.get().progress_pct, 50)
 
+    def test_a_report_from_the_future_is_refused_and_skipped_ones_keep_the_printer_online(self):
+        self.as_bridge()
+        res = self.post(self.report(reported_at=(timezone.now() + timedelta(minutes=10)).isoformat()))
+        self.assertEqual(res.status_code, 400)
+        now = timezone.now()
+        self.post(self.report(reported_at=now.isoformat()))
+        PrinterLiveStatus.objects.update(received_at=now - timedelta(seconds=90))
+        self.assertEqual(self.post(self.report(reported_at=now.isoformat())).data["applied"], 0)
+        self.assertGreater(PrinterLiveStatus.objects.get().received_at, now - timedelta(seconds=5))
+
     def test_unknown_or_unconnected_printer_stores_nothing(self):
         self.as_bridge()
         other = Printer.objects.get(code="A1-02")
@@ -150,6 +185,10 @@ class BridgeApiTests(APITestCase):
         self.assertEqual(self.client.get("/api/v1/bridge/printers/").status_code, 200)
         call_command("create_bridge", "shop-pc", "--deactivate", stdout=StringIO())
         self.assertEqual(self.client.get("/api/v1/bridge/printers/").status_code, 401)
+        call_command("create_bridge", "shop-pc", "--rotate", stdout=StringIO())  # rotating keeps it off
+        self.assertFalse(Bridge.objects.get().active)
+        call_command("create_bridge", "shop-pc", "--activate", stdout=StringIO())
+        self.assertTrue(Bridge.objects.get().active)
         self.assertNotIn(fresh, Bridge.objects.get().token_hash)
 
     def test_printer_list_query_count_does_not_grow(self):

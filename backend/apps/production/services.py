@@ -338,7 +338,9 @@ def record_statuses(*, bridge, reports: list[dict]) -> int:
     LAN printer, or nothing is stored. A report older than the stored one is skipped (they can arrive
     out of order after a reconnect). Returns how many reports were applied."""
     ids = {r["printer"] for r in reports}
-    printers = {p.pk: p for p in Printer.objects.filter(pk__in=ids, active=True, connection=Printer.Connection.BAMBU_LAN)}
+    # lock the printers first: their status rows may not exist yet, and two posts must not both create one
+    printers = {p.pk: p for p in Printer.objects.select_for_update()
+                .filter(pk__in=ids, active=True, connection=Printer.Connection.BAMBU_LAN).order_by("pk")}
     unknown = sorted(ids - set(printers))
     if unknown:
         raise DomainError("validation_error", "Some printers are not connected printers",
@@ -348,6 +350,8 @@ def record_statuses(*, bridge, reports: list[dict]) -> int:
     for report in sorted(reports, key=lambda r: r["reported_at"]):
         row = current.get(report["printer"])
         if row is not None and row.reported_at >= report["reported_at"]:
+            # nothing newer, but the bridge did hear from the printer: keep it shown online
+            PrinterLiveStatus.objects.filter(pk=row.pk).update(received_at=timezone.now())
             continue
         values = {f: report[f] for f in STATUS_FIELDS}
         values["estimate_grams"] = {str(k): str(v) for k, v in values["estimate_grams"].items()}
