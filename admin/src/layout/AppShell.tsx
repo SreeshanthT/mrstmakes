@@ -1,11 +1,13 @@
 import { NavLink, Outlet } from 'react-router'
 import { useAuth, useUser } from '../auth/AuthContext'
+import { can, PERM, type Perm } from '../auth/permissions'
 
-const MENU = [
-  { to: '/', label: 'Dashboard', end: true },
-  { to: '/batches', label: 'Batches' },
-  { to: '/printers', label: 'Printers' },
-  { to: '/spools', label: 'Spools' },
+/** Each menu item needs a permission; the menu shows only what the signed-in user can open. */
+const MENU: { to: string; label: string; perm: Perm; end?: boolean }[] = [
+  { to: '/', label: 'Dashboard', perm: PERM.viewBatches, end: true },
+  { to: '/batches', label: 'Batches', perm: PERM.viewBatches },
+  { to: '/printers', label: 'Printers', perm: PERM.viewPrinters },
+  { to: '/spools', label: 'Spools', perm: PERM.viewSpools },
 ]
 
 export default function AppShell() {
@@ -27,7 +29,7 @@ export default function AppShell() {
       </header>
       <div className="app-body">
         <nav className="app-nav" aria-label="Main">
-          {MENU.map((item) => (
+          {MENU.filter((item) => can(user, item.perm)).map((item) => (
             <NavLink key={item.to} to={item.to} end={item.end}>
               {item.label}
             </NavLink>

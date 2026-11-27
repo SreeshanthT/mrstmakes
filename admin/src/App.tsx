@@ -1,6 +1,8 @@
 import { Navigate, Route, Routes } from 'react-router'
 import { AuthProvider } from './auth/AuthContext'
+import { PERM } from './auth/permissions'
 import RequireAuth from './auth/RequireAuth'
+import RequirePerm from './auth/RequirePerm'
 import AppShell from './layout/AppShell'
 import DashboardPage from './pages/dashboard/DashboardPage'
 import LoginPage from './pages/LoginPage'
@@ -24,10 +26,31 @@ export default function App() {
         >
           <Route index element={<DashboardPage />} />
           <Route path="batches" element={<BatchesPage />} />
-          <Route path="batches/new" element={<PlanBatchPage />} />
+          <Route
+            path="batches/new"
+            element={
+              <RequirePerm perm={PERM.planBatch}>
+                <PlanBatchPage />
+              </RequirePerm>
+            }
+          />
           <Route path="batches/:id" element={<BatchDetailPage />} />
-          <Route path="printers" element={<PrintersPage />} />
-          <Route path="spools" element={<SpoolsPage />} />
+          <Route
+            path="printers"
+            element={
+              <RequirePerm perm={PERM.viewPrinters}>
+                <PrintersPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="spools"
+            element={
+              <RequirePerm perm={PERM.viewSpools}>
+                <SpoolsPage />
+              </RequirePerm>
+            }
+          />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>

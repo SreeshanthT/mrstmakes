@@ -5,7 +5,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.catalog.models import Product
-from apps.core.permissions import ANY, OWNER, PACKING, PRODUCTION
+from apps.core.permissions import crud_perms
 
 from . import services
 from .models import StockLot
@@ -15,7 +15,7 @@ from .serializers import AdjustSerializer, LotSerializer, MovementSerializer
 class StockView(APIView):
     """GET /stock/ : available stock per product (on hand minus reserved)."""
 
-    roles_by_action = {"*": ANY}
+    perms_by_action = {"get": "inventory.view_stocklot"}
 
     def get(self, request):
         totals = {
@@ -38,7 +38,10 @@ class StockView(APIView):
 class LotViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = StockLot.objects.select_related("product").order_by("-id")
     serializer_class = LotSerializer
-    roles_by_action = {"*": {OWNER, PRODUCTION, PACKING}, "adjust": {OWNER}}
+    perms_by_action = {
+        **crud_perms("inventory", "stocklot", read_only=True), "movements": "inventory.view_stocklot",
+        "adjust": "inventory.adjust_stocklot",
+    }
 
     @action(detail=True, methods=["get"])
     def movements(self, request, pk=None):

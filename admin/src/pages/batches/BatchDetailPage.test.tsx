@@ -62,6 +62,15 @@ describe('batch detail', () => {
     expect(posts(calls).map((c) => c.path)).toEqual(['/batches/7/start/'])
   })
 
+  it('hides the actions from a user who may only look at batches', async () => {
+    const viewer = { id: 9, username: 'viewer', role: 'Viewer', permissions: ['production.view_printbatch', 'catalog.view_product', 'catalog.view_printer'] }
+    server(viewer, makeBatch())
+    renderApp('/batches/7', { token: 't' })
+    expect(await screen.findByRole('heading', { name: 'MSM-20261125-P1-02' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Start printing' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /cancel/i })).not.toBeInTheDocument()
+  })
+
   it('shows printer_not_free from Start in a banner', async () => {
     server(OWNER, makeBatch(), {
       'POST /batches/7/start/': apiError(409, 'printer_not_free', 'Printer A1-01 is busy'),

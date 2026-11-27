@@ -121,7 +121,7 @@ SHIPPING_ALLOW_FAKE = os.environ.get("SHIPPING_ALLOW_FAKE", "1" if DEBUG else "0
 
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": ["rest_framework.authentication.TokenAuthentication"],
-    # Deny by default: every view must declare roles_by_action.
+    # Deny by default: every view must declare perms_by_action (Django permissions per action).
     "DEFAULT_PERMISSION_CLASSES": ["apps.core.permissions.RolePermission"],
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
     "PAGE_SIZE": 25,

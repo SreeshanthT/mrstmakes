@@ -18,6 +18,7 @@ class StockLot(TimeStamped):
     unit_cost = models.DecimalField(max_digits=12, decimal_places=2, default=0)
 
     class Meta:
+        permissions = [("adjust_stocklot", "Can adjust stock lot counts")]
         indexes = [models.Index(fields=["product"])]
         constraints = [
             models.CheckConstraint(condition=models.Q(on_hand__gte=0), name="lot_on_hand_nonneg"),

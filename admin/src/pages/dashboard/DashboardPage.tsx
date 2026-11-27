@@ -2,6 +2,8 @@ import { useMemo, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { api, formErrorMessage } from '../../api/client'
 import type { Dashboard, LowSpool, LowStock, PrintingNow, Product, RejectRate } from '../../api/types'
+import { useUser } from '../../auth/AuthContext'
+import { can, PERM } from '../../auth/permissions'
 import { formatDateTime, formatDuration, formatGrams, formatMoney } from '../../format'
 import { useApiData } from '../../hooks/useApiData'
 import { Button } from '../../ui/Button'
@@ -27,6 +29,7 @@ const ORDER_LABELS: Record<string, string> = {
 
 /** The production home page: what is printing, what to print next, what is running low. */
 export default function DashboardPage() {
+  const canPlan = can(useUser(), PERM.planBatch)
   const dash = useApiData((signal) => api.get<Dashboard>('/dashboard/', { signal }))
   // only for the low-stock plan links: the dashboard names products by SKU
   const products = useApiData((signal) => api.getAll<Product>('/products/', { signal }))
@@ -132,7 +135,7 @@ export default function DashboardPage() {
                     header: '',
                     render: (r) => {
                       const id = idBySku.get(r.product)
-                      return id ? (
+                      return canPlan && id ? (
                         <Link to={`/batches/new?product=${id}`}>
                           Plan batch<span className="visually-hidden"> of {r.product}</span>
                         </Link>

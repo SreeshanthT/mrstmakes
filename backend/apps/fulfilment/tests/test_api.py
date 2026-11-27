@@ -27,11 +27,15 @@ class ShipmentApiTests(ShipFixture, APITestCase):
         self.client.force_authenticate(self.users[role])
         return self.client.get(url, params or {})
 
-    def test_every_role_can_list_and_read(self):
-        for role in ROLES:
+    def test_roles_with_shipments_can_list_and_read(self):
+        for role in ("Owner", "Packing", "Support"):
             res = self.get(role, "/api/v1/shipments/")
             self.assertEqual((res.status_code, res.data["count"]), (200, 2), role)
             self.assertEqual(self.get(role, f"/api/v1/shipments/{self.first.pk}/").status_code, 200, role)
+
+    def test_production_manager_cannot_read_shipments(self):
+        self.assertEqual(self.get("Production", "/api/v1/shipments/").status_code, 403)
+        self.assertEqual(self.get("Production", f"/api/v1/shipments/{self.first.pk}/").status_code, 403)
 
     def test_anonymous_refused_and_read_only(self):
         res = self.client.get("/api/v1/shipments/")
@@ -82,7 +86,7 @@ class ShipmentApiTests(ShipFixture, APITestCase):
         now = timezone.now()
         for hours, status in ((3, "picked_up"), (1, "out_for_delivery"), (2, "in_transit")):
             ShipmentEvent.objects.create(shipment=self.first, status=status, occurred_at=now - timedelta(hours=hours))
-        events = self.get("Production", f"/api/v1/shipments/{self.first.pk}/").data["events"]
+        events = self.get("Packing", f"/api/v1/shipments/{self.first.pk}/").data["events"]
         self.assertEqual([e["status"] for e in events], ["out_for_delivery", "in_transit", "picked_up"])
 
     def test_unshipped_rows_sort_last_and_ordering_is_limited(self):

@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from apps.core.permissions import context_is_owner
+from apps.core.permissions import can_see_costs
 
 from .models import FilamentSpool, Printer, Product
 
@@ -33,7 +33,7 @@ class PrinterSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        if not context_is_owner(self.context):  # printer costs are owner-only, like every other cost figure
+        if not can_see_costs(self.context):  # printer costs need core.view_costs, like every other cost figure
             for name in Printer.COST_FIELDS:
                 data.pop(name, None)
         return data
@@ -48,3 +48,9 @@ class FilamentSpoolSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         validated_data["grams_left"] = validated_data["grams_initial"]
         return super().create(validated_data)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if not can_see_costs(self.context):  # entered when a spool is added, read back only with core.view_costs
+            data.pop("cost_per_kg", None)
+        return data

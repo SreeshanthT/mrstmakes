@@ -21,15 +21,24 @@ npm run dev          # http://localhost:5173, /api is forwarded to Django
 
 Staff sign in with their Ops core username and password (`POST /api/v1/auth/login/`). The token is kept in the browser's `localStorage` and sent as `Authorization: Token <key>`; a saved token is checked with `GET /api/v1/me/` when the panel opens, and any 401 ends the session and shows the login page.
 
+One panel serves every role. What a user sees follows their Django permissions from `/me/` (`src/auth/permissions.ts`), not the role name, so a role changed in Django admin changes the panel too:
+
+- the panel opens with `production.view_printbatch`, `catalog.view_product` and `catalog.view_printer` (every screen reads them); without them the user sees a "no access yet" page;
+- each menu item and screen needs its view permission, and a screen opened by URL without it shows "No access";
+- buttons follow their permission: Plan batch (`add_printbatch`), Start, Finish and Cancel (`run_printbatch`), QC (`qc_printbatch`), add and edit spool, add and edit printer (also `core.view_costs`, since the printer form holds the cost figures);
+- cost figures and the cost panel need `core.view_costs`.
+
+With the default roles:
+
 | Role | In this panel |
 |---|---|
 | Owner | Every production screen, including cost figures |
-| Production | Production screens without costs |
+| Production Manager | Production screens without costs; printers are read only |
 | Packing, Support | A "no access yet" page (their screens come later) |
 
 ## Screens
 
-| Screen | Owner | Production |
+| Screen | Owner | Production Manager |
 |---|---|---|
 | Dashboard (home) | Printing now, printers, low stock with "print N more" and a plan link, low spools, rejects (30 days), ledger check, orders, stock value | Same, without orders, stock value and unit costs |
 | Printers | List, add, edit, including the wear figures (purchase cost, parts budget, resale value, life hours) and the wear per print hour | List without costs |
@@ -44,7 +53,7 @@ Grams left is never typed in: a new spool starts full and only batches reduce it
 | Folder | What is in it |
 |---|---|
 | `src/api/` | Typed `fetch` client, `ApiError` (the shared error shape), field-error helpers |
-| `src/auth/` | Session (`AuthProvider`), token storage, route guard, role rules |
+| `src/auth/` | Session (`AuthProvider`), token storage, route guards, permission rules |
 | `src/layout/` | App shell: header and side menu |
 | `src/pages/` | Screens, one folder per area (`dashboard/`, `printers/`, `spools/`, `batches/`) |
 | `src/hooks/` | `useApiData`: load, error, reload |

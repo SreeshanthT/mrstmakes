@@ -1,16 +1,27 @@
 from datetime import timedelta
 from decimal import Decimal
 
-from django.contrib.auth.models import Group, User
+from django.contrib.auth.models import Group, Permission, User
 from django.utils import timezone
 
 from apps.catalog.models import FilamentSpool, Printer, Product
 from apps.sales.models import Channel, Customer, OrderItem, SalesOrder
 
 
-def make_user(username="owner", role="Owner"):
+ROLE_ALIASES = {"Production": "Production Manager"}  # short name used across the tests
+
+
+def make_user(username="owner", role="Owner", perms=None):
+    """A staff user in `role` (a default group from the roles migration, so it holds its default
+    permissions). With perms=["app.codename", ...] the user gets a fresh group with only those."""
     user = User.objects.create_user(username, password="pw12345")
-    group, _ = Group.objects.get_or_create(name=role)
+    if perms is not None:
+        group = Group.objects.create(name=f"custom-{username}")
+        for name in perms:
+            app_label, codename = name.split(".", 1)
+            group.permissions.add(Permission.objects.get(content_type__app_label=app_label, codename=codename))
+    else:
+        group, _ = Group.objects.get_or_create(name=ROLE_ALIASES.get(role, role))
     user.groups.add(group)
     return user
 

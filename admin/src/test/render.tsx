@@ -23,5 +23,14 @@ export function renderWithRouter(element: ReactElement, path = '/') {
   return { user, ...render(<MemoryRouter initialEntries={[path]}>{element}</MemoryRouter>) }
 }
 
-export const OWNER = { id: 1, username: 'owner', role: 'Owner' }
-export const PRODUCTION = { id: 2, username: 'maker', role: 'Production' }
+/** The panel's permissions as the API's default roles hand them out (backend apps/core/roles.py). */
+export const PRODUCTION_PERMS = [
+  'catalog.add_filamentspool', 'catalog.change_filamentspool', 'catalog.view_filamentspool', 'catalog.view_printer',
+  'catalog.view_product', 'fulfilment.reject_lithophane', 'fulfilment.view_lithophaneunit',
+  'inventory.view_stocklot', 'production.add_printbatch', 'production.qc_printbatch', 'production.run_printbatch',
+  'production.view_printbatch',
+]
+const OWNER_PERMS = [...PRODUCTION_PERMS, 'catalog.add_printer', 'catalog.change_printer', 'core.view_costs'].sort()
+
+export const OWNER = { id: 1, username: 'owner', role: 'Owner', permissions: OWNER_PERMS }
+export const PRODUCTION = { id: 2, username: 'maker', role: 'Production Manager', permissions: PRODUCTION_PERMS }

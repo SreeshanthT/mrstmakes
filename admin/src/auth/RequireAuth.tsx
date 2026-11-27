@@ -4,7 +4,7 @@ import NoAccessPage from '../pages/NoAccessPage'
 import { ErrorBanner } from '../ui/ErrorBanner'
 import { Loading } from '../ui/Loading'
 import { useAuth } from './AuthContext'
-import { canUsePanel } from './roles'
+import { canUsePanel } from './permissions'
 
 export default function RequireAuth({ children }: { children: ReactNode }) {
   const { state, retry } = useAuth()
@@ -22,6 +22,6 @@ export default function RequireAuth({ children }: { children: ReactNode }) {
   if (state.status === 'anonymous') {
     return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />
   }
-  if (!canUsePanel(state.user.role)) return <NoAccessPage />
+  if (!canUsePanel(state.user)) return <NoAccessPage />
   return <>{children}</>
 }

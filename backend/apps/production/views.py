@@ -2,7 +2,7 @@ from rest_framework import mixins, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
-from apps.core.permissions import OWNER, PRODUCTION
+from apps.core.permissions import VIEW_COSTS, crud_perms
 from apps.inventory.serializers import LotSerializer
 
 from . import services
@@ -18,7 +18,12 @@ class BatchViewSet(
     queryset = PrintBatch.objects.select_related("printer", "product").prefetch_related("lithophane_units").order_by("-id")
     serializer_class = BatchSerializer
     search_fields = ["batch_no", "product__sku"]
-    roles_by_action = {"*": {OWNER, PRODUCTION}, "cost": {OWNER}}
+    perms_by_action = {
+        **crud_perms("production", "printbatch", read_only=True), "create": "production.add_printbatch",
+        "start": "production.run_printbatch", "finish": "production.run_printbatch",
+        "cancel": "production.run_printbatch", "qc": "production.qc_printbatch",
+        "cost": ("production.view_printbatch", VIEW_COSTS),
+    }
 
     def get_queryset(self):
         qs = super().get_queryset()

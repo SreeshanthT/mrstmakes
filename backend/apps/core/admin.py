@@ -1,5 +1,6 @@
 from django.contrib import admin
 
+from . import admin_auth  # noqa: F401  (audited Group and User admin)
 from .admin_base import ReadOnlyAdmin
 from .models import AuditLog, IdempotencyKey, Setting, SyncEvent
 
