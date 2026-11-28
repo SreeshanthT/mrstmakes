@@ -6,5 +6,7 @@ router = DefaultRouter()
 router.register("products", views.ProductViewSet, basename="product")
 router.register("printers", views.PrinterViewSet, basename="printer")
 router.register("spools", views.FilamentSpoolViewSet, basename="spool")
+router.register("parts", views.ProductPartViewSet, basename="part")
+router.register("aliases", views.PartAliasViewSet, basename="alias")
 
 urlpatterns = router.urls

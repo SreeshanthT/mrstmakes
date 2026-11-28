@@ -2,7 +2,7 @@ from rest_framework import serializers
 
 from apps.core.permissions import can_see_costs
 
-from .models import FilamentSpool, Printer, Product
+from .models import FilamentSpool, PartAlias, Printer, Product, ProductPart
 from .secrets import encrypt_code
 
 
@@ -75,3 +75,21 @@ class FilamentSpoolSerializer(serializers.ModelSerializer):
         if not can_see_costs(self.context):  # entered when a spool is added, read back only with core.view_costs
             data.pop("cost_per_kg", None)
         return data
+
+
+class PartAliasSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = PartAlias
+        fields = ["id", "part", "alias", "created_at"]
+        read_only_fields = ["part", "created_at"]
+
+
+class ProductPartSerializer(serializers.ModelSerializer):
+    aliases = PartAliasSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = ProductPart
+        fields = ["id", "product", "name", "qty_per_product", "weight_g", "active", "aliases", "created_at",
+                  "updated_at"]
+        read_only_fields = ["product", "created_at", "updated_at"]
+        extra_kwargs = {"qty_per_product": {"min_value": 1}, "weight_g": {"min_value": 0}}

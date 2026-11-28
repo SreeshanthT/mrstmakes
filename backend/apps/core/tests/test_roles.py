@@ -18,7 +18,15 @@ MISSING = 999999  # a row that does not exist: allowed -> 404 (or 400), refused 
 # (method, path) -> roles that may call it. Owner is always allowed (every permission).
 MATRIX = {
     ("get", "/products/"): {"Production", "Packing", "Support"},
-    ("post", "/products/"): set(),
+    ("post", "/products/"): {"Production"},
+    ("patch", f"/products/{MISSING}/"): {"Production"},
+    ("get", f"/products/{MISSING}/parts/"): {"Production"},
+    ("post", f"/products/{MISSING}/parts/"): {"Production"},
+    ("get", f"/parts/{MISSING}/"): {"Production"},
+    ("patch", f"/parts/{MISSING}/"): {"Production"},
+    ("get", f"/parts/{MISSING}/aliases/"): {"Production"},
+    ("post", f"/parts/{MISSING}/aliases/"): {"Production"},
+    ("delete", f"/aliases/{MISSING}/"): {"Production"},
     ("get", "/printers/"): {"Production"},
     ("post", "/printers/"): set(),
     ("patch", f"/printers/{MISSING}/"): set(),

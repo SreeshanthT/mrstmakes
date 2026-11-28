@@ -1,5 +1,13 @@
 """Catalog rules that are more than plain edits."""
+from decimal import Decimal
+
+from django.db import transaction
+from rest_framework.exceptions import NotFound
+
 from apps.core import audit
+from apps.core.exceptions import DomainError
+
+from .models import PartAlias, Product, ProductPart
 
 CONNECTION_FIELDS = ("connection", "host", "serial_no")
 
@@ -23,3 +31,98 @@ def audit_connection_change(*, actor, printer, before: dict | None):
     audit.log(actor, "update" if before is not None else "create", "catalog_printer", printer.pk,
               {k: old.get(k) for k in changed},
               {**{k: after[k] for k in changed}, "access_code_replaced": code_replaced, "what": "connection"})
+
+
+# --- product parts (docs/04 "Products and parts") -------------------------------------------------
+
+PART_FIELDS = ("name", "qty_per_product", "weight_g", "active")
+
+
+def _part_snapshot(part) -> dict:
+    return {f: format(Decimal(getattr(part, f)), ".2f") if f == "weight_g" else getattr(part, f) for f in PART_FIELDS}
+
+
+def _clean_name(value: str, field: str) -> str:
+    value = " ".join((value or "").split())
+    if not value:
+        raise DomainError("validation_error", "Some inputs are not valid", {field: ["This field may not be blank."]},
+                          status_code=400)
+    return value
+
+
+def _locked_product(product_id):
+    product = Product.objects.select_for_update().filter(pk=product_id, deleted_at__isnull=True).first()
+    if product is None:
+        raise NotFound("Product not found.")
+    return product
+
+
+def _check_name_free(product, name, exclude_pk=None):
+    clash = ProductPart.objects.filter(product=product, name__iexact=name).exclude(pk=exclude_pk)
+    if clash.exists():
+        raise DomainError("duplicate_name", f"{product.sku} already has a part called {name}.",
+                          {"name": ["A part with this name already exists (any case)."]}, status_code=400)
+
+
+@transaction.atomic
+def create_part(*, actor, product_id, name, qty_per_product, weight_g=0, active=True):
+    product = _locked_product(product_id)
+    if product.tracking_level == Product.Tracking.UNIT:
+        raise DomainError("parts_not_allowed", "Unit-tracked products (lithophane) cannot have parts.",
+                          status_code=400)
+    name = _clean_name(name, "name")
+    _check_name_free(product, name)
+    part = ProductPart.objects.create(product=product, name=name, qty_per_product=qty_per_product,
+                                      weight_g=weight_g, active=active)
+    audit.log(actor, "create", "catalog_productpart", part.pk, None, _part_snapshot(part))
+    return part
+
+
+@transaction.atomic
+def update_part(*, actor, part_id, **changes):
+    part = ProductPart.objects.select_related("product").filter(pk=part_id).first()
+    if part is None:
+        raise NotFound("Part not found.")
+    _locked_product(part.product_id)
+    part = ProductPart.objects.select_for_update().get(pk=part_id)
+    before = _part_snapshot(part)
+    if "name" in changes:
+        changes["name"] = _clean_name(changes["name"], "name")
+        _check_name_free(part.product, changes["name"], exclude_pk=part.pk)
+    for field, value in changes.items():
+        if field in PART_FIELDS:
+            setattr(part, field, value)
+    part.save()
+    after = _part_snapshot(part)
+    changed = [k for k in after if after[k] != before[k]]
+    if changed:
+        audit.log(actor, "update", "catalog_productpart", part.pk,
+                  {k: before[k] for k in changed}, {k: after[k] for k in changed})
+    return part
+
+
+@transaction.atomic
+def add_alias(*, actor, part_id, alias):
+    part = ProductPart.objects.filter(pk=part_id).first()
+    if part is None:
+        raise NotFound("Part not found.")
+    product = _locked_product(part.product_id)
+    alias = _clean_name(alias, "alias")
+    existing = PartAlias.objects.filter(product=product, alias__iexact=alias).select_related("part").first()
+    if existing is not None:
+        if existing.part_id == part.pk:
+            return existing  # already remembered for this part
+        raise DomainError("duplicate_alias", f"{alias} already means {existing.part.name} on {product.sku}.",
+                          {"alias": ["This name already belongs to another part of the product."]}, status_code=400)
+    row = PartAlias.objects.create(part=part, product=product, alias=alias)
+    audit.log(actor, "create", "catalog_partalias", row.pk, None, {"part": part.pk, "alias": alias})
+    return row
+
+
+@transaction.atomic
+def remove_alias(*, actor, alias_id):
+    row = PartAlias.objects.select_for_update().filter(pk=alias_id).first()
+    if row is None:
+        raise NotFound("Alias not found.")
+    audit.log(actor, "delete", "catalog_partalias", row.pk, {"part": row.part_id, "alias": row.alias}, None)
+    row.delete()
