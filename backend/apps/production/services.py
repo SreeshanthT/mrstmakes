@@ -1218,3 +1218,55 @@ def resolve_run(*, actor, run_id, parts: dict, remember=True) -> PrintRun:
     audit.log(actor, "update", "production_printrun", run.pk, {"status": "needs_review"},
               {"status": run.status, "resolved": {n: p.pk for n, p in parts.items()}, "remember": remember})
     return run
+
+
+
+# --- QC per run (docs/04 "Plan, assign, print", step 4) --------------------------------------------
+@transaction.atomic
+def qc_run(*, actor, run_id, lines=None) -> PrintRun:
+    """Good and rejected pieces per line: [{"line": id, "qty_good", "qty_rejected"}]. A failed or stopped
+    run may send none: every piece is then rejected. No stock moves here; the batch close does that."""
+    run = _lock_run(run_id)
+    _expect_run_path(run)
+    if run.status != PrintRun.Status.PRINTED:
+        raise DomainError("wrong_status", f"Run is {run.status}; QC needs a printed run", {"status": run.status})
+    if run.batch.product.tracking_level == run.batch.product.Tracking.UNIT:
+        raise DomainError("unit_qc_required", "Lithophane runs are checked unit by unit when the batch closes")
+    current = {ln.pk: ln for ln in run.lines.select_for_update().order_by("id")}
+    ended_badly = run.outcome in (PrintRun.Outcome.FAILED, PrintRun.Outcome.STOPPED)
+    if lines is None or (not lines and ended_badly):
+        if not ended_badly:
+            raise DomainError("lines_required", "Count the good and rejected pieces of every line",
+                              {"lines": sorted(current)}, status_code=400)
+        lines = [{"line": pk, "qty_good": 0, "qty_rejected": ln.qty_printed - ln.qty_skipped}
+                 for pk, ln in current.items()]
+    given = {}
+    for row in lines:
+        pk = row["line"]
+        if pk not in current:
+            raise DomainError("unknown_line", f"Line {pk} is not on this run", {"line": pk}, status_code=400)
+        if pk in given:
+            raise DomainError("duplicate_line", f"Line {pk} is listed twice", {"line": pk}, status_code=400)
+        given[pk] = row
+    missing = sorted(set(current) - set(given))
+    if missing:
+        raise DomainError("lines_required", "Count the good and rejected pieces of every line", {"lines": missing},
+                          status_code=400)
+    for pk, row in given.items():
+        line = current[pk]
+        if ended_badly and row["qty_good"]:
+            raise DomainError("failed_run_all_rejected", "A failed or stopped run is all rejected: its whole cost is "
+                              "waste (docs/05)", {"line": pk})
+        expected = line.qty_printed - line.qty_skipped
+        if row["qty_good"] + row["qty_rejected"] != expected:
+            raise DomainError("qty_mismatch", f"Good plus rejected must equal the {expected} pieces of this line",
+                              {"line": pk, "expected": expected})
+    for pk, row in given.items():
+        line = current[pk]
+        line.qty_good, line.qty_rejected = row["qty_good"], row["qty_rejected"]
+        line.save(update_fields=["qty_good", "qty_rejected"])
+    run.status = PrintRun.Status.QC_DONE
+    run.save(update_fields=["status", "updated_at"])
+    audit.log(actor, "update", "production_printrun", run.pk, {"status": "printed"},
+              {"status": "qc_done", "lines": {str(pk): [r["qty_good"], r["qty_rejected"]] for pk, r in given.items()}})
+    return run

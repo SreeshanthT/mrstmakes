@@ -44,6 +44,7 @@ MATRIX = {
     ("post", f"/runs/{MISSING}/finish/"): {"Production"},
     ("post", f"/runs/{MISSING}/cancel/"): {"Production"},
     ("post", f"/runs/{MISSING}/resolve/"): {"Production"},
+    ("post", f"/runs/{MISSING}/qc/"): {"Production"},
     ("post", f"/batches/{MISSING}/finish/"): {"Production"},
     ("post", f"/batches/{MISSING}/cancel/"): {"Production"},
     ("post", f"/batches/{MISSING}/qc/"): {"Production"},
