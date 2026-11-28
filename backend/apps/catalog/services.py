@@ -149,3 +149,11 @@ def remove_alias(*, actor, alias_id):
         raise NotFound("Alias not found.")
     audit.log(actor, "delete", "catalog_partalias", row.pk, {"part": row.part_id, "alias": row.alias}, None)
     row.delete()
+
+
+def remember_alias(*, actor, part, object_name):
+    """Remember an object name for `part` (a person picked it on a run), without its file extension
+    and copy suffix, so the next copies of that object match by themselves."""
+    from .matching import base_name
+
+    return add_alias(actor=actor, part_id=part.pk, alias=base_name(object_name))

@@ -99,7 +99,7 @@ When an assigned printer is connected through the printer bridge (docs/02), its 
    - the part name itself (`Leg`);
    - a name ending in `_Leg` or `-Leg` (`DINO-01_Leg`).
 
-   Case, a file extension (`.stl`, `.step`, `.3mf`) and a copy suffix (`_2`, ` (2)`) are ignored. A product without parts takes every object.
+   Case, surrounding spaces, a file extension (`.stl`, `.step`, `.stp`, `.3mf`, `.obj`) and a copy suffix (`_2`, `-2`, ` (2)`) are ignored; the name as written is tried first, so a part called `Leg-1` still matches itself. When several part names end the object name, the longest wins (`DINO-01_Back-Leg` is Back-Leg, not Leg). Parts that are no longer active, and their aliases, match nothing. A product without parts takes every object. A remembered name is saved without its extension and copy suffix, so later copies of that object match too.
 5. **Needs review.** The run waits for a person when:
    - a name matches no part, or a multi-part plate has no objects;
    - the figures cannot be used: no estimate, nothing used, a filament number without a spool, or a spool with too little left.
