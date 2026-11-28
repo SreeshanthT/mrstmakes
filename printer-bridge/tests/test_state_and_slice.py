@@ -110,7 +110,7 @@ def test_objects_and_skipped_ids_belong_to_one_job():
     assert state.report_fields()["skipped_objects"] == ["102", "103"]
     state.merge({"print": {"subtask_name": "cube", "gcode_file": "cube.3mf"}})  # a new job
     fields = state.report_fields()
-    assert (fields["objects"], fields["skipped_objects"]) == ([], [])
+    assert (fields["objects"], fields["skipped_objects"]) == (None, [])  # the new plate is not read yet
 
 
 def test_bad_skipped_lists_are_ignored():
