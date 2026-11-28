@@ -55,8 +55,34 @@ Each endpoint needs the Django permission shown (`app_label.codename`; "view" is
 | POST `/batches/{id}/start/` | Print started; printer becomes busy. Optional body `spools: [{"slot": "1", "spool": <id>}]` (up to 16, each filament number once, spools not empty): which spool feeds each slicer filament number, so a connected printer can finish the batch itself (docs/04). Batch answers carry `job_name`, `job_file`, `slot_spools`, `printer_report` and `finished_by` | `production.run_printbatch` |
 | POST `/batches/{id}/finish/` | Print ended; takes grams used per spool | `production.run_printbatch` |
 | POST `/batches/{id}/qc/` | Good and rejected counts; creates the stock lot. For a lithophane batch send `rejected_units` (ids; empty means all passed) instead: passed units become `qc_done`, the rest `rejected`, the counts follow, **no stock lot is created**, and the orders move to `ready` when all their units passed. Errors: 400 `unit_qc_required` (counts sent for a lithophane batch), `units_not_allowed`, `qty_required`, `unit_not_in_batch` | `production.qc_printbatch` |
-| POST `/batches/{id}/cancel/` | Cancel before QC | `production.run_printbatch` |
+| POST `/batches/{id}/cancel/` | Cancel before QC. From P1.8 only while no run is printing, printed or QC'd (409 `has_runs`; close the batch instead); its printers are unassigned | `production.run_printbatch` |
 | GET `/batches/{id}/cost/` | Cost snapshot (batch responses carry `electricity_rate`, `filament_cost`, `electricity_cost`, `wear_rate` and `wear_cost` only with `core.view_costs`) (`filament_cost`, `electricity_cost`, `wear_cost`, `batch_cost`) and cost per good unit | `production.view_printbatch` + `core.view_costs` |
+
+**Parts, print runs and batch close (P1.8)**
+
+These replace the batch-level start and finish above for new batches, and the count QC for batch-tracked products (docs/04 "Staff: batch to shipment"); the old ones stay until the batch-level path is retired. A lithophane batch keeps `/batches/{id}/qc/` with `rejected_units`, which also finishes its runs and closes it. Each row is built by its own issue in milestone P1.8, which keeps this table exact.
+
+| Method and path | What it does | Permission |
+|---|---|---|
+| GET, POST `/products/{id}/parts/`; PATCH `/parts/{id}/` | A product's parts: `name`, `qty_per_product`, `weight_g`, `active`. No delete: a part used on a run is deactivated. 400 `parts_not_allowed` for a unit-tracked product; 400 for a duplicate name (any case) | `catalog.view_productpart`; create `add_productpart`; edit `change_productpart` |
+| GET, POST `/parts/{id}/aliases/`; DELETE `/aliases/{id}/` | Remembered object names for a part | as above (DELETE `change_productpart`) |
+| POST `/batches/` | Plan a batch: `product`, `qty_planned` (the target), no printer. Number `MSM-YYYYMMDD-NN` | `production.add_printbatch` |
+| POST `/batches/{id}/assign-printer/` | Body `printer`, `spools: [{"slot": "1", "spool": <id>}]`. Moves the printer from any other batch. 409 `printer_busy` (printing a run of another batch), `printer_unavailable` (inactive or in maintenance), `wrong_status` (batch closed or cancelled) | `production.run_printbatch` |
+| POST `/printers/{id}/unassign/` | The printer works for no batch | `production.run_printbatch` |
+| GET `/runs/?batch=&printer=&status=`; GET `/runs/{id}/` | Print runs with their lines; cost fields only with `core.view_costs` | `production.view_printbatch` |
+| POST `/batches/{id}/runs/` | Start a run by hand (`printer`, which must be assigned to this batch: 409 `printer_not_assigned`; 409 `printer_busy` while it has a run printing); the batch becomes `in_progress` | `production.run_printbatch` |
+| POST `/runs/{id}/finish/` | End a run by hand or confirm a waiting one: `ended_at`, `outcome` (`finished`, `failed`), `spools` (grams), `lines: [{"part": <id>, "qty_printed": n}]` (a product without parts sends only the qty) | `production.run_printbatch` |
+| POST `/runs/{id}/resolve/` | Pick the part for unknown object names: `{"parts": {"<object name>": <part id>}, "remember": true}`; `remember` saves the names as aliases. The run becomes `printed` once every line has a part | `production.run_printbatch` |
+| POST `/runs/{id}/cancel/` | Cancel a run that is printing | `production.run_printbatch` |
+| POST `/runs/{id}/qc/` | `lines: [{"line": <id>, "qty_good": n, "qty_rejected": n}]`; each line must add up to printed minus skipped (409 `qty_mismatch`); 409 `wrong_status` unless `printed`. No stock moves | `production.qc_printbatch` |
+| GET `/batches/{id}/summary/` | Per part: needed, printed, good, rejected, still to print, in parts stock; complete products | `production.view_printbatch` |
+| GET `/batches/{id}/cost/` | Run costs, batch total, cost of good parts per part, waste, product cost and cost per good unit | `production.view_printbatch` + `core.view_costs` |
+| POST `/batches/{id}/close/` | Body `use_part_stock` (default true), `location`. Creates the product lot and puts leftover good parts into parts stock. 409 `runs_open` while a run is printing, waiting for review or for QC | `production.qc_printbatch` |
+| GET `/part-stock/?product=` | Parts stock lots; `unit_cost` only with `core.view_costs` | `inventory.view_partstocklot` |
+| POST `/part-stock/{id}/scrap/` | Remove damaged parts: `qty`, `reason` (required). Counts as waste on the day | `inventory.adjust_partstocklot` |
+| POST `/part-stock/{id}/adjust/` | Count correction: signed `qty`, `reason` (required) | `inventory.adjust_partstocklot` |
+| GET `/reports/waste/?from=&to=&product=` | Waste per product and part: rejected, skipped, failed runs, scrapped parts, each with its cost, the total, and the share of print cost | `core.view_costs` |
+| GET, POST `/settings/tariffs/`; GET `/settings/tariffs/{id}/` | Electricity tariffs: `effective_from`, `note`, `slots: [{"start": "06:00", "end": "18:00", "rate_per_kwh": "6.50"}]` covering 24 hours (400 for a gap or overlap). A tariff that has started cannot be changed | read `core.view_setting`; write `core.change_setting` |
 
 **Inventory**
 
@@ -108,9 +134,9 @@ Each endpoint needs the Django permission shown (`app_label.codename`; "view" is
 | POST `/users/{id}/set-password/` | Body `password`. Someone else's tokens are deleted, so they sign in again | `auth.change_user` |
 | POST `/users/{id}/deactivate/`, `/users/{id}/reactivate/` | Switch a login off (its tokens are deleted) or on. 409 `self_change` for yourself, 409 `last_superuser` | `auth.change_user` |
 | GET `/roles/` | Every role (group) with its active `users` count and `permissions` (`app_label.codename`), for the role picker | `auth.view_user` |
-| GET, PATCH `/settings/` | Electricity rate, profit %, packing cost and the other Owner settings. GET returns every key with `value`, `default`, `kind`, `min`, `max`, `updated_at`, `updated_by`. PATCH takes `{key: value, ...}`: decimals are stored to 2 places, days, the stock buffer, the spool low threshold and the price ending are whole numbers; an unknown key or bad value is a 400 listing each key, and nothing is saved. Each change keeps `updated_by` and an audit row; old batches keep their snapshots | read `core.view_setting`; write `core.change_setting` |
+| GET, PATCH `/settings/` | Profit %, packing cost and the other Owner settings (the electricity rate moves to `/settings/tariffs/` in P1.8). GET returns every key with `value`, `default`, `kind`, `min`, `max`, `updated_at`, `updated_by`. PATCH takes `{key: value, ...}`: decimals are stored to 2 places, days, the stock buffer, the spool low threshold and the price ending are whole numbers; an unknown key or bad value is a 400 listing each key, and nothing is saved. Each change keeps `updated_by` and an audit row; old batches keep their snapshots | read `core.view_setting`; write `core.change_setting` |
 | GET `/audit/?table=&row=` | History of one record, newest first and paginated; also `?action=` and `?actor=` (username). Each row: `occurred_at`, `actor` (username, `null` for system jobs), `action`, `table`, `row`, `before`, `after`. Read only: the log is append-only, so writes get 405 | `core.view_auditlog` |
-| GET `/dashboard/` | Printing now, orders by status, low stock, rejects per printer. `printing_now` rows carry the batch `id` and `batch` number, printer code, product SKU, qty and `started_at`. Sections by permission: `production.view_printbatch` gives `printing_now`, `printers`, `low_stock` (with `print_more`), `low_spools` (filament left but below the `spool_low_grams` setting; empty spools are left out), `reject_rate` (QC'd batches that finished printing in the last 30 days), `ledger` (last nightly ledger check: `at`, `count`, `mismatch`; `null` before the first run); `sales.view_salesorder` gives `orders_by_status`, `sales.ship_salesorder` gives `ready_to_pack`; `core.view_costs` gives `stock_value` and `unit_cost` on low-stock rows. A user with no permission at all gets 403 `no_role` | signed in (each section needs its permission) |
+| GET `/dashboard/` | Printing now, orders by status, low stock, rejects per printer. `printing_now` rows carry the batch `id` and `batch` number, printer code, product SKU, qty and `started_at`. Sections by permission: `production.view_printbatch` gives `printing_now`, `printers`, `low_stock` (with `print_more`), `low_spools` (filament left but below the `spool_low_grams` setting; empty spools are left out), `reject_rate` (QC'd batches that finished printing in the last 30 days; from P1.8 in pieces, rejected / (good + rejected) over the run lines, per the run's printer), `ledger` (last nightly ledger check: `at`, `count`, `mismatch`; `null` before the first run); `sales.view_salesorder` gives `orders_by_status`, `sales.ship_salesorder` gives `ready_to_pack`; `core.view_costs` gives `stock_value` and `unit_cost` on low-stock rows. A user with no permission at all gets 403 `no_role` | signed in (each section needs its permission) |
 
 File uploads (photos, previews, labels) go to S3 with a short-lived signed link; the API only stores and returns the key and a download link that expires.
 
@@ -138,6 +164,8 @@ The server sets the electricity and filament cost snapshots and reduces `grams_l
 Response: the batch plus the new lot, for example `{ "lot": { "id": 31, "on_hand": 8, "unit_cost": "9.18" } }`. Refused if `qty_good + qty_rejected` is not what the plate held, or if a lithophane unit in the batch is not approved.
 
 **Batches follow the printer**
+
+From P1.8 the reports of an assigned printer create and end print runs, match the plate's objects to parts and send unknown names to review (`04-user-flows.md`). Until the old path is retired, a batch planned with a printer still follows it as below.
 
 On a connected printer the bridge's reports move a printing batch (full rules in `04-user-flows.md`):
 - **Link.** The first job seen preparing or printing after Start is linked, and `started_at` moves to it.
@@ -190,7 +218,7 @@ The shop's printer bridge (docs/02) calls these with `Authorization: Bridge <tok
 | Method and path | What it does |
 |---|---|
 | GET `/bridge/printers/` | Active printers with `connection=bambu_lan`: `id`, `code`, `model`, `host`, `serial_no`, `access_code` (decrypted; `null` when it can no longer be read because the key changed) |
-| POST `/bridge/status/` | Body `{"reports": [...]}`, 1 to 50 reports, each `printer` (id), `state`, `reported_at`, and optional `job_name`, `job_file`, `progress_pct`, `layer`, `total_layers`, `remaining_min`, `nozzle_temp`, `bed_temp`, `error_code`, `estimate_minutes`, `estimate_grams` (`{slot: grams}`). All or nothing: a printer that is not an active LAN printer is a 400 and nothing is stored. A report older than the stored one is skipped (the printer still counts as heard from); one dated more than 2 minutes ahead of the server is a 400. Answers `{"applied": n}`. Changes to a printer's connection, host, serial or access code are audited (the code only as set, not set or replaced) |
+| POST `/bridge/status/` | Body `{"reports": [...]}`, 1 to 50 reports, each `printer` (id), `state`, `reported_at`, and optional `job_name`, `job_file`, `progress_pct`, `layer`, `total_layers`, `remaining_min`, `nozzle_temp`, `bed_temp`, `error_code`, `estimate_minutes`, `estimate_grams` (`{slot: grams}`), and from P1.8 `objects` (the plate's objects, `[{"id", "name"}]`, at most 500) and `skipped_objects` (ids skipped on the printer). All or nothing: a printer that is not an active LAN printer is a 400 and nothing is stored. A report older than the stored one is skipped (the printer still counts as heard from); one dated more than 2 minutes ahead of the server is a 400. Answers `{"applied": n}`. Changes to a printer's connection, host, serial or access code are audited (the code only as set, not set or replaced) |
 
 ## Webhooks and integrations
 

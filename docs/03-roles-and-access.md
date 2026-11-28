@@ -16,9 +16,10 @@ Permissions are Django's own `view_`, `add_` and `change_` for each model (nothi
 
 | Permission | Allows |
 | --- | --- |
-| `production.run_printbatch` | Start, finish and cancel a print batch |
-| `production.qc_printbatch` | Record QC (good and rejected counts) |
-| `core.view_costs` | Every cost figure: batch costs and `/cost/`, lot `unit_cost`, printer cost and wear fields, spool `cost_per_kg` (it can still be entered when adding a spool), stock value, price suggestion |
+| `production.run_printbatch` | Start, finish and cancel a print batch; assign printers; start, finish, resolve and cancel print runs |
+| `production.qc_printbatch` | Record QC (good and rejected counts, per run from P1.8) and close a batch |
+| `inventory.adjust_partstocklot` | Scrap or adjust parts stock (P1.8) |
+| `core.view_costs` | Every cost figure: batch costs and `/cost/`, run costs and run line `cost` / `unit_cost`, parts stock `unit_cost`, the waste report, lot `unit_cost`, printer cost and wear fields, spool `cost_per_kg` (it can still be entered when adding a spool), stock value, price suggestion |
 | `inventory.adjust_stocklot` | Adjust a lot's count |
 | `sales.confirm_salesorder`, `sales.cancel_salesorder`, `sales.ship_salesorder` | The order actions |
 | `fulfilment.mark_return_shipment`, `fulfilment.restock_shipment` | Returns |
@@ -31,7 +32,7 @@ Set by the roles migration and by `manage.py create_roles` (which `--reset` puts
 | Role (group) | Default permissions |
 | --- | --- |
 | Owner | Everything. The owner's own login is a superuser; the group is for a second owner login |
-| Production Manager | The production module only: view products and printers; view, add and change spools; view and plan batches, `run_printbatch`, `qc_printbatch`; view stock and lots; view lithophane units and `reject_lithophane`. No orders, shipments, customers, channels, listings, settings, audit or costs |
+| Production Manager | The production module only: view, add and change products and their parts (P1.8); view printers; view, add and change spools; view and plan batches, `run_printbatch`, `qc_printbatch`; view stock and lots, and parts stock (P1.8); view lithophane units and `reject_lithophane`. No orders, shipments, customers, channels, listings, settings, audit or costs |
 | Packing | View products, orders, shipments, stock and lots; `ship_salesorder`, `mark_return_shipment`, `restock_shipment` |
 | Support | View products, orders and shipments; create orders, `confirm_salesorder`, `cancel_salesorder`; view, add and change customers; `mark_return_shipment`; view lithophane units, `upload_lithophane`, `approve_lithophane`; view stock and lots |
 

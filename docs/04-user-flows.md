@@ -42,37 +42,72 @@ Made to order: no stock lot is involved, and each lithophane is tracked per unit
 
 ## Staff: batch to shipment
 
-Staff plan and print a batch, count what passes QC, then pick, pack and ship against that stock.
+A batch is one product's production run toward a target quantity. Staff plan it, assign printers to it, and every print on those printers becomes a **print run** of the batch, with its own times, filament, cost and part counts. Each run is QC'd; when enough good parts exist, the batch is closed and the complete products become stock. Picking, packing and shipping then run against that stock.
 
 ```mermaid
 flowchart LR
   subgraph Production
-    A["Plan batch<br/>SKU, qty, printer"] --> B["Print<br/>start and end buttons"]
-    B --> C{{"QC<br/>count good, rejected"}}
-    C --> D["Create lot<br/>batch no. on label"]
+    A["Plan batch<br/>product, target qty"] --> B["Assign printers<br/>and their spools"]
+    B --> C["Print runs<br/>from the printer or by hand"]
+    C --> D{{"QC per run<br/>good, rejected per part"}}
+    D --> E["Close batch<br/>products to stock,<br/>leftover parts to parts stock"]
   end
   subgraph Inventory and shipping
-    E["Pick and pack<br/>oldest lot first"] --> F["Create label<br/>stock is deducted"]
-    F --> G["Courier pickup<br/>tracking starts"]
-    G --> H["Return or RTO<br/>inspect, then restock"]
+    F["Pick and pack<br/>oldest lot first"] --> G["Create label<br/>stock is deducted"]
+    G --> H["Courier pickup<br/>tracking starts"]
+    H --> I["Return or RTO<br/>inspect, then restock"]
   end
-  D --> E
+  E --> F
 ```
+
+### Products and parts
+
+A product can be made of parts, each with how many go into one product. For example Dino is Head × 1, Body × 1, Tail × 1 and Leg × 4. A part also has the weight of one piece, used to share a run's cost between its parts. A product without parts is printed as a whole: it counts as one part, qty 1. Lithophanes (tracked per unit) have no parts. The Production Manager creates products and sets their parts.
+
+### Plan, assign, print
+
+1. **Plan.** The batch gets a product and a target quantity, and a number like `MSM-20261128-01`. No printer is chosen yet.
+2. **Assign.** Before printing, a printer is assigned to the batch ("A1-01 now prints for MSM-20261128-01"), with the spool that feeds each filament number of the sliced job. A printer works for one batch at a time; a batch can have several printers at once. Assigning the printer to another batch moves it. A closed or cancelled batch has no printers.
+3. **Print runs.** Every print on an assigned printer is a run of that batch. On a connected printer the run is recorded by itself (next section). On a printer without a connection, or when the bridge is down, the run is started (on a printer assigned to the batch) and finished by hand with the same figures: end time, finished or failed, grams per spool, and how many pieces of each part came off the plate.
+4. **QC per run.** People count the good and rejected pieces of each part on the run. A failed or stopped run is all rejected. QC moves no stock.
+5. **Summary.** The batch shows, per part: needed (qty per product × target), printed, good, rejected, still to print, and good pieces already in parts stock. Complete products = the lowest of `good pieces ÷ qty per product` over the parts. Example, target 20: Head 22, Body 20, Tail 18, Leg 76 good gives 18 complete Dinos (Tail is short), with Tail 2 and Leg 4 still to print.
+6. **Close.** When no run is printing, waiting for review or waiting for QC, the batch is closed. A batch can be cancelled only before anything was printed on it; after that it is closed, so what was printed is counted. Parts stock of the same product can fill a shortfall (on by default). The complete products become one stock lot. The good parts left over go to parts stock, at their own cost, for the next batch of that product. The batch is then `closed`.
+
+The rule stays: only pieces that pass QC reach stock, products and parts alike.
+
+Lithophanes print through runs too. Their QC stays per unit: the units QC (each unit `qc_done` or `rejected`) also finishes the runs and closes the batch, and no stock lot is ever created. Rejected units count as waste.
+
+### Cost and waste
+
+- Each run is priced when it ends: filament from the spools, electricity from the time-of-day tariff, and printer wear per hour.
+- The run's cost is shared between its part lines by part weight × pieces printed (by piece count when no weights are set), so every piece has a cost. A part's cost in the batch is the average over its good pieces from all runs.
+- A complete product costs the sum of the parts it uses: this batch's pieces at their cost, and pieces from parts stock at the cost they came in with. Leftover parts go to parts stock at the same cost.
+- **Waste** is the cost of what is never sold: rejected pieces, skipped objects and failed or stopped runs (the whole run, counted once), shown on the batch; plus parts scrapped from parts stock (with a reason), which the waste report shows on the day they are scrapped. The waste report gives it per product and part for any period, also as a share of the print cost.
+- The suggested price still pays for waste: it adds the batch's waste per complete product (docs/05).
 
 ### Batches follow the printer
 
-When the batch's printer is connected through the printer bridge (docs/02), the printer's own report moves the batch along:
+When an assigned printer is connected through the printer bridge (docs/02), its reports record the runs:
 
-1. **Start.** The Production Manager presses Start and says which spool feeds each filament number of the sliced job. A single-colour print needs just one spool.
-2. **Link.** The first job the printer reports as preparing or printing becomes the batch's job, and the batch's start time moves to that report. The real start counts, not the button.
-3. **End.** When that job finishes, fails, or is stopped on the printer (it goes idle), the batch is finished from the printer's figures:
-   - the end time is the report time;
-   - the hours are start to end (so electricity and wear follow);
-   - the filament is the slicer's grams per filament number, times the share printed (100 % when finished, else the last progress), taken from the matching spools.
-4. **Waiting for a person.** When the figures cannot be used, the batch stays printing and the panel shows the figures to confirm with the usual Finish form. This happens when there is no estimate, nothing was used, a filament number has no spool, or a spool has too little filament left.
-5. **QC stays with people.** Only the good units counted at QC become stock. A failed print is QC'd as all rejected, and nothing reaches inventory.
+1. **Run start.** A new job seen preparing or printing on an assigned printer becomes a run of that batch, started at the report's time, with the assignment's spools and the tariff and wear rate in force. If a run started by hand is already printing on that printer, the job is linked to it instead, so a print is never counted twice.
+2. **Plate contents.** The bridge reads the plate's objects from the sliced file. Each object is one piece. Pieces the printer skips ("skip object") are counted as skipped.
+3. **Run end.** When the job finishes, fails, or is stopped on the printer (it goes idle), the run ends with the report's figures:
+   - the end time is the report time, and the hours are start to end;
+   - the filament is the slicer's grams per filament number times the share printed (100 % when finished, else the last progress), taken from the matching spools.
+4. **Object names to parts.** Each object name is matched to a part of the batch's product:
+   - a remembered name (alias);
+   - the part name itself (`Leg`);
+   - a name ending in `_Leg` or `-Leg` (`DINO-01_Leg`).
 
-Printers without a connection, or a bridge that is down, use the Finish form as before.
+   Case, a file extension (`.stl`, `.step`, `.3mf`) and a copy suffix (`_2`, ` (2)`) are ignored. A product without parts takes every object.
+5. **Needs review.** The run waits for a person when:
+   - a name matches no part, or a multi-part plate has no objects;
+   - the figures cannot be used: no estimate, nothing used, a filament number without a spool, or a spool with too little left.
+
+   The person picks the part for each unknown name once, and it is remembered for the next run, or confirms the figures with the finish form.
+6. **No assignment, no run.** A printer that is not assigned to a batch prints without being recorded.
+
+Printers without a connection use the manual start and finish forms.
 
 ## Marketplace order
 

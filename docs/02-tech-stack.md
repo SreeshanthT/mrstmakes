@@ -22,7 +22,7 @@ Start with one Django app split into clean modules, not microservices. For a one
 ## Modules inside the one Django project
 
 - **Production:** batch planning, print start and end, QC counts.
-- **Printers:** one record per printer; each batch links to the printer that made it.
+- **Printers:** one record per printer; each print run links to the printer that made it.
 - **Inventory:** filament spools, stock lots, reserved and available stock.
 - **Orders:** one list across website, Amazon and Flipkart.
 - **Shipments:** labels, tracking events, returns.
