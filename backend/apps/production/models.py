@@ -113,6 +113,8 @@ class PrintRun(TimeStamped):
     job_file = models.CharField(max_length=255, blank=True)
     plate = models.PositiveIntegerField(null=True, blank=True)
     slot_spools = models.JSONField(default=dict, blank=True)  # copied from the assignment at start
+    # column and API name "objects" (docs/05, 06): serializers map it with source="objects_on_plate", since
+    # a field called "objects" would hide the model manager
     objects_on_plate = models.JSONField(default=list, blank=True, db_column="objects")  # [{"id", "name", "skipped"}]
     printer_report = models.JSONField(default=dict, blank=True)
     wear_rate = models.DecimalField(max_digits=16, decimal_places=4, null=True, blank=True)  # per hour, at start
@@ -139,6 +141,8 @@ class PrintRun(TimeStamped):
                 condition=models.Q(filament_cost__gte=0, electricity_cost__gte=0, wear_cost__gte=0),
                 name="run_costs_not_negative",
             ),
+            models.CheckConstraint(condition=~models.Q(status="printing") | models.Q(outcome=""),
+                                   name="run_printing_has_no_outcome"),
             # one running print per printer: a bridge job and a manual run are never both counted
             models.UniqueConstraint(fields=["printer"], condition=models.Q(status="printing"),
                                     name="one_printing_run_per_printer"),

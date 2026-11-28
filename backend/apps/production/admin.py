@@ -58,12 +58,14 @@ class PrintRunAdmin(ReadOnlyAdmin):
     list_display = ["id", "batch", "printer", "status", "outcome", "started_at", "ended_at", "finished_by"]
     list_filter = ["status", "outcome", "printer"]
     search_fields = ["batch__batch_no", "job_name"]
+    list_select_related = ["batch", "printer"]
 
 
 @admin.register(PrintRunLine)
 class PrintRunLineAdmin(ReadOnlyAdmin):
     list_display = ["run", "part", "object_name", "qty_printed", "qty_skipped", "qty_good", "qty_rejected"]
     search_fields = ["run__batch__batch_no", "object_name"]
+    list_select_related = ["run__batch", "run__printer", "part__product"]
 
 
 @admin.register(PrintRunSpoolUsage)

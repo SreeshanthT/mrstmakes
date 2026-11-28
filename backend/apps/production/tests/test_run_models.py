@@ -51,6 +51,8 @@ class RunModelTests(TestCase):
         self.refused(lambda: self.make_run(outcome="exploded"))
         self.refused(lambda: self.make_run(ended_at=self.now - timedelta(minutes=1)))
         self.refused(lambda: self.make_run(filament_cost=Decimal("-1")))
+        self.refused(lambda: self.make_run(outcome="failed"))  # a printing run has no outcome yet
+        self.make_run(status="printed", outcome="failed")
 
     def test_one_printing_run_per_printer(self):
         self.make_run()
