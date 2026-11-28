@@ -509,7 +509,8 @@ def record_statuses(*, bridge, reports: list[dict]) -> int:
         if row is None:
             row = PrinterLiveStatus(printer=printers[report["printer"]])
             current[report["printer"]] = row
-        previous = (row.state, row.progress_pct, row.job_name, row.job_file) if row.pk else (None, None, "", "")
+        previous = ((row.state, row.progress_pct, row.job_name, row.job_file, row.reported_at) if row.pk
+                    else (None, None, "", "", None))
         for name, value in values.items():
             setattr(row, name, value)
         row.reported_at = report["reported_at"]
@@ -559,7 +560,7 @@ def follow_printer(status, previous):
     Moves the batch printing on this printer along with the printer's own report: link its job, take
     the real start time, and finish it when the job ends. QC stays with people. The printer row is
     already locked (record_statuses); finish_batch locks the batch, in that same order."""
-    previous_state, previous_progress, previous_job, previous_file = previous
+    previous_state, previous_progress, previous_job, previous_file = previous[:4]
     batch = (PrintBatch.objects.select_related("printer")
              .filter(printer_id=status.printer_id, status=PrintBatch.Status.PRINTING).order_by("id").first())
     if batch is None:
@@ -617,18 +618,7 @@ def _grams_by_slot(status, fraction) -> dict[str, Decimal]:
 
 def _match_spools(batch, grams) -> list[dict] | None:
     """Spool usage rows for finish_batch, or None when a filament number has no spool."""
-    mapping = {str(k): v for k, v in (batch.slot_spools or {}).items()}
-    if len(mapping) == 1 and len(grams) == 1:  # one spool, one filament: whatever the numbers
-        mapping = {next(iter(grams)): next(iter(mapping.values()))}
-    if any(slot not in mapping for slot in grams):
-        return None
-    per_spool: dict[int, Decimal] = {}
-    for slot, amount in grams.items():
-        per_spool[mapping[slot]] = per_spool.get(mapping[slot], Decimal("0")) + amount
-    spools = {s.pk: s for s in FilamentSpool.objects.filter(pk__in=per_spool)}
-    if len(spools) != len(per_spool):
-        return None
-    return [{"spool": spools[pk], "grams_used": amount} for pk, amount in per_spool.items()]
+    return _spools_for(batch.slot_spools, grams)
 
 
 def _end_job(batch, status, progress, stopped):
@@ -795,8 +785,10 @@ def finish_run(*, actor, run_id, ended_at, outcome, spools, lines=None, qty=None
     a person comes with the bridge's runs (#107)."""
     run = _lock_run(run_id)
     _expect_run_path(run)
-    if run.status != PrintRun.Status.PRINTING:
-        raise DomainError("wrong_status", f"Run is {run.status}; this needs printing", {"status": run.status})
+    if run.status not in (PrintRun.Status.PRINTING, PrintRun.Status.NEEDS_REVIEW):
+        raise DomainError("wrong_status", f"Run is {run.status}; this needs printing or needs_review",
+                          {"status": run.status})
+    waiting = run.status == PrintRun.Status.NEEDS_REVIEW
     if outcome not in (PrintRun.Outcome.FINISHED, PrintRun.Outcome.FAILED):
         raise DomainError("validation_error", "Some inputs are not valid", {"outcome": ["finished or failed"]},
                           status_code=400)
@@ -808,12 +800,14 @@ def finish_run(*, actor, run_id, ended_at, outcome, spools, lines=None, qty=None
         raise DomainError("no_spools", "Enter the grams used for at least one spool")
     batch, product = run.batch, run.batch.product
     rows = _run_lines(product, batch, lines, qty, failed=outcome == PrintRun.Outcome.FAILED)
+    if run.printer_report.get("pending_reason"):  # confirmed by a person: no longer waiting
+        run.printer_report = {k: v for k, v in run.printer_report.items() if k != "pending_reason"}
     _close_run(run, ended_at=ended_at, outcome=outcome, spools=spools, finished_by=finished_by)
     run.lines.all().delete()
     for row in rows:
         PrintRunLine.objects.create(run=run, **row)
     split_run_cost(run)
-    audit.log(actor, "update", "production_printrun", run.pk, {"status": "printing"},
+    audit.log(actor, "update", "production_printrun", run.pk, {"status": "needs_review" if waiting else "printing"},
               {"status": "printed", "outcome": outcome, "pieces": sum(r["qty_printed"] for r in rows), "via": "panel"})
     return run
 
@@ -843,7 +837,7 @@ def _close_run(run, *, ended_at, outcome, spools, finished_by):
     run.wear_cost = money(hours * (run.wear_rate or 0))
     run.status, run.outcome, run.finished_by = PrintRun.Status.PRINTED, outcome, finished_by
     run.save()
-    Printer.objects.filter(pk=run.printer_id).update(status=Printer.Status.FREE)
+    _free_printer(run)
 
 
 def _run_lines(product, batch, lines, qty, failed) -> list[dict]:
@@ -905,45 +899,58 @@ def cancel_run(*, actor, run_id) -> PrintRun:
 
 
 # --- runs follow the printer (docs/04 "Batches follow the printer", P1.8) --------------------------
+def _same_job_so_far(run, job) -> bool:
+    """The A1 sends partial reports: the job's name and file may arrive apart. A run with one of them empty
+    is the same job when the other matches (or is still empty)."""
+    name, file = job
+    return ((not run.job_name or not name or run.job_name == name)
+            and (not run.job_file or not file or run.job_file == file))
+
+
 def follow_runs(status, previous):
     """The bridge's report for an assigned printer (locked by record_statuses) starts, links and ends its
-    runs. previous: (state, progress_pct, job_name, job_file) before this report. QC stays with people."""
-    previous_state, previous_progress, previous_job, previous_file = previous
+    runs. previous: (state, progress_pct, job_name, job_file, reported_at) before this report. A run whose
+    figures can't be used waits in needs_review, off the printer, so the next print is recorded as usual."""
+    previous_state, previous_progress, previous_job, previous_file, previous_at = previous
     job = (status.job_name, status.job_file)
     has_job = bool(status.job_name or status.job_file)
-    run = (PrintRun.objects.select_related("batch__product", "printer")
-           .filter(printer_id=status.printer_id, status=PrintRun.Status.PRINTING).first())
+    if status.estimate_grams:
+        _late_estimates(status, job)
+    run = (PrintRun.objects.filter(printer_id=status.printer_id, status=PrintRun.Status.PRINTING)
+           .values_list("pk", "batch_id").first())
     if run is not None:
-        _lock(run.batch_id)
-        run = PrintRun.objects.select_for_update(of=("self",)).select_related("batch__product", "printer").get(pk=run.pk)
-        report = run.printer_report or {}
-        if report:  # the job ended: waiting for a person, or for a late estimate of that same job
-            if report.get("pending_reason") == "no_estimate" and (run.job_name, run.job_file) == job \
-                    and status.estimate_grams:
-                _finish_run_from_report(run, status)
-            return
+        _lock(run[1])
+        run = PrintRun.objects.select_for_update(of=("self",)).select_related("batch__product", "printer").get(pk=run[0])
         if not run.job_name and not run.job_file:
             if status.state in JOB_RUNNING and has_job and status.reported_at >= run.started_at:
                 _link_run(run, status)  # started by hand: this is its job
             return
-        if (run.job_name, run.job_file) == job and status.state in JOB_ENDED:
-            _end_run(run, status, status.progress_pct, stopped=False)
+        same = (run.job_name, run.job_file) == job or (status.state in JOB_RUNNING and _same_job_so_far(run, job))
+        if same and status.state in JOB_RUNNING:
+            if job != (run.job_name, run.job_file) and has_job:  # the rest of the job's name or file arrived
+                run.job_name, run.job_file = run.job_name or status.job_name, run.job_file or status.job_file
+                run.save(update_fields=["job_name", "job_file", "updated_at"])
+            return
+        if same and status.state in JOB_ENDED:
+            _end_run(run, status, status.progress_pct, stopped=False, ended_at=status.reported_at)
             return
         if (status.state == "idle" and previous_state in JOB_RUNNING
-                and (run.job_name, run.job_file) == (previous_job, previous_file)):
-            _end_run(run, status, previous_progress, stopped=True)
+                and _same_job_so_far(run, (previous_job, previous_file))):
+            _end_run(run, status, previous_progress, stopped=True, ended_at=status.reported_at)
             return
-        if status.state in JOB_RUNNING and has_job and (run.job_name, run.job_file) != job:
-            # another job started without the old one being seen to end: that one was stopped
-            _end_run(run, status, previous_progress if (previous_job, previous_file) == (run.job_name, run.job_file)
-                     else None, stopped=True)
-        else:
+        if not (status.state in JOB_RUNNING and has_job):
             return
-    # no run printing on this printer: a new job starts one
-    if status.state not in JOB_RUNNING or not has_job:
-        return
-    if previous_state in JOB_RUNNING and (previous_job, previous_file) == job and run is None:
-        return  # already running before (assigned mid-print, or its run was ended or cancelled by hand)
+        # another job started without the old one being seen to end: that one stopped at its last report
+        was_running = _same_job_so_far(run, (previous_job, previous_file)) and previous_state in JOB_RUNNING
+        _end_run(run, status, previous_progress if was_running else None, stopped=True,
+                 ended_at=previous_at if was_running and previous_at else status.reported_at)
+    else:
+        # no run printing on this printer: a new job starts one (unless it was running before already:
+        # assigned mid-print, or its run was ended or cancelled by hand)
+        if status.state not in JOB_RUNNING or not has_job:
+            return
+        if previous_state in JOB_RUNNING and (previous_job, previous_file) == job:
+            return
     assignment = PrinterAssignment.objects.filter(printer_id=status.printer_id).first()
     if assignment is None:
         return
@@ -959,21 +966,35 @@ def follow_runs(status, previous):
                    "via": "bridge"})
 
 
+def _late_estimates(status, job):
+    """A run that ended before its estimate was read is finished by the first report that has it."""
+    waiting = (PrintRun.objects.filter(printer_id=status.printer_id, status=PrintRun.Status.NEEDS_REVIEW,
+                                       job_name=job[0], job_file=job[1],
+                                       printer_report__pending_reason="no_estimate")
+               .values_list("pk", "batch_id"))
+    for run_id, batch_id in waiting:
+        _lock(batch_id)
+        run = PrintRun.objects.select_for_update(of=("self",)).select_related("batch__product", "printer").get(pk=run_id)
+        if run.status == PrintRun.Status.NEEDS_REVIEW:
+            _finish_run_from_report(run, status)
+
+
 def _link_run(run, status):
     before = {"started_at": run.started_at.isoformat()}
     run.job_name, run.job_file = status.job_name, status.job_file
     if status.reported_at > run.started_at:
-        run.started_at = status.reported_at  # the print really began now, not when the run was started
+        run.started_at = min(status.reported_at, timezone.now())  # the print really began now
         run.tariff = tariff.tariff_snapshot(tariff.tariff_at(run.started_at))
     run.save(update_fields=["job_name", "job_file", "started_at", "tariff", "updated_at"])
     audit.log(None, "update", "production_printrun", run.pk, before,
               {"job_name": run.job_name, "started_at": run.started_at.isoformat(), "via": "bridge"})
 
 
-def _end_run(run, status, progress, stopped):
-    """Record what the printer said at the end (once), then close the run from it if possible."""
+def _end_run(run, status, progress, stopped, ended_at):
+    """Record what the printer said at the end (once), then close the run from it if possible. The end is
+    never after the server's now (a bridge clock that runs ahead) nor before the start."""
     progress = progress or 0
-    ended_at = max(status.reported_at, run.started_at)
+    ended_at = max(min(ended_at, timezone.now()), run.started_at)
     state = "stopped" if stopped else status.state
     run.printer_report = {
         "ended_at": ended_at.isoformat(), "state": state,
@@ -988,7 +1009,7 @@ def _end_run(run, status, progress, stopped):
 
 def _finish_run_from_report(run, status):
     """Grams from the estimate x the share printed, at the end time already recorded. Closes the run, or
-    leaves it printing with a reason for a person to confirm with the finish form."""
+    puts it in needs_review with a reason (the printer is free again); the finish form confirms it."""
     report = dict(run.printer_report)
     ended_at = datetime.fromisoformat(report["ended_at"])
     grams = _grams_by_slot(status, Decimal(report["progress_pct"]) / 100)
@@ -1013,11 +1034,20 @@ def _finish_run_from_report(run, status):
                 run.refresh_from_db()
     if reason:
         report["pending_reason"] = reason
+        if run.status == PrintRun.Status.PRINTING:
+            run.status, run.outcome, run.ended_at = PrintRun.Status.NEEDS_REVIEW, report["state"], ended_at
+            _free_printer(run)
     run.printer_report = report
-    run.save(update_fields=["printer_report", "updated_at"])
+    run.save(update_fields=["printer_report", "status", "outcome", "ended_at", "updated_at"])
     if reason != previous_reason or not reason:
         audit.log(None, "update", "production_printrun", run.pk, {},
                   {"status": run.status, "printer_report": report, "via": "bridge"})
+
+
+def _free_printer(run):
+    """The printer is free again unless another run is printing on it."""
+    if not PrintRun.objects.filter(printer_id=run.printer_id, status=PrintRun.Status.PRINTING).exclude(pk=run.pk).exists():
+        Printer.objects.filter(pk=run.printer_id).update(status=Printer.Status.FREE)
 
 
 def _spools_for(slot_spools, grams) -> list[dict] | None:
