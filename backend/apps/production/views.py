@@ -9,7 +9,7 @@ from . import services
 from .models import PrintBatch, PrintRun
 from .serializers import (
     AssignSerializer, BatchCreateSerializer, BatchSerializer, FinishSerializer, QcSerializer, RunFinishSerializer,
-    RunSerializer, RunStartSerializer, StartSerializer,
+    ResolveSerializer, RunSerializer, RunStartSerializer, StartSerializer,
 )
 
 
@@ -106,7 +106,8 @@ class RunViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
                 .prefetch_related("lines", "usages").order_by("-started_at", "-id"))
     serializer_class = RunSerializer
     perms_by_action = {"list": "production.view_printbatch", "retrieve": "production.view_printbatch",
-                       "finish": "production.run_printbatch", "cancel": "production.run_printbatch"}
+                       "finish": "production.run_printbatch", "cancel": "production.run_printbatch",
+                       "resolve": "production.run_printbatch"}
 
     def get_queryset(self):
         qs = super().get_queryset()
@@ -134,4 +135,12 @@ class RunViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
     @action(detail=True, methods=["post"])
     def cancel(self, request, pk=None):
         run = services.cancel_run(actor=request.user, run_id=pk)
+        return self.answer(run.pk)
+
+    @action(detail=True, methods=["post"])
+    def resolve(self, request, pk=None):
+        data = ResolveSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        run = services.resolve_run(actor=request.user, run_id=pk, parts=data.validated_data["parts"],
+                                   remember=data.validated_data["remember"])
         return self.answer(run.pk)

@@ -33,7 +33,9 @@ class AutoRunBase(TestCase):
             "printer": self.printer.pk, "state": state, "reported_at": T0 + timedelta(minutes=minutes),
             "job_name": job, "job_file": f"{job}.3mf" if job else "", "progress_pct": progress, "layer": None,
             "total_layers": None, "remaining_min": None, "nozzle_temp": None, "bed_temp": None, "error_code": "",
-            "estimate_minutes": 120, "estimate_grams": {"1": Decimal(grams)} if grams else {}}])
+            "estimate_minutes": 120, "estimate_grams": {"1": Decimal(grams)} if grams else {},
+            # the plate (read with the estimate): 20 keychains
+            "objects": [{"id": str(i), "name": "keychain"} for i in range(20)] if grams else None}])
 
     def runs(self):
         return list(PrintRun.objects.order_by("id"))

@@ -796,16 +796,29 @@ def finish_run(*, actor, run_id, ended_at, outcome, spools, lines=None, qty=None
         raise DomainError("bad_end_time", "End time is before the start time")
     if ended_at > timezone.now():
         raise DomainError("bad_end_time", "End time is in the future")
-    if not spools and outcome != PrintRun.Outcome.FAILED:
+    if not spools and outcome != PrintRun.Outcome.FAILED and not (waiting and run.usages.exists()):
         raise DomainError("no_spools", "Enter the grams used for at least one spool")
     batch, product = run.batch, run.batch.product
-    rows = _run_lines(product, batch, lines, qty, failed=outcome == PrintRun.Outcome.FAILED)
+    keep = (waiting and lines is None and qty is None and run.lines.exists()
+            and not run.lines.filter(part__isnull=True, implicit=False).exists())
+    rows = [] if keep else _run_lines(product, batch, lines, qty, failed=outcome == PrintRun.Outcome.FAILED)
     if run.printer_report.get("pending_reason"):  # confirmed by a person: no longer waiting
         run.printer_report = {k: v for k, v in run.printer_report.items() if k != "pending_reason"}
-    _close_run(run, ended_at=ended_at, outcome=outcome, spools=spools, finished_by=finished_by)
-    run.lines.all().delete()
-    for row in rows:
-        PrintRunLine.objects.create(run=run, **row)
+    if waiting and run.usages.exists():  # the printer's figures were taken already: only the pieces were missing
+        spools = []
+        run.status = PrintRun.Status.PRINTED
+        run.outcome, run.finished_by = outcome, finished_by
+        run.save()
+    else:
+        _close_run(run, ended_at=ended_at, outcome=outcome, spools=spools, finished_by=finished_by)
+    report = {k: v for k, v in (run.printer_report or {}).items() if k != "unknown_objects"}
+    if report != run.printer_report:
+        run.printer_report = report
+        run.save(update_fields=["printer_report", "updated_at"])
+    if not keep:
+        run.lines.all().delete()
+        for row in rows:
+            PrintRunLine.objects.create(run=run, **row)
     split_run_cost(run)
     audit.log(actor, "update", "production_printrun", run.pk, {"status": "needs_review" if waiting else "printing"},
               {"status": "printed", "outcome": outcome, "pieces": sum(r["qty_printed"] for r in rows), "via": "panel"})
@@ -976,6 +989,9 @@ def _late_estimates(status, job):
         _lock(batch_id)
         run = PrintRun.objects.select_for_update(of=("self",)).select_related("batch__product", "printer").get(pk=run_id)
         if run.status == PrintRun.Status.NEEDS_REVIEW:
+            if not run.printer_report.get("objects_known") and status.objects_on_plate is not None:
+                _snapshot_plate(run, status)  # read with the estimate
+                run.save(update_fields=["printer_report", "objects_on_plate", "updated_at"])
             _finish_run_from_report(run, status)
 
 
@@ -1003,8 +1019,22 @@ def _end_run(run, status, progress, stopped, ended_at):
         "hours": str((Decimal((ended_at - run.started_at) // timedelta(microseconds=1)) / Decimal(3_600_000_000))
                      .quantize(TWO)),
     }
-    run.save(update_fields=["printer_report", "updated_at"])
+    _snapshot_plate(run, status)
+    run.save(update_fields=["printer_report", "objects_on_plate", "updated_at"])
     _finish_run_from_report(run, status)
+
+
+def _snapshot_plate(run, status):
+    """The plate's objects from the printer's report, on the run (each object one piece)."""
+    if status.objects_on_plate is None:
+        run.printer_report["objects_known"] = False
+        run.objects_on_plate = []
+        return
+    skipped = set(status.skipped_objects or [])
+    run.printer_report["objects_known"] = True
+    run.objects_on_plate = [{"id": o.get("id", ""), "name": o.get("name", ""),
+                             "skipped": bool(o.get("id")) and o.get("id") in skipped}
+                            for o in status.objects_on_plate]
 
 
 def _finish_run_from_report(run, status):
@@ -1032,11 +1062,22 @@ def _finish_run_from_report(run, status):
             except DomainError as exc:
                 reason = exc.code  # e.g. spool_too_low
                 run.refresh_from_db()
+    unknown, plate_reason = _lines_from_plate(run)
+    reason = reason or plate_reason
+    if unknown:
+        report["unknown_objects"] = unknown
+    else:
+        report.pop("unknown_objects", None)
     if reason:
         report["pending_reason"] = reason
-        if run.status == PrintRun.Status.PRINTING:
-            run.status, run.outcome, run.ended_at = PrintRun.Status.NEEDS_REVIEW, report["state"], ended_at
+    if reason or unknown:
+        if run.status in (PrintRun.Status.PRINTING, PrintRun.Status.PRINTED):
+            if run.status == PrintRun.Status.PRINTING:
+                run.ended_at = ended_at
+            run.status, run.outcome = PrintRun.Status.NEEDS_REVIEW, report["state"]
             _free_printer(run)
+    elif run.status == PrintRun.Status.PRINTED:
+        split_run_cost(run)
     run.printer_report = report
     run.save(update_fields=["printer_report", "status", "outcome", "ended_at", "updated_at"])
     if reason != previous_reason or not reason:
@@ -1064,3 +1105,95 @@ def _spools_for(slot_spools, grams) -> list[dict] | None:
     if len(spools) != len(per_spool):
         return None
     return [{"spool": spools[pk], "grams_used": amount} for pk, amount in per_spool.items()]
+
+
+
+# --- plate objects to part lines (docs/04 "Batches follow the printer", steps 4-5) -----------------
+def _lines_from_plate(run) -> tuple[list[str], str | None]:
+    """Build the run's lines from its plate snapshot. Returns (object names that match no part, a reason a
+    person must confirm the pieces with the finish form, or None)."""
+    from apps.catalog.matching import IMPLICIT, PartMatcher
+
+    batch, product = run.batch, run.batch.product
+    objects = run.objects_on_plate or []
+    run.lines.all().delete()
+    matcher = PartMatcher(product)
+    if not (run.printer_report or {}).get("objects_known"):
+        if matcher.implicit and batch.lithophane_units.exists():
+            PrintRunLine.objects.create(run=run, implicit=True, qty_printed=batch.lithophane_units.count())
+            return [], None
+        return [], "no_objects"  # the plate is unknown: the pieces come from the finish form
+    if matcher.implicit:
+        if not objects:
+            return [], "no_objects"
+        PrintRunLine.objects.create(run=run, implicit=True, qty_printed=len(objects),
+                                    qty_skipped=sum(1 for o in objects if o["skipped"]))
+        return [], None
+    if not objects:
+        return [], "no_objects"
+    groups: dict = {}
+    for obj in objects:
+        part = matcher.match(obj["name"])
+        key = ("part", part.pk) if part is not None and part is not IMPLICIT else ("name", obj["name"])
+        row = groups.setdefault(key, {"part": part if key[0] == "part" else None, "names": [], "printed": 0,
+                                      "skipped": 0})
+        row["names"].append(obj["name"])
+        row["printed"] += 1
+        row["skipped"] += 1 if obj["skipped"] else 0
+    unknown = []
+    for key, row in groups.items():
+        PrintRunLine.objects.create(run=run, part=row["part"], object_name=row["names"][0] if key[0] == "name" else "",
+                                    qty_printed=row["printed"], qty_skipped=row["skipped"])
+        if key[0] == "name":
+            unknown.append(key[1])
+    return unknown, None
+
+
+@transaction.atomic
+def resolve_run(*, actor, run_id, parts: dict, remember=True) -> PrintRun:
+    """A person picks the part for object names that matched none (parts: {object name: ProductPart}).
+    With remember, the names are saved so the next plates match by themselves."""
+    from apps.catalog import services as catalog
+
+    run = _lock_run(run_id)
+    _expect_run_path(run)
+    if run.status != PrintRun.Status.NEEDS_REVIEW:
+        raise DomainError("wrong_status", f"Run is {run.status}; only a run in needs_review is resolved",
+                          {"status": run.status})
+    product = run.batch.product
+    open_lines = {ln.object_name: ln for ln in run.lines.filter(part__isnull=True, implicit=False)}
+    unknown_names = sorted(set(parts) - set(open_lines))
+    if unknown_names:
+        raise DomainError("unknown_object", "These names are not waiting on this run", {"parts": unknown_names},
+                          status_code=400)
+    for name, part in parts.items():
+        if part.product_id != product.pk or not part.active:
+            raise DomainError("unknown_part", f"{part.name} is not an active part of {product.sku}",
+                              {"part": part.pk}, status_code=400)
+    for name, part in parts.items():
+        line = open_lines[name]
+        same = run.lines.filter(part=part).first()
+        if same is not None:  # another name of the same part: one line per part
+            same.qty_printed += line.qty_printed
+            same.qty_skipped += line.qty_skipped
+            same.save(update_fields=["qty_printed", "qty_skipped"])
+            line.delete()
+        else:
+            line.part, line.object_name = part, ""
+            line.save(update_fields=["part", "object_name"])
+        if remember:
+            catalog.remember_alias(actor=actor, part=part, object_name=name)
+    report = dict(run.printer_report or {})
+    still = sorted(run.lines.filter(part__isnull=True, implicit=False).values_list("object_name", flat=True))
+    if still:
+        report["unknown_objects"] = still
+    else:
+        report.pop("unknown_objects", None)
+    if not still and not report.get("pending_reason"):
+        run.status = PrintRun.Status.PRINTED
+        split_run_cost(run)
+    run.printer_report = report
+    run.save(update_fields=["printer_report", "status", "updated_at"])
+    audit.log(actor, "update", "production_printrun", run.pk, {"status": "needs_review"},
+              {"status": run.status, "resolved": {n: p.pk for n, p in parts.items()}, "remember": remember})
+    return run

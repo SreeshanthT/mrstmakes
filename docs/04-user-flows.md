@@ -104,7 +104,7 @@ When an assigned printer is connected through the printer bridge (docs/02), its 
    - a name matches no part, or a multi-part plate has no objects;
    - the figures cannot be used: no estimate, nothing used, a filament number without a spool, or a spool with too little left.
 
-   The person picks the part for each unknown name once, and it is remembered for the next run, or confirms the figures with the finish form.
+   The run's lines are built from the plate either way: one line per matched part (pieces and skipped pieces), and one line per unknown name. The run waits in `needs_review` with the unknown names listed (`printer_report.unknown_objects`), or with `pending_reason` `no_objects` when the plate is unknown (a lithophane batch then counts its units instead). The person picks the part for each unknown name once, and it is remembered for the next run, or confirms the figures with the finish form; the printer's grams, when it gave them, are kept, and lines already resolved stay when the form sends none.
 6. **No assignment, no run.** A printer that is not assigned to a batch prints without being recorded.
 
 Printers without a connection use the manual start and finish forms.
