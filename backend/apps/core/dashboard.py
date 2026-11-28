@@ -28,12 +28,13 @@ SECTION_PERMS = {
 
 
 def printing_now():
-    from apps.production.models import PrintBatch
+    """One row per print running now (a run that is printing), with its batch."""
+    from apps.production.models import PrintRun
 
-    batches = (PrintBatch.objects.filter(status=PrintBatch.Status.PRINTING)
-               .select_related("printer", "product").order_by("started_at", "id"))
-    return [{"id": b.pk, "batch": b.batch_no, "printer": b.printer.code, "product": b.product.sku, "qty": b.qty_planned,
-             "started_at": b.started_at} for b in batches]
+    runs = (PrintRun.objects.filter(status=PrintRun.Status.PRINTING)
+            .select_related("printer", "batch__product").order_by("started_at", "id"))
+    return [{"id": r.batch_id, "batch": r.batch.batch_no, "printer": r.printer.code, "product": r.batch.product.sku,
+             "qty": r.batch.qty_planned, "started_at": r.started_at} for r in runs]
 
 
 def printers():

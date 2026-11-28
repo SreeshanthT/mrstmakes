@@ -5,11 +5,52 @@ from rest_framework import serializers
 from apps.catalog.models import FilamentSpool, Printer, Product
 from apps.core.permissions import can_see_costs
 
-from .models import PrintBatch
+from .models import PrintBatch, PrintRun, PrintRunLine, PrintRunSpoolUsage
+
+
+class RunLineSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = PrintRunLine
+        fields = ["id", "part", "implicit", "object_name", "qty_printed", "qty_skipped", "qty_good", "qty_rejected",
+                  "cost", "unit_cost"]
+
+
+class RunUsageSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = PrintRunSpoolUsage
+        fields = ["spool", "grams_used"]
+
+
+class RunSerializer(serializers.ModelSerializer):
+    """A print run (docs/05). Cost figures only with core.view_costs."""
+
+    objects = serializers.JSONField(source="objects_on_plate", read_only=True)
+    lines = RunLineSerializer(many=True, read_only=True)
+    usages = RunUsageSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = PrintRun
+        fields = ["id", "batch", "printer", "status", "outcome", "started_at", "ended_at", "job_name", "job_file",
+                  "plate", "slot_spools", "objects", "printer_report", "finished_by", "lines", "usages",
+                  "wear_rate", "tariff", "filament_cost", "electricity_cost", "wear_cost"]
+        read_only_fields = fields
+
+    COST_FIELDS = ("wear_rate", "tariff", "filament_cost", "electricity_cost", "wear_cost")
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if not can_see_costs(self.context):
+            for name in self.COST_FIELDS:
+                data.pop(name, None)
+            for line in data["lines"]:
+                line.pop("cost", None)
+                line.pop("unit_cost", None)
+        return data
 
 
 class BatchSerializer(serializers.ModelSerializer):
     lithophane_units = serializers.SlugRelatedField(many=True, read_only=True, slug_field="unit_code")
+    runs = serializers.SerializerMethodField()
 
     class Meta:
         model = PrintBatch
@@ -17,11 +58,15 @@ class BatchSerializer(serializers.ModelSerializer):
             "id", "batch_no", "printer", "product", "qty_planned", "qty_good", "qty_rejected",
             "status", "started_at", "ended_at", "electricity_rate", "filament_cost", "electricity_cost",
             "wear_rate", "wear_cost",
-            "lithophane_units", "job_name", "job_file", "slot_spools", "printer_report", "finished_by",
+            "lithophane_units", "job_name", "job_file", "slot_spools", "printer_report", "finished_by", "runs",
         ]
         read_only_fields = [f for f in fields if f not in ("printer", "product", "qty_planned")]
 
     COST_FIELDS = ("electricity_rate", "filament_cost", "electricity_cost", "wear_rate", "wear_cost")
+
+    def get_runs(self, batch):
+        runs = sorted(batch.runs.all(), key=lambda r: r.pk)  # prefetched by the views
+        return RunSerializer(runs, many=True, context=self.context).data
 
     def to_representation(self, instance):
         data = super().to_representation(instance)

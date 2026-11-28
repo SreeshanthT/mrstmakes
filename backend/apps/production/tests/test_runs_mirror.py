@@ -1,0 +1,135 @@
+"""Every print on the batch-level path also writes its run (P1.8, #100): same times, spools and costs,
+and the batch answers carry the runs."""
+import importlib
+from datetime import timedelta
+from decimal import Decimal
+
+from django.apps import apps as django_apps
+from django.test import TestCase
+from rest_framework.test import APITestCase
+
+from apps.catalog import services as catalog
+from apps.catalog.models import Printer
+from apps.core.tests.factories import finished_batch_lot, make_printer, make_product, make_spool, make_user
+from apps.production import services
+from apps.production.models import Bridge, PrintBatch, PrintRun, PrintRunLine, PrintRunSpoolUsage
+
+
+class RunMirrorTests(TestCase):
+    def setUp(self):
+        self.owner = make_user("owner")
+        self.product, self.printer, self.spool = make_product(), make_printer(), make_spool()
+
+    def test_start_finish_and_qc_write_the_run(self):
+        batch = services.plan_batch(actor=self.owner, printer=self.printer, product=self.product, qty_planned=9)
+        batch = services.start_batch(actor=self.owner, batch_id=batch.pk, slot_spools={"1": self.spool.pk})
+        run = PrintRun.objects.get(batch=batch)
+        self.assertEqual((run.status, run.outcome, run.printer, run.started_at, run.slot_spools),
+                         ("printing", "", self.printer, batch.started_at, {"1": self.spool.pk}))
+        self.assertEqual(run.tariff["slots"], [{"start": "00:00", "end": "00:00", "rate_per_kwh": "8.00"}])
+        services.finish_batch(actor=self.owner, batch_id=batch.pk, ended_at=batch.started_at + timedelta(hours=2),
+                              spools=[{"spool": self.spool, "grams_used": Decimal("90")}])
+        batch.refresh_from_db()
+        run.refresh_from_db()
+        self.assertEqual((run.status, run.outcome, run.ended_at, run.finished_by),
+                         ("printed", "finished", batch.ended_at, "manual"))
+        self.assertEqual((run.filament_cost, run.electricity_cost, run.wear_cost),
+                         (batch.filament_cost, batch.electricity_cost, batch.wear_cost))
+        self.assertEqual(list(PrintRunSpoolUsage.objects.filter(run=run).values_list("spool", "grams_used")),
+                         [(self.spool.pk, Decimal("90.00"))])
+        line = PrintRunLine.objects.get(run=run)
+        self.assertEqual((line.implicit, line.part, line.qty_printed, line.cost), (True, None, 9, Decimal("82.60")))
+        self.assertEqual(services.batch_cost(batch), Decimal("82.60"))  # 81.00 filament + 1.60 electricity
+        batch, lot = services.qc_batch(actor=self.owner, batch_id=batch.pk, qty_good=8, qty_rejected=1, location="A")
+        run.refresh_from_db()
+        line.refresh_from_db()
+        self.assertEqual((run.status, line.qty_good, line.qty_rejected), ("qc_done", 8, 1))
+        self.assertEqual(lot.unit_cost, Decimal("10.33"))  # unchanged: 82.60 / 8
+
+    def test_cancel_cancels_the_printing_run(self):
+        batch = services.plan_batch(actor=self.owner, printer=self.printer, product=self.product, qty_planned=2)
+        services.start_batch(actor=self.owner, batch_id=batch.pk)
+        services.cancel_batch(actor=self.owner, batch_id=batch.pk)
+        self.assertEqual(PrintRun.objects.get(batch=batch).status, "cancelled")
+        # the printer can print again: no run is left printing on it
+        again = services.plan_batch(actor=self.owner, printer=self.printer, product=self.product, qty_planned=2)
+        services.start_batch(actor=self.owner, batch_id=again.pk)
+
+    def test_a_product_with_parts_gets_no_line_on_this_path(self):
+        catalog.create_part(actor=self.owner, product_id=self.product.pk, name="Leg", qty_per_product=4)
+        batch, _ = finished_batch_lot(self.owner, self.product, self.printer, self.spool)
+        run = PrintRun.objects.get(batch=batch)
+        self.assertEqual((run.status, run.lines.count()), ("qc_done", 0))
+
+    def test_a_failed_job_on_a_connected_printer_is_a_failed_run(self):
+        printer = make_printer("A1-02", connection="bambu_lan", host="10.0.0.6", serial_no="SN2")
+        bridge = Bridge.objects.create(name="shop", token_hash="y" * 64)
+        batch = services.plan_batch(actor=self.owner, printer=printer, product=self.product, qty_planned=4)
+        batch = services.start_batch(actor=self.owner, batch_id=batch.pk, slot_spools={"1": self.spool.pk})
+        t0 = batch.started_at
+
+        def report(minutes, state, progress):
+            services.record_statuses(bridge=bridge, reports=[{
+                "printer": printer.pk, "state": state, "reported_at": t0 + timedelta(minutes=minutes),
+                "job_name": "plate", "job_file": "plate.3mf", "progress_pct": progress, "layer": None,
+                "total_layers": None, "remaining_min": None, "nozzle_temp": None, "bed_temp": None,
+                "error_code": "", "estimate_minutes": 60, "estimate_grams": {"1": Decimal("40")}}])
+
+        report(1, "printing", 0)
+        report(30, "failed", 50)
+        run = PrintRun.objects.get(batch=batch)
+        self.assertEqual((run.status, run.outcome, run.finished_by, run.job_name), ("printed", "failed", "printer", "plate"))
+        self.assertEqual(run.started_at, t0 + timedelta(minutes=1))
+        self.assertEqual(run.printer_report["state"], "failed")
+        self.assertEqual(run.usages.get().grams_used, Decimal("20.00"))
+        self.assertEqual(Printer.objects.get(pk=printer.pk).status, "free")
+
+
+class BackfillTests(TestCase):
+    def test_old_batches_become_one_run_with_the_same_figures(self):
+        owner = make_user("owner")
+        product, printer, spool = make_product(), make_printer(), make_spool()
+        done, lot = finished_batch_lot(owner, product, printer, spool, qty=9, good=8)
+        planned = services.plan_batch(actor=owner, printer=printer, product=product, qty_planned=3)
+        PrintRun.objects.all().delete()  # as before #100: batches without runs
+        cost_before = services.batch_cost(done)
+        migration = importlib.import_module("apps.production.migrations.0007_backfill_runs")
+        migration.forwards(django_apps, None)
+        migration.forwards(django_apps, None)  # runs once per batch
+        run = PrintRun.objects.get()
+        self.assertEqual((run.batch_id, run.status, run.outcome, run.started_at, run.ended_at),
+                         (done.pk, "qc_done", "finished", done.started_at, done.ended_at))
+        self.assertEqual(run.tariff["slots"][0]["rate_per_kwh"], "8.00")
+        self.assertEqual(run.usages.get().grams_used, Decimal("90.00"))
+        line = run.lines.get()
+        self.assertEqual((line.implicit, line.qty_printed, line.qty_good, line.qty_rejected), (True, 9, 8, 1))
+        self.assertEqual(services.batch_cost(PrintBatch.objects.get(pk=done.pk)), cost_before)
+        self.assertFalse(PrintRun.objects.filter(batch=planned).exists())
+
+
+class RunsInTheApiTests(APITestCase):
+    def test_batch_answers_carry_runs_and_hide_costs_without_view_costs(self):
+        owner = make_user("owner")
+        product, printer, spool = make_product(), make_printer(), make_spool()
+        batch, _ = finished_batch_lot(owner, product, printer, spool)
+        self.client.force_authenticate(owner)
+        runs = self.client.get(f"/api/v1/batches/{batch.pk}/").data["runs"]
+        self.assertEqual(len(runs), 1)
+        self.assertEqual((runs[0]["status"], runs[0]["objects"], runs[0]["filament_cost"]), ("qc_done", [], "81.00"))
+        self.assertEqual(runs[0]["lines"][0]["cost"], "82.60")
+        maker = make_user("maker", "Production")
+        self.client.force_authenticate(maker)
+        run = self.client.get(f"/api/v1/batches/{batch.pk}/").data["runs"][0]
+        self.assertNotIn("filament_cost", run)
+        self.assertNotIn("tariff", run)
+        self.assertNotIn("cost", run["lines"][0])
+
+    def test_dashboard_printing_now_reads_runs(self):
+        owner = make_user("owner")
+        product, printer = make_product(), make_printer()
+        batch = services.plan_batch(actor=owner, printer=printer, product=product, qty_planned=5)
+        services.start_batch(actor=owner, batch_id=batch.pk)
+        self.client.force_authenticate(owner)
+        rows = self.client.get("/api/v1/dashboard/").data["printing_now"]
+        self.assertEqual([(r["id"], r["batch"], r["printer"], r["product"], r["qty"]) for r in rows],
+                         [(batch.pk, batch.batch_no, "A1-01", product.sku, 5)])
