@@ -49,6 +49,7 @@ MATRIX = {
     ("post", f"/batches/{MISSING}/cancel/"): {"Production"},
     ("post", f"/batches/{MISSING}/qc/"): {"Production"},
     ("get", f"/batches/{MISSING}/cost/"): set(),
+    ("get", f"/batches/{MISSING}/summary/"): {"Production"},
     ("get", "/stock/"): {"Production", "Packing", "Support"},
     ("get", "/lots/"): {"Production", "Packing", "Support"},
     ("get", f"/lots/{MISSING}/movements/"): {"Production", "Packing", "Support"},
