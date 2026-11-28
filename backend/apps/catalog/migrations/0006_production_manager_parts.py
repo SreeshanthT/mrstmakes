@@ -1,5 +1,6 @@
 """The Production Manager creates products and sets their parts (P1.8, docs/03). These are added to an
-existing Production Manager group; whatever else the Owner gave or took from the group is kept."""
+existing Production Manager group; whatever else the Owner gave or took from the group is kept, and the
+change is audited. Going back removes these five again, also if the Owner had given them by hand."""
 from django.contrib.auth.management import create_permissions
 from django.db import migrations
 
@@ -24,8 +25,17 @@ def _perms(apps):
 
 def forwards(apps, schema_editor):
     group = apps.get_model("auth", "Group").objects.filter(name="Production Manager").first()
-    if group is not None:
-        group.permissions.add(*_perms(apps))
+    if group is None:
+        return
+    wanted = _perms(apps)
+    before = set(group.permissions.values_list("pk", flat=True))
+    group.permissions.add(*wanted)
+    if not {p.pk for p in wanted} <= before:
+        apps.get_model("core", "AuditLog").objects.create(
+            actor=None, action="update", table_name="auth_group", row_id=str(group.pk),
+            before_json={"permission_count": len(before)},
+            after_json={"permission_count": group.permissions.count(), "via": "migration catalog.0006"},
+        )
 
 
 def backwards(apps, schema_editor):

@@ -33,6 +33,27 @@ def audit_connection_change(*, actor, printer, before: dict | None):
               {**{k: after[k] for k in changed}, "access_code_replaced": code_replaced, "what": "connection"})
 
 
+def product_snapshot(product) -> dict:
+    from django.core.serializers.json import DjangoJSONEncoder
+    from django.forms.models import model_to_dict
+    import json
+
+    fields = [f.name for f in Product._meta.concrete_fields if f.editable and f.name not in ("id",)]
+    return json.loads(json.dumps(model_to_dict(product, fields=fields), cls=DjangoJSONEncoder))
+
+
+def audit_product_change(*, actor, product, before: dict | None):
+    """An audit row for a product created or changed through the API, with the changed fields only."""
+    after = product_snapshot(product)
+    if before is None:
+        audit.log(actor, "create", "catalog_product", product.pk, None, after)
+        return
+    changed = [k for k in after if before.get(k) != after[k]]
+    if changed:
+        audit.log(actor, "update", "catalog_product", product.pk, {k: before.get(k) for k in changed},
+                  {k: after[k] for k in changed})
+
+
 # --- product parts (docs/04 "Products and parts") -------------------------------------------------
 
 PART_FIELDS = ("name", "qty_per_product", "weight_g", "active")
@@ -107,6 +128,8 @@ def add_alias(*, actor, part_id, alias):
     if part is None:
         raise NotFound("Part not found.")
     product = _locked_product(part.product_id)
+    if not part.active:
+        raise DomainError("part_inactive", f"{part.name} is no longer used; activate it first.", status_code=400)
     alias = _clean_name(alias, "alias")
     existing = PartAlias.objects.filter(product=product, alias__iexact=alias).select_related("part").first()
     if existing is not None:

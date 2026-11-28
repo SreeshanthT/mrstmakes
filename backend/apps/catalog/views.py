@@ -22,6 +22,15 @@ class ProductViewSet(NoDeleteViewSet):
     search_fields = ["sku", "name"]
     perms_by_action = {**crud_perms("catalog", "product"), "parts": PART_PERMS["view"], "add_part": PART_PERMS["add"]}
 
+    def perform_create(self, serializer):
+        product = serializer.save()
+        services.audit_product_change(actor=self.request.user, product=product, before=None)
+
+    def perform_update(self, serializer):
+        before = services.product_snapshot(serializer.instance)
+        product = serializer.save()
+        services.audit_product_change(actor=self.request.user, product=product, before=before)
+
     @action(detail=True, methods=["get"])
     def parts(self, request, pk=None):
         product = self.get_object()
@@ -61,7 +70,8 @@ class FilamentSpoolViewSet(NoDeleteViewSet):
 class ProductPartViewSet(mixins.RetrieveModelMixin, viewsets.GenericViewSet):
     """A product's parts: listed and added under /products/{id}/parts/, read and changed here."""
 
-    queryset = ProductPart.objects.select_related("product").prefetch_related("aliases")
+    queryset = ProductPart.objects.filter(product__deleted_at__isnull=True).select_related("product") \
+        .prefetch_related("aliases")
     serializer_class = ProductPartSerializer
     perms_by_action = {"retrieve": PART_PERMS["view"], "partial_update": PART_PERMS["change"],
                        "aliases": PART_PERMS["view"], "add_alias": PART_PERMS["change"]}

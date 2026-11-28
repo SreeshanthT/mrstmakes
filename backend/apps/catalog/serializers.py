@@ -1,5 +1,6 @@
 from rest_framework import serializers
 
+from apps.core.exceptions import DomainError
 from apps.core.permissions import can_see_costs
 
 from .models import FilamentSpool, PartAlias, Printer, Product, ProductPart
@@ -11,6 +12,15 @@ class ProductSerializer(serializers.ModelSerializer):
         model = Product
         exclude = ["deleted_at"]
         read_only_fields = ["created_at", "updated_at"]
+
+    def validate(self, attrs):
+        # a product with parts stays batch-tracked: unit-tracked products (lithophane) have no parts
+        if (self.instance is not None and attrs.get("tracking_level") == Product.Tracking.UNIT
+                and self.instance.parts.exists()):
+            raise DomainError("parts_not_allowed", "A product with parts cannot be unit-tracked.",
+                              {"tracking_level": ["Remove the parts first, or keep it batch-tracked."]},
+                              status_code=400)
+        return attrs
 
 
 class PrinterSerializer(serializers.ModelSerializer):

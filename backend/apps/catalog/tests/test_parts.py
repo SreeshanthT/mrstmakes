@@ -128,7 +128,59 @@ class PartApiTests(APITestCase):
         res = self.client.post(f"/api/v1/parts/{part.pk}/aliases/", {"alias": "x"}, format="json")
         self.assertEqual(res.status_code, 403)
 
-    def test_production_manager_creates_products(self):
+    def test_production_manager_creates_products_and_it_is_audited(self):
         self.client.force_authenticate(self.maker)
         res = self.client.post("/api/v1/products/", {"sku": "CAT-01", "name": "Cat", "category": "toy"}, format="json")
         self.assertEqual(res.status_code, 201, res.data)
+        self.client.patch(f"/api/v1/products/{res.data['id']}/", {"base_price": "99.00", "name": "Cat"}, format="json")
+        rows = AuditLog.objects.filter(table_name="catalog_product", row_id=str(res.data["id"])).order_by("id")
+        self.assertEqual([r.action for r in rows], ["create", "update"])
+        self.assertEqual((rows[1].before_json, rows[1].after_json), ({"base_price": "0.00"}, {"base_price": "99.00"}))
+        self.assertEqual(rows[1].actor, self.maker)
+
+    def test_a_product_with_parts_cannot_become_unit_tracked(self):
+        services.create_part(actor=self.maker, product_id=self.product.pk, name="Leg", qty_per_product=4)
+        self.client.force_authenticate(self.maker)
+        res = self.client.patch(f"/api/v1/products/{self.product.pk}/", {"tracking_level": "unit"}, format="json")
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (400, "parts_not_allowed"))
+
+    def test_no_alias_for_an_inactive_part(self):
+        part = services.create_part(actor=self.maker, product_id=self.product.pk, name="Leg", qty_per_product=4,
+                                    active=False)
+        self.client.force_authenticate(self.maker)
+        res = self.client.post(f"/api/v1/parts/{part.pk}/aliases/", {"alias": "x"}, format="json")
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (400, "part_inactive"))
+
+    def test_parts_of_a_deleted_product_are_gone(self):
+        from django.utils import timezone
+
+        part = services.create_part(actor=self.maker, product_id=self.product.pk, name="Leg", qty_per_product=4)
+        self.product.deleted_at = timezone.now()
+        self.product.save()
+        self.client.force_authenticate(self.maker)
+        self.assertEqual(self.client.get(f"/api/v1/parts/{part.pk}/").status_code, 404)
+
+
+class PartPermissionMigrationTests(TestCase):
+    def test_migration_adds_the_parts_permissions_and_keeps_the_owners_edits(self):
+        import importlib
+
+        from django.apps import apps as django_apps
+        from django.contrib.auth.models import Group, Permission
+
+        migration = importlib.import_module("apps.catalog.migrations.0006_production_manager_parts")
+        group = Group.objects.get(name="Production Manager")
+        added = [Permission.objects.get(content_type__app_label=p.split(".")[0], codename=p.split(".")[1])
+                 for p in migration.ADDED]
+        extra = Permission.objects.get(codename="view_salesorder")
+        group.permissions.remove(*added)
+        group.permissions.add(extra)
+        migration.forwards(django_apps, None)
+        perms = set(group.permissions.all())
+        self.assertTrue(set(added) <= perms)
+        self.assertIn(extra, perms)
+        self.assertTrue(AuditLog.objects.filter(table_name="auth_group", row_id=str(group.pk)).exists())
+        migration.backwards(django_apps, None)
+        perms = set(group.permissions.all())
+        self.assertFalse(set(added) & perms)
+        self.assertIn(extra, perms)
