@@ -160,6 +160,16 @@ class RunFinishSerializer(serializers.Serializer):
         return rows
 
 
+class RunQcLineSerializer(serializers.Serializer):
+    line = serializers.IntegerField(min_value=1)
+    qty_good = serializers.IntegerField(min_value=0, max_value=10000)
+    qty_rejected = serializers.IntegerField(min_value=0, max_value=10000)
+
+
+class RunQcSerializer(serializers.Serializer):
+    lines = RunQcLineSerializer(many=True, required=False, max_length=100)
+
+
 class ResolveSerializer(serializers.Serializer):
     parts = serializers.DictField(child=serializers.PrimaryKeyRelatedField(queryset=ProductPart.objects.all()),
                                   allow_empty=False)
