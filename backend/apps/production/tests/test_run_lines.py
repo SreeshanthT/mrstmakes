@@ -12,6 +12,8 @@ from apps.core.exceptions import DomainError
 from apps.core.tests.factories import make_printer, make_product, make_spool, make_user
 from apps.production import services
 from apps.production.models import Bridge, PrintRun
+from apps.production.tests.test_lithophane_batches import LithophaneBatchFixture
+from apps.sales.models import Channel, Customer
 
 T0 = timezone.now().replace(microsecond=0) - timedelta(hours=8)
 DINO_PLATE = ["DINO-01_Head", "DINO-01_Body", "DINO-01_Tail", "DINO-01_Leg", "DINO-01_Leg_2", "DINO-01_Leg_3",
@@ -108,6 +110,7 @@ class RunLineTests(PlateFixture, TestCase):
         self.report("finished", progress=100)  # the bridge read the file: estimate and objects
         run.refresh_from_db()
         self.assertEqual((run.status, self.lines(run)["Leg"]), ("printed", (4, 0)))
+        self.assertEqual(run.usages.count(), 1)  # filament taken once
 
     def test_figures_and_names_both_missing(self):
         run_names = DINO_PLATE[:-1] + ["mystery"]
@@ -139,7 +142,88 @@ class RunLineTests(PlateFixture, TestCase):
         self.assertEqual(err.exception.code, "wrong_status")
 
 
+class RunLineFollowUps(PlateFixture, TestCase):
+    """From the #107 review."""
+
+    def lithophane_batch(self):
+        helper = LithophaneBatchFixture()  # only its units() helper
+        helper.owner, helper.whatsapp = self.owner, Channel.objects.get(code="whatsapp")
+        helper.customer = Customer.objects.create(name="Anu")
+        helper.litho = make_product("LTH-A5", name="Lithophane A5", tracking_level="unit")
+        _, units = helper.units(2)
+        batch = services.plan_batch(actor=self.owner, product=helper.litho, lithophane_units=[u.pk for u in units])
+        services.assign_printer(actor=self.owner, printer_id=self.printer.pk, batch_id=batch.pk,
+                                slot_spools={"1": self.spool.pk})
+        return batch
+
+    def test_a_lithophane_plate_counts_its_units_when_the_plate_is_unknown(self):
+        self.lithophane_batch()
+        for job, kwargs in (("litho 1", {"objects": False}), ("litho 2", {"names": []})):
+            with self.subTest(job):
+                self.report("printing", job=job, **kwargs)
+                self.report("finished", job=job, progress=100, **kwargs)
+                self.report("idle", job=job, **kwargs)
+                run = PrintRun.objects.get(job_name=job)
+                self.assertEqual((run.status, run.lines.get().qty_printed), ("printed", 2))
+
+    def test_no_resolve_while_the_estimate_is_awaited(self):
+        self.report("printing", DINO_PLATE[:-1] + ["wing"], grams=None)
+        self.report("finished", DINO_PLATE[:-1] + ["wing"], progress=100, grams=None)
+        run = PrintRun.objects.get()
+        with self.assertRaises(DomainError) as err:
+            services.resolve_run(actor=self.owner, run_id=run.pk, parts={"wing": self.parts["Leg"]})
+        self.assertEqual(err.exception.code, "waiting_for_estimate")
+
+    def test_the_finish_form_keeps_the_printers_grams_and_skipped_pieces(self):
+        run = self.print_plate(DINO_PLATE[:-1] + ["mystery"], skipped=["104"])
+        with self.assertRaises(DomainError) as err:
+            services.finish_run(actor=self.owner, run_id=run.pk, ended_at=run.ended_at, outcome="finished",
+                                spools=[{"spool": self.spool, "grams_used": Decimal("120")}],
+                                lines=[{"part": self.parts["Leg"], "qty_printed": 4}])
+        self.assertEqual(err.exception.code, "figures_already_taken")
+        run = services.finish_run(actor=self.owner, run_id=run.pk, ended_at=run.ended_at, outcome="finished",
+                                  spools=[], lines=[{"part": self.parts["Leg"], "qty_printed": 4},
+                                                    {"part": self.parts["Tail"], "qty_printed": 1}])
+        self.assertEqual(self.lines(run)["Leg"], (4, 1))  # the skipped Leg stays skipped
+        self.assertEqual(run.usages.get().grams_used, Decimal("90.00"))
+
+    def test_a_failed_plate_keeps_its_known_pieces(self):
+        names = DINO_PLATE[:-1] + ["mystery"]
+        self.report("printing", names)
+        self.report("failed", names, progress=40)
+        run = PrintRun.objects.get()
+        run = services.finish_run(actor=self.owner, run_id=run.pk, ended_at=run.ended_at, outcome="failed", spools=[])
+        self.assertEqual(self.lines(run), {"Head": (1, 0), "Body": (1, 0), "Tail": (1, 0), "Leg": (3, 0)})
+
+    def test_remembering_a_name_that_still_means_an_old_part(self):
+        tail = self.parts["Tail"]
+        catalog.add_alias(actor=self.owner, part_id=tail.pk, alias="mystery")
+        catalog.update_part(actor=self.owner, part_id=tail.pk, active=False)
+        run = self.print_plate(["DINO-01_Head", "DINO-01_Body", "DINO-01_Leg", "mystery"])  # no Tail any more
+        with self.assertRaises(DomainError) as err:
+            services.resolve_run(actor=self.owner, run_id=run.pk, parts={"mystery": self.parts["Leg"]})
+        self.assertEqual(err.exception.code, "duplicate_alias")
+        run = services.resolve_run(actor=self.owner, run_id=run.pk, parts={"mystery": self.parts["Leg"]},
+                                   remember=False)
+        self.assertEqual(run.status, "printed")
+
+    def test_runs_of_batch_level_batches_are_not_resolved(self):
+        old = services.plan_batch(actor=self.owner, printer=make_printer("A1-09"), product=self.dino, qty_planned=1)
+        services.start_batch(actor=self.owner, batch_id=old.pk)
+        run = PrintRun.objects.get(batch=old)
+        with self.assertRaises(DomainError) as err:
+            services.resolve_run(actor=self.owner, run_id=run.pk, parts={"x": self.parts["Leg"]})
+        self.assertEqual(err.exception.code, "batch_level_run")
+
+
 class ResolveApiTests(PlateFixture, APITestCase):
+    def test_errors_use_the_shared_shape(self):
+        run = self.print_plate(DINO_PLATE[:-1] + ["mystery"])
+        self.client.force_authenticate(self.owner)
+        res = self.client.post(f"/api/v1/runs/{run.pk}/resolve/", {"parts": {"ghost": self.parts["Leg"].pk}},
+                               format="json")
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (400, "unknown_object"))
+
     def test_resolve_over_http(self):
         run = self.print_plate(DINO_PLATE[:-1] + ["mystery"])
         self.client.force_authenticate(make_user("maker", "Production"))

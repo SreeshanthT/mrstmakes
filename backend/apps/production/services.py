@@ -780,9 +780,10 @@ def split_run_cost(run) -> None:
 
 @transaction.atomic
 def finish_run(*, actor, run_id, ended_at, outcome, spools, lines=None, qty=None, finished_by="manual") -> PrintRun:
-    """End a printing run by hand. spools: [{"spool", "grams_used"}]; lines: [{"part": ProductPart,
-    "qty_printed"}] for a product with parts, else qty (one implicit line). Confirming a run that waits for
-    a person comes with the bridge's runs (#107)."""
+    """End a printing run by hand, or confirm one in needs_review. spools: [{"spool", "grams_used"}];
+    lines: [{"part": ProductPart, "qty_printed"}] for a product with parts, else qty (one implicit line).
+    A waiting run whose filament the printer already gave keeps it: then no spools are sent, and its end
+    time stays the printer's."""
     run = _lock_run(run_id)
     _expect_run_path(run)
     if run.status not in (PrintRun.Status.PRINTING, PrintRun.Status.NEEDS_REVIEW):
@@ -796,15 +797,29 @@ def finish_run(*, actor, run_id, ended_at, outcome, spools, lines=None, qty=None
         raise DomainError("bad_end_time", "End time is before the start time")
     if ended_at > timezone.now():
         raise DomainError("bad_end_time", "End time is in the future")
-    if not spools and outcome != PrintRun.Outcome.FAILED and not (waiting and run.usages.exists()):
+    taken = waiting and run.usages.exists()
+    if taken and spools:
+        raise DomainError("figures_already_taken", "The printer's filament figures are recorded already; "
+                          "send only the pieces", {"spools": ["Leave empty: the printer's grams are kept."]},
+                          status_code=400)
+    if not spools and outcome != PrintRun.Outcome.FAILED and not taken:
         raise DomainError("no_spools", "Enter the grams used for at least one spool")
     batch, product = run.batch, run.batch.product
-    keep = (waiting and lines is None and qty is None and run.lines.exists()
-            and not run.lines.filter(part__isnull=True, implicit=False).exists())
+    unresolved = run.lines.filter(part__isnull=True, implicit=False)
+    keep = waiting and lines is None and qty is None and run.lines.exists() and not unresolved.exists()
+    if (waiting and lines is None and qty is None and outcome == PrintRun.Outcome.FAILED
+            and run.lines.filter(part__isnull=False).exists()):
+        keep = True  # a failed plate: its known pieces stay (all rejected at QC); unknown names are dropped
+        unresolved.delete()
     rows = [] if keep else _run_lines(product, batch, lines, qty, failed=outcome == PrintRun.Outcome.FAILED)
+    skipped = {ln.part_id: ln.qty_skipped for ln in run.lines.filter(part__isnull=False)}
+    for row in rows:  # the printer's skipped pieces stay with their part when the form gives the lines
+        part = row.get("part")
+        if part is not None and part.pk in skipped:
+            row["qty_skipped"] = min(skipped[part.pk], row["qty_printed"])
     if run.printer_report.get("pending_reason"):  # confirmed by a person: no longer waiting
         run.printer_report = {k: v for k, v in run.printer_report.items() if k != "pending_reason"}
-    if waiting and run.usages.exists():  # the printer's figures were taken already: only the pieces were missing
+    if taken:  # the printer's figures were taken already: only the pieces were missing
         spools = []
         run.status = PrintRun.Status.PRINTED
         run.outcome, run.finished_by = outcome, finished_by
@@ -821,7 +836,8 @@ def finish_run(*, actor, run_id, ended_at, outcome, spools, lines=None, qty=None
             PrintRunLine.objects.create(run=run, **row)
     split_run_cost(run)
     audit.log(actor, "update", "production_printrun", run.pk, {"status": "needs_review" if waiting else "printing"},
-              {"status": "printed", "outcome": outcome, "pieces": sum(r["qty_printed"] for r in rows), "via": "panel"})
+              {"status": "printed", "outcome": outcome, "pieces": sum(run.lines.values_list("qty_printed", flat=True)),
+               "via": "panel"})
     return run
 
 
@@ -1118,10 +1134,12 @@ def _lines_from_plate(run) -> tuple[list[str], str | None]:
     objects = run.objects_on_plate or []
     run.lines.all().delete()
     matcher = PartMatcher(product)
-    if not (run.printer_report or {}).get("objects_known"):
-        if matcher.implicit and batch.lithophane_units.exists():
-            PrintRunLine.objects.create(run=run, implicit=True, qty_printed=batch.lithophane_units.count())
-            return [], None
+    known = (run.printer_report or {}).get("objects_known")
+    if matcher.implicit and (not known or not objects) and batch.lithophane_units.exists():
+        # the plate is unknown (or the bridge could not tell which one): a lithophane plate holds its units
+        PrintRunLine.objects.create(run=run, implicit=True, qty_printed=batch.lithophane_units.count())
+        return [], None
+    if not known:
         return [], "no_objects"  # the plate is unknown: the pieces come from the finish form
     if matcher.implicit:
         if not objects:
@@ -1160,6 +1178,9 @@ def resolve_run(*, actor, run_id, parts: dict, remember=True) -> PrintRun:
     if run.status != PrintRun.Status.NEEDS_REVIEW:
         raise DomainError("wrong_status", f"Run is {run.status}; only a run in needs_review is resolved",
                           {"status": run.status})
+    if (run.printer_report or {}).get("pending_reason") == "no_estimate":
+        raise DomainError("waiting_for_estimate", "The printer's estimate is still awaited; its plate is read "
+                          "again with it. Resolve after it arrives, or confirm with the finish form")
     product = run.batch.product
     open_lines = {ln.object_name: ln for ln in run.lines.filter(part__isnull=True, implicit=False)}
     unknown_names = sorted(set(parts) - set(open_lines))
@@ -1181,7 +1202,7 @@ def resolve_run(*, actor, run_id, parts: dict, remember=True) -> PrintRun:
         else:
             line.part, line.object_name = part, ""
             line.save(update_fields=["part", "object_name"])
-        if remember:
+        if remember and name.strip():  # an object without a name cannot be remembered
             catalog.remember_alias(actor=actor, part=part, object_name=name)
     report = dict(run.printer_report or {})
     still = sorted(run.lines.filter(part__isnull=True, implicit=False).values_list("object_name", flat=True))
