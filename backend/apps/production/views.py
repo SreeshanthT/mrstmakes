@@ -25,7 +25,7 @@ class BatchViewSet(
         **crud_perms("production", "printbatch", read_only=True), "create": "production.add_printbatch",
         "start": "production.run_printbatch", "finish": "production.run_printbatch",
         "cancel": "production.run_printbatch", "qc": "production.qc_printbatch",
-        "cost": ("production.view_printbatch", VIEW_COSTS),
+        "cost": ("production.view_printbatch", VIEW_COSTS), "summary": "production.view_printbatch",
         "assign_printer": "production.run_printbatch", "runs": "production.run_printbatch",
     }
 
@@ -86,17 +86,11 @@ class BatchViewSet(
 
     @action(detail=True, methods=["get"])
     def cost(self, request, pk=None):
-        batch = self.get_object()
-        unit = services.cost_per_good_unit(batch)
-        return Response(
-            {
-                "filament_cost": str(batch.filament_cost),
-                "electricity_cost": str(batch.electricity_cost),
-                "wear_cost": str(batch.wear_cost),
-                "batch_cost": str(services.batch_cost(batch)),
-                "cost_per_good_unit": str(unit) if unit is not None else None,
-            }
-        )
+        return Response(services.batch_costing(self.get_object()))
+
+    @action(detail=True, methods=["get"])
+    def summary(self, request, pk=None):
+        return Response(services.batch_summary(self.get_object()))
 
 
 class RunViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):

@@ -1270,3 +1270,104 @@ def qc_run(*, actor, run_id, lines=None) -> PrintRun:
     audit.log(actor, "update", "production_printrun", run.pk, {"status": "printed"},
               {"status": "qc_done", "lines": {str(pk): [r["qty_good"], r["qty_rejected"]] for pk, r in given.items()}})
     return run
+
+
+
+# --- batch summary and cost (docs/05 "Cost snapshot", P1.8) ----------------------------------------
+COUNTED_RUN = (PrintRun.Status.NEEDS_REVIEW, PrintRun.Status.PRINTED, PrintRun.Status.QC_DONE)
+BAD_END = (PrintRun.Outcome.FAILED, PrintRun.Outcome.STOPPED)
+
+
+def _summary_parts(batch):
+    """[(key, name, qty per product, part or None)]: the product's active parts, or the whole product."""
+    parts = list(ProductPart.objects.filter(product_id=batch.product_id, active=True).order_by("id"))
+    if not parts:
+        return [("whole", batch.product.name, 1, None)]
+    return [(p.pk, p.name, p.qty_per_product, p) for p in parts]
+
+
+def batch_summary(batch) -> dict:
+    """Per part: needed, printed, good, rejected, awaiting QC, in parts stock, still to print; and the
+    complete products (the lowest good // qty per product). No money here."""
+    rows = []
+    lines = list(PrintRunLine.objects.filter(run__batch=batch, run__status__in=COUNTED_RUN)
+                 .select_related("run").values("part_id", "implicit", "qty_printed", "qty_skipped", "qty_good",
+                                               "qty_rejected", "run__status"))
+    lithophane = batch.product.tracking_level == batch.product.Tracking.UNIT
+    for key, name, per, part in _summary_parts(batch):
+        mine = [ln for ln in lines if (ln["part_id"] == key if part else ln["implicit"])]
+        printed = sum(ln["qty_printed"] - ln["qty_skipped"] for ln in mine)
+        done = [ln for ln in mine if ln["run__status"] == PrintRun.Status.QC_DONE]
+        good, rejected = sum(ln["qty_good"] for ln in done), sum(ln["qty_rejected"] for ln in done)
+        if lithophane:  # checked per unit
+            units = list(batch.lithophane_units.values_list("status", flat=True))
+            good, rejected = units.count("qc_done"), units.count("rejected")
+        awaiting = printed - sum(ln["qty_printed"] - ln["qty_skipped"] for ln in done) if not lithophane else 0
+        stock = inventory.parts_available(part) if part is not None else 0
+        needed = per * batch.qty_planned
+        rows.append({
+            "part": part.pk if part else None, "name": name, "qty_per_product": per, "needed": needed,
+            "printed": printed, "good": good, "rejected": rejected, "awaiting_qc": max(0, awaiting),
+            "in_part_stock": stock, "to_print": max(0, needed - good - max(0, awaiting) - stock),
+        })
+    complete = min((r["good"] // r["qty_per_product"] for r in rows), default=0)
+    with_stock = min(((r["good"] + r["in_part_stock"]) // r["qty_per_product"] for r in rows), default=0)
+    return {"batch": batch.pk, "target": batch.qty_planned, "parts": rows, "complete_products": complete,
+            "complete_with_part_stock": with_stock}
+
+
+def _q(value) -> str:
+    return str(money(value))
+
+
+def batch_costing(batch) -> dict:
+    """The money side (core.view_costs): run costs, each part's cost, waste, product cost and the cost per
+    good unit. A batch printed as a whole on its printer keeps batch cost / good."""
+    runs = list(batch.runs.exclude(status=PrintRun.Status.CANCELLED).prefetch_related("lines").order_by("id"))
+    run_rows = [{"run": r.pk, "status": r.status, "outcome": r.outcome, "filament_cost": _q(r.filament_cost),
+                 "electricity_cost": _q(r.electricity_cost), "wear_cost": _q(r.wear_cost),
+                 "total": _q(r.filament_cost + r.electricity_cost + r.wear_cost)} for r in runs]
+    total = batch_cost(batch)
+    answer = {
+        "filament_cost": _q(sum((r.filament_cost for r in runs), Decimal(0)) if runs else batch.filament_cost),
+        "electricity_cost": _q(sum((r.electricity_cost for r in runs), Decimal(0)) if runs else batch.electricity_cost),
+        "wear_cost": _q(sum((r.wear_cost for r in runs), Decimal(0)) if runs else batch.wear_cost),
+        "batch_cost": _q(total), "runs": run_rows,
+    }
+    if batch.printer_id is not None:  # the batch-level path
+        unit = cost_per_good_unit(batch)
+        return {**answer, "parts": [], "waste": None, "product_cost": None, "waste_per_product": None,
+                "complete_products": batch.qty_good, "cost_per_good_unit": str(unit) if unit is not None else None}
+    waste = Decimal(0)
+    good_cost: dict = {}
+    for run in runs:
+        run_total = run.filament_cost + run.electricity_cost + run.wear_cost
+        if run.outcome in BAD_END:
+            waste += run_total  # the whole run, once (its lines are not counted again)
+            continue
+        if not run.lines.all():
+            continue  # a run without pieces keeps its cost; it is shared by the batch total only
+        for ln in run.lines.all():
+            key = ln.part_id if not ln.implicit else "whole"
+            waste += ln.unit_cost * ln.qty_skipped  # skipped on the printer: known at the end
+            if run.status == PrintRun.Status.QC_DONE:
+                waste += ln.unit_cost * ln.qty_rejected
+                cost, pieces = good_cost.get(key, (Decimal(0), 0))
+                good_cost[key] = (cost + ln.unit_cost * ln.qty_good, pieces + ln.qty_good)
+    summary = batch_summary(batch)
+    parts, product_cost, known = [], Decimal(0), True
+    for row in summary["parts"]:
+        key = row["part"] if row["part"] is not None else "whole"
+        cost, pieces = good_cost.get(key, (Decimal(0), 0))
+        piece = money(cost / pieces) if pieces else None
+        parts.append({"part": row["part"], "name": row["name"], "good": pieces, "piece_cost": _q(piece) if piece is not None else None})
+        if piece is None:
+            known = False
+        else:
+            product_cost += piece * row["qty_per_product"]
+    complete = summary["complete_products"]
+    per_product = money(waste / complete) if complete else None
+    unit = money(product_cost + per_product) if complete and known else None
+    return {**answer, "parts": parts, "waste": _q(waste), "product_cost": _q(product_cost) if known else None,
+            "waste_per_product": _q(per_product) if per_product is not None else None, "complete_products": complete,
+            "cost_per_good_unit": _q(unit) if unit is not None else None}
