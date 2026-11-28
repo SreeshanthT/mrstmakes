@@ -160,6 +160,12 @@ class RunFinishSerializer(serializers.Serializer):
         return rows
 
 
+class ResolveSerializer(serializers.Serializer):
+    parts = serializers.DictField(child=serializers.PrimaryKeyRelatedField(queryset=ProductPart.objects.all()),
+                                  allow_empty=False)
+    remember = serializers.BooleanField(default=True)
+
+
 class AssignSerializer(serializers.Serializer):
     printer = serializers.PrimaryKeyRelatedField(queryset=Printer.objects.all())
     spools = SlotSpoolSerializer(many=True, required=False, max_length=16)
