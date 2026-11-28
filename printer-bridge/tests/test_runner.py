@@ -135,6 +135,8 @@ def test_new_job_gets_its_estimate_from_the_3mf():
     runner.tick()
     report = api.posts[-1][0]
     assert (report["estimate_minutes"], report["estimate_grams"]) == (121, {"1": "88.52", "3": "2.85"})
+    assert [o["name"] for o in report["objects"]] == ["DINO-01_Head", "DINO-01_Leg", "DINO-01_Leg"]
+    assert report["skipped_objects"] == ["103"]
 
 
 def test_estimate_for_an_old_job_is_dropped():

@@ -13,6 +13,7 @@ Every connection starts from the shop. No port needs to be opened on the router.
 - **State:** idle, preparing, printing, paused, finished or failed.
 - **The job:** name and file, progress %, layer, remaining minutes, nozzle and bed temperature, and the printer's error code.
 - **The slicer's estimate**, when a job starts. Grams are given per *filament number* in the sliced project (1, 2, ...), not per AMS tray; when a batch is started, each filament number is matched to a spool. The bridge downloads the job's `.3mf` from the printer and reads the predicted print time and the grams of each filament slot. This is the slicer's estimate, not a weighed amount. If the file can't be fetched, the job is still reported, just without an estimate.
+- **The objects on the plate**, from the same file: one entry per piece (copies included) with its object name and id. The Ops core matches each name to a part of the batch's product (for example `DINO-01_Leg` is the part Leg), so name the objects in Bambu Studio after the part. Objects skipped on the printer ("skip object") are reported by id and are not counted as printed.
 
 The bridge only reads. It never starts, pauses or stops a print.
 

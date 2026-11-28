@@ -1,5 +1,6 @@
 """Read the slicer's estimate from a Bambu .3mf (a zip): Metadata/slice_info.config holds, per plate,
-the predicted print time in seconds and the grams of each filament slot."""
+the predicted print time in seconds, the grams of each filament slot, and the objects on the plate (one
+`<object identify_id name skipped>` per piece, copies included), which the Ops core matches to parts."""
 from __future__ import annotations
 
 import io
@@ -10,12 +11,15 @@ from xml.etree import ElementTree
 
 SLICE_INFO = "Metadata/slice_info.config"
 MAX_XML = 2 * 1024 * 1024
+MAX_OBJECTS = 500
+MAX_NAME = 255
 
 
 @dataclass
 class Estimate:
     minutes: int | None = None
     grams: dict[str, float] = field(default_factory=dict)
+    objects: list[dict] = field(default_factory=list)  # [{"id", "name", "skipped"}] on the plate
 
 
 def read_estimate(data: bytes, plate: int | None = None) -> Estimate | None:
@@ -56,9 +60,15 @@ def read_estimate(data: bytes, plate: int | None = None) -> Estimate | None:
                 grams[slot] = round(float(used), 2)
         except ValueError:
             continue
-    if minutes is None and not grams:
+    objects = []
+    for obj in chosen.findall("object")[:MAX_OBJECTS]:
+        name = (obj.get("name") or "").strip()[:MAX_NAME]
+        ident = (obj.get("identify_id") or "").strip()[:64]
+        if name or ident:
+            objects.append({"id": ident, "name": name, "skipped": (obj.get("skipped") or "").lower() == "true"})
+    if minutes is None and not grams and not objects:
         return None
-    return Estimate(minutes=minutes, grams=grams)
+    return Estimate(minutes=minutes, grams=grams, objects=objects)
 
 
 def _meta(element) -> dict[str, str]:

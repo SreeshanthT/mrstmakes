@@ -80,3 +80,42 @@ def test_broken_or_missing_slice_info_gives_no_estimate():
 def test_plate_number_from_gcode_path():
     assert plate_from_gcode_file("/data/Metadata/plate_2.gcode") == 2
     assert plate_from_gcode_file("dino.3mf") is None
+
+
+def test_slice_info_lists_the_objects_of_the_chosen_plate():
+    first = read_estimate(make_3mf())
+    assert first.objects == [{"id": "101", "name": "DINO-01_Head", "skipped": False},
+                             {"id": "102", "name": "DINO-01_Leg", "skipped": False},
+                             {"id": "103", "name": "DINO-01_Leg", "skipped": True}]
+    assert read_estimate(make_3mf(), plate=2).objects == [{"id": "201", "name": "Keychain.stl", "skipped": False}]
+
+
+def test_objects_alone_still_give_an_estimate_and_are_capped():
+    many = "".join(f'<object identify_id="{i}" name="{"x" * 300}"/>' for i in range(600))
+    estimate = read_estimate(make_3mf(f"<config><plate><metadata key=\"index\" value=\"1\"/>{many}</plate></config>"))
+    assert (estimate.minutes, estimate.grams, len(estimate.objects)) == (None, {}, 500)
+    assert len(estimate.objects[0]["name"]) == 255
+
+
+def test_objects_and_skipped_ids_belong_to_one_job():
+    state = PrinterState(7)
+    state.merge({"print": {"gcode_state": "RUNNING", "subtask_name": "dino", "gcode_file": "dino.3mf"}})
+    estimate = read_estimate(make_3mf())
+    state.set_estimate(estimate.minutes, estimate.grams, estimate.objects)
+    report = state.to_report()
+    assert report["objects"][0] == {"id": "101", "name": "DINO-01_Head"}
+    assert report["skipped_objects"] == ["103"]  # marked skipped in the file
+    state.merge({"print": {"s_obj": [102]}})  # skipped on the printer
+    state.merge({"print": {"mc_percent": 50}})  # a partial report without s_obj keeps it
+    assert state.report_fields()["skipped_objects"] == ["102", "103"]
+    state.merge({"print": {"subtask_name": "cube", "gcode_file": "cube.3mf"}})  # a new job
+    fields = state.report_fields()
+    assert (fields["objects"], fields["skipped_objects"]) == ([], [])
+
+
+def test_bad_skipped_lists_are_ignored():
+    state = PrinterState(7)
+    state.merge({"print": {"gcode_state": "RUNNING", "subtask_name": "d", "s_obj": "oops"}})
+    assert state.report_fields()["skipped_objects"] == []
+    state.merge({"print": {"s_obj": [1, True, None, "7"]}})
+    assert state.report_fields()["skipped_objects"] == ["1", "7"]

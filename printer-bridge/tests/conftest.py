@@ -18,11 +18,15 @@ SLICE_INFO = """<?xml version="1.0" encoding="UTF-8"?>
     <metadata key="weight" value="91.37"/>
     <filament id="1" tray_info_idx="GFA00" type="PLA" color="#FFFFFF" used_m="29.6" used_g="88.52"/>
     <filament id="3" tray_info_idx="GFA00" type="PLA" color="#000000" used_m="0.9" used_g="2.85"/>
+    <object identify_id="101" name="DINO-01_Head" skipped="false"/>
+    <object identify_id="102" name="DINO-01_Leg" skipped="false"/>
+    <object identify_id="103" name="DINO-01_Leg" skipped="true"/>
   </plate>
   <plate>
     <metadata key="index" value="2"/>
     <metadata key="prediction" value="1800"/>
     <filament id="2" type="PLA" color="#FF0000" used_g="20.00"/>
+    <object identify_id="201" name="Keychain.stl" skipped="false"/>
   </plate>
 </config>
 """

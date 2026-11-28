@@ -79,7 +79,8 @@ class Runner:
             with printer.lock:
                 if printer.state.job_key() != job:
                     return  # another job started meanwhile
-                printer.state.set_estimate(estimate.minutes if estimate else None, estimate.grams if estimate else {})
+                printer.state.set_estimate(estimate.minutes if estimate else None, estimate.grams if estimate else {},
+                                           estimate.objects if estimate else [])
             if estimate is None:
                 log.info("No slicer estimate for %s job %r (filament is then entered by hand)", printer.info.code, name)
         finally:
