@@ -1,4 +1,5 @@
 from django.conf import settings
+from django.core.validators import MinValueValidator
 from django.db import models
 
 
@@ -26,6 +27,37 @@ class Setting(TimeStamped):
 
     def __str__(self):
         return self.key
+
+
+class ElectricityTariff(TimeStamped):
+    """Electricity rates by time of day, in force from `effective_from` (IST) until the next tariff
+    (docs/05). A tariff that has started is never edited; a rate change is a new tariff."""
+
+    effective_from = models.DateField(unique=True)
+    note = models.CharField(max_length=120, blank=True)
+
+    class Meta:
+        ordering = ["-effective_from"]
+
+    def __str__(self):
+        return f"Tariff from {self.effective_from}"
+
+
+class TariffSlot(models.Model):
+    """Part of the day at one rate, in IST. May cross midnight (22:00 to 06:00); a tariff's only slot
+    with start = end is the whole day. The slots of a tariff cover 24 hours (core/tariff.py)."""
+
+    tariff = models.ForeignKey(ElectricityTariff, on_delete=models.CASCADE, related_name="slots")
+    start_time = models.TimeField()
+    end_time = models.TimeField()
+    rate_per_kwh = models.DecimalField(max_digits=8, decimal_places=2, validators=[MinValueValidator(0)])
+
+    class Meta:
+        ordering = ["start_time"]
+        constraints = [models.CheckConstraint(condition=models.Q(rate_per_kwh__gte=0), name="tariff_rate_not_negative")]
+
+    def __str__(self):
+        return f"{self.start_time:%H:%M}-{self.end_time:%H:%M} at {self.rate_per_kwh}"
 
 
 class AuditLog(models.Model):

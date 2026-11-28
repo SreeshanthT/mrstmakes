@@ -2,7 +2,7 @@ from django.contrib import admin
 
 from . import admin_auth  # noqa: F401  (audited Group and User admin)
 from .admin_base import ReadOnlyAdmin
-from .models import AuditLog, IdempotencyKey, Setting, SyncEvent
+from .models import AuditLog, ElectricityTariff, IdempotencyKey, Setting, SyncEvent, TariffSlot
 
 
 @admin.register(Setting)
@@ -33,3 +33,15 @@ class IdempotencyKeyAdmin(ReadOnlyAdmin):
     list_display = ["created_at", "user", "method", "path", "response_status"]
     search_fields = ["key", "path"]
     exclude = ["response_body", "request_hash"]
+
+
+
+# tariffs are added in the Settings screen, where the 24-hour cover is checked and the change audited
+@admin.register(ElectricityTariff)
+class ElectricityTariffAdmin(ReadOnlyAdmin):
+    list_display = ["effective_from", "note"]
+
+
+@admin.register(TariffSlot)
+class TariffSlotAdmin(ReadOnlyAdmin):
+    list_display = ["tariff", "start_time", "end_time", "rate_per_kwh"]
