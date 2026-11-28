@@ -89,7 +89,7 @@ Lithophanes print through runs too. Their QC stays per unit: the units QC (each 
 
 When an assigned printer is connected through the printer bridge (docs/02), its reports record the runs:
 
-1. **Run start.** A new job seen preparing or printing on an assigned printer becomes a run of that batch, started at the report's time, with the assignment's spools and the tariff and wear rate in force. If a run started by hand is already printing on that printer, the job is linked to it instead, so a print is never counted twice.
+1. **Run start.** A new job seen preparing or printing on an assigned printer becomes a run of that batch, started at the report's time, with the assignment's spools and the tariff and wear rate in force. If a run started by hand is already printing on that printer, the job is linked to it instead (its start moves to the report), so a print is never counted twice. A job that was already running when the printer was assigned, or whose run was ended or cancelled by hand, is not recorded again; the same file printed again after it ended is a new run. If the printer reports another job while a run prints, that run is ended as stopped from its last report. A start the rules refuse (a closed batch, unapproved lithophanes) records nothing and leaves a line in the audit log.
 2. **Plate contents.** The bridge reads the plate's objects from the sliced file. Each object is one piece. Pieces the printer skips ("skip object") are counted as skipped.
 3. **Run end.** When the job finishes, fails, or is stopped on the printer (it goes idle), the run ends with the report's figures:
    - the end time is the report time, and the hours are start to end;

@@ -165,7 +165,7 @@ Response: the batch plus the new lot, for example `{ "lot": { "id": 31, "on_hand
 
 **Batches follow the printer**
 
-From P1.8 the reports of an assigned printer create and end print runs, match the plate's objects to parts and send unknown names to review (`04-user-flows.md`). Until the old path is retired, a batch planned with a printer still follows it as below.
+From P1.8 the reports of an assigned printer create and end print runs (`follow_runs`): a new job starts a run, the end report prices it from the slicer grams × the share printed and the run's spools, and when that cannot be done `printer_report.pending_reason` says why and the run stays printing until the finish form confirms it. Matching the plate's objects to parts and sending unknown names to review follow (`04-user-flows.md`). Until the old path is retired, a batch planned with a printer still follows it as below.
 
 On a connected printer the bridge's reports move a printing batch (full rules in `04-user-flows.md`):
 - **Link.** The first job seen preparing or printing after Start is linked, and `started_at` moves to it.
