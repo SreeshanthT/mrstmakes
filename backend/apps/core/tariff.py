@@ -6,17 +6,19 @@ start (`tariff_snapshot`), and its electricity cost is the run's hours split by 
 from __future__ import annotations
 
 import datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
-from django.db import transaction
+from django.db import IntegrityError, transaction
+from django.utils import timezone
 
 from . import audit
 from .exceptions import DomainError
 from .models import ElectricityTariff, TariffSlot
 
 DAY = 24 * 60  # minutes
+MAX_RATE = Decimal("100000")
 
 
 def _local_tz():
@@ -35,6 +37,21 @@ def _bad(message: str):
     return DomainError("invalid_tariff", message, {"slots": [message]}, status_code=400)
 
 
+def parse_rate(rate) -> Decimal:
+    """A rate in rupees per kWh: a finite number from 0 to 100000 with at most 2 decimals."""
+    if rate is None or isinstance(rate, (bool, float)):
+        raise _bad("A rate is a number with up to 2 decimals, given as text or a whole number.")
+    try:
+        value = Decimal(str(rate).strip())
+    except InvalidOperation:
+        raise _bad("A rate is a number with up to 2 decimals.") from None
+    if not value.is_finite() or not Decimal(0) <= value <= MAX_RATE:
+        raise _bad(f"A rate is from 0 to {MAX_RATE}.")
+    if value != value.quantize(Decimal("0.01")):
+        raise _bad("A rate has at most 2 decimals.")
+    return value.quantize(Decimal("0.01"))
+
+
 def validate_slots(slots) -> None:
     """`slots` is a list of (start_time, end_time, rate). They must cover all 24 hours once: no gap,
     no overlap, whole minutes only. A slot may cross midnight; one slot with start = end is the whole day."""
@@ -44,8 +61,7 @@ def validate_slots(slots) -> None:
     for start, end, rate in slots:
         if start.second or start.microsecond or end.second or end.microsecond:
             raise _bad("Slot times are whole minutes.")
-        if Decimal(rate) < 0:
-            raise _bad("A rate cannot be negative.")
+        parse_rate(rate)
         s, e = _minutes(start), _minutes(end)
         if s == e:
             if len(slots) != 1:
@@ -66,15 +82,25 @@ def validate_slots(slots) -> None:
 
 @transaction.atomic
 def create_tariff(*, actor, effective_from: datetime.date, slots, note: str = "") -> ElectricityTariff:
-    """A new tariff from `effective_from` (IST date). `slots`: (start_time, end_time, rate) tuples."""
+    """A new tariff from `effective_from` (IST date), which must be a future day: a tariff in force
+    is never changed, so prints already costed keep their rates. `slots`: (start, end, rate) tuples."""
     validate_slots(slots)
+    tomorrow = timezone.now().astimezone(_local_tz()).date() + datetime.timedelta(days=1)
+    if effective_from < tomorrow:
+        raise DomainError("tariff_in_past", "A new tariff starts tomorrow or later.",
+                          {"effective_from": [f"Choose {tomorrow} or a later day."]}, status_code=400)
+    exists = DomainError("tariff_exists", f"A tariff from {effective_from} already exists.",
+                         {"effective_from": ["Choose another day; a started tariff is never changed."]},
+                         status_code=400)
     if ElectricityTariff.objects.filter(effective_from=effective_from).exists():
-        raise DomainError("tariff_exists", f"A tariff from {effective_from} already exists.",
-                          {"effective_from": ["Choose another day; a started tariff is never changed."]},
-                          status_code=400)
-    tariff = ElectricityTariff.objects.create(effective_from=effective_from, note=note)
+        raise exists
+    try:
+        with transaction.atomic():
+            tariff = ElectricityTariff.objects.create(effective_from=effective_from, note=note)
+    except IntegrityError:  # created by someone else at the same moment
+        raise exists from None
     TariffSlot.objects.bulk_create(
-        TariffSlot(tariff=tariff, start_time=s, end_time=e, rate_per_kwh=Decimal(r)) for s, e, r in slots
+        TariffSlot(tariff=tariff, start_time=s, end_time=e, rate_per_kwh=parse_rate(r)) for s, e, r in slots
     )
     audit.log(actor, "create", "core_electricitytariff", tariff.pk, None, tariff_snapshot(tariff))
     return tariff
@@ -136,7 +162,8 @@ def electricity_split(started_at: datetime.datetime, ended_at: datetime.datetime
         midnight = datetime.datetime.combine(at.date(), datetime.time(0, 0), tzinfo=tz)
         boundary = midnight + datetime.timedelta(minutes=e)
         step_end = min(end, boundary)
-        hours[rate] = hours.get(rate, Decimal(0)) + Decimal((step_end - at).total_seconds()) / Decimal(3600)
+        micros = (step_end - at) // datetime.timedelta(microseconds=1)  # exact, no float
+        hours[rate] = hours.get(rate, Decimal(0)) + Decimal(micros) / Decimal(3_600_000_000)
         at = step_end
     return sorted(hours.items(), key=lambda x: x[0])
 

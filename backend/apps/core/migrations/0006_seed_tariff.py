@@ -2,7 +2,7 @@
 `electricity_rate_per_kwh` setting, else its 8.00 default), effective from 2000-01-01 so it covers every
 older batch and old costs do not move (docs/05)."""
 import datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from django.db import migrations
 
@@ -14,7 +14,12 @@ def forwards(apps, schema_editor):
     if Tariff.objects.exists():
         return
     row = apps.get_model("core", "Setting").objects.filter(key="electricity_rate_per_kwh").first()
-    rate = Decimal(row.value) if row is not None else Decimal("8.00")
+    try:
+        rate = Decimal(row.value).quantize(Decimal("0.01")) if row is not None else Decimal("8.00")
+    except InvalidOperation:  # a value written outside the settings screen
+        rate = Decimal("8.00")
+    if not rate.is_finite() or rate < 0:
+        rate = Decimal("8.00")
     tariff = Tariff.objects.create(effective_from=SEED_FROM, note="Flat rate before time-of-day tariffs")
     midnight = datetime.time(0, 0)
     apps.get_model("core", "TariffSlot").objects.create(tariff=tariff, start_time=midnight, end_time=midnight,

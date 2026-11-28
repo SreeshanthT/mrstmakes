@@ -412,7 +412,7 @@ Changing a setting never rewrites old batches, because batches keep their own sn
 | effective_from | date, unique | The tariff applies to runs that start on or after this day (IST) until the next tariff's day |
 | note | text | For example `KSEB ToD 2026` |
 
-A tariff that has started is never edited; a rate change is a new tariff. The first tariff is seeded from the old `electricity_rate_per_kwh` setting as one whole-day slot, effective from 2000-01-01 so it covers every older batch, and old costs do not move.
+A tariff that has started is never edited; a rate change is a new tariff, from tomorrow or a later day (400 `tariff_in_past` otherwise), so prints already costed keep their rates. Rates are 0 to 100000 with at most 2 decimals. The first tariff is seeded from the old `electricity_rate_per_kwh` setting as one whole-day slot, effective from 2000-01-01 so it covers every older batch, and old costs do not move.
 
 **tariff_slot** (P1.8)
 

@@ -26,6 +26,8 @@ class SlotRuleTests(TestCase):
         T.validate_slots(KSEB)
         T.validate_slots([(t(0), t(0), "8")])
         T.validate_slots([(t(5, 30), t(5, 30), "8")])  # one slot, start = end: the whole day
+        T.validate_slots([(t(0), t(18), "6"), (t(18), t(0), "9")])  # a slot may end at midnight
+        T.validate_slots([(t(0), t(0), 8)])  # a whole number is fine
 
     def test_bad_slots_are_refused(self):
         cases = {
@@ -35,6 +37,13 @@ class SlotRuleTests(TestCase):
             "zero length among others": [(t(6), t(6), "6"), (t(6), t(18), "6"), (t(18), t(6), "4")],
             "seconds": [(t(6, 0, 30), t(6, 0, 30), "6")],
             "negative": [(t(0), t(0), "-1")],
+            "not a number": [(t(0), t(0), "abc")],
+            "nan": [(t(0), t(0), "NaN")],
+            "infinity": [(t(0), t(0), "Infinity")],
+            "too big": [(t(0), t(0), "123456789")],
+            "three decimals": [(t(0), t(0), "6.005")],
+            "float": [(t(0), t(0), 6.1)],
+            "none": [(t(0), t(0), None)],
             "empty": [],
         }
         for name, slots in cases.items():
@@ -48,7 +57,7 @@ class SplitTests(TestCase):
 
     def setUp(self):
         self.actor = make_user("boss", "Owner")
-        self.kseb = T.create_tariff(actor=self.actor, effective_from=datetime.date(2026, 11, 1), slots=KSEB,
+        self.kseb = T.create_tariff(actor=self.actor, effective_from=datetime.date(2098, 1, 1), slots=KSEB,
                                     note="KSEB ToD")
         self.snapshot = T.tariff_snapshot(self.kseb)
 
@@ -76,6 +85,30 @@ class SplitTests(TestCase):
         week = self.split(ist(1, 0), ist(8, 0))
         self.assertEqual(week, {"4.00": Decimal("56.00"), "6.00": Decimal("84.00"), "9.00": Decimal("28.00")})
 
+    def test_boundaries_and_slots_ending_at_midnight(self):
+        self.assertEqual(self.split(ist(10, 18), ist(10, 19)), {"9.00": Decimal("1.00")})  # starts on a boundary
+        snap = T.tariff_snapshot(T.create_tariff(actor=self.actor, effective_from=datetime.date(2099, 1, 1),
+                                                 slots=[(t(0), t(18), "6"), (t(18), t(0), "9")]))
+        split = {str(r): h for r, h in T.electricity_split(ist(10, 17), ist(11, 1), snap)}
+        self.assertEqual(split, {"6.00": Decimal(2), "9.00": Decimal(6)})
+
+    def test_whole_day_slot_starting_off_midnight(self):
+        snap = T.tariff_snapshot(T.create_tariff(actor=self.actor, effective_from=datetime.date(2099, 1, 1),
+                                                 slots=[(t(5, 30), t(5, 30), "8")]))
+        self.assertEqual(T.electricity_split(ist(10, 4), ist(10, 7), snap), [(Decimal("8.00"), Decimal(3))])
+
+    def test_hours_are_exact(self):
+        start = ist(10, 17) + datetime.timedelta(microseconds=123457)
+        total = sum(h for _, h in T.electricity_split(start, start + datetime.timedelta(hours=1), self.snapshot))
+        self.assertEqual(total, Decimal(1))
+        ten_years = T.electricity_split(ist(1, 0), ist(1, 0) + datetime.timedelta(days=3650), self.snapshot)
+        self.assertEqual(dict(ten_years)[Decimal("6.00")], Decimal(43800))
+
+    def test_a_snapshot_that_misses_hours_is_an_error(self):
+        broken = {"slots": [{"start": "06:00", "end": "18:00", "rate_per_kwh": "6"}]}
+        with self.assertRaises(ValueError):
+            T.electricity_split(ist(10, 5), ist(10, 7), broken)
+
     def test_no_time_or_no_snapshot_costs_nothing(self):
         self.assertEqual(T.electricity_cost(ist(10, 5), ist(10, 5), 100, self.snapshot), 0)
         self.assertEqual(T.electricity_cost(ist(10, 5), ist(10, 6), 100, {}), 0)
@@ -92,22 +125,33 @@ class TariffInForceTests(TestCase):
     def test_seed_is_in_force_until_a_new_tariff(self):
         seed = T.tariff_at(ist(10, 12))
         self.assertEqual(seed.effective_from, datetime.date(2000, 1, 1))
-        new = T.create_tariff(actor=self.actor, effective_from=datetime.date(2026, 11, 15), slots=KSEB)
-        self.assertEqual(T.tariff_at(ist(14, 23, 59)), seed)
-        self.assertEqual(T.tariff_at(ist(15, 0, 0)), new)  # the IST day, not the UTC one
-        self.assertEqual(T.tariff_at(ist(15, 0, 0).astimezone(datetime.timezone.utc)), new)
+        new = T.create_tariff(actor=self.actor, effective_from=datetime.date(2099, 11, 15), slots=KSEB)
+        self.assertEqual(T.tariff_at(datetime.datetime(2099, 11, 14, 23, 59, tzinfo=IST)), seed)
+        midnight = datetime.datetime(2099, 11, 15, 0, 0, tzinfo=IST)
+        self.assertEqual(T.tariff_at(midnight), new)  # the IST day, not the UTC one
+        self.assertEqual(T.tariff_at(midnight.astimezone(datetime.timezone.utc)), new)
+
+    def test_a_tariff_starts_tomorrow_or_later(self):
+        from django.utils import timezone
+
+        today = timezone.now().astimezone(IST).date()
+        for day in (today, today - datetime.timedelta(days=9)):
+            with self.subTest(day), self.assertRaises(DomainError) as err:
+                T.create_tariff(actor=self.actor, effective_from=day, slots=KSEB)
+            self.assertEqual(err.exception.code, "tariff_in_past")
+        T.create_tariff(actor=self.actor, effective_from=today + datetime.timedelta(days=1), slots=KSEB)
 
     def test_create_is_audited_and_a_day_has_one_tariff(self):
-        T.create_tariff(actor=self.actor, effective_from=datetime.date(2026, 12, 1), slots=KSEB, note="ToD")
+        T.create_tariff(actor=self.actor, effective_from=datetime.date(2099, 12, 1), slots=KSEB, note="ToD")
         row = AuditLog.objects.get(table_name="core_electricitytariff")
         self.assertEqual(row.after_json["slots"][1], {"start": "18:00", "end": "22:00", "rate_per_kwh": "9.00"})
         with self.assertRaises(DomainError) as err:
-            T.create_tariff(actor=self.actor, effective_from=datetime.date(2026, 12, 1), slots=KSEB)
+            T.create_tariff(actor=self.actor, effective_from=datetime.date(2099, 12, 1), slots=KSEB)
         self.assertEqual(err.exception.code, "tariff_exists")
 
     def test_bad_slots_create_nothing(self):
         with self.assertRaises(DomainError):
-            T.create_tariff(actor=self.actor, effective_from=datetime.date(2026, 12, 1), slots=KSEB[:2])
+            T.create_tariff(actor=self.actor, effective_from=datetime.date(2099, 12, 1), slots=KSEB[:2])
         self.assertEqual(ElectricityTariff.objects.count(), 1)  # only the seed
 
 
@@ -123,6 +167,13 @@ class SeedMigrationTests(TestCase):
                          (datetime.date(2000, 1, 1), t(0), t(0), Decimal("7.25")))
         migration.forwards(django_apps, None)  # runs once
         self.assertEqual(ElectricityTariff.objects.count(), 1)
+
+    def test_seed_survives_a_broken_stored_rate(self):
+        migration = importlib.import_module("apps.core.migrations.0006_seed_tariff")
+        ElectricityTariff.objects.all().delete()
+        Setting.objects.create(key="electricity_rate_per_kwh", value="oops")
+        migration.forwards(django_apps, None)
+        self.assertEqual(ElectricityTariff.objects.get().slots.get().rate_per_kwh, Decimal("8.00"))
 
     def test_seed_without_a_stored_rate_uses_the_default(self):
         self.assertEqual(ElectricityTariff.objects.get().slots.get().rate_per_kwh, Decimal("8.00"))
