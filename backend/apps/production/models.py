@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 
 from apps.core.models import TimeStamped
@@ -6,18 +7,22 @@ from apps.core.models import TimeStamped
 class PrintBatch(TimeStamped):
     class Status(models.TextChoices):
         PLANNED = "planned"
-        PRINTING = "printing"
+        IN_PROGRESS = "in_progress"  # P1.8: printed in runs (PrintRun)
+        PRINTING = "printing"  # older batches, printed as a whole
         PRINTED = "printed"
         QC_DONE = "qc_done"
+        CLOSED = "closed"  # P1.8: complete products in stock
         CANCELLED = "cancelled"
 
     batch_no = models.CharField(max_length=30, unique=True)
-    printer = models.ForeignKey("catalog.Printer", on_delete=models.PROTECT, related_name="batches")
+    # older batches only; from P1.8 printers are assigned (PrinterAssignment) and each print is a PrintRun
+    printer = models.ForeignKey("catalog.Printer", on_delete=models.PROTECT, related_name="batches", null=True,
+                                blank=True)
     product = models.ForeignKey("catalog.Product", on_delete=models.PROTECT, related_name="batches")
     qty_planned = models.PositiveIntegerField()
     qty_good = models.PositiveIntegerField(default=0)
     qty_rejected = models.PositiveIntegerField(default=0)
-    status = models.CharField(max_length=10, choices=Status.choices, default=Status.PLANNED)
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.PLANNED)
     started_at = models.DateTimeField(null=True, blank=True)
     ended_at = models.DateTimeField(null=True, blank=True)
     electricity_rate = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True)
@@ -38,7 +43,8 @@ class PrintBatch(TimeStamped):
         indexes = [models.Index(fields=["status", "printer"])]
         constraints = [
             models.CheckConstraint(
-                condition=models.Q(status__in=["planned", "printing", "printed", "qc_done", "cancelled"]),
+                condition=models.Q(status__in=["planned", "in_progress", "printing", "printed", "qc_done", "closed",
+                                               "cancelled"]),
                 name="batch_status_valid",
             ),
             models.CheckConstraint(
@@ -63,6 +69,128 @@ class BatchSpoolUsage(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["batch", "spool"], name="usage_unique_batch_spool"),
             models.CheckConstraint(condition=models.Q(grams_used__gt=0), name="usage_grams_positive"),
+        ]
+
+
+class PrinterAssignment(models.Model):
+    """The batch a printer works for: each print on it becomes a run of that batch (docs/04). One batch
+    per printer; a batch can have several printers."""
+
+    printer = models.OneToOneField("catalog.Printer", on_delete=models.CASCADE, related_name="assignment")
+    batch = models.ForeignKey(PrintBatch, on_delete=models.CASCADE, related_name="assignments")
+    slot_spools = models.JSONField(default=dict, blank=True)  # {"<slicer filament number>": spool id}
+    assigned_at = models.DateTimeField(auto_now_add=True)
+    assigned_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                    related_name="+")
+
+    def __str__(self):
+        return f"{self.printer} for {self.batch}"
+
+
+class PrintRun(TimeStamped):
+    """One print on one printer for one batch, from the bridge's reports or by hand (docs/05)."""
+
+    class Status(models.TextChoices):
+        PRINTING = "printing"
+        NEEDS_REVIEW = "needs_review"
+        PRINTED = "printed"
+        QC_DONE = "qc_done"
+        CANCELLED = "cancelled"
+
+    class Outcome(models.TextChoices):
+        NONE = ""
+        FINISHED = "finished"
+        FAILED = "failed"
+        STOPPED = "stopped"
+
+    batch = models.ForeignKey(PrintBatch, on_delete=models.PROTECT, related_name="runs")
+    printer = models.ForeignKey("catalog.Printer", on_delete=models.PROTECT, related_name="runs")
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.PRINTING)
+    outcome = models.CharField(max_length=8, choices=Outcome.choices, default=Outcome.NONE, blank=True)
+    started_at = models.DateTimeField()
+    ended_at = models.DateTimeField(null=True, blank=True)
+    job_name = models.CharField(max_length=255, blank=True)
+    job_file = models.CharField(max_length=255, blank=True)
+    plate = models.PositiveIntegerField(null=True, blank=True)
+    slot_spools = models.JSONField(default=dict, blank=True)  # copied from the assignment at start
+    objects_on_plate = models.JSONField(default=list, blank=True, db_column="objects")  # [{"id", "name", "skipped"}]
+    printer_report = models.JSONField(default=dict, blank=True)
+    wear_rate = models.DecimalField(max_digits=16, decimal_places=4, null=True, blank=True)  # per hour, at start
+    tariff = models.JSONField(default=dict, blank=True)  # core.tariff.tariff_snapshot at start
+    filament_cost = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    electricity_cost = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    wear_cost = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    finished_by = models.CharField(max_length=8, blank=True)  # "manual" or "printer"
+
+    class Meta:
+        indexes = [models.Index(fields=["status", "printer"]), models.Index(fields=["batch", "started_at"])]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(status__in=["printing", "needs_review", "printed", "qc_done", "cancelled"]),
+                name="run_status_valid",
+            ),
+            models.CheckConstraint(condition=models.Q(outcome__in=["", "finished", "failed", "stopped"]),
+                                   name="run_outcome_valid"),
+            models.CheckConstraint(
+                condition=models.Q(ended_at__isnull=True) | models.Q(ended_at__gte=models.F("started_at")),
+                name="run_end_after_start",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(filament_cost__gte=0, electricity_cost__gte=0, wear_cost__gte=0),
+                name="run_costs_not_negative",
+            ),
+            # one running print per printer: a bridge job and a manual run are never both counted
+            models.UniqueConstraint(fields=["printer"], condition=models.Q(status="printing"),
+                                    name="one_printing_run_per_printer"),
+        ]
+
+    def __str__(self):
+        return f"{self.batch} run {self.pk} on {self.printer}"
+
+
+class PrintRunLine(models.Model):
+    """The pieces of one part on a run's plate. `implicit` is a product without parts (the whole
+    product); otherwise `part` is empty until the object name is matched or resolved."""
+
+    run = models.ForeignKey(PrintRun, on_delete=models.CASCADE, related_name="lines")
+    part = models.ForeignKey("catalog.ProductPart", on_delete=models.PROTECT, related_name="run_lines", null=True,
+                             blank=True)
+    implicit = models.BooleanField(default=False)
+    object_name = models.CharField(max_length=255, blank=True)
+    qty_printed = models.PositiveIntegerField(default=0)  # pieces on the plate, skipped ones included
+    qty_skipped = models.PositiveIntegerField(default=0)
+    qty_good = models.PositiveIntegerField(default=0)
+    qty_rejected = models.PositiveIntegerField(default=0)
+    cost = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    unit_cost = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=models.Q(qty_skipped__lte=models.F("qty_printed")),
+                                   name="line_skipped_within_printed"),
+            models.CheckConstraint(
+                condition=models.Q(
+                    qty_good__lte=models.F("qty_printed") - models.F("qty_skipped") - models.F("qty_rejected")),
+                name="line_qc_within_printed",
+            ),
+            models.CheckConstraint(condition=models.Q(implicit=False) | models.Q(part__isnull=True),
+                                   name="line_implicit_has_no_part"),
+            models.CheckConstraint(condition=models.Q(cost__gte=0, unit_cost__gte=0), name="line_costs_not_negative"),
+        ]
+
+    def __str__(self):
+        return f"{self.object_name or self.part} x{self.qty_printed}"
+
+
+class PrintRunSpoolUsage(models.Model):
+    run = models.ForeignKey(PrintRun, on_delete=models.CASCADE, related_name="usages")
+    spool = models.ForeignKey("catalog.FilamentSpool", on_delete=models.PROTECT, related_name="run_usages")
+    grams_used = models.DecimalField(max_digits=8, decimal_places=2)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["run", "spool"], name="run_usage_unique_run_spool"),
+            models.CheckConstraint(condition=models.Q(grams_used__gt=0), name="run_usage_grams_positive"),
         ]
 
 
