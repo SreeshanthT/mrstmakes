@@ -5,6 +5,7 @@ from . import bridge, views
 
 router = DefaultRouter()
 router.register("batches", views.BatchViewSet, basename="batch")
+router.register("runs", views.RunViewSet, basename="run")
 
 urlpatterns = [
     path("bridge/printers/", bridge.BridgePrintersView.as_view()),

@@ -1,5 +1,5 @@
 """All production rules. Views call these; Celery tasks and webhooks can too."""
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import IntegrityError, transaction
@@ -398,11 +398,14 @@ def cancel_batch(*, actor, batch_id) -> PrintBatch:
     # its assignment, so the two never cross
     list(Printer.objects.select_for_update(of=("self",)).filter(assignment__batch_id=batch_id).order_by("pk"))
     batch = _lock_printer_then_batch(batch_id)
-    _expect_status(batch, PrintBatch.Status.PLANNED, PrintBatch.Status.PRINTING)
+    _expect_status(batch, PrintBatch.Status.PLANNED, PrintBatch.Status.PRINTING, PrintBatch.Status.IN_PROGRESS)
     if batch.status == PrintBatch.Status.PRINTING:
         Printer.objects.filter(pk=batch.printer_id).update(status=Printer.Status.FREE)
         batch.runs.filter(status=PrintRun.Status.PRINTING).update(status=PrintRun.Status.CANCELLED,
                                                                    updated_at=timezone.now())
+    if batch.printer_id is None and batch.runs.filter(status__in=LIVE_RUN).exists():
+        raise DomainError("has_runs", "Something was printed on this batch: close it instead",
+                          {"batch": batch.batch_no})
     before = batch.status
     batch.status = PrintBatch.Status.CANCELLED
     batch.save()
@@ -671,3 +674,210 @@ def _finish_from_report(batch, status):
     if reason and reason != previous_reason:
         audit.log(None, "update", "production_printbatch", batch.pk, {},
                   {"printer_report": report, "via": "bridge"})
+
+
+# --- print runs by hand (docs/04 "Plan, assign, print", step 3) ------------------------------------
+LIVE_RUN = (PrintRun.Status.PRINTING, PrintRun.Status.NEEDS_REVIEW, PrintRun.Status.PRINTED, PrintRun.Status.QC_DONE)
+
+
+def _expect_run_path(run):
+    if run.batch.printer_id is not None:  # the run of a batch printed as a whole: it moves with its batch
+        raise DomainError("batch_level_run", f"Finish or cancel batch {run.batch.batch_no} instead",
+                          {"batch": run.batch_id})
+
+
+def _lock_run(run_id) -> PrintRun:
+    """A run, its printer and its batch locked in the bridge's order: printer, batch, run."""
+    try:
+        ids = PrintRun.objects.values_list("printer_id", "batch_id").get(pk=run_id)
+    except (PrintRun.DoesNotExist, ValueError, TypeError):
+        raise DomainError("not_found", "No such run", status_code=404) from None
+    _lock_printer(ids[0])
+    _lock(ids[1])
+    return PrintRun.objects.select_for_update(of=("self",)).select_related("printer", "batch__product").get(pk=run_id)
+
+
+@transaction.atomic
+def start_run(*, actor, batch_id, printer_id, started_at=None) -> PrintRun:
+    printer = _lock_printer(printer_id)
+    batch = _lock(batch_id)
+    if not printer.active or printer.status == Printer.Status.MAINTENANCE:
+        raise DomainError("printer_unavailable", f"Printer {printer.code} is "
+                          f"{'inactive' if not printer.active else 'in maintenance'}", {"printer": printer.code})
+    assignment = PrinterAssignment.objects.filter(printer=printer).first()
+    if assignment is None or assignment.batch_id != batch.pk:
+        raise DomainError("printer_not_assigned", f"Printer {printer.code} is not assigned to {batch.batch_no}",
+                          {"printer": printer.code})
+    _expect_status(batch, PrintBatch.Status.PLANNED, PrintBatch.Status.IN_PROGRESS)
+    if PrintRun.objects.filter(printer=printer, status=PrintRun.Status.PRINTING).exists():
+        raise DomainError("printer_busy", f"Printer {printer.code} is already printing", {"printer": printer.code})
+    now = timezone.now()
+    started_at = started_at or now
+    if started_at > now:
+        raise DomainError("bad_start_time", "The start time is in the future", status_code=400)
+    last_end = (PrintRun.objects.filter(printer=printer, ended_at__isnull=False).exclude(status=PrintRun.Status.CANCELLED)
+                .order_by("-ended_at").values_list("ended_at", flat=True).first())
+    if last_end is not None and started_at < last_end:
+        raise DomainError("bad_start_time", f"Printer {printer.code} was still printing then (until {last_end:%H:%M})",
+                          {"started_at": last_end.isoformat()}, status_code=400)
+    in_force = tariff.tariff_at(started_at)
+    if in_force is None:
+        raise DomainError("no_tariff", "No electricity tariff is in force; add one in Settings")
+    units = list(batch.lithophane_units.select_for_update(of=("self",)).select_related("order_item__order")
+                 .order_by("id"))
+    for unit in units:
+        if unit.approved_at is None:
+            raise DomainError("lithophane_not_approved", "Customer has not approved every lithophane in this batch",
+                              {"unit": unit.unit_code})
+        if unit.order_item.order.status not in ACTIVE_ORDER:
+            raise DomainError("order_not_active", f"The order of {unit.unit_code} is {unit.order_item.order.status}",
+                              {"unit": unit.unit_code})
+    run = PrintRun.objects.create(batch=batch, printer=printer, started_at=started_at,
+                                  slot_spools=assignment.slot_spools, wear_rate=printer.wear_rate_per_hour(),
+                                  tariff=tariff.tariff_snapshot(in_force))
+    printer.status = Printer.Status.BUSY
+    printer.save(update_fields=["status", "updated_at"])
+    if batch.status == PrintBatch.Status.PLANNED:
+        batch.status = PrintBatch.Status.IN_PROGRESS
+        batch.save(update_fields=["status", "updated_at"])
+    for unit in units:
+        if unit.status != unit.Status.PRINTING:
+            unit.status = unit.Status.PRINTING
+            unit.save(update_fields=["status", "updated_at"])
+    audit.log(actor, "create", "production_printrun", run.pk, None,
+              {"batch": batch.batch_no, "printer": printer.code, "started_at": started_at.isoformat(),
+               "via": "panel"})
+    return run
+
+
+def split_run_cost(run) -> None:
+    """Share the run's cost between its lines by part weight x pieces printed (by pieces when no weights are
+    set); rounding goes to the last line so the lines add up. A line without pieces gets nothing, and a run
+    without pieces keeps its cost on the run (docs/05 "Cost snapshot")."""
+    lines = list(run.lines.select_related("part").order_by("id"))
+    total = money(run.filament_cost + run.electricity_cost + run.wear_cost)
+    weights = {ln.pk: (ln.part.weight_g if ln.part is not None else Decimal(0)) * ln.qty_printed for ln in lines}
+    if not any(weights.values()):
+        weights = {ln.pk: Decimal(ln.qty_printed) for ln in lines}
+    whole = sum(weights.values(), Decimal(0))
+    # whole paise by the largest remainder: never negative, and the lines add up to the run cost exactly
+    cents = int(total * 100) if whole else 0
+    shares = {ln.pk: Decimal(cents) * weights[ln.pk] / whole if whole else Decimal(0) for ln in lines}
+    given = {pk: int(share) for pk, share in shares.items()}
+    left = cents - sum(given.values())
+    for pk in sorted(shares, key=lambda k: (-(shares[k] - given[k]), -weights[k], k))[:left]:
+        given[pk] += 1
+    for ln in lines:
+        ln.cost = Decimal(given[ln.pk]) / 100
+        ln.unit_cost = money(ln.cost / ln.qty_printed) if ln.qty_printed else Decimal(0)
+        ln.save(update_fields=["cost", "unit_cost"])
+
+
+@transaction.atomic
+def finish_run(*, actor, run_id, ended_at, outcome, spools, lines=None, qty=None, finished_by="manual") -> PrintRun:
+    """End a printing run by hand. spools: [{"spool", "grams_used"}]; lines: [{"part": ProductPart,
+    "qty_printed"}] for a product with parts, else qty (one implicit line). Confirming a run that waits for
+    a person comes with the bridge's runs (#107)."""
+    run = _lock_run(run_id)
+    _expect_run_path(run)
+    if run.status != PrintRun.Status.PRINTING:
+        raise DomainError("wrong_status", f"Run is {run.status}; this needs printing", {"status": run.status})
+    if outcome not in (PrintRun.Outcome.FINISHED, PrintRun.Outcome.FAILED):
+        raise DomainError("validation_error", "Some inputs are not valid", {"outcome": ["finished or failed"]},
+                          status_code=400)
+    if ended_at < run.started_at:
+        raise DomainError("bad_end_time", "End time is before the start time")
+    if ended_at > timezone.now():
+        raise DomainError("bad_end_time", "End time is in the future")
+    if not spools and outcome != PrintRun.Outcome.FAILED:
+        raise DomainError("no_spools", "Enter the grams used for at least one spool")
+    batch, product = run.batch, run.batch.product
+    rows = _run_lines(product, batch, lines, qty, failed=outcome == PrintRun.Outcome.FAILED)
+
+    filament = Decimal(0)
+    for entry in spools or []:
+        spool = FilamentSpool.objects.select_for_update().get(pk=entry["spool"].pk)
+        grams = Decimal(entry["grams_used"])
+        if grams > spool.grams_left:
+            raise DomainError("spool_too_low", f"Spool #{spool.pk} has only {spool.grams_left} g left",
+                              {"spool_id": spool.pk})
+        usage, created = PrintRunSpoolUsage.objects.get_or_create(run=run, spool=spool,
+                                                                  defaults={"grams_used": grams})
+        if not created:
+            raise DomainError("duplicate_spool", f"Spool #{spool.pk} is listed twice", {"spool_id": spool.pk},
+                              status_code=400)
+        spool.grams_left -= grams
+        spool.save(update_fields=["grams_left", "updated_at"])
+        filament += grams / 1000 * spool.cost_per_kg
+    hours = Decimal((ended_at - run.started_at) // timedelta(microseconds=1)) / Decimal(3_600_000_000)
+    run.ended_at = ended_at
+    run.filament_cost = money(filament)
+    run.electricity_cost = money(tariff.electricity_cost(run.started_at, ended_at, run.printer.avg_watts, run.tariff))
+    run.wear_cost = money(hours * (run.wear_rate or 0))
+    run.status, run.outcome, run.finished_by = PrintRun.Status.PRINTED, outcome, finished_by
+    run.save()
+    run.lines.all().delete()
+    for row in rows:
+        PrintRunLine.objects.create(run=run, **row)
+    split_run_cost(run)
+    Printer.objects.filter(pk=run.printer_id).update(status=Printer.Status.FREE)
+    audit.log(actor, "update", "production_printrun", run.pk, {"status": "printing"},
+              {"status": "printed", "outcome": outcome, "pieces": sum(r["qty_printed"] for r in rows), "via": "panel"})
+    return run
+
+
+def _run_lines(product, batch, lines, qty, failed) -> list[dict]:
+    has_parts = ProductPart.objects.filter(product=product).exists()
+    if has_parts and not ProductPart.objects.filter(product=product, active=True).exists():
+        raise DomainError("no_active_parts", f"Every part of {product.sku} is inactive: activate one first",
+                          status_code=400)
+    if has_parts:
+        if qty is not None:
+            raise DomainError("lines_required", f"{product.sku} is made of parts: send lines per part",
+                              status_code=400)
+        seen, rows = set(), []
+        for line in lines or []:
+            part = line["part"]
+            if part.product_id != product.pk or not part.active:
+                raise DomainError("unknown_part", f"{part.name} is not an active part of {product.sku}",
+                                  {"part": part.pk}, status_code=400)
+            if part.pk in seen:
+                raise DomainError("duplicate_part", f"{part.name} is listed twice", {"part": part.pk}, status_code=400)
+            seen.add(part.pk)
+            rows.append({"part": part, "object_name": "", "qty_printed": line["qty_printed"]})
+        if not rows and not failed:
+            raise DomainError("lines_required", "Say how many pieces of each part came off the plate",
+                              status_code=400)
+        return rows
+    if lines:
+        raise DomainError("lines_not_allowed", f"{product.sku} has no parts: send qty", status_code=400)
+    if qty is None:
+        qty = batch.lithophane_units.count() or None
+    if qty is None:
+        if failed:
+            return []
+        raise DomainError("qty_required", "How many came off the plate?", {"qty": ["This field is required."]},
+                          status_code=400)
+    return [{"part": None, "implicit": True, "object_name": "", "qty_printed": qty}]
+
+
+@transaction.atomic
+def cancel_run(*, actor, run_id) -> PrintRun:
+    run = _lock_run(run_id)
+    _expect_run_path(run)
+    if run.status != PrintRun.Status.PRINTING:
+        raise DomainError("wrong_status", f"Run is {run.status}; only a printing run can be cancelled",
+                          {"status": run.status})
+    run.status = PrintRun.Status.CANCELLED
+    run.save(update_fields=["status", "updated_at"])
+    Printer.objects.filter(pk=run.printer_id).update(status=Printer.Status.FREE)
+    batch = run.batch
+    if (batch.printer_id is None and batch.status == PrintBatch.Status.IN_PROGRESS
+            and not batch.runs.filter(status__in=LIVE_RUN).exists()):
+        batch.status = PrintBatch.Status.PLANNED  # nothing printed yet: it can still be cancelled
+        batch.save(update_fields=["status", "updated_at"])
+        for unit in batch.lithophane_units.select_for_update(of=("self",)).filter(status="printing"):
+            unit.status = unit.Status.APPROVED
+            unit.save(update_fields=["status", "updated_at"])
+    audit.log(actor, "update", "production_printrun", run.pk, {"status": "printing"}, {"status": "cancelled"})
+    return run

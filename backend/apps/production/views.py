@@ -6,9 +6,10 @@ from apps.core.permissions import VIEW_COSTS, crud_perms
 from apps.inventory.serializers import LotSerializer
 
 from . import services
-from .models import PrintBatch
+from .models import PrintBatch, PrintRun
 from .serializers import (
-    AssignSerializer, BatchCreateSerializer, BatchSerializer, FinishSerializer, QcSerializer, StartSerializer,
+    AssignSerializer, BatchCreateSerializer, BatchSerializer, FinishSerializer, QcSerializer, RunFinishSerializer,
+    RunSerializer, RunStartSerializer, StartSerializer,
 )
 
 
@@ -25,7 +26,7 @@ class BatchViewSet(
         "start": "production.run_printbatch", "finish": "production.run_printbatch",
         "cancel": "production.run_printbatch", "qc": "production.qc_printbatch",
         "cost": ("production.view_printbatch", VIEW_COSTS),
-        "assign_printer": "production.run_printbatch",
+        "assign_printer": "production.run_printbatch", "runs": "production.run_printbatch",
     }
 
     def get_queryset(self):
@@ -47,6 +48,15 @@ class BatchViewSet(
         services.assign_printer(actor=request.user, printer_id=data.validated_data["printer"].pk, batch_id=pk,
                                 slot_spools=slot_spools)
         return Response(BatchSerializer(self.queryset.get(pk=pk), context={"request": request}).data)
+
+    @action(detail=True, methods=["post"])
+    def runs(self, request, pk=None):
+        data = RunStartSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        run = services.start_run(actor=request.user, batch_id=pk, printer_id=data.validated_data["printer"].pk,
+                                 started_at=data.validated_data.get("started_at"))
+        return Response(RunSerializer(RunViewSet.queryset.get(pk=run.pk), context={"request": request}).data,
+                        status=201)
 
     @action(detail=True, methods=["post"])
     def start(self, request, pk=None):
@@ -87,3 +97,41 @@ class BatchViewSet(
                 "cost_per_good_unit": str(unit) if unit is not None else None,
             }
         )
+
+
+class RunViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
+    """Print runs (docs/06): listed and read here, started under their batch, finished and cancelled here."""
+
+    queryset = (PrintRun.objects.select_related("printer", "batch")
+                .prefetch_related("lines", "usages").order_by("-started_at", "-id"))
+    serializer_class = RunSerializer
+    perms_by_action = {"list": "production.view_printbatch", "retrieve": "production.view_printbatch",
+                       "finish": "production.run_printbatch", "cancel": "production.run_printbatch"}
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        params = self.request.query_params
+        for name, field in (("batch", "batch_id"), ("printer", "printer_id"), ("status", "status")):
+            value = params.get(name)
+            if value:
+                if field.endswith("_id") and not value.isdigit():
+                    return qs.none()
+                qs = qs.filter(**{field: value})
+        return qs
+
+    def answer(self, run_id):
+        return Response(RunSerializer(self.queryset.get(pk=run_id), context={"request": self.request}).data)
+
+    @action(detail=True, methods=["post"])
+    def finish(self, request, pk=None):
+        data = RunFinishSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        v = data.validated_data
+        run = services.finish_run(actor=request.user, run_id=pk, ended_at=v["ended_at"], outcome=v["outcome"],
+                                  spools=v.get("spools", []), lines=v.get("lines"), qty=v.get("qty"))
+        return self.answer(run.pk)
+
+    @action(detail=True, methods=["post"])
+    def cancel(self, request, pk=None):
+        run = services.cancel_run(actor=request.user, run_id=pk)
+        return self.answer(run.pk)
