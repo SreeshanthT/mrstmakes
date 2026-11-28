@@ -128,13 +128,16 @@ def test_new_job_gets_its_estimate_from_the_3mf():
     runner, api, clock = make([info(1)], fetcher=fetcher)
     runner.refresh()
     printer = runner.printers[1]
-    printer.state.merge({"print": {"gcode_state": "PREPARE", "subtask_name": "dino", "gcode_file": "dino.3mf"}})
+    printer.state.merge({"print": {"gcode_state": "PREPARE", "subtask_name": "dino",
+                                   "gcode_file": "/data/Metadata/plate_1.gcode"}})
     runner.load_estimate(printer)
     assert asked[0][:2] == ("10.0.0.1", "c0de1234")
     clock.now += 2
     runner.tick()
     report = api.posts[-1][0]
     assert (report["estimate_minutes"], report["estimate_grams"]) == (121, {"1": "88.52", "3": "2.85"})
+    assert [o["name"] for o in report["objects"]] == ["DINO-01_Head", "DINO-01_Leg", "DINO-01_Leg"]
+    assert report["skipped_objects"] == ["103"]
 
 
 def test_estimate_for_an_old_job_is_dropped():
