@@ -153,6 +153,12 @@ class RunFinishSerializer(serializers.Serializer):
     lines = RunLineInputSerializer(many=True, required=False, max_length=100)
     qty = serializers.IntegerField(min_value=0, max_value=10000, required=False)
 
+    def validate_spools(self, rows):
+        ids = [r["spool"].pk for r in rows]
+        if len(set(ids)) != len(ids):
+            raise serializers.ValidationError("Each spool can be listed once.")
+        return rows
+
 
 class AssignSerializer(serializers.Serializer):
     printer = serializers.PrimaryKeyRelatedField(queryset=Printer.objects.all())

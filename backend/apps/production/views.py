@@ -8,7 +8,8 @@ from apps.inventory.serializers import LotSerializer
 from . import services
 from .models import PrintBatch, PrintRun
 from .serializers import (
-    AssignSerializer, BatchCreateSerializer, RunFinishSerializer, RunSerializer, RunStartSerializer, BatchSerializer, FinishSerializer, QcSerializer, StartSerializer,
+    AssignSerializer, BatchCreateSerializer, BatchSerializer, FinishSerializer, QcSerializer, RunFinishSerializer,
+    RunSerializer, RunStartSerializer, StartSerializer,
 )
 
 

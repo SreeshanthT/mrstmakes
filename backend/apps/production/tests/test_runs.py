@@ -156,6 +156,66 @@ class ManualRunTests(DinoFixture, TestCase):
         self.assertEqual(err.exception.code, "wrong_status")
 
 
+class RunReviewFollowUps(DinoFixture, TestCase):
+    def test_runs_of_batch_level_batches_move_with_their_batch(self):
+        old = services.plan_batch(actor=self.owner, printer=make_printer("A1-09"), product=self.dino, qty_planned=1)
+        services.start_batch(actor=self.owner, batch_id=old.pk)
+        run = PrintRun.objects.get(batch=old)
+        for call in (lambda: self.finish(run, lines=self.lines()),
+                     lambda: services.cancel_run(actor=self.owner, run_id=run.pk)):
+            with self.subTest(call), self.assertRaises(DomainError) as err:
+                call()
+            self.assertEqual(err.exception.code, "batch_level_run")
+
+    def test_the_split_never_goes_negative_and_adds_up(self):
+        cat = make_product("CAT-01", name="Cat")
+        parts = [catalog.create_part(actor=self.owner, product_id=cat.pk, name=f"P{i}", qty_per_product=1,
+                                     weight_g=Decimal(w)) for i, w in enumerate(("3", "3", "3", "1"))]
+        batch = services.plan_batch(actor=self.owner, product=cat, qty_planned=1)
+        printer = make_printer("A1-08", watts=1)
+        services.assign_printer(actor=self.owner, printer_id=printer.pk, batch_id=batch.pk)
+        run = services.start_run(actor=self.owner, batch_id=batch.pk, printer_id=printer.pk, started_at=self.t0)
+        spool = make_spool(grams=1000, cost_per_kg="1.00")
+        run = services.finish_run(actor=self.owner, run_id=run.pk, ended_at=self.t0 + timedelta(minutes=1),
+                                  outcome="failed", spools=[{"spool": spool, "grams_used": Decimal("50")}],
+                                  lines=[{"part": p, "qty_printed": 1} for p in parts])
+        costs = [ln.cost for ln in run.lines.order_by("id")]
+        total = run.filament_cost + run.electricity_cost + run.wear_cost
+        self.assertEqual(sum(costs), total)
+        self.assertTrue(all(c >= 0 for c in costs))
+        # 5 paise by 3:3:3:1 is 1.5 each and 0.5: whole paise 1, 1, 1, 0, and the 2 left go to the first heaviest
+        self.assertEqual(costs, [Decimal("0.02"), Decimal("0.02"), Decimal("0.01"), Decimal("0")])
+
+    def test_a_printer_in_maintenance_cannot_start_and_starts_cannot_overlap(self):
+        Printer.objects.filter(pk=self.a2.pk).update(status="maintenance")
+        with self.assertRaises(DomainError) as err:
+            self.start(self.a2)
+        self.assertEqual(err.exception.code, "printer_unavailable")
+        self.finish(self.start(self.a1), lines=self.lines())  # t0 to t0 + 2 h
+        with self.assertRaises(DomainError) as err:
+            self.start(self.a1, at=self.t0 + timedelta(hours=1))
+        self.assertEqual(err.exception.code, "bad_start_time")
+        self.start(self.a1, at=self.t0 + timedelta(hours=2))
+
+    def test_a_refused_spool_rolls_back_the_others(self):
+        other = make_spool(grams=10)
+        run = self.start(self.a1)
+        with self.assertRaises(DomainError):
+            services.finish_run(actor=self.owner, run_id=run.pk, ended_at=self.t0 + timedelta(hours=1),
+                                outcome="finished", lines=self.lines(),
+                                spools=[{"spool": self.spool, "grams_used": Decimal("50")},
+                                        {"spool": other, "grams_used": Decimal("20")}])
+        self.assertEqual(FilamentSpool.objects.get(pk=self.spool.pk).grams_left, Decimal("1000.00"))
+        self.assertFalse(PrintRun.objects.get(pk=run.pk).usages.exists())
+
+    def test_all_parts_inactive_is_a_clear_refusal(self):
+        for part in self.parts.values():
+            catalog.update_part(actor=self.owner, part_id=part.pk, active=False)
+        with self.assertRaises(DomainError) as err:
+            self.finish(self.start(self.a1), lines=[])
+        self.assertEqual(err.exception.code, "no_active_parts")
+
+
 class LithophaneRunTests(LithophaneBatchFixture, TestCase):
     def test_lithophane_units_print_on_the_first_run(self):
         t0 = timezone.now().replace(microsecond=0) - timedelta(hours=3)
@@ -193,6 +253,16 @@ class RunApiTests(DinoFixture, APITestCase):
         self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "wrong_status"))
         self.assertEqual(self.client.post("/api/v1/runs/999999/finish/", {"ended_at": self.t0.isoformat()},
                                           format="json").status_code, 404)
+
+    def test_a_spool_listed_twice_is_400(self):
+        run = self.start(self.a1)
+        self.client.force_authenticate(self.owner)
+        res = self.client.post(f"/api/v1/runs/{run.pk}/finish/", {
+            "ended_at": (self.t0 + timedelta(hours=1)).isoformat(), "qty": 1,
+            "spools": [{"spool_id": self.spool.pk, "grams_used": "5"}, {"spool_id": self.spool.pk, "grams_used": "5"}],
+        }, format="json")
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (400, "validation_error"))
+        self.assertIn("spools", res.data["error"]["fields"])
 
     def test_packing_may_not_touch_runs(self):
         run = self.start(self.a1)
