@@ -77,6 +77,49 @@ class SettingsView(APIView):
         return Response(services.update_settings(actor=request.user, changes=request.data))
 
 
+class TariffListView(APIView):
+    """GET, POST /settings/tariffs/: the electricity tariffs, newest first, and a new one (docs/06)."""
+
+    perms_by_action = {"get": "core.view_setting", "post": "core.change_setting"}
+
+    def get(self, request):
+        from django.utils import timezone
+
+        from .models import ElectricityTariff
+        from .serializers import tariff_answer
+        from .tariff import tariff_at
+
+        current = tariff_at(timezone.now())
+        rows = ElectricityTariff.objects.prefetch_related("slots").order_by("-effective_from")
+        return Response([tariff_answer(t, current.pk if current else None) for t in rows])
+
+    def post(self, request):
+        from .serializers import TariffCreateSerializer, tariff_answer
+        from .tariff import create_tariff
+
+        data = TariffCreateSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        v = data.validated_data
+        tariff = create_tariff(actor=request.user, effective_from=v["effective_from"], note=v["note"],
+                               slots=[(s["start"], s["end"], s["rate_per_kwh"]) for s in v["slots"]])
+        return Response(tariff_answer(tariff), status=201)
+
+
+class TariffDetailView(APIView):
+    perms_by_action = {"get": "core.view_setting"}
+
+    def get(self, request, pk):
+        from django.shortcuts import get_object_or_404
+        from django.utils import timezone
+
+        from .models import ElectricityTariff
+        from .serializers import tariff_answer
+        from .tariff import tariff_at
+
+        current = tariff_at(timezone.now())
+        return Response(tariff_answer(get_object_or_404(ElectricityTariff, pk=pk), current.pk if current else None))
+
+
 class AuditLogView(ListAPIView):
     """Who changed what and when. Read only: audit_log is append-only (only GET is offered)."""
 

@@ -82,7 +82,7 @@ These replace the batch-level start and finish above for new batches, and the co
 | POST `/part-stock/{id}/scrap/` | Remove damaged parts: `qty`, `reason` (required). Counts as waste on the day | `inventory.adjust_partstocklot` |
 | POST `/part-stock/{id}/adjust/` | Count correction: signed `qty`, `reason` (required) | `inventory.adjust_partstocklot` |
 | GET `/reports/waste/?from=&to=&product=` | Waste per product and part: rejected, skipped, failed runs, scrapped parts, each with its cost, the total, and the share of print cost | `core.view_costs` |
-| GET, POST `/settings/tariffs/`; GET `/settings/tariffs/{id}/` | Electricity tariffs: `effective_from`, `note`, `slots: [{"start": "06:00", "end": "18:00", "rate_per_kwh": "6.50"}]` covering 24 hours (400 for a gap or overlap). A tariff that has started cannot be changed | read `core.view_setting`; write `core.change_setting` |
+| GET, POST `/settings/tariffs/`; GET `/settings/tariffs/{id}/` | Electricity tariffs: `effective_from`, `note`, `slots: [{"start": "06:00", "end": "18:00", "rate_per_kwh": "6.50"}]` covering 24 hours (400 `invalid_tariff` for a gap, overlap or bad rate). Newest first; `in_force` marks today's. A new tariff starts tomorrow or later (400 `tariff_in_past`), one per day (400 `tariff_exists`), and a tariff is never changed: there is no PATCH or DELETE. Each run copies the tariff in force at its start and is charged by its hours in each slot | read `core.view_setting`; write `core.change_setting` |
 
 **Inventory**
 

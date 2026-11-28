@@ -7,7 +7,6 @@ from .exceptions import DomainError
 from .models import Setting
 
 DEFAULTS = {
-    "electricity_rate_per_kwh": "8.00",
     "profit_pct": "30",
     "packing_cost": "10.00",
     "own_time_per_unit": "0.00",
@@ -34,7 +33,6 @@ def get_decimal(key: str) -> Decimal:
 
 # kind, min, max per setting. Every key in DEFAULTS must have a rule (tested).
 SETTING_RULES = {
-    "electricity_rate_per_kwh": ("decimal", Decimal("0"), Decimal("1000")),
     "profit_pct": ("decimal", Decimal("0"), Decimal("1000")),
     "packing_cost": ("decimal", Decimal("0"), Decimal("100000")),
     "own_time_per_unit": ("decimal", Decimal("0"), Decimal("100000")),

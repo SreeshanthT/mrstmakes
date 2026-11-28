@@ -8,7 +8,6 @@ from django.utils import timezone
 from apps.catalog.models import FilamentSpool, Printer, ProductPart
 from apps.core import audit, tariff
 from apps.core.exceptions import DomainError
-from apps.core.services import get_decimal
 from apps.inventory import services as inventory
 
 from .models import BatchSpoolUsage, PrintBatch, PrinterLiveStatus, PrintRun, PrintRunLine, PrintRunSpoolUsage
@@ -184,13 +183,13 @@ def start_batch(*, actor, batch_id, slot_spools=None) -> PrintBatch:
         )
     batch.status = PrintBatch.Status.PRINTING
     batch.started_at = timezone.now()
-    batch.electricity_rate = get_decimal("electricity_rate_per_kwh")  # snapshot
+    batch.electricity_rate = None  # the run keeps the time-of-day tariff in force at its start (P1.8)
     batch.wear_rate = printer.wear_rate_per_hour()  # snapshot, so later printer edits leave this batch alone
     batch.slot_spools = dict(slot_spools or {})
     batch.save()
     PrintRun.objects.create(  # the batch's print, as a run (P1.8); the batch columns stay until #119
         batch=batch, printer=printer, started_at=batch.started_at, slot_spools=batch.slot_spools,
-        wear_rate=batch.wear_rate, tariff=tariff.flat_snapshot(batch.electricity_rate),
+        wear_rate=batch.wear_rate, tariff=tariff.tariff_snapshot(tariff.tariff_at(batch.started_at)),
     )
     printer.status = Printer.Status.BUSY
     printer.save(update_fields=["status", "updated_at"])
@@ -234,7 +233,10 @@ def finish_batch(*, actor, batch_id, ended_at, spools, finished_by="manual") -> 
         filament_cost += grams / 1000 * spool.cost_per_kg
 
     hours = Decimal((ended_at - batch.started_at).total_seconds()) / Decimal(3600)
-    electricity = hours * batch.printer.avg_watts / 1000 * batch.electricity_rate
+    if run is not None:  # the hours split by the tariff slots copied at the start
+        electricity = tariff.electricity_cost(batch.started_at, ended_at, batch.printer.avg_watts, run.tariff)
+    else:  # a batch from before runs (none are left after the backfill)
+        electricity = hours * batch.printer.avg_watts / 1000 * (batch.electricity_rate or 0)
     wear = hours * (batch.wear_rate or 0)  # no rate on batches started before wear was tracked
 
     batch.ended_at = ended_at
@@ -261,7 +263,7 @@ def _finish_run(run, batch):
     the plate when the product has no parts (the old path cannot say which parts were printed)."""
     run.ended_at = batch.ended_at
     run.filament_cost = batch.filament_cost
-    run.electricity_cost = batch.electricity_cost  # the same figure: the run's tariff is the batch's flat rate
+    run.electricity_cost = batch.electricity_cost  # worked out from the run's tariff in finish_batch
     run.wear_cost = batch.wear_cost
     run.status = PrintRun.Status.PRINTED
     run.outcome = (batch.printer_report or {}).get("state") or PrintRun.Outcome.FINISHED
@@ -503,8 +505,10 @@ def _link_job(batch, status):
         fields.append("started_at")
     PrintBatch.objects.filter(pk=batch.pk, status=PrintBatch.Status.PRINTING).update(
         **{f: getattr(batch, f) for f in fields if f != "updated_at"}, updated_at=timezone.now())
+    # the real start may fall in another tariff (a new one from today): take the snapshot again for it
     batch.runs.filter(status=PrintRun.Status.PRINTING).update(
-        job_name=batch.job_name, job_file=batch.job_file, started_at=batch.started_at, updated_at=timezone.now())
+        job_name=batch.job_name, job_file=batch.job_file, started_at=batch.started_at,
+        tariff=tariff.tariff_snapshot(tariff.tariff_at(batch.started_at)), updated_at=timezone.now())
     audit.log(None, "update", "production_printbatch", batch.pk, before,
               {"job_name": batch.job_name, "started_at": batch.started_at.isoformat(), "via": "bridge"})
 
