@@ -1,4 +1,5 @@
 """Catalog rules that are more than plain edits."""
+import unicodedata
 from decimal import Decimal
 
 from django.db import transaction
@@ -64,7 +65,7 @@ def _part_snapshot(part) -> dict:
 
 
 def _clean_name(value: str, field: str) -> str:
-    value = " ".join((value or "").split())
+    value = " ".join(unicodedata.normalize("NFC", value or "").split())
     if not value:
         raise DomainError("validation_error", "Some inputs are not valid", {field: ["This field may not be blank."]},
                           status_code=400)
@@ -152,8 +153,9 @@ def remove_alias(*, actor, alias_id):
 
 
 def remember_alias(*, actor, part, object_name):
-    """Remember an object name for `part` (a person picked it on a run), without its file extension
-    and copy suffix, so the next copies of that object match by themselves."""
-    from .matching import base_name
+    """Remember an object name for `part` (a person picked it on a run), without its file extension.
+    The copy suffix is kept (Part_1 and Part_2 may be different parts); later copies still match through
+    the alias's base name, unless two aliases with that base name mean different parts."""
+    from .matching import without_extension
 
-    return add_alias(actor=actor, part_id=part.pk, alias=base_name(object_name))
+    return add_alias(actor=actor, part_id=part.pk, alias=without_extension(object_name))
