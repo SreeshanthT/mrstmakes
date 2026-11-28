@@ -32,7 +32,9 @@ class RunQcTests(DinoFixture, TestCase):
         self.assertEqual({ln.part.name: (ln.qty_good, ln.qty_rejected) for ln in run.lines.select_related("part")},
                          {"Head": (3, 1), "Leg": (8, 0)})
         self.assertFalse(StockLot.objects.exists())  # no stock moves at run QC
-        self.assertTrue(AuditLog.objects.filter(table_name="production_printrun", after_json__status="qc_done").exists())
+        row = AuditLog.objects.get(table_name="production_printrun", after_json__status="qc_done")
+        head, leg = (run.lines.get(part=self.parts[n]).pk for n in ("Head", "Leg"))
+        self.assertEqual(row.after_json["lines"], {str(head): [3, 1], str(leg): [8, 0]})
 
     def test_bad_counts_are_refused(self):
         run = self.printed()
@@ -55,17 +57,28 @@ class RunQcTests(DinoFixture, TestCase):
         with self.assertRaises(DomainError) as err:
             services.qc_run(actor=self.owner, run_id=running.pk, lines=[])
         self.assertEqual(err.exception.code, "wrong_status")
-        done = self.printed()
+        waiting = self.printed(at=2)
+        PrintRun.objects.filter(pk=waiting.pk).update(status="needs_review")
+        with self.assertRaises(DomainError) as err:
+            services.qc_run(actor=self.owner, run_id=waiting.pk, lines=self.counts(waiting, (4, 0), (8, 0)))
+        self.assertEqual(err.exception.code, "wrong_status")
+        done = self.printed(at=4)
         services.qc_run(actor=self.owner, run_id=done.pk, lines=self.counts(done, (4, 0), (8, 0)))
         with self.assertRaises(DomainError) as err:
             services.qc_run(actor=self.owner, run_id=done.pk, lines=self.counts(done, (4, 0), (8, 0)))
         self.assertEqual(err.exception.code, "wrong_status")
 
-    def test_a_failed_run_is_all_rejected_by_default(self):
-        run = self.printed(outcome="failed")
-        run = services.qc_run(actor=self.owner, run_id=run.pk)
-        self.assertEqual({(ln.qty_good, ln.qty_rejected) for ln in run.lines.all()}, {(0, 4), (0, 8)})
-        empty = self.finish(self.start(self.a1, self.t0 + timedelta(hours=2)), hours=1, grams=None, outcome="failed")
+    def test_a_failed_or_stopped_run_is_all_rejected(self):
+        for i, outcome in enumerate(("failed", "stopped")):
+            with self.subTest(outcome):
+                run = self.printed(at=4 + i)
+                PrintRun.objects.filter(pk=run.pk).update(outcome=outcome)
+                with self.assertRaises(DomainError) as err:
+                    services.qc_run(actor=self.owner, run_id=run.pk, lines=self.counts(run, (4, 0), (8, 0)))
+                self.assertEqual(err.exception.code, "failed_run_all_rejected")
+                run = services.qc_run(actor=self.owner, run_id=run.pk)
+                self.assertEqual({(ln.qty_good, ln.qty_rejected) for ln in run.lines.all()}, {(0, 4), (0, 8)})
+        empty = self.finish(self.start(self.a2, self.t0), hours=1, grams=None, outcome="failed")
         self.assertEqual(services.qc_run(actor=self.owner, run_id=empty.pk, lines=[]).status, "qc_done")
 
     def test_skipped_pieces_are_not_counted(self):

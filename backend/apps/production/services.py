@@ -1254,6 +1254,9 @@ def qc_run(*, actor, run_id, lines=None) -> PrintRun:
                           status_code=400)
     for pk, row in given.items():
         line = current[pk]
+        if ended_badly and row["qty_good"]:
+            raise DomainError("failed_run_all_rejected", "A failed or stopped run is all rejected: its whole cost is "
+                              "waste (docs/05)", {"line": pk})
         expected = line.qty_printed - line.qty_skipped
         if row["qty_good"] + row["qty_rejected"] != expected:
             raise DomainError("qty_mismatch", f"Good plus rejected must equal the {expected} pieces of this line",
