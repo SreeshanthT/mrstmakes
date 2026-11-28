@@ -120,7 +120,7 @@ def tariff_snapshot(tariff: ElectricityTariff | None) -> dict:
         "tariff_id": tariff.pk,
         "effective_from": tariff.effective_from.isoformat(),
         "slots": [{"start": _fmt(s.start_time), "end": _fmt(s.end_time), "rate_per_kwh": str(s.rate_per_kwh)}
-                  for s in tariff.slots.order_by("start_time")],
+                  for s in sorted(tariff.slots.all(), key=lambda s: s.start_time)],  # uses a prefetch
     }
 
 

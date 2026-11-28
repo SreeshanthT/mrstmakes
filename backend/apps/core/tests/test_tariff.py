@@ -221,6 +221,19 @@ class TariffApiTests(TestCase):
         res = self.client.post(self.url, self.body, format="json")
         self.assertEqual(res.data["error"]["code"], "tariff_exists")
 
+    def test_a_tariff_is_never_changed(self):
+        self.client.force_authenticate(self.owner)
+        seed = self.client.get(self.url).data[0]["id"]
+        self.assertEqual(self.client.patch(f"{self.url}{seed}/", {}, format="json").status_code, 405)
+        self.assertEqual(self.client.delete(f"{self.url}{seed}/").status_code, 405)
+        self.assertEqual(self.client.put(self.url, {}, format="json").status_code, 405)
+
+    def test_the_seed_follows_a_rate_set_after_it(self):
+        migration = importlib.import_module("apps.core.migrations.0007_seed_tariff_follows_setting")
+        Setting.objects.create(key="electricity_rate_per_kwh", value="9.00")
+        migration.forwards(django_apps, None)
+        self.assertEqual(ElectricityTariff.objects.get().slots.get().rate_per_kwh, Decimal("9.00"))
+
     def test_production_manager_may_not_read_or_add(self):
         self.client.force_authenticate(self.maker)
         self.assertEqual(self.client.get(self.url).status_code, 403)

@@ -80,7 +80,8 @@ class SettingsView(APIView):
 class TariffListView(APIView):
     """GET, POST /settings/tariffs/: the electricity tariffs, newest first, and a new one (docs/06)."""
 
-    perms_by_action = {"get": "core.view_setting", "post": "core.change_setting"}
+    # PUT, PATCH, DELETE: those who may change settings get 405 (a tariff is never changed), others 403
+    perms_by_action = {"get": "core.view_setting", "post": "core.change_setting", "*": "core.change_setting"}
 
     def get(self, request):
         from django.utils import timezone
@@ -106,7 +107,7 @@ class TariffListView(APIView):
 
 
 class TariffDetailView(APIView):
-    perms_by_action = {"get": "core.view_setting"}
+    perms_by_action = {"get": "core.view_setting", "*": "core.change_setting"}
 
     def get(self, request, pk):
         from django.shortcuts import get_object_or_404

@@ -288,6 +288,47 @@ class TariffRunTests(TestCase):
         self.assertEqual(evening_run.tariff["tariff_id"], self.kseb.pk)
         self.assertIsNone(evening.electricity_rate)
 
+    def test_a_run_across_the_new_tariffs_first_midnight_keeps_its_start_tariff(self):
+        night, run = self.run_at(self.ist(0, 23), 3, "A1-24")  # 23:00 tonight to 02:00 tomorrow
+        self.assertEqual(night.electricity_cost, Decimal("2.40"))  # 0.3 kWh at the old 8.00, not 4.00
+
+    def test_a_run_with_a_flat_snapshot_finishes_at_its_own_rate(self):
+        printer = make_printer("A1-25")
+        batch = services.plan_batch(actor=self.owner, printer=printer, product=self.product, qty_planned=1)
+        batch = services.start_batch(actor=self.owner, batch_id=batch.pk)
+        PrintRun.objects.filter(batch=batch).update(tariff=self.T.flat_snapshot("7.25"))  # started under #100
+        services.finish_batch(actor=self.owner, batch_id=batch.pk, ended_at=batch.started_at + timedelta(hours=2),
+                              spools=[{"spool": self.spool, "grams_used": Decimal("1")}])
+        batch.refresh_from_db()
+        self.assertEqual(batch.electricity_cost, Decimal("1.45"))
+
+    def test_linking_the_job_keeps_a_flat_snapshot_and_refreshes_a_real_one(self):
+        printer = make_printer("A1-26", connection="bambu_lan", host="10.0.0.9", serial_no="SN9")
+        bridge = Bridge.objects.create(name="shop2", token_hash="w" * 64)
+        start = self.ist(0, 23)
+        with self.settings_now(start):
+            batch = services.start_batch(actor=self.owner, batch_id=services.plan_batch(
+                actor=self.owner, printer=printer, product=self.product, qty_planned=1).pk)
+        self.assertEqual(PrintRun.objects.get(batch=batch).tariff["effective_from"], "2000-01-01")
+        services.record_statuses(bridge=bridge, reports=[{
+            "printer": printer.pk, "state": "printing", "reported_at": start + timedelta(hours=2),
+            "job_name": "p", "job_file": "p.3mf", "progress_pct": 1, "layer": None, "total_layers": None,
+            "remaining_min": None, "nozzle_temp": None, "bed_temp": None, "error_code": "",
+            "estimate_minutes": None, "estimate_grams": {}}])
+        run = PrintRun.objects.get(batch=batch)
+        self.assertEqual(run.tariff["tariff_id"], self.kseb.pk)  # really started after midnight: the new tariff
+
+    def test_no_tariff_in_force_is_refused(self):
+        from apps.core.exceptions import DomainError
+        from apps.core.models import ElectricityTariff
+
+        ElectricityTariff.objects.all().delete()
+        batch = services.plan_batch(actor=self.owner, printer=make_printer("A1-27"), product=self.product,
+                                    qty_planned=1)
+        with self.assertRaises(DomainError) as err:
+            services.start_batch(actor=self.owner, batch_id=batch.pk)
+        self.assertEqual(err.exception.code, "no_tariff")
+
     def test_a_run_before_the_new_tariff_keeps_the_old_rate(self):
         today, run = self.run_at(self.ist(0, 9), 2, "A1-23")  # today: the seed's flat 8.00 is in force
         self.assertEqual((today.electricity_cost, run.tariff["effective_from"]), (Decimal("1.60"), "2000-01-01"))

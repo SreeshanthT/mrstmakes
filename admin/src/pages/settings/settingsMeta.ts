@@ -12,12 +12,6 @@ export interface SettingMeta {
 export const GROUPS = ['Costs', 'Pricing', 'Stock', 'Printing', 'Lithophane', 'Other'] as const
 
 export const SETTING_META: Record<string, SettingMeta> = {
-  electricity_rate_per_kwh: {
-    label: 'Electricity rate',
-    group: 'Costs',
-    unit: '₹ per kWh',
-    hint: 'Charged on every print hour. Running batches keep the rate they started with.',
-  },
   packing_cost: {
     label: 'Packing cost',
     group: 'Costs',

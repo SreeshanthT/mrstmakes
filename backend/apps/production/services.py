@@ -184,12 +184,15 @@ def start_batch(*, actor, batch_id, slot_spools=None) -> PrintBatch:
     batch.status = PrintBatch.Status.PRINTING
     batch.started_at = timezone.now()
     batch.electricity_rate = None  # the run keeps the time-of-day tariff in force at its start (P1.8)
+    in_force = tariff.tariff_at(batch.started_at)
+    if in_force is None:  # the seed tariff covers every day since 2000: only a damaged database lands here
+        raise DomainError("no_tariff", "No electricity tariff is in force; add one in Settings")
     batch.wear_rate = printer.wear_rate_per_hour()  # snapshot, so later printer edits leave this batch alone
     batch.slot_spools = dict(slot_spools or {})
     batch.save()
     PrintRun.objects.create(  # the batch's print, as a run (P1.8); the batch columns stay until #119
         batch=batch, printer=printer, started_at=batch.started_at, slot_spools=batch.slot_spools,
-        wear_rate=batch.wear_rate, tariff=tariff.tariff_snapshot(tariff.tariff_at(batch.started_at)),
+        wear_rate=batch.wear_rate, tariff=tariff.tariff_snapshot(in_force),
     )
     printer.status = Printer.Status.BUSY
     printer.save(update_fields=["status", "updated_at"])
@@ -235,7 +238,8 @@ def finish_batch(*, actor, batch_id, ended_at, spools, finished_by="manual") -> 
     hours = Decimal((ended_at - batch.started_at).total_seconds()) / Decimal(3600)
     if run is not None:  # the hours split by the tariff slots copied at the start
         electricity = tariff.electricity_cost(batch.started_at, ended_at, batch.printer.avg_watts, run.tariff)
-    else:  # a batch from before runs (none are left after the backfill)
+    else:  # a batch from before runs (none are left after the backfill); a run with an empty
+        # snapshot (backfilled without a rate) costs no electricity, as it had none recorded
         electricity = hours * batch.printer.avg_watts / 1000 * (batch.electricity_rate or 0)
     wear = hours * (batch.wear_rate or 0)  # no rate on batches started before wear was tracked
 
@@ -505,10 +509,13 @@ def _link_job(batch, status):
         fields.append("started_at")
     PrintBatch.objects.filter(pk=batch.pk, status=PrintBatch.Status.PRINTING).update(
         **{f: getattr(batch, f) for f in fields if f != "updated_at"}, updated_at=timezone.now())
-    # the real start may fall in another tariff (a new one from today): take the snapshot again for it
-    batch.runs.filter(status=PrintRun.Status.PRINTING).update(
-        job_name=batch.job_name, job_file=batch.job_file, started_at=batch.started_at,
-        tariff=tariff.tariff_snapshot(tariff.tariff_at(batch.started_at)), updated_at=timezone.now())
+    for run in batch.runs.select_for_update().filter(status=PrintRun.Status.PRINTING):
+        run.job_name, run.job_file, run.started_at = batch.job_name, batch.job_file, batch.started_at
+        # the real start may fall in another tariff (a new one from today): take the snapshot again for it,
+        # but only for a run that holds a real tariff; a flat snapshot from before tariffs is kept
+        if "started_at" in fields and (run.tariff or {}).get("tariff_id"):
+            run.tariff = tariff.tariff_snapshot(tariff.tariff_at(batch.started_at))
+        run.save(update_fields=["job_name", "job_file", "started_at", "tariff", "updated_at"])
     audit.log(None, "update", "production_printbatch", batch.pk, before,
               {"job_name": batch.job_name, "started_at": batch.started_at.isoformat(), "via": "bridge"})
 
