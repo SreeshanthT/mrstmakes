@@ -39,11 +39,11 @@ def read_estimate(data: bytes, plate: int | None = None) -> Estimate | None:
     plates = root.findall("plate")
     if not plates:
         return None
-    chosen = plates[0]
+    chosen, sure = plates[0], len(plates) == 1
     if plate is not None:
         for p in plates:
             if _meta(p).get("index") == str(plate):
-                chosen = p
+                chosen, sure = p, True
                 break
     meta = _meta(chosen)
     minutes = None
@@ -61,7 +61,8 @@ def read_estimate(data: bytes, plate: int | None = None) -> Estimate | None:
         except ValueError:
             continue
     objects = []
-    for obj in chosen.findall("object")[:MAX_OBJECTS]:
+    # objects count printed parts: never guess the plate for them (the time and grams fall back to plate 1)
+    for obj in (chosen.findall("object") if sure else [])[:MAX_OBJECTS]:
         name = (obj.get("name") or "").strip()[:MAX_NAME]
         ident = (obj.get("identify_id") or "").strip()[:64]
         if name or ident:

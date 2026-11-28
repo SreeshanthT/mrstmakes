@@ -128,7 +128,8 @@ def test_new_job_gets_its_estimate_from_the_3mf():
     runner, api, clock = make([info(1)], fetcher=fetcher)
     runner.refresh()
     printer = runner.printers[1]
-    printer.state.merge({"print": {"gcode_state": "PREPARE", "subtask_name": "dino", "gcode_file": "dino.3mf"}})
+    printer.state.merge({"print": {"gcode_state": "PREPARE", "subtask_name": "dino",
+                                   "gcode_file": "/data/Metadata/plate_1.gcode"}})
     runner.load_estimate(printer)
     assert asked[0][:2] == ("10.0.0.1", "c0de1234")
     clock.now += 2

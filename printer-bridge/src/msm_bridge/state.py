@@ -9,6 +9,7 @@ STATES = {
     "RUNNING": "printing", "PAUSE": "paused", "FINISH": "finished", "FAILED": "failed",
 }
 ACTIVE = {"preparing", "printing", "paused"}
+ENDED = {"idle", "finished", "failed"}
 
 
 def _num(value, cast=float):
@@ -37,11 +38,18 @@ class PrinterState:
         if not isinstance(part, dict):
             return False
         before = self.report_fields()
+        old_job, old_state = self.job_key(), self.state
         self.raw.update({k: v for k, v in part.items() if k != "command"})
         self.updated_at = datetime.now(timezone.utc)
+        if old_state in ENDED and self.state in ACTIVE:
+            # a new print, perhaps of the same file: read its plate again and forget the last skips
+            self._estimate_job, self._skip_job, self.skipped = None, None, []
         if self.job_key() != self._estimate_job:
             self.estimate_minutes, self.estimate_grams, self.objects = None, {}, []
-        if "s_obj" in part:  # the skipped object ids (to be confirmed on a real A1, #105)
+        new_job = self.job_key() != old_job
+        if "s_obj" in part and not (new_job and old_job is not None and part.get("s_obj")):
+            # the skipped object ids (to be confirmed on a real A1, #105); a list that comes with a switch to
+            # another job is the last print's, still held by the printer (at start-up it is the current one's)
             self.skipped = _ids(part.get("s_obj"))
             self._skip_job = self.job_key()
         elif self.job_key() != self._skip_job:
@@ -87,7 +95,9 @@ class PrinterState:
             "error_code": f"{error:08X}" if error else "",
             "estimate_minutes": self.estimate_minutes,
             "estimate_grams": {k: f"{v:.2f}" for k, v in self.estimate_grams.items()},
-            "objects": [{"id": o["id"], "name": o["name"]} for o in self.objects],
+            # null until the sliced file was read for this job; [] when it was read and holds no objects
+            "objects": ([{"id": o["id"], "name": o["name"]} for o in self.objects]
+                        if self.job_key() is not None and self._estimate_job == self.job_key() else None),
             "skipped_objects": self.skipped_ids(),
         }
 
@@ -107,7 +117,11 @@ class PrinterState:
 def _ids(value) -> list[str]:
     if not isinstance(value, list):
         return []
-    return [str(v)[:64] for v in value[:500] if isinstance(v, (int, str)) and not isinstance(v, bool)]
+    ids = []
+    for v in value[:500]:
+        if isinstance(v, (int, str)) and not isinstance(v, bool) and str(v)[:64] not in ids:
+            ids.append(str(v)[:64])
+    return ids
 
 
 def _round(value):
