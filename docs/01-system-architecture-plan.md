@@ -74,13 +74,13 @@ Production and inventory are two parts of the same system. Production covers pla
 - **Lithophane and other custom orders:** tracked per unit. Each gets its own ID and a status from photo approval through to delivery.
 - **Everything else:** tracked per batch. A batch records the batch number and how many were made, passed and sold. If a batch has a problem, the orders show who received units from it.
 
-**Print status, manual first (decided):** two buttons, "print started" and "print finished", plus the QC count typed in by hand. The QC count stays manual even if status is automated later.
+**Print status, manual first (decided):** two buttons, "print started" and "print finished", plus the QC count typed in by hand. The QC count stays manual even if status is automated later. From P1.8 connected printers record their own print runs (start, end, filament, the parts on the plate), and a batch of one product can be printed in many runs on several printers (`04-user-flows.md`); QC stays with people.
 
 **Several printers (designed in from the start):** each printer is its own record with a name, model, serial number and status (free, busy or in maintenance). Every batch links to the printer that made it, and the batch number already carries the printer (as `P` + its id; the screen shows the printer's code next to it). The dashboard then shows which printer is free, and the reject rate per printer shows if one machine makes worse prints. Today there is one Bambu Lab A1; more are expected.
 
 **Print time and electricity cost (decided):** with a start and end time on every batch, the system gets the print duration. Duration times the printer's average wattage gives units of electricity used, and times the electricity rate gives rupees. Dividing by the units in the batch gives the electricity cost per product, which is added to filament cost for a real cost per unit.
 
-- Each printer record holds an average wattage; the electricity rate is a setting.
+- Each printer record holds an average wattage. The electricity rate is a time-of-day tariff in settings (from P1.8): slots such as KSEB's normal, peak and off-peak hours, each with its rate, and a date from which it applies, so a print is charged by the hours it ran in each slot and a rate change never rewrites old prints.
 - This is an estimate, because power draw changes between heating and printing. For a firmer figure, measure one or two prints with a plug-in energy meter and use that average.
 
 **Cost per unit and selling price (decided):** the system adds filament cost and electricity cost to get the print cost per unit, and you set a profit percentage on top to get a suggested selling price. Print cost alone under-prices a product, so the full cost should also count:
