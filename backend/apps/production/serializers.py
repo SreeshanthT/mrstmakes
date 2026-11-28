@@ -2,7 +2,7 @@ from decimal import Decimal
 
 from rest_framework import serializers
 
-from apps.catalog.models import FilamentSpool, Printer, Product
+from apps.catalog.models import FilamentSpool, Printer, Product, ProductPart
 from apps.core.permissions import can_see_costs
 
 from .models import PrintBatch, PrintRun, PrintRunLine, PrintRunSpoolUsage
@@ -134,6 +134,24 @@ class QcSerializer(serializers.Serializer):
     # ... or unit by unit (lithophane batches): the units that failed; the rest passed
     rejected_units = serializers.ListField(child=serializers.IntegerField(min_value=1), required=False,
                                            max_length=200)
+
+
+class RunStartSerializer(serializers.Serializer):
+    printer = serializers.PrimaryKeyRelatedField(queryset=Printer.objects.all())
+    started_at = serializers.DateTimeField(required=False)
+
+
+class RunLineInputSerializer(serializers.Serializer):
+    part = serializers.PrimaryKeyRelatedField(queryset=ProductPart.objects.all())
+    qty_printed = serializers.IntegerField(min_value=0, max_value=10000)
+
+
+class RunFinishSerializer(serializers.Serializer):
+    ended_at = serializers.DateTimeField()
+    outcome = serializers.ChoiceField(choices=["finished", "failed"], default="finished")
+    spools = SpoolUsageSerializer(many=True, required=False, max_length=16)
+    lines = RunLineInputSerializer(many=True, required=False, max_length=100)
+    qty = serializers.IntegerField(min_value=0, max_value=10000, required=False)
 
 
 class AssignSerializer(serializers.Serializer):
