@@ -26,6 +26,26 @@ class PartStockTests(TestCase):
                          [(first.pk, 3, Decimal("2.50")), (second.pk, 1, Decimal("3.10"))])
         self.assertEqual([lot.on_hand for lot in PartStockLot.objects.order_by("id")], [0, 4])
 
+    def test_bad_quantities_and_costs_are_refused(self):
+        services.receive_parts(actor=self.owner, part=self.leg, batch=None, qty=3, unit_cost=1)
+        self.assertEqual(services.use_parts(actor=self.owner, part=self.leg, qty=0, batch=None), [])
+        for call, code in ((lambda: services.use_parts(actor=self.owner, part=self.leg, qty=-2, batch=None), "qty_required"),
+                           (lambda: services.receive_parts(actor=self.owner, part=self.leg, batch=None, qty=1,
+                                                           unit_cost=Decimal("-1")), "bad_cost")):
+            with self.subTest(code), self.assertRaises(DomainError) as err:
+                call()
+            self.assertEqual(err.exception.code, code)
+        self.assertEqual(services.parts_available(self.leg), 3)
+
+    def test_each_lot_used_is_audited(self):
+        from apps.core.models import AuditLog
+
+        a = services.receive_parts(actor=self.owner, part=self.leg, batch=None, qty=3, unit_cost=1)
+        b = services.receive_parts(actor=self.owner, part=self.leg, batch=None, qty=3, unit_cost=1)
+        services.use_parts(actor=self.owner, part=self.leg, qty=4, batch=None)
+        rows = AuditLog.objects.filter(table_name="inventory_partstocklot", action="adjust_stock")
+        self.assertEqual(sorted((r.row_id, r.after_json["used"]) for r in rows), [(str(a.pk), 3), (str(b.pk), 1)])
+
     def test_use_is_all_or_nothing(self):
         services.receive_parts(actor=self.owner, part=self.leg, batch=None, qty=3, unit_cost=1)
         with self.assertRaises(DomainError) as err:
@@ -92,3 +112,28 @@ class PartStockApiTests(APITestCase):
     def test_packing_sees_no_parts_stock(self):
         self.client.force_authenticate(make_user("packer", "Packing"))
         self.assertEqual(self.client.get("/api/v1/part-stock/").status_code, 403)
+
+
+
+class PartStockRoleMigrationTests(TestCase):
+    def test_migration_adds_the_view_and_keeps_the_owners_edits(self):
+        import importlib
+
+        from django.apps import apps as django_apps
+        from django.contrib.auth.models import Group, Permission
+
+        from apps.core.models import AuditLog
+
+        migration = importlib.import_module("apps.inventory.migrations.0004_production_manager_part_stock")
+        group = Group.objects.get(name="Production Manager")
+        view = Permission.objects.get(content_type__app_label="inventory", codename="view_partstocklot")
+        extra = Permission.objects.get(codename="view_salesorder")
+        group.permissions.remove(view)
+        group.permissions.add(extra)
+        AuditLog.objects.all().delete()
+        migration.forwards(django_apps, None)
+        self.assertTrue({view, extra} <= set(group.permissions.all()))
+        self.assertEqual(AuditLog.objects.filter(table_name="auth_group", row_id=str(group.pk)).count(), 1)
+        migration.backwards(django_apps, None)
+        self.assertNotIn(view, set(group.permissions.all()))
+        self.assertIn(extra, set(group.permissions.all()))

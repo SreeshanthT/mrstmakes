@@ -247,6 +247,8 @@ def receive_parts(*, actor, part, batch, qty, unit_cost) -> PartStockLot:
     """Good parts left over at a batch's close, at their own cost."""
     if qty <= 0:
         raise DomainError("qty_required", "Receive at least one part", status_code=400)
+    if Decimal(unit_cost or 0) < 0:
+        raise DomainError("bad_cost", "A part cost cannot be negative", {"unit_cost": str(unit_cost)}, status_code=400)
     lot = PartStockLot.objects.create(part=part, batch=batch, on_hand=qty, unit_cost=unit_cost or 0)
     _part_move(lot, PT.PARTS_IN, qty, actor, batch=batch)
     audit.log(actor, "create", "inventory_partstocklot", lot.pk, None,
@@ -261,7 +263,12 @@ def parts_available(part) -> int:
 @transaction.atomic
 def use_parts(*, actor, part, qty, batch) -> list[tuple]:
     """Take parts for another batch's close, oldest lot first, all or nothing.
-    Returns [(lot, qty taken, unit_cost)] so the product's cost can include them."""
+    Returns [(lot, qty taken, unit_cost)] so the product's cost can include them. Callers taking several
+    parts lock them in part id order."""
+    if qty == 0:
+        return []
+    if qty < 0:
+        raise DomainError("qty_required", "Use a positive number of parts", status_code=400)
     lots = list(PartStockLot.objects.select_for_update().filter(part=part, on_hand__gt=0).order_by("created_at", "id"))
     have = sum(lot.on_hand for lot in lots)
     if qty > have:
@@ -272,15 +279,14 @@ def use_parts(*, actor, part, qty, batch) -> list[tuple]:
         if left == 0:
             break
         n = min(left, lot.on_hand)
+        before = {"on_hand": lot.on_hand}
         lot.on_hand -= n
         lot.save(update_fields=["on_hand", "updated_at"])
         _part_move(lot, PT.PARTS_USED, n, actor, batch=batch)
+        audit.log(actor, "adjust_stock", "inventory_partstocklot", lot.pk, before,
+                  {"on_hand": lot.on_hand, "used": n, "used_for": getattr(batch, "batch_no", None)})
         taken.append((lot, n, lot.unit_cost))
         left -= n
-    if taken:
-        audit.log(actor, "adjust_stock", "inventory_partstocklot", taken[0][0].pk, None,
-                  {"used_for": getattr(batch, "batch_no", None), "part": part.pk,
-                   "lots": {str(lot.pk): n for lot, n, _ in taken}})
     return taken
 
 
