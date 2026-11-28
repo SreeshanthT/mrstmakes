@@ -146,6 +146,11 @@ class BridgeApiTests(APITestCase):
         self.post(self.report(reported_at=(t + timedelta(seconds=20)).isoformat(), objects=[]))
         row.refresh_from_db()
         self.assertEqual(row.objects_on_plate, [])
+        # an older report never changes the plate
+        res = self.post(self.report(reported_at=t.isoformat(), objects=objects, skipped_objects=["101"]))
+        self.assertEqual(res.data["applied"], 0)
+        row.refresh_from_db()
+        self.assertEqual((row.objects_on_plate, row.skipped_objects), ([], []))
 
     def test_an_older_bridge_without_objects_still_works(self):
         from apps.production.models import PrinterLiveStatus
