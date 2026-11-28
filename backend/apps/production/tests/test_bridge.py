@@ -120,6 +120,56 @@ class BridgeApiTests(APITestCase):
         self.assertEqual((live["nozzle_temp"], live["estimate_grams"]), ("220.0", {"1": "88.50"}))
         self.assertIsNone(self.client.get("/api/v1/printers/").data["results"][1]["live"])
 
+    def test_plate_objects_are_stored_and_shown(self):
+        from datetime import timedelta
+
+        from apps.production.models import PrinterLiveStatus
+
+        self.as_bridge()
+        t = timezone.now() - timedelta(seconds=30)
+        objects = [{"id": "101", "name": "DINO-01_Head"}, {"id": "102", "name": "DINO-01_Leg"}]
+        res = self.post(self.report(reported_at=t.isoformat(), objects=objects, skipped_objects=["102", "102"]))
+        self.assertEqual(res.status_code, 200, res.data)
+        row = PrinterLiveStatus.objects.get()
+        self.assertEqual((row.objects_on_plate, row.skipped_objects), (objects, ["102"]))
+        self.client.credentials()
+        self.client.force_authenticate(make_user("maker", "Production"))
+        live = self.client.get(f"/api/v1/printers/{self.lan.pk}/").data["live"]
+        self.assertEqual((live["objects"], live["skipped_objects"]), (objects, ["102"]))
+        # a newer report replaces them; null (not read yet) and [] (none) stay apart
+        self.client.force_authenticate(None)
+        self.as_bridge()
+        res = self.post(self.report(reported_at=(t + timedelta(seconds=10)).isoformat(), objects=None))
+        self.assertEqual((res.status_code, res.data.get("applied")), (200, 1), res.data)
+        row.refresh_from_db()
+        self.assertEqual((row.objects_on_plate, row.skipped_objects), (None, []))
+        self.post(self.report(reported_at=(t + timedelta(seconds=20)).isoformat(), objects=[]))
+        row.refresh_from_db()
+        self.assertEqual(row.objects_on_plate, [])
+
+    def test_an_older_bridge_without_objects_still_works(self):
+        from apps.production.models import PrinterLiveStatus
+
+        self.as_bridge()
+        self.assertEqual(self.post(self.report()).status_code, 200)
+        row = PrinterLiveStatus.objects.get()
+        self.assertEqual((row.objects_on_plate, row.skipped_objects), (None, []))
+
+    def test_bad_objects_are_refused(self):
+        self.as_bridge()
+        cases = {
+            "long name": {"objects": [{"id": "1", "name": "x" * 256}]},
+            "too many": {"objects": [{"id": str(i), "name": "a"} for i in range(501)]},
+            "no name": {"objects": [{"id": "1"}]},
+            "long id": {"skipped_objects": ["9" * 65]},
+            "too many skipped": {"skipped_objects": [str(i) for i in range(501)]},
+            "not a list": {"objects": "Leg"},
+        }
+        for name, over in cases.items():
+            with self.subTest(name):
+                res = self.post(self.report(**over))
+                self.assertEqual((res.status_code, res.data["error"]["code"]), (400, "validation_error"))
+
     def test_printer_goes_offline_when_reports_stop(self):
         self.as_bridge()
         self.post(self.report())

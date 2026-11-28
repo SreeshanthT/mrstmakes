@@ -72,6 +72,11 @@ class BridgePrintersView(BridgeView):
         return Response(rows)
 
 
+class PlateObjectSerializer(serializers.Serializer):
+    id = serializers.CharField(max_length=64, allow_blank=True)
+    name = serializers.CharField(max_length=255, allow_blank=True, trim_whitespace=False)
+
+
 class ReportSerializer(serializers.Serializer):
     printer = serializers.IntegerField()
     state = serializers.ChoiceField(choices=PrinterLiveStatus.State.choices)
@@ -90,6 +95,10 @@ class ReportSerializer(serializers.Serializer):
     estimate_minutes = serializers.IntegerField(min_value=0, required=False, allow_null=True, default=None)
     estimate_grams = serializers.DictField(child=serializers.DecimalField(max_digits=8, decimal_places=2, min_value=0),
                                            required=False, default=dict)
+    # P1.8: null = the bridge has not read the sliced file yet; [] = read, no objects (or the plate is unknown)
+    objects = PlateObjectSerializer(many=True, required=False, allow_null=True, default=None, max_length=500)
+    skipped_objects = serializers.ListField(child=serializers.CharField(max_length=64), required=False,
+                                            default=list, max_length=500)
 
     def validate_reported_at(self, value):
         # a report from the future would block every real report after it (newest wins)

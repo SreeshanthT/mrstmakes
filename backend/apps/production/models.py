@@ -250,6 +250,10 @@ class PrinterLiveStatus(models.Model):
     error_code = models.CharField(max_length=40, blank=True)
     estimate_minutes = models.PositiveIntegerField(null=True, blank=True)  # from the sliced file
     estimate_grams = models.JSONField(default=dict, blank=True)  # {"<filament slot>": grams} from the sliced file
+    # the plate's objects from the sliced file, [{"id", "name"}]; null until the bridge has read it (P1.8).
+    # Column "objects", as docs/05; the field name keeps the model manager free
+    objects_on_plate = models.JSONField(null=True, blank=True, default=None, db_column="objects")
+    skipped_objects = models.JSONField(default=list, blank=True)  # ids skipped on the printer or in the file
     reported_at = models.DateTimeField()  # the bridge's time of the report
     received_at = models.DateTimeField(auto_now=True)
 
