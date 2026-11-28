@@ -503,6 +503,9 @@ def record_statuses(*, bridge, reports: list[dict]) -> int:
             continue
         values = {f: report[f] for f in STATUS_FIELDS}
         values["estimate_grams"] = {str(k): str(v) for k, v in values["estimate_grams"].items()}
+        objects = report.get("objects")
+        values["objects_on_plate"] = None if objects is None else [{"id": o["id"], "name": o["name"]} for o in objects]
+        values["skipped_objects"] = list(dict.fromkeys(report.get("skipped_objects") or []))
         if row is None:
             row = PrinterLiveStatus(printer=printers[report["printer"]])
             current[report["printer"]] = row
@@ -531,6 +534,8 @@ def live_block(status, now=None) -> dict | None:
         **{f: getattr(status, f) for f in STATUS_FIELDS if f != "state"},
         "nozzle_temp": str(status.nozzle_temp) if status.nozzle_temp is not None else None,
         "bed_temp": str(status.bed_temp) if status.bed_temp is not None else None,
+        "objects": status.objects_on_plate,  # null until the bridge has read the sliced file
+        "skipped_objects": status.skipped_objects,
     }
 
 

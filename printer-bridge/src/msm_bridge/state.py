@@ -107,7 +107,7 @@ class PrinterState:
         for obj in self.objects:
             if obj.get("skipped") and obj["id"] and obj["id"] not in ids:
                 ids.append(obj["id"])
-        return ids
+        return ids[:500]  # the Ops core takes at most 500
 
     def to_report(self) -> dict:
         return {"printer": self.printer_id, "reported_at": (self.updated_at or datetime.now(timezone.utc)).isoformat(),

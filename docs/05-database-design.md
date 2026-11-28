@@ -208,7 +208,7 @@ One print on one printer for one batch: started by the bridge's report or by han
 | layer, total_layers, remaining_min | integer, nullable | |
 | nozzle_temp, bed_temp | numeric(5,1), nullable | °C |
 | error_code | text | The printer's error, if any |
-| objects, skipped_objects | jsonb | (P1.8) The plate's objects from the sliced file (`[{"id", "name"}]`) and the ids skipped on the printer |
+| objects, skipped_objects | jsonb, nullable; jsonb default `[]` | (P1.8) The plate's objects from the sliced file (`[{"id", "name"}]`; null until the bridge has read the file for the job, so an unknown plate is never taken for an empty one; the Django field is `objects_on_plate`) and the ids skipped on the printer or in the file. Shown in the printer's `live` block |
 | estimate_minutes | integer, nullable | Print time from the sliced file |
 | estimate_grams | jsonb | Grams per filament slot from the sliced file, e.g. `{"1": "88.50"}` |
 | reported_at | timestamptz | The bridge's time of the report; an older report than the stored one is ignored |

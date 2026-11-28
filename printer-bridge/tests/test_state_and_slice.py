@@ -164,3 +164,11 @@ def test_skipped_ids_are_listed_once():
     state = PrinterState(7)
     state.merge({"print": {"gcode_state": "RUNNING", "subtask_name": "d", "s_obj": [102, 102, "102"]}})
     assert state.report_fields()["skipped_objects"] == ["102"]
+
+
+def test_skipped_ids_are_capped_for_the_ops_core():
+    state = PrinterState(7)
+    state.merge({"print": {"gcode_state": "RUNNING", "subtask_name": "d", "gcode_file": "d.3mf",
+                           "s_obj": list(range(500))}})
+    state.set_estimate(None, {}, [{"id": f"f{i}", "name": "x", "skipped": True} for i in range(10)])
+    assert len(state.report_fields()["skipped_objects"]) == 500
