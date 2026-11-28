@@ -3,12 +3,12 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from apps.core.permissions import VIEW_COSTS, crud_perms
-from apps.inventory.serializers import LotSerializer
+from apps.inventory.serializers import LotSerializer, PartLotSerializer
 
 from . import services
 from .models import PrintBatch, PrintRun
 from .serializers import (
-    AssignSerializer, BatchCreateSerializer, BatchSerializer, FinishSerializer, QcSerializer, RunFinishSerializer,
+    AssignSerializer, BatchCreateSerializer, CloseSerializer, BatchSerializer, FinishSerializer, QcSerializer, RunFinishSerializer,
     ResolveSerializer, RunQcSerializer, RunSerializer, RunStartSerializer, StartSerializer,
 )
 
@@ -27,6 +27,7 @@ class BatchViewSet(
         "cancel": "production.run_printbatch", "qc": "production.qc_printbatch",
         "cost": ("production.view_printbatch", VIEW_COSTS), "summary": "production.view_printbatch",
         "assign_printer": "production.run_printbatch", "runs": "production.run_printbatch",
+        "close": "production.qc_printbatch",
     }
 
     def get_queryset(self):
@@ -87,6 +88,16 @@ class BatchViewSet(
     @action(detail=True, methods=["get"])
     def cost(self, request, pk=None):
         return Response(services.batch_costing(self.get_object()))
+
+    @action(detail=True, methods=["post"])
+    def close(self, request, pk=None):
+        data = CloseSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        batch, lot, parts = services.close_batch(actor=request.user, batch_id=pk, **data.validated_data)
+        context = {"request": request}
+        return Response({"batch": BatchSerializer(self.queryset.get(pk=batch.pk), context=context).data,
+                         "lot": LotSerializer(lot, context=context).data if lot else None,
+                         "part_lots": PartLotSerializer(parts, many=True, context=context).data})
 
     @action(detail=True, methods=["get"])
     def summary(self, request, pk=None):

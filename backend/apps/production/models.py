@@ -31,6 +31,8 @@ class PrintBatch(TimeStamped):
     electricity_cost = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     wear_rate = models.DecimalField(max_digits=16, decimal_places=4, null=True, blank=True)  # per hour, at start
     wear_cost = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    # set when a batch printed in runs closes: product cost + waste per product (docs/05), for the price
+    cost_per_good_unit = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
     # following a connected printer (docs/04 "Batches follow the printer")
     job_name = models.CharField(max_length=255, blank=True)  # the printer job linked to this batch
     job_file = models.CharField(max_length=255, blank=True)

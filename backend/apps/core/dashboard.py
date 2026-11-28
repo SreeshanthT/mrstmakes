@@ -107,11 +107,14 @@ def low_spools():
 
 
 def reject_rate(now=None):
-    from apps.production.models import PrintBatch
+    """Rejected pieces per printer, over the QC'd runs that ended in the window (P1.8: in pieces, by the
+    run's printer; older batches count through their mirrored runs)."""
+    from apps.production.models import PrintRunLine
 
     since = (now or timezone.now()) - REJECT_WINDOW
-    rows = (PrintBatch.objects.filter(status=PrintBatch.Status.QC_DONE, ended_at__gte=since)
-            .values("printer__code").annotate(batches=Count("id"), good=Sum("qty_good"), rejected=Sum("qty_rejected"))
+    rows = (PrintRunLine.objects.filter(run__status="qc_done", run__ended_at__gte=since)
+            .values(printer__code=F("run__printer__code"))
+            .annotate(batches=Count("run__batch", distinct=True), good=Sum("qty_good"), rejected=Sum("qty_rejected"))
             .order_by("printer__code"))
     result = []
     for r in rows:

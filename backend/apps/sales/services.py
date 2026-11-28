@@ -363,7 +363,8 @@ def latest_cost_batch(product):
     from apps.production.models import PrintBatch
 
     return (
-        PrintBatch.objects.filter(product=product, status=PrintBatch.Status.QC_DONE, qty_good__gt=0)
+        PrintBatch.objects.filter(product=product, status__in=(PrintBatch.Status.QC_DONE, PrintBatch.Status.CLOSED),
+                                  qty_good__gt=0)
         .order_by("-ended_at", "-id")
         .first()
     )
