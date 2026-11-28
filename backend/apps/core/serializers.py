@@ -64,3 +64,25 @@ class RoleSerializer(serializers.ModelSerializer):
 
     def get_permissions(self, group):
         return sorted(f"{p.content_type.app_label}.{p.codename}" for p in group.permissions.all())
+
+
+class TariffSlotSerializer(serializers.Serializer):
+    start = serializers.TimeField(input_formats=["%H:%M"])
+    end = serializers.TimeField(input_formats=["%H:%M"])
+    rate_per_kwh = serializers.CharField(max_length=20)  # parsed strictly by core.tariff.parse_rate
+
+
+class TariffCreateSerializer(serializers.Serializer):
+    """POST /settings/tariffs/: a new tariff. The slot rules are core.tariff's."""
+
+    effective_from = serializers.DateField()
+    note = serializers.CharField(max_length=120, required=False, allow_blank=True, default="")
+    slots = TariffSlotSerializer(many=True, allow_empty=False, max_length=48)
+
+
+def tariff_answer(tariff, in_force_id=None) -> dict:
+    from .tariff import tariff_snapshot
+
+    snap = tariff_snapshot(tariff)
+    return {"id": tariff.pk, "effective_from": snap["effective_from"], "note": tariff.note, "slots": snap["slots"],
+            "in_force": tariff.pk == in_force_id, "created_at": tariff.created_at}

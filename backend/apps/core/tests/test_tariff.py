@@ -177,3 +177,65 @@ class SeedMigrationTests(TestCase):
 
     def test_seed_without_a_stored_rate_uses_the_default(self):
         self.assertEqual(ElectricityTariff.objects.get().slots.get().rate_per_kwh, Decimal("8.00"))
+
+
+class TariffApiTests(TestCase):
+    def setUp(self):
+        from rest_framework.test import APIClient
+
+        self.client = APIClient()
+        self.owner = make_user("boss", "Owner")
+        self.maker = make_user("maker", "Production")
+        self.url = "/api/v1/settings/tariffs/"
+        self.body = {"effective_from": "2099-01-01", "note": "KSEB ToD", "slots": [
+            {"start": "06:00", "end": "18:00", "rate_per_kwh": "6.00"},
+            {"start": "18:00", "end": "22:00", "rate_per_kwh": "9.00"},
+            {"start": "22:00", "end": "06:00", "rate_per_kwh": "4.00"}]}
+
+    def test_owner_lists_and_adds_tariffs(self):
+        self.client.force_authenticate(self.owner)
+        rows = self.client.get(self.url).data
+        self.assertEqual([(r["effective_from"], r["in_force"]) for r in rows], [("2000-01-01", True)])
+        res = self.client.post(self.url, self.body, format="json")
+        self.assertEqual(res.status_code, 201, res.data)
+        self.assertEqual((res.data["slots"][1], res.data["in_force"]),
+                         ({"start": "18:00", "end": "22:00", "rate_per_kwh": "9.00"}, False))
+        rows = self.client.get(self.url).data
+        self.assertEqual([r["effective_from"] for r in rows], ["2099-01-01", "2000-01-01"])
+        self.assertEqual(self.client.get(f"{self.url}{res.data['id']}/").data["note"], "KSEB ToD")
+        self.assertEqual(self.client.get(f"{self.url}999999/").status_code, 404)
+
+    def test_bad_tariffs_are_400_in_the_shared_shape(self):
+        self.client.force_authenticate(self.owner)
+        cases = [
+            ({**self.body, "slots": self.body["slots"][:2]}, "invalid_tariff"),
+            ({**self.body, "effective_from": "2001-01-01"}, "tariff_in_past"),
+            ({**self.body, "slots": [{"start": "6am", "end": "18:00", "rate_per_kwh": "6"}]}, "validation_error"),
+            ({**self.body, "slots": [{"start": "00:00", "end": "00:00", "rate_per_kwh": "x"}]}, "invalid_tariff"),
+        ]
+        for body, code in cases:
+            with self.subTest(code=code):
+                res = self.client.post(self.url, body, format="json")
+                self.assertEqual((res.status_code, res.data["error"]["code"]), (400, code))
+        self.client.post(self.url, self.body, format="json")
+        res = self.client.post(self.url, self.body, format="json")
+        self.assertEqual(res.data["error"]["code"], "tariff_exists")
+
+    def test_a_tariff_is_never_changed(self):
+        self.client.force_authenticate(self.owner)
+        seed = self.client.get(self.url).data[0]["id"]
+        self.assertEqual(self.client.patch(f"{self.url}{seed}/", {}, format="json").status_code, 405)
+        self.assertEqual(self.client.delete(f"{self.url}{seed}/").status_code, 405)
+        self.assertEqual(self.client.put(self.url, {}, format="json").status_code, 405)
+
+    def test_the_seed_follows_a_rate_set_after_it(self):
+        migration = importlib.import_module("apps.core.migrations.0007_seed_tariff_follows_setting")
+        Setting.objects.create(key="electricity_rate_per_kwh", value="9.00")
+        migration.forwards(django_apps, None)
+        self.assertEqual(ElectricityTariff.objects.get().slots.get().rate_per_kwh, Decimal("9.00"))
+
+    def test_production_manager_may_not_read_or_add(self):
+        self.client.force_authenticate(self.maker)
+        self.assertEqual(self.client.get(self.url).status_code, 403)
+        self.assertEqual(self.client.post(self.url, self.body, format="json").status_code, 403)
+        self.assertEqual(self.client.put(self.url, self.body, format="json").status_code, 403)

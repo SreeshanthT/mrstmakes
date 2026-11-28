@@ -9,7 +9,7 @@ function row(value: string, over: Partial<SettingRow> = {}): SettingRow {
 }
 
 const SETTINGS: Settings = {
-  electricity_rate_per_kwh: row('8.00'),
+  packing_cost: row('10.00'),
   profit_pct: row('35.00', { default: '30', updated_by: 'owner', updated_at: '2026-01-10T04:30:00Z' }),
   price_ending: row('9', { kind: 'integer', max: '9' }),
   spool_low_grams: row('100', { kind: 'integer', max: '10000' }),
@@ -21,7 +21,7 @@ describe('settings', () => {
     mockApi({ 'GET /me/': { body: OWNER }, 'GET /settings/': { body: SETTINGS } })
     renderApp('/settings', { token: 't' })
     const costs = (await screen.findByRole('group', { name: 'Costs' }))
-    expect(within(costs).getByLabelText('Electricity rate (₹ per kWh)')).toHaveValue('8.00')
+    expect(within(costs).getByLabelText('Packing cost (₹ per unit)')).toHaveValue('10.00')
     const pricing = screen.getByRole('group', { name: 'Pricing' })
     expect(within(pricing).getByLabelText('Profit (%)')).toHaveValue('35.00')
     expect(within(pricing).getByText(/Changed by owner/)).toBeInTheDocument()
@@ -34,18 +34,18 @@ describe('settings', () => {
       'GET /me/': { body: OWNER },
       'GET /settings/': { body: SETTINGS },
       'PATCH /settings/': {
-        body: { ...SETTINGS, electricity_rate_per_kwh: row('8.50', { default: '8.00', updated_by: 'owner' }) },
+        body: { ...SETTINGS, packing_cost: row('8.50', { default: '10.00', updated_by: 'owner' }) },
       },
     })
     const { user } = renderApp('/settings', { token: 't' })
-    const input = await screen.findByLabelText('Electricity rate (₹ per kWh)')
+    const input = await screen.findByLabelText('Packing cost (₹ per unit)')
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
     await user.clear(input)
     await user.type(input, '8.5 ')
     await user.click(screen.getByRole('button', { name: 'Save 1 change' }))
     expect(await screen.findByText('Saved 1 setting.')).toBeInTheDocument()
-    expect(calls.find((c) => c.method === 'PATCH')!.body).toEqual({ electricity_rate_per_kwh: '8.5' })
-    expect(screen.getByLabelText('Electricity rate (₹ per kWh)')).toHaveValue('8.50')
+    expect(calls.find((c) => c.method === 'PATCH')!.body).toEqual({ packing_cost: '8.5' })
+    expect(screen.getByLabelText('Packing cost (₹ per unit)')).toHaveValue('8.50')
     expect(within(screen.getByRole('group', { name: 'Costs' })).getByText(/Changed by owner/)).toBeInTheDocument()
   })
 
