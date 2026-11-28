@@ -10,7 +10,9 @@ from apps.core import audit, tariff
 from apps.core.exceptions import DomainError
 from apps.inventory import services as inventory
 
-from .models import BatchSpoolUsage, PrintBatch, PrinterLiveStatus, PrintRun, PrintRunLine, PrintRunSpoolUsage
+from .models import (
+    BatchSpoolUsage, PrintBatch, PrinterAssignment, PrinterLiveStatus, PrintRun, PrintRunLine, PrintRunSpoolUsage,
+)
 
 TWO = Decimal("0.01")
 
@@ -22,14 +24,12 @@ def money(value) -> Decimal:
 BATCH_NO_RETRIES = 5
 
 
-def next_batch_no(printer) -> str:
-    """MSM-YYYYMMDD-P<printer id>-NN: NN is one more than the highest number that day on that printer.
-
-    The printer's id (not its code) is used: it is short, never changes and has no dashes, so the
-    number keeps one shape and old labels stay valid if a printer is renamed (docs/05).
-    """
+def next_batch_no(printer=None) -> str:
+    """MSM-YYYYMMDD-NN for a batch printed on assigned printers (P1.8), or MSM-YYYYMMDD-P<printer id>-NN
+    for one planned on a printer (the batch-level path, until it is retired). NN is one more than the
+    highest number that day in that shape (docs/05). The old shape's `P1-01` never counts for the new one."""
     today = timezone.localdate()
-    prefix = f"MSM-{today:%Y%m%d}-P{printer.pk}-"
+    prefix = f"MSM-{today:%Y%m%d}-" + (f"P{printer.pk}-" if printer is not None else "")
     used = [int(no[len(prefix):]) for no in PrintBatch.objects.filter(batch_no__startswith=prefix)
             .values_list("batch_no", flat=True) if no[len(prefix):].isdigit()]
     return f"{prefix}{max(used, default=0) + 1:02d}"
@@ -115,10 +115,11 @@ def _check_units(product, unit_ids):
 
 
 @transaction.atomic
-def plan_batch(*, actor, printer, product, qty_planned=None, lithophane_units=None) -> PrintBatch:
-    """Plan a print. For a made-to-order product the plate holds the given approved lithophane units,
-    and qty_planned is their number."""
-    if not printer.active:
+def plan_batch(*, actor, product, printer=None, qty_planned=None, lithophane_units=None) -> PrintBatch:
+    """Plan a batch: a product and its target quantity. Without a printer it is printed in runs on the
+    printers assigned to it (docs/04); with one, on that printer as a whole (the batch-level path). For a
+    made-to-order product the batch holds the given approved lithophane units, and qty_planned is their number."""
+    if printer is not None and not printer.active:
         raise DomainError("printer_inactive", "This printer is not active")
     if not product.active:
         raise DomainError("product_inactive", "This product is not active")
@@ -156,7 +157,7 @@ def plan_batch(*, actor, printer, product, qty_planned=None, lithophane_units=No
         except IntegrityError:
             if not PrintBatch.objects.filter(batch_no=batch_no).exists():
                 raise  # some other constraint failed: not a number clash
-            continue  # someone planned a batch on this printer at the same moment: read the highest again
+            continue  # someone planned a batch at the same moment: read the highest again
     if batch is None:
         raise DomainError("batch_no_unavailable", "Could not issue a batch number, please retry")
     for unit in units:
@@ -167,9 +168,16 @@ def plan_batch(*, actor, printer, product, qty_planned=None, lithophane_units=No
     return batch
 
 
+def _expect_own_printer(batch):
+    if batch.printer_id is None:
+        raise DomainError("no_printer", "This batch is printed in runs on its assigned printers, not as a whole",
+                          {"batch": batch.batch_no})
+
+
 @transaction.atomic
 def start_batch(*, actor, batch_id, slot_spools=None) -> PrintBatch:
     batch = _lock_printer_then_batch(batch_id)
+    _expect_own_printer(batch)
     _expect_status(batch, PrintBatch.Status.PLANNED)
     printer = Printer.objects.select_for_update().get(pk=batch.printer_id)
     if printer.status != Printer.Status.FREE or PrintRun.objects.filter(printer=printer,
@@ -212,6 +220,7 @@ def start_batch(*, actor, batch_id, slot_spools=None) -> PrintBatch:
 def finish_batch(*, actor, batch_id, ended_at, spools, finished_by="manual") -> PrintBatch:
     """spools: list of {"spool": FilamentSpool, "grams_used": Decimal}."""
     batch = _lock_printer_then_batch(batch_id)
+    _expect_own_printer(batch)
     _expect_status(batch, PrintBatch.Status.PRINTING)
     if ended_at < batch.started_at:
         raise DomainError("bad_end_time", "End time is before the start time")
@@ -390,14 +399,70 @@ def cancel_batch(*, actor, batch_id) -> PrintBatch:
     before = batch.status
     batch.status = PrintBatch.Status.CANCELLED
     batch.save()
+    freed = list(batch.assignments.values_list("printer__code", flat=True))
+    batch.assignments.all().delete()  # a cancelled batch has no printers
     released = []
     for unit in batch.lithophane_units.select_for_update():  # back to the queue, ready for another plate
         unit.status, unit.batch = unit.Status.APPROVED, None
         unit.save(update_fields=["status", "batch", "updated_at"])
         released.append(unit.unit_code)
     audit.log(actor, "update", "production_printbatch", batch.pk, {"status": before},
-              {"status": "cancelled", "units_released": released})
+              {"status": "cancelled", "units_released": released, "printers_unassigned": freed})
     return batch
+
+
+# --- printers assigned to batches (docs/04 "Plan, assign, print") ----------------------------------
+ASSIGNABLE = (PrintBatch.Status.PLANNED, PrintBatch.Status.IN_PROGRESS)
+
+
+def _lock_printer(printer_id) -> Printer:
+    try:
+        return Printer.objects.select_for_update().get(pk=printer_id)
+    except (Printer.DoesNotExist, ValueError, TypeError):
+        raise DomainError("not_found", "No such printer", status_code=404) from None
+
+
+@transaction.atomic
+def assign_printer(*, actor, printer_id, batch_id, slot_spools=None) -> PrinterAssignment:
+    """The printer now prints for this batch: each of its prints becomes a run of it. Moves the printer
+    from the batch it worked for. Printer first, then the batch, as everywhere."""
+    printer = _lock_printer(printer_id)
+    batch = _lock(batch_id)
+    if not printer.active or printer.status == Printer.Status.MAINTENANCE:
+        raise DomainError("printer_unavailable", f"Printer {printer.code} is "
+                          f"{'inactive' if not printer.active else 'in maintenance'}", {"printer": printer.code})
+    if batch.printer_id is not None or batch.status not in ASSIGNABLE:
+        raise DomainError("wrong_status", f"Batch {batch.batch_no} cannot take printers"
+                          + (" (it is printed on its own printer)" if batch.printer_id else f" ({batch.status})"),
+                          {"status": batch.status})
+    running = PrintRun.objects.filter(printer=printer, status=PrintRun.Status.PRINTING).exclude(batch=batch).first()
+    old_path = PrintBatch.objects.filter(printer=printer, status=PrintBatch.Status.PRINTING).exists()
+    if running is not None or old_path:
+        raise DomainError("printer_busy", f"Printer {printer.code} is printing for another batch",
+                          {"printer": printer.code, "batch": running.batch.batch_no if running else None})
+    current = PrinterAssignment.objects.filter(printer=printer).select_related("batch").first()
+    before = ({"batch": current.batch.batch_no, "slot_spools": current.slot_spools} if current else None)
+    if current is None:
+        current = PrinterAssignment(printer=printer)
+    current.batch, current.slot_spools, current.assigned_by = batch, dict(slot_spools or {}), actor
+    if current.pk is not None:
+        current.assigned_at = timezone.now()
+    current.save()
+    audit.log(actor, "update" if before else "create", "production_printerassignment", printer.pk, before,
+              {"batch": batch.batch_no, "slot_spools": current.slot_spools, "printer": printer.code})
+    return current
+
+
+@transaction.atomic
+def unassign_printer(*, actor, printer_id) -> Printer:
+    """The printer works for no batch: its prints are not recorded until it is assigned again."""
+    printer = _lock_printer(printer_id)
+    current = PrinterAssignment.objects.filter(printer=printer).select_related("batch").first()
+    if current is not None:
+        audit.log(actor, "delete", "production_printerassignment", printer.pk,
+                  {"batch": current.batch.batch_no, "printer": printer.code}, None)
+        current.delete()
+    return printer
 
 
 STATUS_FIELDS = ("state", "job_name", "job_file", "progress_pct", "layer", "total_layers", "remaining_min",
