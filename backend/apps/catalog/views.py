@@ -1,16 +1,49 @@
+from rest_framework import mixins, viewsets
+from rest_framework.decorators import action
+from rest_framework.generics import get_object_or_404
+from rest_framework.response import Response
+
 from apps.core.permissions import crud_perms
 from apps.core.viewsets import NoDeleteViewSet
 
 from . import services
-from .models import FilamentSpool, Printer, Product
-from .serializers import FilamentSpoolSerializer, PrinterSerializer, ProductSerializer
+from .models import FilamentSpool, PartAlias, Printer, Product, ProductPart
+from .serializers import (
+    FilamentSpoolSerializer, PartAliasSerializer, PrinterSerializer, ProductPartSerializer, ProductSerializer,
+)
+
+PART_PERMS = {"view": "catalog.view_productpart", "add": "catalog.add_productpart",
+              "change": "catalog.change_productpart"}
 
 
 class ProductViewSet(NoDeleteViewSet):
     queryset = Product.objects.filter(deleted_at__isnull=True).order_by("sku")
     serializer_class = ProductSerializer
     search_fields = ["sku", "name"]
-    perms_by_action = crud_perms("catalog", "product")
+    perms_by_action = {**crud_perms("catalog", "product"), "parts": PART_PERMS["view"], "add_part": PART_PERMS["add"]}
+
+    def perform_create(self, serializer):
+        product = serializer.save()
+        services.audit_product_change(actor=self.request.user, product=product, before=None)
+
+    def perform_update(self, serializer):
+        before = services.product_snapshot(serializer.instance)
+        product = serializer.save()
+        services.audit_product_change(actor=self.request.user, product=product, before=before)
+
+    @action(detail=True, methods=["get"])
+    def parts(self, request, pk=None):
+        product = self.get_object()
+        rows = ProductPart.objects.filter(product=product).prefetch_related("aliases").order_by("id")
+        return Response(ProductPartSerializer(rows, many=True).data)
+
+    @parts.mapping.post
+    def add_part(self, request, pk=None):
+        product = self.get_object()
+        data = ProductPartSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        part = services.create_part(actor=request.user, product_id=product.pk, **data.validated_data)
+        return Response(ProductPartSerializer(part).data, status=201)
 
 
 class PrinterViewSet(NoDeleteViewSet):
@@ -32,3 +65,45 @@ class FilamentSpoolViewSet(NoDeleteViewSet):
     queryset = FilamentSpool.objects.order_by("-id")
     serializer_class = FilamentSpoolSerializer
     perms_by_action = crud_perms("catalog", "filamentspool")
+
+
+class ProductPartViewSet(mixins.RetrieveModelMixin, viewsets.GenericViewSet):
+    """A product's parts: listed and added under /products/{id}/parts/, read and changed here."""
+
+    queryset = ProductPart.objects.filter(product__deleted_at__isnull=True).select_related("product") \
+        .prefetch_related("aliases")
+    serializer_class = ProductPartSerializer
+    perms_by_action = {"retrieve": PART_PERMS["view"], "partial_update": PART_PERMS["change"],
+                       "aliases": PART_PERMS["view"], "add_alias": PART_PERMS["change"]}
+
+    def partial_update(self, request, pk=None):
+        part = self.get_object()
+        data = ProductPartSerializer(part, data=request.data, partial=True)
+        data.is_valid(raise_exception=True)
+        part = services.update_part(actor=request.user, part_id=part.pk, **data.validated_data)
+        return Response(ProductPartSerializer(self.get_queryset().get(pk=part.pk)).data)
+
+    @action(detail=True, methods=["get"])
+    def aliases(self, request, pk=None):
+        part = self.get_object()
+        return Response(PartAliasSerializer(part.aliases.order_by("alias"), many=True).data)
+
+    @aliases.mapping.post
+    def add_alias(self, request, pk=None):
+        part = self.get_object()
+        data = PartAliasSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        row = services.add_alias(actor=request.user, part_id=part.pk, alias=data.validated_data["alias"])
+        return Response(PartAliasSerializer(row).data, status=201)
+
+
+class PartAliasViewSet(viewsets.GenericViewSet):
+    """DELETE /aliases/{id}/: forget a remembered object name."""
+
+    queryset = PartAlias.objects.all()
+    perms_by_action = {"destroy": PART_PERMS["change"]}
+
+    def destroy(self, request, pk=None):
+        row = get_object_or_404(self.get_queryset(), pk=pk)
+        services.remove_alias(actor=request.user, alias_id=row.pk)
+        return Response(status=204)

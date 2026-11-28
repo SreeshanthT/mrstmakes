@@ -18,7 +18,15 @@ MISSING = 999999  # a row that does not exist: allowed -> 404 (or 400), refused 
 # (method, path) -> roles that may call it. Owner is always allowed (every permission).
 MATRIX = {
     ("get", "/products/"): {"Production", "Packing", "Support"},
-    ("post", "/products/"): set(),
+    ("post", "/products/"): {"Production"},
+    ("patch", f"/products/{MISSING}/"): {"Production"},
+    ("get", f"/products/{MISSING}/parts/"): {"Production"},
+    ("post", f"/products/{MISSING}/parts/"): {"Production"},
+    ("get", f"/parts/{MISSING}/"): {"Production"},
+    ("patch", f"/parts/{MISSING}/"): {"Production"},
+    ("get", f"/parts/{MISSING}/aliases/"): {"Production"},
+    ("post", f"/parts/{MISSING}/aliases/"): {"Production"},
+    ("delete", f"/aliases/{MISSING}/"): {"Production"},
     ("get", "/printers/"): {"Production"},
     ("post", "/printers/"): set(),
     ("patch", f"/printers/{MISSING}/"): set(),
@@ -192,6 +200,7 @@ class RoleAuditTests(TestCase):
         group = Group.objects.get(name=PRODUCTION)
         perm = Permission.objects.get(codename="view_salesorder")
         ids = list(group.permissions.values_list("pk", flat=True)) + [perm.pk]
+        AuditLog.objects.all().delete()  # the migrations' own rows
         res = self.client.post(f"/admin/auth/group/{group.pk}/change/", {"name": PRODUCTION, "permissions": ids})
         self.assertEqual(res.status_code, 302)
         row = AuditLog.objects.get(table_name="auth_group", row_id=str(group.pk))
@@ -243,6 +252,7 @@ class ReviewFollowUpTests(APITestCase):
     def test_create_roles_reset_is_audited(self):
         group = Group.objects.get(name=PRODUCTION)
         group.permissions.add(Permission.objects.get(codename="view_salesorder"))
+        AuditLog.objects.all().delete()  # the migrations' own rows
         call_command("create_roles", "--reset", stdout=StringIO())
         row = AuditLog.objects.get(table_name="auth_group", row_id=str(group.pk))
         self.assertEqual(row.after_json["via"], "create_roles --reset")

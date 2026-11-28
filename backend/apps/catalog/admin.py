@@ -1,8 +1,8 @@
 from django.contrib import admin
 
-from apps.core.admin_base import AuditedAdmin
+from apps.core.admin_base import AuditedAdmin, ReadOnlyAdmin
 
-from .models import FilamentSpool, Printer, Product
+from .models import FilamentSpool, PartAlias, Printer, Product, ProductPart
 
 
 @admin.register(Product)
@@ -42,3 +42,18 @@ class FilamentSpoolAdmin(AuditedAdmin):
         if not change:
             obj.grams_left = obj.grams_initial
         super().save_model(request, obj, form, change)
+
+
+
+# parts and aliases are set in the panel, where the services check their rules (docs/04)
+@admin.register(ProductPart)
+class ProductPartAdmin(ReadOnlyAdmin):
+    list_display = ["product", "name", "qty_per_product", "weight_g", "active"]
+    list_filter = ["active"]
+    search_fields = ["product__sku", "name"]
+
+
+@admin.register(PartAlias)
+class PartAliasAdmin(ReadOnlyAdmin):
+    list_display = ["alias", "part", "product"]
+    search_fields = ["alias", "part__name", "product__sku"]

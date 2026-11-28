@@ -1,8 +1,9 @@
 from rest_framework import serializers
 
+from apps.core.exceptions import DomainError
 from apps.core.permissions import can_see_costs
 
-from .models import FilamentSpool, Printer, Product
+from .models import FilamentSpool, PartAlias, Printer, Product, ProductPart
 from .secrets import encrypt_code
 
 
@@ -11,6 +12,15 @@ class ProductSerializer(serializers.ModelSerializer):
         model = Product
         exclude = ["deleted_at"]
         read_only_fields = ["created_at", "updated_at"]
+
+    def validate(self, attrs):
+        # a product with parts stays batch-tracked: unit-tracked products (lithophane) have no parts
+        if (self.instance is not None and attrs.get("tracking_level") == Product.Tracking.UNIT
+                and self.instance.parts.exists()):
+            raise DomainError("parts_not_allowed", "A product with parts cannot be unit-tracked.",
+                              {"tracking_level": ["Remove the parts first, or keep it batch-tracked."]},
+                              status_code=400)
+        return attrs
 
 
 class PrinterSerializer(serializers.ModelSerializer):
@@ -75,3 +85,21 @@ class FilamentSpoolSerializer(serializers.ModelSerializer):
         if not can_see_costs(self.context):  # entered when a spool is added, read back only with core.view_costs
             data.pop("cost_per_kg", None)
         return data
+
+
+class PartAliasSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = PartAlias
+        fields = ["id", "part", "alias", "created_at"]
+        read_only_fields = ["part", "created_at"]
+
+
+class ProductPartSerializer(serializers.ModelSerializer):
+    aliases = PartAliasSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = ProductPart
+        fields = ["id", "product", "name", "qty_per_product", "weight_g", "active", "aliases", "created_at",
+                  "updated_at"]
+        read_only_fields = ["product", "created_at", "updated_at"]
+        extra_kwargs = {"qty_per_product": {"min_value": 1}, "weight_g": {"min_value": 0}}
