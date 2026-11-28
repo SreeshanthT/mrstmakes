@@ -155,12 +155,12 @@ One print on one printer for one batch: started by the bridge's report or by han
 | Column | Type | Notes |
 |---|---|---|
 | batch_id, printer_id | FK | |
-| status | text | `printing` → `needs_review` (a person must resolve names or figures) → `printed` → `qc_done`, or `cancelled` |
+| status | text | `printing` → `needs_review` (a person must resolve names or figures) → `printed` → `qc_done`, or `cancelled`. A `printing` run has no outcome yet (checked) |
 | outcome | text | `finished`, `failed` or `stopped`; empty while printing |
 | started_at, ended_at | timestamptz | From the printer's reports, or the manual forms |
 | job_name, job_file, plate | text, text, integer | The printer job and plate number |
 | slot_spools | jsonb | The spools in use, copied from the assignment at start |
-| objects | jsonb, default `[]` | The plate's objects from the sliced file: `[{"id": "17", "name": "DINO-01_Leg", "skipped": false}]` |
+| objects | jsonb, default `[]` | The plate's objects from the sliced file: `[{"id": "17", "name": "DINO-01_Leg", "skipped": false}]` (the Django field is `objects_on_plate`, since `objects` is the model manager) |
 | printer_report | jsonb, default `{}` | As on the batch above |
 | wear_rate | numeric(16,4) | Copied from the printer at start |
 | tariff | jsonb | The electricity tariff in force at start (its slots and rates), so a later tariff never changes the run |

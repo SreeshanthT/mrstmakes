@@ -47,7 +47,7 @@ def _expect_status(batch, *allowed):
 
 def _lock(batch_id) -> PrintBatch:
     try:
-        return PrintBatch.objects.select_for_update().select_related("printer", "product").get(pk=batch_id)
+        return PrintBatch.objects.select_for_update(of=("self",)).select_related("printer", "product").get(pk=batch_id)
     except (PrintBatch.DoesNotExist, ValueError, TypeError):
         raise DomainError("not_found", "No such batch", status_code=404) from None
 
