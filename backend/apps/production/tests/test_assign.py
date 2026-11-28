@@ -95,6 +95,13 @@ class AssignServiceTests(TestCase):
         services.cancel_batch(actor=self.owner, batch_id=self.batch.pk)
         self.assertFalse(PrinterAssignment.objects.exists())
 
+    def test_an_assigned_printer_cannot_start_an_old_style_batch(self):
+        old = services.plan_batch(actor=self.owner, printer=self.a1, product=self.product, qty_planned=1)
+        self.assign(self.a1)
+        with self.assertRaises(DomainError) as err:
+            services.start_batch(actor=self.owner, batch_id=old.pk)
+        self.assertEqual(err.exception.code, "printer_busy")
+
     def test_the_old_start_refuses_a_batch_without_a_printer(self):
         for call in (lambda: services.start_batch(actor=self.owner, batch_id=self.batch.pk),
                      lambda: services.finish_batch(actor=self.owner, batch_id=self.batch.pk,
@@ -151,6 +158,23 @@ class AssignApiTests(APITestCase):
         self.assertEqual(res.status_code, 400)
         res = self.client.post(f"/api/v1/batches/{batch.pk}/start/")
         self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "no_printer"))
+
+    def test_a_status_filter_does_not_break_the_answer(self):
+        self.client.force_authenticate(self.maker)
+        batch = services.plan_batch(actor=self.maker, product=self.product, qty_planned=2)
+        res = self.client.post(f"/api/v1/batches/{batch.pk}/assign-printer/?status=closed",
+                               {"printer": self.printer.pk}, format="json")
+        self.assertEqual(res.status_code, 200)
+
+    def test_deactivating_a_printer_unassigns_it(self):
+        owner = make_user("boss")
+        batch = services.plan_batch(actor=owner, product=self.product, qty_planned=2)
+        services.assign_printer(actor=owner, printer_id=self.printer.pk, batch_id=batch.pk)
+        self.client.force_authenticate(owner)
+        res = self.client.patch(f"/api/v1/printers/{self.printer.pk}/", {"active": False}, format="json")
+        self.assertEqual((res.status_code, PrinterAssignment.objects.exists()), (200, False))
+        row = AuditLog.objects.filter(table_name="production_printerassignment", action="delete").get()
+        self.assertEqual(row.after_json, {"reason": "printer deactivated"})
 
     def test_packing_may_not_assign(self):
         batch = services.plan_batch(actor=self.maker, product=self.product, qty_planned=2)

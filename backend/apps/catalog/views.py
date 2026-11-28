@@ -66,6 +66,10 @@ class PrinterViewSet(NoDeleteViewSet):
         before = {**services.connection_snapshot(serializer.instance), "_code": serializer.instance.access_code_enc}
         printer = serializer.save()
         services.audit_connection_change(actor=self.request.user, printer=printer, before=before)
+        if not printer.active:  # an inactive printer prints for no batch
+            from apps.production import services as production
+
+            production.unassign_printer(actor=self.request.user, printer_id=printer.pk, reason="printer deactivated")
 
 
 class FilamentSpoolViewSet(NoDeleteViewSet):

@@ -46,7 +46,7 @@ class BatchViewSet(
         slot_spools = {r["slot"]: r["spool"].pk for r in data.validated_data.get("spools", [])}
         services.assign_printer(actor=request.user, printer_id=data.validated_data["printer"].pk, batch_id=pk,
                                 slot_spools=slot_spools)
-        return Response(BatchSerializer(self.get_queryset().get(pk=pk), context={"request": request}).data)
+        return Response(BatchSerializer(self.queryset.get(pk=pk), context={"request": request}).data)
 
     @action(detail=True, methods=["post"])
     def start(self, request, pk=None):

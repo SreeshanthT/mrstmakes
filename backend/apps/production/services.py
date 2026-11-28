@@ -183,6 +183,10 @@ def start_batch(*, actor, batch_id, slot_spools=None) -> PrintBatch:
     if printer.status != Printer.Status.FREE or PrintRun.objects.filter(printer=printer,
                                                                          status=PrintRun.Status.PRINTING).exists():
         raise DomainError("printer_not_free", f"Printer {printer.code} is {printer.status}")
+    assigned = PrinterAssignment.objects.filter(printer=printer).select_related("batch").first()
+    if assigned is not None:  # its prints are runs of that batch: one print is never counted twice
+        raise DomainError("printer_busy", f"Printer {printer.code} prints for batch {assigned.batch.batch_no}",
+                          {"printer": printer.code, "batch": assigned.batch.batch_no})
     unapproved = batch.lithophane_units.filter(approved_at__isnull=True).count()
     if unapproved:
         raise DomainError(
@@ -390,6 +394,9 @@ def _qc_units(actor, batch, rejected_ids) -> PrintBatch:
 
 @transaction.atomic
 def cancel_batch(*, actor, batch_id) -> PrintBatch:
+    # its assigned printers first (in id order), then the batch: the bridge locks a printer and then reads
+    # its assignment, so the two never cross
+    list(Printer.objects.select_for_update(of=("self",)).filter(assignment__batch_id=batch_id).order_by("pk"))
     batch = _lock_printer_then_batch(batch_id)
     _expect_status(batch, PrintBatch.Status.PLANNED, PrintBatch.Status.PRINTING)
     if batch.status == PrintBatch.Status.PRINTING:
@@ -448,19 +455,20 @@ def assign_printer(*, actor, printer_id, batch_id, slot_spools=None) -> PrinterA
     if current.pk is not None:
         current.assigned_at = timezone.now()
     current.save()
+    # keyed by the printer: a printer has one assignment, replaced when it moves, so its history is one row id
     audit.log(actor, "update" if before else "create", "production_printerassignment", printer.pk, before,
               {"batch": batch.batch_no, "slot_spools": current.slot_spools, "printer": printer.code})
     return current
 
 
 @transaction.atomic
-def unassign_printer(*, actor, printer_id) -> Printer:
+def unassign_printer(*, actor, printer_id, reason=None) -> Printer:
     """The printer works for no batch: its prints are not recorded until it is assigned again."""
     printer = _lock_printer(printer_id)
     current = PrinterAssignment.objects.filter(printer=printer).select_related("batch").first()
     if current is not None:
         audit.log(actor, "delete", "production_printerassignment", printer.pk,
-                  {"batch": current.batch.batch_no, "printer": printer.code}, None)
+                  {"batch": current.batch.batch_no, "printer": printer.code}, {"reason": reason} if reason else None)
         current.delete()
     return printer
 
