@@ -287,7 +287,7 @@ Good parts left over when a batch closes, kept for the next batch of the same pr
 | actor_id | FK | |
 | occurred_at | timestamptz | |
 
-A nightly check recomputes each lot (product and part lots) from its movements and raises an alert if the cached numbers differ (`check_stock_ledger`, 01:30 IST in Celery beat; also a management command that exits 1 on a mismatch). The last result is kept in the system setting row `ledger_check_last` (time, count, lot ids; not Owner-editable) and shown on the dashboard.
+A nightly check recomputes each lot (product and part lots) from its movements and raises an alert if the cached numbers differ (`check_stock_ledger`, 01:30 IST in Celery beat; also a management command that exits 1 on a mismatch). The last result is kept in the system setting row `ledger_check_last` (time, count, lot ids, part lot ids; not Owner-editable) and shown on the dashboard.
 
 ## Orders, customers and channels
 

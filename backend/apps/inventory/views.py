@@ -8,8 +8,8 @@ from apps.catalog.models import Product
 from apps.core.permissions import crud_perms
 
 from . import services
-from .models import StockLot
-from .serializers import AdjustSerializer, LotSerializer, MovementSerializer
+from .models import PartStockLot, StockLot
+from .serializers import AdjustSerializer, LotSerializer, MovementSerializer, PartCountSerializer, PartLotSerializer
 
 
 class StockView(APIView):
@@ -54,3 +54,39 @@ class LotViewSet(viewsets.ReadOnlyModelViewSet):
         data.is_valid(raise_exception=True)
         lot = services.adjust(actor=request.user, lot=self.get_object(), **data.validated_data)
         return Response(LotSerializer(lot, context={"request": request}).data)
+
+
+
+class PartStockViewSet(viewsets.ReadOnlyModelViewSet):
+    """Parts stock lots (P1.8): read by production, scrapped or adjusted with a reason."""
+
+    queryset = PartStockLot.objects.select_related("part", "batch").order_by("part_id", "created_at", "id")
+    serializer_class = PartLotSerializer
+    perms_by_action = {"list": "inventory.view_partstocklot", "retrieve": "inventory.view_partstocklot",
+                       "scrap": "inventory.adjust_partstocklot", "adjust": "inventory.adjust_partstocklot"}
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        for name, field in (("product", "part__product_id"), ("part", "part_id")):
+            value = self.request.query_params.get(name)
+            if value:
+                if not value.isdigit():
+                    return qs.none()
+                qs = qs.filter(**{field: value})
+        if self.request.query_params.get("in_stock") == "true":
+            qs = qs.filter(on_hand__gt=0)
+        return qs
+
+    @action(detail=True, methods=["post"])
+    def scrap(self, request, pk=None):
+        data = PartCountSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        lot = services.scrap_parts(actor=request.user, lot=self.get_object(), **data.validated_data)
+        return Response(PartLotSerializer(lot, context={"request": request}).data)
+
+    @action(detail=True, methods=["post"])
+    def adjust(self, request, pk=None):
+        data = PartCountSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        lot = services.adjust_parts(actor=request.user, lot=self.get_object(), **data.validated_data)
+        return Response(PartLotSerializer(lot, context={"request": request}).data)

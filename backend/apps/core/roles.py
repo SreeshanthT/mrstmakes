@@ -21,7 +21,7 @@ DEFAULT_ROLES = {
         "catalog.view_filamentspool", "catalog.add_filamentspool", "catalog.change_filamentspool",
         "production.view_printbatch", "production.add_printbatch", "production.run_printbatch",
         "production.qc_printbatch",
-        "inventory.view_stocklot",
+        "inventory.view_stocklot", "inventory.view_partstocklot",
         "fulfilment.view_lithophaneunit", "fulfilment.reject_lithophane",
     ),
     PACKING: (
