@@ -173,7 +173,8 @@ def start_batch(*, actor, batch_id, slot_spools=None) -> PrintBatch:
     batch = _lock_printer_then_batch(batch_id)
     _expect_status(batch, PrintBatch.Status.PLANNED)
     printer = Printer.objects.select_for_update().get(pk=batch.printer_id)
-    if printer.status != Printer.Status.FREE:
+    if printer.status != Printer.Status.FREE or PrintRun.objects.filter(printer=printer,
+                                                                         status=PrintRun.Status.PRINTING).exists():
         raise DomainError("printer_not_free", f"Printer {printer.code} is {printer.status}")
     unapproved = batch.lithophane_units.filter(approved_at__isnull=True).count()
     if unapproved:

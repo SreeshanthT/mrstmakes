@@ -12,6 +12,7 @@ from apps.catalog import services as catalog
 from apps.catalog.models import Printer
 from apps.core.tests.factories import finished_batch_lot, make_printer, make_product, make_spool, make_user
 from apps.production import services
+from apps.production.tests.test_lithophane_batches import LithophaneBatchFixture
 from apps.production.models import Bridge, PrintBatch, PrintRun, PrintRunLine, PrintRunSpoolUsage
 
 
@@ -85,6 +86,79 @@ class RunMirrorTests(TestCase):
         self.assertEqual(Printer.objects.get(pk=printer.pk).status, "free")
 
 
+class MoreRunMirrorTests(TestCase):
+    def setUp(self):
+        self.owner = make_user("owner")
+        self.product, self.spool = make_product(), make_spool()
+        self.printer = make_printer("A1-03", connection="bambu_lan", host="10.0.0.7", serial_no="SN3")
+        self.bridge = Bridge.objects.create(name="shop", token_hash="z" * 64)
+
+    def report(self, t0, minutes, state, progress, grams=None):
+        services.record_statuses(bridge=self.bridge, reports=[{
+            "printer": self.printer.pk, "state": state, "reported_at": t0 + timedelta(minutes=minutes),
+            "job_name": "plate", "job_file": "plate.3mf", "progress_pct": progress, "layer": None,
+            "total_layers": None, "remaining_min": None, "nozzle_temp": None, "bed_temp": None, "error_code": "",
+            "estimate_minutes": 60, "estimate_grams": grams if grams is not None else {"1": Decimal("40")}}])
+
+    def start(self, slots):
+        batch = services.plan_batch(actor=self.owner, printer=self.printer, product=self.product, qty_planned=4)
+        return services.start_batch(actor=self.owner, batch_id=batch.pk, slot_spools=slots)
+
+    def test_a_stopped_job_is_a_stopped_run(self):
+        batch = self.start({"1": self.spool.pk})
+        self.report(batch.started_at, 1, "printing", 0)
+        self.report(batch.started_at, 20, "printing", 25)
+        self.report(batch.started_at, 21, "idle", 0)
+        run = PrintRun.objects.get(batch=batch)
+        self.assertEqual((run.status, run.outcome, run.usages.get().grams_used), ("printed", "stopped", Decimal("10.00")))
+
+    def test_a_run_waiting_for_a_person_keeps_no_outcome_then_takes_it_at_the_manual_finish(self):
+        batch = self.start({"2": self.spool.pk})  # filament 1 has no spool
+        self.report(batch.started_at, 1, "printing", 0, grams={"1": Decimal("40"), "2": Decimal("5")})
+        self.report(batch.started_at, 30, "failed", 50, grams={"1": Decimal("40"), "2": Decimal("5")})
+        run = PrintRun.objects.get(batch=batch)
+        self.assertEqual((run.status, run.outcome, run.printer_report["pending_reason"]),
+                         ("printing", "", "spools_not_matched"))
+        services.finish_batch(actor=self.owner, batch_id=batch.pk, ended_at=batch.started_at + timedelta(minutes=30),
+                              spools=[{"spool": self.spool, "grams_used": Decimal("22")}])
+        run.refresh_from_db()
+        self.assertEqual((run.status, run.outcome, run.finished_by), ("printed", "failed", "manual"))
+
+    def test_a_late_estimate_finishes_the_run(self):
+        batch = self.start({"1": self.spool.pk})
+        self.report(batch.started_at, 1, "printing", 0, grams={})
+        self.report(batch.started_at, 40, "finished", 100, grams={})
+        run = PrintRun.objects.get(batch=batch)
+        self.assertEqual((run.status, run.printer_report["pending_reason"]), ("printing", "no_estimate"))
+        self.report(batch.started_at, 41, "finished", 100)
+        run.refresh_from_db()
+        self.assertEqual((run.status, run.outcome, run.usages.get().grams_used), ("printed", "finished", Decimal("40.00")))
+
+    def test_a_printing_run_keeps_the_printer_busy_for_a_new_start(self):
+        batch = self.start({"1": self.spool.pk})
+        Printer.objects.filter(pk=self.printer.pk).update(status="free")  # e.g. edited by hand
+        other = services.plan_batch(actor=self.owner, printer=self.printer, product=self.product, qty_planned=1)
+        from apps.core.exceptions import DomainError
+
+        with self.assertRaises(DomainError) as err:
+            services.start_batch(actor=self.owner, batch_id=other.pk)
+        self.assertEqual(err.exception.code, "printer_not_free")
+        self.assertEqual(PrintRun.objects.filter(batch=batch, status="printing").count(), 1)
+
+
+class LithophaneRunTests(LithophaneBatchFixture, TestCase):
+    def test_unit_qc_copies_onto_the_runs_line(self):
+        fixture = self
+        _, units = fixture.units(3)
+        batch = fixture.plan(units)
+        batch = services.start_batch(actor=fixture.owner, batch_id=batch.pk)
+        services.finish_batch(actor=fixture.owner, batch_id=batch.pk, ended_at=batch.started_at + timedelta(hours=1),
+                              spools=[{"spool": fixture.spool, "grams_used": Decimal("30")}])
+        services.qc_batch(actor=fixture.owner, batch_id=batch.pk, rejected_units=[units[0].pk])
+        line = PrintRun.objects.get(batch=batch).lines.get()
+        self.assertEqual((line.implicit, line.qty_printed, line.qty_good, line.qty_rejected), (True, 3, 2, 1))
+
+
 class BackfillTests(TestCase):
     def test_old_batches_become_one_run_with_the_same_figures(self):
         owner = make_user("owner")
@@ -105,6 +179,37 @@ class BackfillTests(TestCase):
         self.assertEqual((line.implicit, line.qty_printed, line.qty_good, line.qty_rejected), (True, 9, 8, 1))
         self.assertEqual(services.batch_cost(PrintBatch.objects.get(pk=done.pk)), cost_before)
         self.assertFalse(PrintRun.objects.filter(batch=planned).exists())
+
+    def test_backfill_of_printing_cancelled_printed_and_parts_batches(self):
+        owner = make_user("owner")
+        product, spool = make_product(), make_spool()
+        parts_product = make_product("DINO-01", name="Dino")
+        catalog.create_part(actor=owner, product_id=parts_product.pk, name="Leg", qty_per_product=4)
+        p1, p2, p3, p4 = (make_printer(f"A1-1{i}") for i in range(4))
+
+        def started(printer, prod=product):
+            b = services.plan_batch(actor=owner, printer=printer, product=prod, qty_planned=4)
+            return services.start_batch(actor=owner, batch_id=b.pk)
+
+        printing = started(p1)
+        cancelled = started(p2)
+        services.cancel_batch(actor=owner, batch_id=cancelled.pk)
+        printed = started(p3)
+        services.finish_batch(actor=owner, batch_id=printed.pk, ended_at=printed.started_at + timedelta(hours=1),
+                              spools=[{"spool": spool, "grams_used": Decimal("10")}])
+        with_parts = started(p4, parts_product)
+        services.finish_batch(actor=owner, batch_id=with_parts.pk, ended_at=with_parts.started_at + timedelta(hours=1),
+                              spools=[{"spool": spool, "grams_used": Decimal("10")}])
+        PrintBatch.objects.filter(pk=printing.pk).update(electricity_rate=None)
+        PrintRun.objects.all().delete()
+        importlib.import_module("apps.production.migrations.0007_backfill_runs").forwards(django_apps, None)
+        runs = {r.batch_id: r for r in PrintRun.objects.all()}
+        self.assertEqual((runs[printing.pk].status, runs[printing.pk].outcome, runs[printing.pk].tariff),
+                         ("printing", "", {}))
+        self.assertEqual((runs[cancelled.pk].status, runs[cancelled.pk].outcome), ("cancelled", ""))
+        line = runs[printed.pk].lines.get()
+        self.assertEqual((runs[printed.pk].status, line.qty_printed, line.qty_good), ("printed", 4, 0))
+        self.assertEqual(runs[with_parts.pk].lines.count(), 0)
 
 
 class RunsInTheApiTests(APITestCase):

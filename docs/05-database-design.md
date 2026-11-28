@@ -479,7 +479,7 @@ The cost of a print run is fixed when the run ends, using the spools, the tariff
 | Cost per good unit | product cost + waste per product, so rejects and failed runs are still paid for by what is sold. A batch with no complete product has no cost per good unit: the price lookup skips it and its waste is only reported |
 | Lithophane | a unit's cost is the batch's run cost / units printed; rejected units at that cost are waste |
 
-Batches printed before P1.8 get one backfilled run each: their start, end, spools and costs, the batch's `electricity_rate` as a whole-day tariff, and one implicit line with `qty_printed` = good + rejected and the batch's QC counts. The formulas above then give the same cost per good unit as before (run cost / good).
+Batches printed before P1.8 get one backfilled run each: their start, end, spools and costs, the batch's `electricity_rate` as a whole-day tariff, and one implicit line with `qty_printed` = the planned quantity (good + rejected once QC'd) and the batch's QC counts (none for a product with parts: the old path did not say which parts were printed). The formulas above then give the same cost per good unit as before (run cost / good).
 
 | Full unit cost | cost per good unit + extra flat wear (`wear_per_unit`) + packing + own time |
 | Cost to cover | full unit cost + `shipping_cost_per_unit` |
