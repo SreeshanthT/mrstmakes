@@ -81,6 +81,7 @@ A product without parts is printed as a whole and counts as one part, qty 1, wit
 | Column | Type | Notes |
 |---|---|---|
 | part_id | FK | |
+| product_id | FK | Copied from the part, so the database can keep an alias unique per product |
 | alias | text | An object name from the sliced file that means this part, saved when a person resolves a run; unique per product, ignoring case |
 
 **printer**
@@ -149,7 +150,7 @@ A printer cannot be assigned while it is inactive, in maintenance, or printing a
 
 **print_run** (P1.8)
 
-One print on one printer for one batch: started by the bridge's report or by hand.
+One print on one printer for one batch: started by the bridge's report or by hand. A printer has at most one run `printing` at a time. A job the bridge reports while a manual run is printing on that printer is linked to that run (its start time moves to the report), never a second run.
 
 | Column | Type | Notes |
 |---|---|---|
@@ -171,11 +172,12 @@ One print on one printer for one batch: started by the bridge's report or by han
 | Column | Type | Notes |
 |---|---|---|
 | run_id | FK | |
-| part_id | FK, nullable | Empty until the object name is matched or resolved; a product without parts has none |
+| part_id | FK, nullable | Empty until the object name is matched or resolved; always empty on an implicit line |
+| implicit | boolean | True for a product without parts (the whole product): such a line never needs a part. A run is complete when every line has a part or is implicit |
 | object_name | text | The name on the plate, kept for review |
 | qty_printed, qty_skipped | integer | Pieces on the plate, and pieces skipped on the printer |
 | qty_good, qty_rejected | integer | Set at QC of the run |
-| cost | numeric(12,2) | The run's cost shared to this line ("Cost snapshot" below) |
+| cost | numeric(12,2) | The run's cost shared to this line when the run reaches `printed` ("Cost snapshot" below) |
 | unit_cost | numeric(12,2) | `cost / qty_printed`: the cost of one piece |
 
 **print_run_spool_usage** (P1.8)
@@ -212,7 +214,7 @@ One print on one printer for one batch: started by the bridge's report or by han
 | reported_at | timestamptz | The bridge's time of the report; an older report than the stored one is ignored |
 | received_at | timestamptz | When the Ops core stored it; the printer is shown offline when this is more than `PRINTER_ONLINE_SECONDS` (60) old |
 
-A run moves to `qc_done` only when, for every line, `qty_good + qty_rejected` equals the pieces printed minus the pieces skipped; QC moves no stock. A batch is closed only when none of its runs is printing, waiting for review or waiting for QC. Closing creates the product's stock lot from the complete products and puts the good leftover parts into parts stock (next section). A lithophane batch is checked unit by unit instead: each unit on the plate becomes `qc_done` or `rejected`, the two counts are taken from them, and **no stock lot is created** (made-to-order units are never stock).
+A run moves to `qc_done` only when, for every line, `qty_good + qty_rejected` equals the pieces printed minus the pieces skipped; QC moves no stock. A batch is closed only when none of its runs is printing, waiting for review or waiting for QC. Closing creates the product's stock lot from the complete products and puts the good leftover parts into parts stock (next section). A batch can be cancelled only while none of its runs is printing, printed or QC'd (409 `has_runs`); after that it is closed, and what was printed is counted there. The dashboard's reject rate per printer counts pieces: rejected / (good + rejected) over `print_run_line`, grouped by the run's printer. A lithophane batch is checked unit by unit instead: its runs are not QC'd one by one (they stay `printed`), its units move to `printing` when its first run starts, and unit QC (`/batches/{id}/qc/` with `rejected_units`) marks each unit `qc_done` or `rejected`, takes the two counts from them, moves the batch's runs to `qc_done` and closes the batch. **No stock lot is created** (made-to-order units are never stock).
 
 ## Inventory and stock ledger
 
@@ -227,7 +229,7 @@ Stock is never edited directly. Every change is a row in `stock_movement`, and t
 | on_hand | integer | Cached; physical units in the lot |
 | reserved | integer | Cached; units promised to open orders |
 | location | text | Shelf or box label |
-| unit_cost | numeric(12,2) | Cost per good unit from the batch, used for margin reports |
+| unit_cost | numeric(12,2) | Product cost of one unit, used for margin reports. From P1.8 without waste (reported on its own, "Cost snapshot"); lots made before P1.8 hold the cost per good unit, rejects included |
 
 Available stock for a product is the sum of `on_hand - reserved` across its lots.
 
@@ -271,7 +273,7 @@ Good parts left over when a batch closes, kept for the next batch of the same pr
 | part_id | FK | |
 | batch_id | FK, nullable | The batch that printed them |
 | on_hand | integer | Cached; `>= 0` |
-| unit_cost | numeric(12,2) | The pieces' own cost (`print_run_line.unit_cost`) |
+| unit_cost | numeric(12,2) | The part's average piece cost over the batch's good pieces ("Cost snapshot") |
 
 **part_stock_movement** (append-only)
 
@@ -410,14 +412,14 @@ Changing a setting never rewrites old batches, because batches keep their own sn
 | effective_from | date, unique | The tariff applies to runs that start on or after this day (IST) until the next tariff's day |
 | note | text | For example `KSEB ToD 2026` |
 
-A tariff that has started is never edited; a rate change is a new tariff. The first tariff is seeded from the old `electricity_rate_per_kwh` setting as one flat slot, so old costs do not move.
+A tariff that has started is never edited; a rate change is a new tariff. The first tariff is seeded from the old `electricity_rate_per_kwh` setting as one whole-day slot, effective from 2000-01-01 so it covers every older batch, and old costs do not move.
 
 **tariff_slot** (P1.8)
 
 | Column | Type | Notes |
 |---|---|---|
 | tariff_id | FK | |
-| start_time, end_time | time | IST. A slot may cross midnight (22:00 to 06:00). A tariff's slots cover all 24 hours with no gap and no overlap |
+| start_time, end_time | time | IST. A slot may cross midnight (22:00 to 06:00). A single slot with `start_time = end_time` is the whole day. A tariff's slots cover all 24 hours with no gap and no overlap |
 | rate_per_kwh | numeric(8,2) | Rupees |
 
 Example (KSEB time of day): 06:00–18:00 normal, 18:00–22:00 peak, 22:00–06:00 off-peak, each with its own rate.
@@ -458,7 +460,7 @@ Before any import is applied, the app looks up (source, external_id). If it exis
 
 ## Cost snapshot and suggested price
 
-The cost of a print run is fixed when the run ends, using the spools, the tariff and the wear rate copied at its start. Batches printed before P1.8 keep their own batch-level snapshot (`electricity_rate`, the cost columns) and are never recomputed.
+The cost of a print run is fixed when the run ends, using the spools, the tariff and the wear rate copied at its start.
 
 | Step | Formula |
 |---|---|
@@ -467,12 +469,18 @@ The cost of a print run is fixed when the run ends, using the spools, the tariff
 | Wear rate | `(purchase_cost + parts_budget - resale_value) / life_hours` of the printer, copied at start |
 | Wear cost | `(ended_at - started_at) in hours x wear_rate` |
 | Run cost | filament cost + electricity cost + wear cost |
-| Line cost | the run cost shared between its lines by `part weight_g x qty_printed` (by `qty_printed` when the weights are 0); rounding goes to the last line, so the lines add up to the run cost |
-| Piece cost | line cost / `qty_printed` (`print_run_line.unit_cost`) |
-| Waste | rejected and skipped pieces at their piece cost, the whole cost of a failed run, and scrapped parts stock at its lot cost |
-| Product cost | the sum, over the parts, of `qty_per_product x` the piece cost of the pieces it uses: this batch's good pieces first, then parts from parts stock at their lot cost. Stored as the lot's `unit_cost` |
-| Waste per product | the batch's waste / complete products |
-| Cost per good unit | product cost + waste per product, so rejects and failed runs are still paid for by what is sold. For a batch without runs (before P1.8): batch cost / `qty_good` |
+| Line cost | when the run reaches `printed` (every line has a part), the run cost is shared between its lines by `part weight_g x qty_printed` (by `qty_printed` when the weights are 0); rounding goes to the last line, so the lines add up to the run cost. A run without lines, or with no pieces, keeps its cost on the run |
+| Piece cost | line cost / `qty_printed` (`print_run_line.unit_cost`), skipped pieces included |
+| Part cost in a batch | the average piece cost of a part over the batch's good pieces: `sum(unit_cost x qty_good) / sum(qty_good)` over its lines on runs that did not fail. Pieces of one part are alike, so the products and the leftovers get the same average |
+| Run waste | a `failed` or `stopped` run: its whole cost (its lines are not counted again). Any other run: its rejected and skipped pieces at their piece cost |
+| Batch waste | the sum of its runs' waste. Scrapped parts stock is not charged to a batch; it appears only in the waste report, on the day it is scrapped (at its lot cost) |
+| Product cost | the sum, over the parts, of `qty_per_product x` the part cost: this batch's good pieces first, then parts from parts stock at their lot cost. Stored as the lot's `unit_cost` |
+| Waste per product | batch waste / complete products |
+| Cost per good unit | product cost + waste per product, so rejects and failed runs are still paid for by what is sold. A batch with no complete product has no cost per good unit: the price lookup skips it and its waste is only reported |
+| Lithophane | a unit's cost is the batch's run cost / units printed; rejected units at that cost are waste |
+
+Batches printed before P1.8 get one backfilled run each: their start, end, spools and costs, the batch's `electricity_rate` as a whole-day tariff, and one implicit line with `qty_printed` = good + rejected and the batch's QC counts. The formulas above then give the same cost per good unit as before (run cost / good).
+
 | Full unit cost | cost per good unit + extra flat wear (`wear_per_unit`) + packing + own time |
 | Cost to cover | full unit cost + `shipping_cost_per_unit` |
 | Profit | cost to cover x `profit_pct` / 100 |
@@ -505,7 +513,7 @@ Example with parts: a run printing 4 Heads of 20 g and 8 Legs of 5 g costs 60.00
 | sync_event | (source, external_id) |
 | batch_spool_usage | (batch_id, spool_id) |
 | product_part | (product_id, lower(name)) |
-| part_alias | (product of the part, lower(alias)) |
+| part_alias | (product_id, lower(alias)) |
 | printer_assignment | printer_id |
 | print_run_spool_usage | (run_id, spool_id) |
 | electricity_tariff | effective_from |
@@ -517,7 +525,7 @@ Example with parts: a run printing 4 Heads of 20 g and 8 Legs of 5 g costs 60.00
 - `filament_spool`: `grams_left >= 0`.
 - `product_part`: `qty_per_product > 0`, `weight_g >= 0`.
 - `print_run`: `ended_at >= started_at` when both are set.
-- `print_run_line`: every quantity `>= 0`; `qty_skipped <= qty_printed`; `qty_good + qty_rejected <= qty_printed - qty_skipped`.
+- `print_run_line`: every quantity `>= 0`; `qty_skipped <= qty_printed`; `qty_good + qty_rejected <= qty_printed - qty_skipped`; an implicit line has no part.
 - `part_stock_lot`: `on_hand >= 0`.
 - `tariff_slot`: `rate_per_kwh >= 0`; the 24-hour cover is checked in code.
 - `printer`: `life_hours > 0`; `purchase_cost`, `parts_budget`, `resale_value` each `>= 0`; `resale_value <= purchase_cost + parts_budget`.
@@ -534,6 +542,7 @@ Example with parts: a run printing 4 Heads of 20 g and 8 Legs of 5 g costs 60.00
 | sales_order | customer_id | Customer history |
 | print_batch | (status, printer_id) | What is printing now (older batches) |
 | print_run | (status, printer_id) | What is printing now; runs waiting for review |
+| print_run | printer_id, unique where status is `printing` | One running print per printer |
 | print_run | (batch_id, started_at) | A batch's runs |
 | shipment | status, partial: not delivered | Tracking refresh job |
 | audit_log | (table_name, row_id) | History of one record |

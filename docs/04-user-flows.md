@@ -68,28 +68,28 @@ A product can be made of parts, each with how many go into one product. For exam
 
 1. **Plan.** The batch gets a product and a target quantity, and a number like `MSM-20261128-01`. No printer is chosen yet.
 2. **Assign.** Before printing, a printer is assigned to the batch ("A1-01 now prints for MSM-20261128-01"), with the spool that feeds each filament number of the sliced job. A printer works for one batch at a time; a batch can have several printers at once. Assigning the printer to another batch moves it. A closed or cancelled batch has no printers.
-3. **Print runs.** Every print on an assigned printer is a run of that batch. On a connected printer the run is recorded by itself (next section). On a printer without a connection, or when the bridge is down, the run is started and finished by hand with the same figures: end time, finished or failed, grams per spool, and how many pieces of each part came off the plate.
-4. **QC per run.** People count the good and rejected pieces of each part on the run. A failed run is all rejected. QC moves no stock.
+3. **Print runs.** Every print on an assigned printer is a run of that batch. On a connected printer the run is recorded by itself (next section). On a printer without a connection, or when the bridge is down, the run is started (on a printer assigned to the batch) and finished by hand with the same figures: end time, finished or failed, grams per spool, and how many pieces of each part came off the plate.
+4. **QC per run.** People count the good and rejected pieces of each part on the run. A failed or stopped run is all rejected. QC moves no stock.
 5. **Summary.** The batch shows, per part: needed (qty per product × target), printed, good, rejected, still to print, and good pieces already in parts stock. Complete products = the lowest of `good pieces ÷ qty per product` over the parts. Example, target 20: Head 22, Body 20, Tail 18, Leg 76 good gives 18 complete Dinos (Tail is short), with Tail 2 and Leg 4 still to print.
-6. **Close.** When no run is printing, waiting for review or waiting for QC, the batch is closed. Parts stock of the same product can fill a shortfall (on by default). The complete products become one stock lot. The good parts left over go to parts stock, at their own cost, for the next batch of that product. The batch is then `closed`.
+6. **Close.** When no run is printing, waiting for review or waiting for QC, the batch is closed. A batch can be cancelled only before anything was printed on it; after that it is closed, so what was printed is counted. Parts stock of the same product can fill a shortfall (on by default). The complete products become one stock lot. The good parts left over go to parts stock, at their own cost, for the next batch of that product. The batch is then `closed`.
 
 The rule stays: only pieces that pass QC reach stock, products and parts alike.
 
-Lithophanes print through runs too, one unit per plate position. Their QC stays per unit (each unit `qc_done` or `rejected`), and no stock lot is ever created.
+Lithophanes print through runs too. Their QC stays per unit: the units QC (each unit `qc_done` or `rejected`) also finishes the runs and closes the batch, and no stock lot is ever created. Rejected units count as waste.
 
 ### Cost and waste
 
 - Each run is priced when it ends: filament from the spools, electricity from the time-of-day tariff, and printer wear per hour.
-- The run's cost is shared between its part lines by part weight × pieces printed (by piece count when no weights are set), so every piece has a cost.
-- A complete product costs the sum of the parts it uses: this batch's pieces at their cost, and pieces from parts stock at the cost they came in with.
-- **Waste** is the cost of what is never sold: rejected pieces, skipped objects, failed runs, and parts scrapped from parts stock (with a reason). The batch shows its waste, and a waste report gives it per product and part for any period, also as a share of the print cost.
+- The run's cost is shared between its part lines by part weight × pieces printed (by piece count when no weights are set), so every piece has a cost. A part's cost in the batch is the average over its good pieces from all runs.
+- A complete product costs the sum of the parts it uses: this batch's pieces at their cost, and pieces from parts stock at the cost they came in with. Leftover parts go to parts stock at the same cost.
+- **Waste** is the cost of what is never sold: rejected pieces, skipped objects and failed or stopped runs (the whole run, counted once), shown on the batch; plus parts scrapped from parts stock (with a reason), which the waste report shows on the day they are scrapped. The waste report gives it per product and part for any period, also as a share of the print cost.
 - The suggested price still pays for waste: it adds the batch's waste per complete product (docs/05).
 
 ### Batches follow the printer
 
 When an assigned printer is connected through the printer bridge (docs/02), its reports record the runs:
 
-1. **Run start.** A new job seen preparing or printing on an assigned printer becomes a run of that batch, started at the report's time, with the assignment's spools and the tariff and wear rate in force.
+1. **Run start.** A new job seen preparing or printing on an assigned printer becomes a run of that batch, started at the report's time, with the assignment's spools and the tariff and wear rate in force. If a run started by hand is already printing on that printer, the job is linked to it instead, so a print is never counted twice.
 2. **Plate contents.** The bridge reads the plate's objects from the sliced file. Each object is one piece. Pieces the printer skips ("skip object") are counted as skipped.
 3. **Run end.** When the job finishes, fails, or is stopped on the printer (it goes idle), the run ends with the report's figures:
    - the end time is the report time, and the hours are start to end;
