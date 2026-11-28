@@ -47,9 +47,16 @@ class ProductViewSet(NoDeleteViewSet):
 
 
 class PrinterViewSet(NoDeleteViewSet):
-    queryset = Printer.objects.select_related("live_status").order_by("code")
+    queryset = Printer.objects.select_related("live_status", "assignment__batch").order_by("code")
     serializer_class = PrinterSerializer
-    perms_by_action = crud_perms("catalog", "printer")
+    perms_by_action = {**crud_perms("catalog", "printer"), "unassign": "production.run_printbatch"}
+
+    @action(detail=True, methods=["post"])
+    def unassign(self, request, pk=None):
+        from apps.production import services as production
+
+        production.unassign_printer(actor=request.user, printer_id=pk)
+        return Response(PrinterSerializer(self.get_queryset().get(pk=pk), context={"request": request}).data)
 
     def perform_create(self, serializer):
         printer = serializer.save()
@@ -59,6 +66,10 @@ class PrinterViewSet(NoDeleteViewSet):
         before = {**services.connection_snapshot(serializer.instance), "_code": serializer.instance.access_code_enc}
         printer = serializer.save()
         services.audit_connection_change(actor=self.request.user, printer=printer, before=before)
+        if not printer.active:  # an inactive printer prints for no batch
+            from apps.production import services as production
+
+            production.unassign_printer(actor=self.request.user, printer_id=printer.pk, reason="printer deactivated")
 
 
 class FilamentSpoolViewSet(NoDeleteViewSet):

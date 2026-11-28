@@ -51,6 +51,7 @@ class RunSerializer(serializers.ModelSerializer):
 class BatchSerializer(serializers.ModelSerializer):
     lithophane_units = serializers.SlugRelatedField(many=True, read_only=True, slug_field="unit_code")
     runs = serializers.SerializerMethodField()
+    assignments = serializers.SerializerMethodField()
 
     class Meta:
         model = PrintBatch
@@ -59,10 +60,16 @@ class BatchSerializer(serializers.ModelSerializer):
             "status", "started_at", "ended_at", "electricity_rate", "filament_cost", "electricity_cost",
             "wear_rate", "wear_cost",
             "lithophane_units", "job_name", "job_file", "slot_spools", "printer_report", "finished_by", "runs",
+            "assignments",
         ]
         read_only_fields = [f for f in fields if f not in ("printer", "product", "qty_planned")]
 
     COST_FIELDS = ("electricity_rate", "filament_cost", "electricity_cost", "wear_rate", "wear_cost")
+
+    def get_assignments(self, batch):
+        rows = sorted(batch.assignments.all(), key=lambda a: a.printer.code)  # prefetched by the views
+        return [{"printer": a.printer_id, "printer_code": a.printer.code, "slot_spools": a.slot_spools,
+                 "assigned_at": a.assigned_at} for a in rows]
 
     def get_runs(self, batch):
         runs = sorted(batch.runs.all(), key=lambda r: r.pk)  # prefetched by the views
@@ -77,7 +84,8 @@ class BatchSerializer(serializers.ModelSerializer):
 
 
 class BatchCreateSerializer(serializers.Serializer):
-    printer = serializers.PrimaryKeyRelatedField(queryset=Printer.objects.all())
+    # without a printer the batch is printed in runs on the printers assigned to it (P1.8)
+    printer = serializers.PrimaryKeyRelatedField(queryset=Printer.objects.all(), required=False, allow_null=True)
     product = serializers.PrimaryKeyRelatedField(queryset=Product.objects.all())
     qty_planned = serializers.IntegerField(min_value=1, required=False)  # from the units for lithophanes
     lithophane_units = serializers.ListField(
@@ -126,3 +134,11 @@ class QcSerializer(serializers.Serializer):
     # ... or unit by unit (lithophane batches): the units that failed; the rest passed
     rejected_units = serializers.ListField(child=serializers.IntegerField(min_value=1), required=False,
                                            max_length=200)
+
+
+class AssignSerializer(serializers.Serializer):
+    printer = serializers.PrimaryKeyRelatedField(queryset=Printer.objects.all())
+    spools = SlotSpoolSerializer(many=True, required=False, max_length=16)
+
+    def validate_spools(self, rows):
+        return StartSerializer().validate_spools(rows)

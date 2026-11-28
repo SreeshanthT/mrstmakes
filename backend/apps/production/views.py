@@ -8,7 +8,7 @@ from apps.inventory.serializers import LotSerializer
 from . import services
 from .models import PrintBatch
 from .serializers import (
-    BatchCreateSerializer, BatchSerializer, FinishSerializer, QcSerializer, StartSerializer,
+    AssignSerializer, BatchCreateSerializer, BatchSerializer, FinishSerializer, QcSerializer, StartSerializer,
 )
 
 
@@ -16,7 +16,8 @@ class BatchViewSet(
     mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.CreateModelMixin, viewsets.GenericViewSet
 ):
     queryset = (PrintBatch.objects.select_related("printer", "product")
-                .prefetch_related("lithophane_units", "runs__lines", "runs__usages").order_by("-id"))
+                .prefetch_related("lithophane_units", "runs__lines", "runs__usages", "assignments__printer")
+                .order_by("-id"))
     serializer_class = BatchSerializer
     search_fields = ["batch_no", "product__sku"]
     perms_by_action = {
@@ -24,6 +25,7 @@ class BatchViewSet(
         "start": "production.run_printbatch", "finish": "production.run_printbatch",
         "cancel": "production.run_printbatch", "qc": "production.qc_printbatch",
         "cost": ("production.view_printbatch", VIEW_COSTS),
+        "assign_printer": "production.run_printbatch",
     }
 
     def get_queryset(self):
@@ -36,6 +38,15 @@ class BatchViewSet(
         data.is_valid(raise_exception=True)
         batch = services.plan_batch(actor=request.user, **data.validated_data)
         return Response(BatchSerializer(batch, context={"request": request}).data, status=201)
+
+    @action(detail=True, methods=["post"], url_path="assign-printer")
+    def assign_printer(self, request, pk=None):
+        data = AssignSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        slot_spools = {r["slot"]: r["spool"].pk for r in data.validated_data.get("spools", [])}
+        services.assign_printer(actor=request.user, printer_id=data.validated_data["printer"].pk, batch_id=pk,
+                                slot_spools=slot_spools)
+        return Response(BatchSerializer(self.queryset.get(pk=pk), context={"request": request}).data)
 
     @action(detail=True, methods=["post"])
     def start(self, request, pk=None):

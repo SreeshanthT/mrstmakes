@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.db import models
+from django.utils import timezone
 
 from apps.core.models import TimeStamped
 
@@ -79,7 +80,7 @@ class PrinterAssignment(models.Model):
     printer = models.OneToOneField("catalog.Printer", on_delete=models.CASCADE, related_name="assignment")
     batch = models.ForeignKey(PrintBatch, on_delete=models.CASCADE, related_name="assignments")
     slot_spools = models.JSONField(default=dict, blank=True)  # {"<slicer filament number>": spool id}
-    assigned_at = models.DateTimeField(auto_now_add=True)
+    assigned_at = models.DateTimeField(default=timezone.now)
     assigned_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
                                     related_name="+")
 

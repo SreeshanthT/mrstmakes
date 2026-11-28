@@ -1,3 +1,4 @@
+from django.core.exceptions import ObjectDoesNotExist
 from rest_framework import serializers
 
 from apps.core.exceptions import DomainError
@@ -29,11 +30,19 @@ class PrinterSerializer(serializers.ModelSerializer):
                                          error_messages={"invalid": "The access code is 8 letters or digits."})
     access_code_set = serializers.SerializerMethodField()
     live = serializers.SerializerMethodField()
+    assignment = serializers.SerializerMethodField()  # the batch it prints for (P1.8)
 
     class Meta:
         model = Printer
         exclude = ["access_code_enc"]
         read_only_fields = ["status", "created_at", "updated_at"]  # status changes only through batches
+
+    def get_assignment(self, printer):
+        try:
+            row = printer.assignment
+        except ObjectDoesNotExist:  # works for no batch
+            return None
+        return {"batch": row.batch_id, "batch_no": row.batch.batch_no}
 
     def get_access_code_set(self, printer):
         return bool(printer.access_code_enc)

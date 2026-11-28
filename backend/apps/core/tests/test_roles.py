@@ -36,6 +36,8 @@ MATRIX = {
     ("get", "/batches/"): {"Production"},
     ("post", "/batches/"): {"Production"},
     ("post", f"/batches/{MISSING}/start/"): {"Production"},
+    ("post", f"/batches/{MISSING}/assign-printer/"): {"Production"},
+    ("post", f"/printers/{MISSING}/unassign/"): {"Production"},
     ("post", f"/batches/{MISSING}/finish/"): {"Production"},
     ("post", f"/batches/{MISSING}/cancel/"): {"Production"},
     ("post", f"/batches/{MISSING}/qc/"): {"Production"},
