@@ -5,13 +5,13 @@ from decimal import ROUND_HALF_UP, Decimal
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
-from apps.catalog.models import FilamentSpool, Printer
-from apps.core import audit
+from apps.catalog.models import FilamentSpool, Printer, ProductPart
+from apps.core import audit, tariff
 from apps.core.exceptions import DomainError
 from apps.core.services import get_decimal
 from apps.inventory import services as inventory
 
-from .models import BatchSpoolUsage, PrintBatch, PrinterLiveStatus
+from .models import BatchSpoolUsage, PrintBatch, PrinterLiveStatus, PrintRun, PrintRunLine, PrintRunSpoolUsage
 
 TWO = Decimal("0.01")
 
@@ -173,7 +173,8 @@ def start_batch(*, actor, batch_id, slot_spools=None) -> PrintBatch:
     batch = _lock_printer_then_batch(batch_id)
     _expect_status(batch, PrintBatch.Status.PLANNED)
     printer = Printer.objects.select_for_update().get(pk=batch.printer_id)
-    if printer.status != Printer.Status.FREE:
+    if printer.status != Printer.Status.FREE or PrintRun.objects.filter(printer=printer,
+                                                                         status=PrintRun.Status.PRINTING).exists():
         raise DomainError("printer_not_free", f"Printer {printer.code} is {printer.status}")
     unapproved = batch.lithophane_units.filter(approved_at__isnull=True).count()
     if unapproved:
@@ -187,6 +188,10 @@ def start_batch(*, actor, batch_id, slot_spools=None) -> PrintBatch:
     batch.wear_rate = printer.wear_rate_per_hour()  # snapshot, so later printer edits leave this batch alone
     batch.slot_spools = dict(slot_spools or {})
     batch.save()
+    PrintRun.objects.create(  # the batch's print, as a run (P1.8); the batch columns stay until #119
+        batch=batch, printer=printer, started_at=batch.started_at, slot_spools=batch.slot_spools,
+        wear_rate=batch.wear_rate, tariff=tariff.flat_snapshot(batch.electricity_rate),
+    )
     printer.status = Printer.Status.BUSY
     printer.save(update_fields=["status", "updated_at"])
     units = batch.lithophane_units.select_for_update(of=("self",)).select_related("order_item__order").order_by("id")
@@ -211,6 +216,7 @@ def finish_batch(*, actor, batch_id, ended_at, spools, finished_by="manual") -> 
     if not spools:
         raise DomainError("no_spools", "Enter the grams used for at least one spool")
 
+    run = _printing_run(batch)
     filament_cost = Decimal("0")
     for entry in spools:
         spool = FilamentSpool.objects.select_for_update().get(pk=entry["spool"].pk)
@@ -221,6 +227,8 @@ def finish_batch(*, actor, batch_id, ended_at, spools, finished_by="manual") -> 
                 {"spool_id": spool.pk},
             )
         BatchSpoolUsage.objects.create(batch=batch, spool=spool, grams_used=grams)
+        if run is not None:
+            PrintRunSpoolUsage.objects.create(run=run, spool=spool, grams_used=grams)
         spool.grams_left -= grams
         spool.save(update_fields=["grams_left", "updated_at"])
         filament_cost += grams / 1000 * spool.cost_per_kg
@@ -236,14 +244,53 @@ def finish_batch(*, actor, batch_id, ended_at, spools, finished_by="manual") -> 
     batch.status = PrintBatch.Status.PRINTED
     batch.finished_by = finished_by
     batch.save()
+    if run is not None:
+        _finish_run(run, batch)
     Printer.objects.filter(pk=batch.printer_id).update(status=Printer.Status.FREE)
     audit.log(actor, "update", "production_printbatch", batch.pk, {"status": "printing"},
               {"status": "printed", "via": "bridge" if finished_by == "printer" else "panel"})
     return batch
 
 
+def _printing_run(batch):
+    return batch.runs.select_for_update().filter(status=PrintRun.Status.PRINTING).order_by("-id").first()
+
+
+def _finish_run(run, batch):
+    """The run of a batch finished on the batch-level path: the batch's figures, and one implicit line for
+    the plate when the product has no parts (the old path cannot say which parts were printed)."""
+    run.ended_at = batch.ended_at
+    run.filament_cost = batch.filament_cost
+    run.electricity_cost = batch.electricity_cost  # the same figure: the run's tariff is the batch's flat rate
+    run.wear_cost = batch.wear_cost
+    run.status = PrintRun.Status.PRINTED
+    run.outcome = (batch.printer_report or {}).get("state") or PrintRun.Outcome.FINISHED
+    if run.outcome not in PrintRun.Outcome.values:
+        run.outcome = PrintRun.Outcome.FINISHED
+    run.finished_by = batch.finished_by
+    run.printer_report = batch.printer_report or {}
+    run.save()
+    if not ProductPart.objects.filter(product_id=batch.product_id).exists():
+        PrintRunLine.objects.create(run=run, implicit=True, qty_printed=batch.qty_planned,
+                                    cost=batch_cost(batch), unit_cost=money(batch_cost(batch) / batch.qty_planned))
+
+
+def _qc_run(batch):
+    """Copy the batch's QC counts onto its run's implicit line, and mark the run QC'd."""
+    run = batch.runs.select_for_update().filter(status=PrintRun.Status.PRINTED).order_by("-id").first()
+    if run is None:
+        return
+    run.lines.filter(implicit=True).update(qty_good=batch.qty_good, qty_rejected=batch.qty_rejected)
+    run.status = PrintRun.Status.QC_DONE
+    run.save(update_fields=["status", "updated_at"])
+
+
 def batch_cost(batch) -> Decimal:
-    return batch.filament_cost + batch.electricity_cost + batch.wear_cost
+    """The sum of the batch's runs (P1.8); a batch printed before runs existed keeps its own figures."""
+    runs = [r for r in batch.runs.all() if r.status != PrintRun.Status.CANCELLED]
+    if not runs:
+        return batch.filament_cost + batch.electricity_cost + batch.wear_cost
+    return sum((r.filament_cost + r.electricity_cost + r.wear_cost for r in runs), Decimal("0"))
 
 
 def cost_per_good_unit(batch) -> Decimal | None:
@@ -283,6 +330,7 @@ def qc_batch(*, actor, batch_id, qty_good=None, qty_rejected=None, location="", 
     batch.qty_good, batch.qty_rejected = qty_good, qty_rejected
     batch.status = PrintBatch.Status.QC_DONE
     batch.save()
+    _qc_run(batch)
     lot = None
     if qty_good:
         lot = inventory.receive_batch(
@@ -314,6 +362,7 @@ def _qc_units(actor, batch, rejected_ids) -> PrintBatch:
     batch.qty_good = len(units) - batch.qty_rejected
     batch.status = PrintBatch.Status.QC_DONE
     batch.save()
+    _qc_run(batch)
     audit.log(
         actor, "update", "production_printbatch", batch.pk, {"status": "printed"},
         {"status": "qc_done", "good": [u.unit_code for u in units if u.pk not in rejected],
@@ -330,6 +379,8 @@ def cancel_batch(*, actor, batch_id) -> PrintBatch:
     _expect_status(batch, PrintBatch.Status.PLANNED, PrintBatch.Status.PRINTING)
     if batch.status == PrintBatch.Status.PRINTING:
         Printer.objects.filter(pk=batch.printer_id).update(status=Printer.Status.FREE)
+        batch.runs.filter(status=PrintRun.Status.PRINTING).update(status=PrintRun.Status.CANCELLED,
+                                                                   updated_at=timezone.now())
     before = batch.status
     batch.status = PrintBatch.Status.CANCELLED
     batch.save()
@@ -452,6 +503,8 @@ def _link_job(batch, status):
         fields.append("started_at")
     PrintBatch.objects.filter(pk=batch.pk, status=PrintBatch.Status.PRINTING).update(
         **{f: getattr(batch, f) for f in fields if f != "updated_at"}, updated_at=timezone.now())
+    batch.runs.filter(status=PrintRun.Status.PRINTING).update(
+        job_name=batch.job_name, job_file=batch.job_file, started_at=batch.started_at, updated_at=timezone.now())
     audit.log(None, "update", "production_printbatch", batch.pk, before,
               {"job_name": batch.job_name, "started_at": batch.started_at.isoformat(), "via": "bridge"})
 
@@ -523,6 +576,14 @@ def _finish_from_report(batch, status):
     if reason:
         report["pending_reason"] = reason
     PrintBatch.objects.filter(pk=batch.pk).update(printer_report=report, updated_at=timezone.now())
+    last_run = batch.runs.order_by("-id").first()
+    if last_run is not None:
+        # finish_batch read the report before it was saved: the outcome comes from it here (a printing run,
+        # still waiting for a person, has none yet)
+        changes = {"printer_report": report, "updated_at": timezone.now()}
+        if last_run.status != PrintRun.Status.PRINTING and report.get("state") in PrintRun.Outcome.values:
+            changes["outcome"] = report["state"]
+        PrintRun.objects.filter(pk=last_run.pk).update(**changes)
     if reason and reason != previous_reason:
         audit.log(None, "update", "production_printbatch", batch.pk, {},
                   {"printer_report": report, "via": "bridge"})
