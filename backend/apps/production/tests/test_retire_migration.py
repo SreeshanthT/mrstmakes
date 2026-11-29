@@ -76,9 +76,8 @@ class RetireBatchPathMigrationTests(TransactionTestCase):
         self.assertEqual(status, {"B-1": "planned", "B-2": "in_progress", "B-3": "in_progress", "B-4": "closed",
                                   "B-5": "closed"})
         self.assertFalse(Batch.objects.filter(printer__isnull=False).exists())
-        # printing: its printer now prints for it, and the waiting run went to review at the printer's end
-        assignment = Assignment.objects.get(printer_id=p2.pk)
-        self.assertEqual((assignment.batch_id, assignment.slot_spools), (printing.pk, {"1": 7}))
+        # printing: no printer is assigned (a later job must not land here); the waiting run went to review
+        self.assertFalse(Assignment.objects.exists())
         waiting = Run.objects.get(pk=waiting.pk)
         self.assertEqual((waiting.status, waiting.outcome, waiting.ended_at), ("needs_review", "failed",
                                                                               self.t0 + timedelta(hours=1)))
@@ -93,4 +92,3 @@ class RetireBatchPathMigrationTests(TransactionTestCase):
         line = Line.objects.get(run_id=done_parts_run.pk)
         self.assertEqual((line.implicit, line.qty_printed, line.qty_good, line.qty_rejected, line.unit_cost),
                          (True, 4, 2, 2, Decimal("10.00")))
-        self.assertEqual(Assignment.objects.count(), 1)

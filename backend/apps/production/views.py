@@ -62,6 +62,9 @@ class BatchViewSet(
 
     @action(detail=True, methods=["post"])
     def qc(self, request, pk=None):
+        if {"qty_good", "qty_rejected"} & set(request.data):  # an old client: never close with every unit passed
+            raise DomainError("unit_qc_required", "Lithophane batches are checked per unit: send rejected_units",
+                              status_code=400)
         data = QcSerializer(data=request.data)
         data.is_valid(raise_exception=True)
         batch = services.qc_batch(actor=request.user, batch_id=pk, **data.validated_data)

@@ -75,7 +75,7 @@ A product can be made of parts, each with how many go into one product. For exam
 
 The rule stays: only pieces that pass QC reach stock, products and parts alike.
 
-Lithophanes print through runs too. Their QC stays per unit: the units QC (each unit `qc_done` or `rejected`) also finishes the runs and closes the batch, and no stock lot is ever created. Rejected units count as waste. When units were printed in several runs, the batch's counts are kept on its last run, so the per-printer reject rate charges that run's printer.
+Lithophanes print through runs too. Their QC stays per unit: the units QC (each unit `qc_done` or `rejected`) also finishes the runs and closes the batch, and no stock lot is ever created. Rejected units count as waste. When units were printed in several runs, a failed or stopped run is all rejected, and the units judged are kept on the finished runs, newest first, so the per-printer reject rate charges those printers.
 
 ### Cost and waste
 

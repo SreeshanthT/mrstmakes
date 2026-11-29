@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APITestCase
@@ -274,6 +276,30 @@ class LithophaneQcTests(LithophaneBatchFixture, APITestCase):
         with self.assertRaises(DomainError) as ctx:
             services.qc_batch(actor=self.owner, batch_id=planned.pk, rejected_units=[])
         self.assertEqual(ctx.exception.code, "wrong_status")
+
+    def test_a_failed_run_is_all_rejected_and_the_units_go_on_the_finished_run(self):
+        _, units = self.units(2)
+        batch = self.plan(units)
+        failed = print_run(self.owner, batch, self.printer, self.spool, hours=1, grams="10", outcome="failed")
+        good = print_run(self.owner, batch, self.printer, self.spool, hours=1, grams="20")
+        services.qc_batch(actor=self.owner, batch_id=batch.pk, rejected_units=[units[1].pk])
+        self.assertEqual(list(failed.lines.values_list("qty_good", "qty_rejected")), [(0, 2)])
+        self.assertEqual(list(good.lines.values_list("qty_good", "qty_rejected")), [(1, 1)])
+        costing = services.batch_costing(batch)
+        today = timezone.localdate()
+        report = services.waste_report(today - timedelta(days=1), today, product=self.litho)
+        self.assertEqual(report["total"], costing["waste"])  # the failed run whole + the reject on the good run
+        self.assertEqual(report["failed_runs"][0]["failed_runs"], 1)
+        self.assertEqual(report["parts"][0]["rejected"], 1)
+
+    def test_counts_sent_to_the_unit_qc_are_refused(self):
+        order, units = self.units(1)
+        batch = self.printed(units)
+        self.client.force_authenticate(self.owner)
+        res = self.client.post(f"/api/v1/batches/{batch.pk}/qc/", {"qty_good": 1, "qty_rejected": 0}, format="json")
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (400, "unit_qc_required"))
+        batch.refresh_from_db()
+        self.assertEqual(batch.status, "in_progress")
 
     def test_qc_over_http(self):
         order, units = self.units(2)

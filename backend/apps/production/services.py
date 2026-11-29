@@ -182,14 +182,19 @@ def qc_batch(*, actor, batch_id, rejected_units=None) -> PrintBatch:
     _expect_status(batch, PrintBatch.Status.IN_PROGRESS)
     _expect_runs_closed(batch, lithophane=True)
     batch = _qc_units(actor, batch, rejected_units or [])
-    # the counts onto the runs' lines, in run order, so the rejects are waste at their run's piece cost
+    # the counts onto the runs' lines: a failed or stopped run is all rejected (its whole cost is waste); the
+    # units judged go onto the finished runs, newest first, so the rejects are waste at their run's piece cost
     good, rejected = batch.qty_good, batch.qty_rejected
-    for line in (PrintRunLine.objects.select_for_update().filter(run__batch=batch, run__status=PrintRun.Status.PRINTED)
-                 .order_by("run_id", "id")):
+    lines = (PrintRunLine.objects.select_for_update().select_related("run")
+             .filter(run__batch=batch, run__status=PrintRun.Status.PRINTED).order_by("-run_id", "id"))
+    for line in lines:
         pieces = line.qty_printed - line.qty_skipped
-        line.qty_rejected = min(rejected, pieces)
-        line.qty_good = min(good, pieces - line.qty_rejected)
-        rejected, good = rejected - line.qty_rejected, good - line.qty_good
+        if line.run.outcome in BAD_END:
+            line.qty_good, line.qty_rejected = 0, pieces
+        else:
+            line.qty_rejected = min(rejected, pieces)
+            line.qty_good = min(good, pieces - line.qty_rejected)
+            rejected, good = rejected - line.qty_rejected, good - line.qty_good
         line.save(update_fields=["qty_good", "qty_rejected"])
     batch.runs.filter(status=PrintRun.Status.PRINTED).update(status=PrintRun.Status.QC_DONE, updated_at=timezone.now())
     _close(batch, actor=actor, cost_per_good_unit=None)  # batch cost / good, so a late reject moves it
@@ -1071,11 +1076,15 @@ def batch_costing(batch) -> dict:
     }
     summary = batch_summary(batch)
     if batch.product.tracking_level == batch.product.Tracking.UNIT:
-        # lithophane: a unit's cost is the run cost / units printed; rejected units at that cost are waste
-        printed = sum(ln.qty_printed for r in runs for ln in r.lines.all())
-        piece = money(total / printed) if printed else None
+        # lithophane: a unit's cost is the finished runs' cost / units they printed; a failed or stopped run is
+        # waste as a whole, and rejected units are waste at the unit cost (as run_waste counts them)
+        finished = [r for r in runs if r.outcome not in BAD_END]
+        bad = sum((r.filament_cost + r.electricity_cost + r.wear_cost for r in runs if r.outcome in BAD_END), Decimal(0))
+        printed = sum(ln.qty_printed - ln.qty_skipped for r in finished for ln in r.lines.all())
+        finished_cost = sum((r.filament_cost + r.electricity_cost + r.wear_cost for r in finished), Decimal(0))
+        piece = money(finished_cost / printed) if printed else None
         row = summary["parts"][0]
-        waste = (piece or Decimal(0)) * row["rejected"]
+        waste = bad + (piece or Decimal(0)) * row["rejected"]
         complete = summary["complete_products"]
         per_product = money(waste / complete) if complete else None
         unit = money(piece + per_product) if complete and piece is not None else None

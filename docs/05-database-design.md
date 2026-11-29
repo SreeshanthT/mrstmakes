@@ -110,7 +110,7 @@ A product without parts is printed as a whole and counts as one part, qty 1, wit
 
 **print_batch**
 
-A batch is one product's run toward a target quantity, printed in any number of print runs on the printers assigned to it (docs/04). Times, spools, the printer's report and the costs live on each run. Batches planned on one printer before #119 were moved onto runs by migration `production/0011`: planned ones lost their printer, printing ones got their printer assigned, printed ones became `in_progress` (a run of a product with parts went to `needs_review` for its pieces), and QC'd ones became `closed` at the cost per good unit their lot was received at.
+A batch is one product's run toward a target quantity, printed in any number of print runs on the printers assigned to it (docs/04). Times, spools, the printer's report and the costs live on each run. Batches planned on one printer before #119 were moved onto runs by migration `production/0011`: planned ones lost their printer, printing ones kept their open run (still followed; the printer is not assigned), printed ones became `in_progress` (a run of a product with parts went to `needs_review` for its pieces), and QC'd ones became `closed` at the cost per good unit their lot was received at.
 
 | Column | Type | Notes |
 |---|---|---|

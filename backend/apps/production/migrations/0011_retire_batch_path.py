@@ -2,8 +2,9 @@
 Its run was backfilled in 0007 (times, spools, report, costs, an implicit line when the product has no parts).
 
 - planned: the printer is cleared; printers are assigned to it like any batch.
-- printing: in_progress; the printer is assigned to it (with the batch's spools), so the open run carries on.
-  A run the old path left waiting for a person becomes needs_review, at the end the printer gave.
+- printing: in_progress. Its open run is still followed (a printer with a printing run is), and holds the
+  spools from Start; the printer is not assigned, so a later job on it never lands on this batch. A run the old
+  path left waiting for a person becomes needs_review, at the end the printer gave.
 - printed: in_progress, its run QC'd per run. When the product has parts the run has no lines (the old path
   never knew them): needs_review, so a person enters the pieces (the spools taken are kept).
 - qc_done: closed, at the cost per good unit its lot was received at; a run of a product with parts gets
@@ -26,7 +27,6 @@ def forwards(apps, schema_editor):
     Batch = apps.get_model("production", "PrintBatch")
     Run = apps.get_model("production", "PrintRun")
     Line = apps.get_model("production", "PrintRunLine")
-    Assignment = apps.get_model("production", "PrinterAssignment")
     Part = apps.get_model("catalog", "ProductPart")
     with_parts = set(Part.objects.values_list("product_id", flat=True))
 
@@ -36,9 +36,6 @@ def forwards(apps, schema_editor):
         cost = batch.filament_cost + batch.electricity_cost + batch.wear_cost
         if batch.status == "printing":
             batch.status = "in_progress"
-            if not Assignment.objects.filter(printer_id=batch.printer_id).exists():
-                Assignment.objects.create(printer_id=batch.printer_id, batch=batch,
-                                          slot_spools=batch.slot_spools or {})
             report = batch.printer_report or {}
             if last is not None and last.status == "printing" and report.get("pending_reason"):
                 ended = report.get("ended_at")
