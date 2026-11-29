@@ -50,14 +50,30 @@ def make_order_item(product, qty=1, ref="ORD-1"):
     return OrderItem.objects.create(order=order, product=product, qty=qty, unit_price=Decimal("149.00"))
 
 
+def print_run(actor, batch, printer, spool, *, hours=2, grams="90", qty=None, lines=None, outcome="finished"):
+    """Assign the printer to the batch (if it is not yet) and print one finished run on it: `hours` long,
+    `grams` from the spool. Runs on one printer follow each other, the first starting 12 h ago."""
+    from apps.production import services
+    from apps.production.models import PrinterAssignment, PrintRun
+
+    if not PrinterAssignment.objects.filter(printer=printer, batch=batch).exists():
+        services.assign_printer(actor=actor, printer_id=printer.pk, batch_id=batch.pk)
+    last_end = (PrintRun.objects.filter(printer=printer, ended_at__isnull=False).order_by("-ended_at")
+                .values_list("ended_at", flat=True).first())
+    started = last_end or timezone.now() - timedelta(hours=12)
+    run = services.start_run(actor=actor, batch_id=batch.pk, printer_id=printer.pk, started_at=started)
+    spools = [{"spool": spool, "grams_used": Decimal(grams)}] if spool is not None else []
+    return services.finish_run(actor=actor, run_id=run.pk, ended_at=started + timedelta(hours=hours), outcome=outcome,
+                               spools=spools, qty=qty, lines=lines)
+
+
 def finished_batch_lot(actor, product, printer, spool, qty=9, good=9):
-    """Plan, start, finish (2 h, 90 g) and QC a batch; returns (batch, lot)."""
+    """Plan a batch, print one run (2 h, 90 g, `qty` pieces), QC it and close it; returns (batch, lot)."""
     from apps.production import services
 
-    batch = services.plan_batch(actor=actor, printer=printer, product=product, qty_planned=qty)
-    batch = services.start_batch(actor=actor, batch_id=batch.pk)
-    services.finish_batch(
-        actor=actor, batch_id=batch.pk, ended_at=batch.started_at + timedelta(hours=2),
-        spools=[{"spool": spool, "grams_used": Decimal("90")}],
-    )
-    return services.qc_batch(actor=actor, batch_id=batch.pk, qty_good=good, qty_rejected=qty - good, location="A2")
+    batch = services.plan_batch(actor=actor, product=product, qty_planned=qty)
+    run = print_run(actor, batch, printer, spool, qty=qty)
+    line = run.lines.get()
+    services.qc_run(actor=actor, run_id=run.pk, lines=[{"line": line.pk, "qty_good": good, "qty_rejected": qty - good}])
+    batch, lot, _ = services.close_batch(actor=actor, batch_id=batch.pk, location="A2")
+    return batch, lot

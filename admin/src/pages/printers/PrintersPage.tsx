@@ -30,14 +30,14 @@ export default function PrintersPage() {
   usePolling(reload, { busy: loading, enabled: editing === null })
   const [unassigning, setUnassigning] = useState(false)
   const canRun = can(user, PERM.runBatch)
-  // the batches a printer can be given: printed in runs, planned or in progress
+  // the batches a printer can be given: planned or in progress
   const open = useApiData(
     async (signal) => {
       if (!canRun) return [] as Batch[]
       const pages = await Promise.all(
         ['planned', 'in_progress'].map((status) => api.get<Page<Batch>>('/batches/', { query: { status }, signal })),
       )
-      return pages.flatMap((p) => p.results).filter((b) => b.printer === null)
+      return pages.flatMap((p) => p.results)
     },
     [canRun],
   )

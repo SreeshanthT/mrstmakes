@@ -1,9 +1,8 @@
 import { act, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { Batch, Dashboard, LiveStatus, Printer, Product, Spool } from '../../api/types'
+import type { Dashboard, LiveStatus, Printer } from '../../api/types'
 import { apiError, mockApi, page, type Call } from '../../test/api'
 import { OWNER, PRODUCTION, renderApp } from '../../test/render'
-import { toLocalInput } from '../../format'
 
 const now = () => new Date().toISOString()
 
@@ -127,158 +126,7 @@ describe('live printers', () => {
   })
 })
 
-// --- batch page -------------------------------------------------------------------------------------
-const DINO: Product = {
-  id: 10, sku: 'DSK-001', name: 'Desk dino', category: 'decor', tracking_level: 'batch', base_price: '149.00',
-  reorder_level: 12, active: true,
-}
-const SPOOLS: Spool[] = [
-  { id: 1, material: 'PLA', colour: 'white', brand: 'Bambu', grams_initial: '1000.00', grams_left: '910.00', opened_at: null },
-  { id: 2, material: 'PLA', colour: 'black', brand: 'Bambu', grams_initial: '1000.00', grams_left: '500.00', opened_at: null },
-]
-const STARTED = '2026-01-10T04:30:00Z'
-
-function batch(over: Partial<Batch> = {}): Batch {
-  return {
-    id: 7, batch_no: 'MSM-20261125-P1-02', printer: 1, product: 10, qty_planned: 10, qty_good: 0, qty_rejected: 0,
-    status: 'planned', started_at: null, ended_at: null, lithophane_units: [], job_name: '', job_file: '',
-    slot_spools: {}, printer_report: {}, finished_by: '', ...over,
-  }
-}
-
-function batchServer(b: Batch, extra: Record<string, unknown> = {}) {
-  return mockApi({
-    'GET /me/': { body: PRODUCTION },
-    'GET /printers/': { body: page([LAN]) },
-    'GET /printers/1/': { body: LAN },
-    'GET /products/': { body: page([DINO]) },
-    'GET /spools/': { body: page(SPOOLS) },
-    'GET /batches/7/': { body: b },
-    ...(extra as object),
-  })
-}
-
-describe('batch page with a connected printer', () => {
-  it('sends which spool feeds each filament at Start', async () => {
-    const { calls } = batchServer(batch(), {
-      'POST /batches/7/start/': { body: batch({ status: 'printing', started_at: STARTED }) },
-    })
-    const { user } = renderApp('/batches/7', { token: 't' })
-    await screen.findAllByRole('option', { name: /#1 PLA white/ })
-    await user.selectOptions(screen.getByLabelText('Spool for filament 1'), '1')
-    await user.click(screen.getByRole('button', { name: 'Add filament' }))
-    await user.selectOptions(screen.getByLabelText('Spool for filament 2'), '2')
-    await user.click(screen.getByRole('button', { name: 'Start printing' }))
-    await screen.findByText('Printing started.')
-    expect(calls.find((c) => c.method === 'POST')!.body).toEqual({
-      spools: [{ slot: '1', spool: 1 }, { slot: '2', spool: 2 }],
-    })
-  })
-
-  it('refuses the same filament number twice before sending', async () => {
-    const { calls } = batchServer(batch())
-    const { user } = renderApp('/batches/7', { token: 't' })
-    await screen.findAllByRole('option', { name: /#1 PLA white/ })
-    await user.selectOptions(screen.getByLabelText('Spool for filament 1'), '1')
-    await user.click(screen.getByRole('button', { name: 'Add filament' }))
-    const second = screen.getByLabelText('Filament number, row 2')
-    await user.clear(second)
-    await user.type(second, '1')
-    await user.selectOptions(screen.getAllByRole('combobox')[1], '2')
-    expect(screen.getByText('Each filament number can be used once.')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Start printing' })).toBeDisabled()
-    expect(calls.some((c) => c.method === 'POST')).toBe(false)
-  })
-
-  it('shows the printer live while printing', async () => {
-    batchServer(batch({ status: 'printing', started_at: STARTED, job_name: 'dino plate' }))
-    renderApp('/batches/7', { token: 't' })
-    const panel = await screen.findByRole('region', { name: 'Printer now' })
-    expect(within(panel).getByLabelText(/Progress: 42 %/)).toBeInTheDocument()
-    expect(within(panel).getByText('Printing')).toBeInTheDocument()
-  })
-
-  it('fills the Finish form from the printer when a person must confirm', async () => {
-    const pending = batch({
-      status: 'printing', started_at: STARTED, job_name: 'dino plate', slot_spools: { '1': 1 },
-      printer_report: {
-        ended_at: '2026-01-10T06:30:00Z', state: 'finished', progress_pct: 100, hours: '2.00', estimate_minutes: 120,
-        grams: { '1': '50.00', '2': '20.00' }, pending_reason: 'spools_not_matched',
-      },
-    })
-    batchServer(pending)
-    renderApp('/batches/7', { token: 't' })
-    const report = await screen.findByRole('region', { name: 'From the printer' })
-    expect(within(report).getByText(/not every filament has a spool/)).toBeInTheDocument()
-    expect(within(report).getByText('2.00 h')).toBeInTheDocument()
-    const finish = await screen.findByRole('region', { name: 'Finish printing' })
-    expect(await within(finish).findByLabelText('Grams used, spool 1')).toHaveValue('50.00')
-    expect(within(finish).getByLabelText('Grams used, spool 2')).toHaveValue('20.00')
-    expect(within(finish).getByLabelText('Spool 1')).toHaveValue('1')
-    expect(within(finish).getByLabelText('Spool 2')).toHaveValue('')
-    expect(within(finish).getByText(/When the printer reported the end/)).toBeInTheDocument()
-  })
-
-  it('shows what the printer did after it finished the batch', async () => {
-    batchServer(batch({
-      status: 'printed', started_at: STARTED, ended_at: '2026-01-10T06:30:00Z', finished_by: 'printer',
-      printer_report: {
-        ended_at: '2026-01-10T06:30:00Z', state: 'failed', progress_pct: 40, hours: '2.00', estimate_minutes: 120,
-        grams: { '1': '36.00' },
-      },
-    }))
-    renderApp('/batches/7', { token: 't' })
-    const report = await screen.findByRole('region', { name: 'From the printer' })
-    expect(within(report).getByText('Failed')).toBeInTheDocument()
-    expect(within(report).getByText('filament 1: 36.00 g')).toBeInTheDocument()
-    expect(within(report).getByText('The printer')).toBeInTheDocument()
-    expect(screen.queryByRole('region', { name: 'Printer now' })).not.toBeInTheDocument()
-  })
-})
-
 describe('live follow-ups', () => {
-  it('fills the Finish form when the printer report arrives on a poll, without flicker', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    let current = batch({ status: 'printing', started_at: STARTED, job_name: 'dino plate', slot_spools: { '1': 1 } })
-    batchServer(current, { 'GET /batches/7/': () => ({ body: current }) })
-    renderApp('/batches/7', { token: 't' })
-    const finish = await screen.findByRole('region', { name: 'Finish printing' })
-    expect(await within(finish).findByLabelText('Grams used, spool 1')).toHaveValue('')
-    current = {
-      ...current,
-      printer_report: {
-        ended_at: '2026-01-10T06:30:20Z', state: 'finished', progress_pct: 100, hours: '2.00', estimate_minutes: 120,
-        grams: { '1': '50.00' }, pending_reason: 'spool_too_low',
-      },
-    }
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(10_000)
-    })
-    const form = await screen.findByRole('region', { name: 'Finish printing' })
-    expect(await within(form).findByLabelText('Grams used, spool 1')).toHaveValue('50.00')
-    expect(within(form).getByLabelText('Spool 1')).toHaveValue('1')
-    // the end time is rounded up to the minute, so it is never before the start
-    expect(within(form).getByLabelText('Ended at')).toHaveValue(toLocalInput(new Date('2026-01-10T06:31:00Z')))
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(10_000)
-    })
-    expect(screen.getByRole('region', { name: 'From the printer' })).toBeInTheDocument()
-  })
-
-  it('adds up grams when two filaments share a spool', async () => {
-    batchServer(batch({
-      status: 'printing', started_at: STARTED, slot_spools: { '1': 2, '2': 2 },
-      printer_report: {
-        ended_at: '2026-01-10T06:30:00Z', state: 'finished', progress_pct: 100, hours: '2.00', estimate_minutes: 120,
-        grams: { '1': '50.00', '2': '20.00' }, pending_reason: 'spool_too_low',
-      },
-    }))
-    renderApp('/batches/7', { token: 't' })
-    const finish = await screen.findByRole('region', { name: 'Finish printing' })
-    expect(await within(finish).findByLabelText('Grams used, spool 1')).toHaveValue('70.00')
-    expect(within(finish).queryByLabelText('Grams used, spool 2')).not.toBeInTheDocument()
-  })
-
   it('does not poll a dashboard without production sections', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     // a dashboard without production sections is not polled

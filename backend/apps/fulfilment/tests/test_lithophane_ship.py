@@ -46,13 +46,11 @@ class ShipLithophaneTests(TestCase):
         fulfilment.approve_unit(actor=self.owner, unit_id=unit.pk)
 
     def print_and_pass(self, units, grams):
-        batch = production.plan_batch(actor=self.owner, printer=self.printer, product=self.litho,
-                                      lithophane_units=[u.pk for u in units])
-        batch = production.start_batch(actor=self.owner, batch_id=batch.pk)
-        production.finish_batch(actor=self.owner, batch_id=batch.pk, ended_at=batch.started_at + timedelta(hours=2),
-                                spools=[{"spool": self.spool, "grams_used": Decimal(grams)}])
-        batch, _ = production.qc_batch(actor=self.owner, batch_id=batch.pk, rejected_units=[])
-        return batch
+        from apps.core.tests.factories import print_run
+
+        batch = production.plan_batch(actor=self.owner, product=self.litho, lithophane_units=[u.pk for u in units])
+        print_run(self.owner, batch, self.printer, self.spool, hours=2, grams=grams)
+        return production.qc_batch(actor=self.owner, batch_id=batch.pk, rejected_units=[])
 
     def ship(self, order):
         return fulfilment.ship_order(actor=self.owner, order_id=order.pk, weight_g=300, dimensions_cm=[25, 20, 5])

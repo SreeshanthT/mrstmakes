@@ -160,16 +160,6 @@ class ManualRunTests(DinoFixture, TestCase):
 
 
 class RunReviewFollowUps(DinoFixture, TestCase):
-    def test_runs_of_batch_level_batches_move_with_their_batch(self):
-        old = services.plan_batch(actor=self.owner, printer=make_printer("A1-09"), product=self.dino, qty_planned=1)
-        services.start_batch(actor=self.owner, batch_id=old.pk)
-        run = PrintRun.objects.get(batch=old)
-        for call in (lambda: self.finish(run, lines=self.lines()),
-                     lambda: services.cancel_run(actor=self.owner, run_id=run.pk)):
-            with self.subTest(call), self.assertRaises(DomainError) as err:
-                call()
-            self.assertEqual(err.exception.code, "batch_level_run")
-
     def test_the_split_never_goes_negative_and_adds_up(self):
         cat = make_product("CAT-01", name="Cat")
         parts = [catalog.create_part(actor=self.owner, product_id=cat.pk, name=f"P{i}", qty_per_product=1,

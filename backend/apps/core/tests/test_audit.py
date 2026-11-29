@@ -1,7 +1,7 @@
 from rest_framework.test import APITestCase
 
 from apps.core.models import AuditLog
-from apps.core.tests.factories import make_printer, make_product, make_user
+from apps.core.tests.factories import make_product, make_user
 from apps.production import services as production
 
 URL = "/api/v1/audit/"
@@ -11,8 +11,8 @@ class AuditApiTests(APITestCase):
     def setUp(self):
         self.users = {r: make_user(r.lower(), r) for r in ("Owner", "Production", "Packing", "Support")}
         planner = self.users["Production"]
-        self.batch = production.plan_batch(actor=planner, printer=make_printer(), product=make_product(), qty_planned=3)
-        production.start_batch(actor=self.users["Owner"], batch_id=self.batch.pk)
+        self.batch = production.plan_batch(actor=planner, product=make_product(), qty_planned=3)
+        production.cancel_batch(actor=self.users["Owner"], batch_id=self.batch.pk)
         self.client.force_authenticate(self.users["Owner"])
 
     def rows(self, **params):
@@ -23,7 +23,7 @@ class AuditApiTests(APITestCase):
     def test_batch_history_newest_first(self):
         rows = self.rows(table="production_printbatch", row=str(self.batch.pk))
         self.assertEqual([(r["action"], r["actor"]) for r in rows], [("update", "owner"), ("create", "production")])
-        self.assertEqual(rows[0]["after"], {"status": "printing"})
+        self.assertEqual(rows[0]["after"]["status"], "cancelled")
         self.assertEqual(rows[1]["after"]["batch_no"], self.batch.batch_no)
         self.assertEqual(set(rows[0]), {"id", "occurred_at", "actor", "action", "table", "row", "before", "after"})
 

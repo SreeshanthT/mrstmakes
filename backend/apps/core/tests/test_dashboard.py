@@ -42,9 +42,9 @@ class DashboardTests(APITestCase):
         PrintBatch.objects.filter(pk=old.pk).update(started_at=long_ago - timedelta(hours=2), ended_at=long_ago)
         PrintRun.objects.filter(batch=old).update(started_at=long_ago - timedelta(hours=2), ended_at=long_ago)
         # printing now on P1
-        self.printing = production.start_batch(
-            actor=owner, batch_id=production.plan_batch(actor=owner, printer=self.p1, product=self.cube, qty_planned=6).pk
-        )
+        self.printing = production.plan_batch(actor=owner, product=self.cube, qty_planned=6)
+        production.assign_printer(actor=owner, printer_id=self.p1.pk, batch_id=self.printing.pk)
+        production.start_run(actor=owner, batch_id=self.printing.pk, printer_id=self.p1.pk)
         # one order ready, one new
         amazon, customer = Channel.objects.get(code="amazon"), Customer.objects.create(name="Anu")
         for ref, confirm in (("402-1", True), ("402-2", False)):

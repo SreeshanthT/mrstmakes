@@ -18,11 +18,6 @@ export async function loadLookups(signal: AbortSignal): Promise<Lookups> {
   }
 }
 
-export function printerCode(lookups: Lookups | null, id: number | null): string {
-  if (id === null) return '—'
-  return lookups?.printers.get(id)?.code ?? `#${id}`
-}
-
 export function productLabel(lookups: Lookups | null, id: number): string {
   const p = lookups?.products.get(id)
   return p ? `${p.sku} ${p.name}` : `#${id}`

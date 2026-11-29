@@ -58,15 +58,10 @@ class BatchSerializer(serializers.ModelSerializer):
     class Meta:
         model = PrintBatch
         fields = [
-            "id", "batch_no", "printer", "product", "qty_planned", "qty_good", "qty_rejected",
-            "status", "started_at", "ended_at", "electricity_rate", "filament_cost", "electricity_cost",
-            "wear_rate", "wear_cost",
-            "lithophane_units", "job_name", "job_file", "slot_spools", "printer_report", "finished_by", "runs",
-            "assignments",
+            "id", "batch_no", "product", "qty_planned", "qty_good", "qty_rejected", "status", "started_at",
+            "ended_at", "lithophane_units", "runs", "assignments",
         ]
-        read_only_fields = [f for f in fields if f not in ("printer", "product", "qty_planned")]
-
-    COST_FIELDS = ("electricity_rate", "filament_cost", "electricity_cost", "wear_rate", "wear_cost")
+        read_only_fields = [f for f in fields if f not in ("product", "qty_planned")]
 
     def get_assignments(self, batch):
         rows = sorted(batch.assignments.all(), key=lambda a: a.printer.code)  # prefetched by the views
@@ -77,17 +72,10 @@ class BatchSerializer(serializers.ModelSerializer):
         runs = sorted(batch.runs.all(), key=lambda r: r.pk)  # prefetched by the views
         return RunSerializer(runs, many=True, context=self.context).data
 
-    def to_representation(self, instance):
-        data = super().to_representation(instance)
-        if not can_see_costs(self.context):  # the wear rate would reveal the printer's cost
-            for name in self.COST_FIELDS:
-                data.pop(name, None)
-        return data
 
 
 class BatchCreateSerializer(serializers.Serializer):
-    # without a printer the batch is printed in runs on the printers assigned to it (P1.8)
-    printer = serializers.PrimaryKeyRelatedField(queryset=Printer.objects.all(), required=False, allow_null=True)
+    # printed in runs on the printers assigned to it (docs/04)
     product = serializers.PrimaryKeyRelatedField(queryset=Product.objects.all())
     qty_planned = serializers.IntegerField(min_value=1, required=False)  # from the units for lithophanes
     lithophane_units = serializers.ListField(
@@ -106,34 +94,13 @@ class SlotSpoolSerializer(serializers.Serializer):
         return spool
 
 
-class StartSerializer(serializers.Serializer):
-    """Optional: which spool feeds each slicer filament number, so the printer can finish the batch."""
-
-    spools = SlotSpoolSerializer(many=True, required=False, max_length=16)
-
-    def validate_spools(self, rows):
-        slots = [r["slot"] for r in rows]
-        if len(slots) != len(set(slots)):
-            raise serializers.ValidationError("Each filament number can be given once.")
-        return rows
-
-
 class SpoolUsageSerializer(serializers.Serializer):
     spool_id = serializers.PrimaryKeyRelatedField(queryset=FilamentSpool.objects.all(), source="spool")
     grams_used = serializers.DecimalField(max_digits=8, decimal_places=2, min_value=Decimal("0.01"))
 
 
-class FinishSerializer(serializers.Serializer):
-    ended_at = serializers.DateTimeField()
-    spools = SpoolUsageSerializer(many=True)
-
-
 class QcSerializer(serializers.Serializer):
-    # counted QC (batch products) ...
-    qty_good = serializers.IntegerField(min_value=0, required=False)
-    qty_rejected = serializers.IntegerField(min_value=0, required=False)
-    location = serializers.CharField(required=False, allow_blank=True, default="")
-    # ... or unit by unit (lithophane batches): the units that failed; the rest passed
+    # a lithophane batch, unit by unit: the units that failed; the rest passed
     rejected_units = serializers.ListField(child=serializers.IntegerField(min_value=1), required=False,
                                            max_length=200)
 
@@ -188,4 +155,7 @@ class AssignSerializer(serializers.Serializer):
     spools = SlotSpoolSerializer(many=True, required=False, max_length=16)
 
     def validate_spools(self, rows):
-        return StartSerializer().validate_spools(rows)
+        slots = [r["slot"] for r in rows]
+        if len(slots) != len(set(slots)):
+            raise serializers.ValidationError("Each filament number can be given once.")
+        return rows

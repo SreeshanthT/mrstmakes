@@ -172,18 +172,6 @@ class AutoRunTests(AutoRunBase):
         self.assertEqual((a.status, a.outcome, b.status, b.job_name), ("printed", "stopped", "printing", "plate b"))
         self.assertEqual(a.usages.get().grams_used, Decimal("36.00"))
 
-    def test_the_batch_level_path_still_follows_its_printer(self):
-        services.unassign_printer(actor=self.owner, printer_id=self.printer.pk)
-        old = services.plan_batch(actor=self.owner, printer=self.printer, product=self.product, qty_planned=3)
-        old = services.start_batch(actor=self.owner, batch_id=old.pk, slot_spools={"1": self.spool.pk})
-        PrintBatch.objects.filter(pk=old.pk).update(started_at=T0)
-        PrintRun.objects.filter(batch=old).update(started_at=T0)
-        self.report(2, "printing")
-        self.report(60, "finished", progress=100)
-        self.assertEqual(PrintBatch.objects.get(pk=old.pk).status, "printed")
-        self.assertEqual(PrintRun.objects.filter(batch=old).get().status, "printed")
-
-
 class AutoRunFollowUps(AutoRunBase):
     """From the #106 review: a waiting run never blocks the next print."""
 

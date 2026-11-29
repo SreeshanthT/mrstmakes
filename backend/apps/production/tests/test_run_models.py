@@ -29,7 +29,6 @@ class RunModelTests(TestCase):
             make()
 
     def test_a_batch_without_a_printer_has_runs_lines_and_usage(self):
-        self.assertIsNone(self.batch.printer)
         PrinterAssignment.objects.create(printer=self.printer, batch=self.batch, slot_spools={"1": 3})
         run = self.make_run(job_name="dino plate", objects_on_plate=[{"id": "1", "name": "Leg"}])
         PrintRunLine.objects.create(run=run, part=self.leg, object_name="Leg", qty_printed=4, qty_skipped=1,

@@ -87,14 +87,6 @@ class RunQcTests(DinoFixture, TestCase):
         run = services.qc_run(actor=self.owner, run_id=run.pk, lines=self.counts(run, (4, 0), (5, 1)))
         self.assertEqual(run.lines.get(part=self.parts["Leg"]).qty_good, 5)
 
-    def test_runs_of_batch_level_batches_are_qcd_with_their_batch(self):
-        old = services.plan_batch(actor=self.owner, printer=make_printer("A1-09"), product=self.dino, qty_planned=1)
-        services.start_batch(actor=self.owner, batch_id=old.pk)
-        with self.assertRaises(DomainError) as err:
-            services.qc_run(actor=self.owner, run_id=PrintRun.objects.get(batch=old).pk, lines=[])
-        self.assertEqual(err.exception.code, "batch_level_run")
-
-
 class LithophaneRunQcTests(LithophaneBatchFixture, TestCase):
     def test_lithophane_runs_are_checked_per_unit(self):
         _, units = self.units(2)
