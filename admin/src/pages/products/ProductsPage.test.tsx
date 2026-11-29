@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { Product, ProductPart } from '../../api/types'
 import { apiError, mockApi, page, type Call } from '../../test/api'
@@ -53,11 +53,12 @@ describe('products and parts', () => {
         return { status: 201, body: parts[1] }
       },
       'PATCH /parts/11/': (c: Call) => {
-        parts = [{ ...LEG, ...(c.body as object) } as ProductPart]
+        const body = c.body as { qty_per_product: string }
+        parts = parts.map((p) => (p.id === 11 ? ({ ...p, ...body, qty_per_product: Number(body.qty_per_product) } as ProductPart) : p))
         return { body: parts[0] }
       },
       'DELETE /aliases/21/': () => {
-        parts = [{ ...parts[0], aliases: [] }]
+        parts = parts.map((p) => (p.id === 11 ? { ...p, aliases: [] } : p))
         return { status: 204 }
       },
     })
@@ -77,9 +78,20 @@ describe('products and parts', () => {
     await user.type(screen.getByLabelText('Pieces in one product'), '2')
     await user.click(screen.getByRole('button', { name: 'Save part' }))
     expect(await within(table).findByText('× 2')).toBeInTheDocument()
-    expect(calls.find((c) => c.method === 'PATCH')!.body).toMatchObject({ qty_per_product: 2 })
+    expect(within(table).getByText('Head')).toBeInTheDocument() // the other part is still there
+    expect(calls.find((c) => c.method === 'PATCH')!.body).toMatchObject({ qty_per_product: '2' })
     await user.click(screen.getByRole('button', { name: 'Forget dino_v3_foot' }))
-    expect(await screen.findByText('—')).toBeInTheDocument()
+    await waitFor(() => expect(within(table).getAllByText('—')).toHaveLength(2))
+    expect(within(table).queryByText('dino_v3_foot')).not.toBeInTheDocument()
+    expect(calls.some((c) => c.method === 'DELETE' && c.path === '/aliases/21/')).toBe(true)
+  })
+
+  it('makes a lithophane product per unit', async () => {
+    mockApi({ 'GET /me/': { body: PRODUCTION }, 'GET /products/': { body: page([]) } })
+    const { user } = renderApp('/products', { token: 't' })
+    await user.click(await screen.findByRole('button', { name: 'Add product' }))
+    await user.selectOptions(screen.getByLabelText('Category'), 'lithophane')
+    expect(screen.getByLabelText('Tracking')).toHaveValue('unit')
   })
 
   it('says a lithophane product has no parts', async () => {
@@ -101,9 +113,12 @@ describe('products and parts', () => {
       'GET /printers/': { body: page([]) },
       'GET /products/': { body: page([]) },
     })
-    renderApp('/products', { token: 't' })
-    expect(await screen.findByRole('navigation', { name: 'Main' })).toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: 'Products' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('heading', { name: 'Products' })).not.toBeInTheDocument()
+    for (const path of ['/products', '/products/3']) {
+      const { unmount } = renderApp(path, { token: 't' })
+      expect(await screen.findByRole('navigation', { name: 'Main' })).toBeInTheDocument()
+      expect(screen.queryByRole('link', { name: 'Products' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('heading', { name: /Products|DINO/ })).not.toBeInTheDocument()
+      unmount()
+    }
   })
 })

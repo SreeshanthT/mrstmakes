@@ -3,10 +3,10 @@ import { useAuth, useUser } from '../auth/AuthContext'
 import { can, PERM, type Perm } from '../auth/permissions'
 
 /** Each menu item needs a permission; the menu shows only what the signed-in user can open. */
-const MENU: { to: string; label: string; perm: Perm; end?: boolean }[] = [
+const MENU: { to: string; label: string; perm: Perm; also?: Perm; end?: boolean }[] = [
   { to: '/', label: 'Dashboard', perm: PERM.viewBatches, end: true },
   { to: '/batches', label: 'Batches', perm: PERM.viewBatches },
-  { to: '/products', label: 'Products', perm: PERM.viewParts },
+  { to: '/products', label: 'Products', perm: PERM.viewParts, also: PERM.viewProducts },
   { to: '/printers', label: 'Printers', perm: PERM.viewPrinters },
   { to: '/spools', label: 'Spools', perm: PERM.viewSpools },
   { to: '/users', label: 'Users', perm: PERM.viewUsers },
@@ -32,7 +32,7 @@ export default function AppShell() {
       </header>
       <div className="app-body">
         <nav className="app-nav" aria-label="Main">
-          {MENU.filter((item) => can(user, item.perm)).map((item) => (
+          {MENU.filter((item) => can(user, item.perm) && (!item.also || can(user, item.also))).map((item) => (
             <NavLink key={item.to} to={item.to} end={item.end}>
               {item.label}
             </NavLink>

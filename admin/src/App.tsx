@@ -43,7 +43,9 @@ export default function App() {
             path="products"
             element={
               <RequirePerm perm={PERM.viewParts}>
-                <ProductsPage />
+                <RequirePerm perm={PERM.viewProducts}>
+                  <ProductsPage />
+                </RequirePerm>
               </RequirePerm>
             }
           />
@@ -51,7 +53,9 @@ export default function App() {
             path="products/:id"
             element={
               <RequirePerm perm={PERM.viewParts}>
-                <ProductPage />
+                <RequirePerm perm={PERM.viewProducts}>
+                  <ProductPage />
+                </RequirePerm>
               </RequirePerm>
             }
           />

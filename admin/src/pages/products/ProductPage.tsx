@@ -46,7 +46,8 @@ function PartForm({
     event.preventDefault()
     setBusy(true)
     setError(null)
-    const body = { ...values, name: values.name.trim(), qty_per_product: Number(values.qty_per_product) }
+    // the numbers go as typed: the API checks them and says what is wrong
+    const body = { ...values, name: values.name.trim(), qty_per_product: values.qty_per_product.trim() }
     try {
       if (part) await api.patch(`/parts/${part.id}/`, body)
       else await api.post(`/products/${productId}/parts/`, body)
@@ -104,15 +105,19 @@ export default function ProductPage() {
   const parts = useApiData((signal) => api.get<ProductPart[]>(`/products/${id}/parts/`, { signal }), [id])
   const [editing, setEditing] = useState<Editing>(null)
   const [aliasError, setAliasError] = useState<unknown>(null)
+  const [forgetting, setForgetting] = useState<number | null>(null)
   const canChange = can(user, PERM.changePart)
 
   async function forget(aliasId: number) {
     setAliasError(null)
+    setForgetting(aliasId)
     try {
       await api.delete(`/aliases/${aliasId}/`)
       parts.reload()
     } catch (err) {
       setAliasError(err)
+    } finally {
+      setForgetting(null)
     }
   }
 
@@ -133,7 +138,12 @@ export default function ProductPage() {
               <li key={a.id}>
                 {a.alias}{' '}
                 {canChange && (
-                  <button type="button" className="link-button" onClick={() => void forget(a.id)}>
+                  <button
+                    type="button"
+                    className="link-button"
+                    disabled={forgetting !== null}
+                    onClick={() => void forget(a.id)}
+                  >
                     Forget<span className="visually-hidden"> {a.alias}</span>
                   </button>
                 )}

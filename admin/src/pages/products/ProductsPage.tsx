@@ -45,7 +45,13 @@ function AddProduct({ onSaved, onCancel }: { onSaved: (p: Product) => void; onCa
             <input value={values.name} onChange={set('name')} required />
           </Field>
           <Field label="Category" errors={fieldErrors(error, 'category')}>
-            <select value={values.category} onChange={set('category')}>
+            <select
+              value={values.category}
+              onChange={(e) =>
+                // a lithophane is made to order: tracked per unit
+                setValues((v) => ({ ...v, category: e.target.value, ...(e.target.value === 'lithophane' ? { tracking_level: 'unit' } : {}) }))
+              }
+            >
               {CATEGORIES.map((c) => (
                 <option key={c} value={c}>
                   {c}
