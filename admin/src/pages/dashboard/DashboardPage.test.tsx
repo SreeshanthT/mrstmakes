@@ -43,6 +43,7 @@ function routes(me: object, dash: Dashboard | (() => FakeResponse), extra = {}) 
     'GET /dashboard/': typeof dash === 'function' ? dash : { body: dash },
     'GET /printers/': { body: page(PRINTERS) },
     'GET /products/': { body: page([DINO]) },
+    'GET /runs/?status=needs_review': { body: page([]) },
     ...extra,
   }
 }
