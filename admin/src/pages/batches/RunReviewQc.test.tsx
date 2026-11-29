@@ -109,6 +109,47 @@ describe('review and QC per run', () => {
     expect(screen.queryByRole('form', { name: 'QC run 31' })).not.toBeInTheDocument()
   })
 
+  it('keeps the printer\'s end and failed outcome when confirming a waiting run', async () => {
+    const stopped: Run = { ...REVIEW, outcome: 'stopped', usages: [],
+      lines: BASE.lines, printer_report: { ...REVIEW.printer_report, unknown_objects: [], pending_reason: 'spools_not_matched' } as Run['printer_report'] }
+    const { calls } = server(PRODUCTION, [stopped], { 'POST /runs/33/finish/': { body: BASE } })
+    const { user } = renderApp('/batches/9', { token: 't' })
+    const run = await screen.findByRole('listitem', { name: 'Run 33' })
+    await user.click(within(run).getByRole('button', { name: 'Finish run 33' }))
+    const form = within(run).getByRole('form', { name: 'Finish run 33' })
+    expect(within(form).getByLabelText('Outcome')).toHaveValue('failed')
+    await user.selectOptions(await within(form).findByLabelText('Spool 1'), '5')
+    await user.type(within(form).getByLabelText('Grams used, spool 1'), '30')
+    await user.click(within(form).getByRole('button', { name: 'Finish run' }))
+    expect(await screen.findByText('Run finished. Next: QC.')).toBeInTheDocument()
+    const body = calls.find((c: Call) => c.path === '/runs/33/finish/')!.body as Record<string, unknown>
+    expect(body.ended_at).toBe(new Date('2026-11-29T06:00:00Z').toISOString())
+    expect(body.outcome).toBe('failed')
+    expect(body).not.toHaveProperty('lines') // the resolved lines stay
+  })
+
+  it('resolves names in two steps without sending the first again', async () => {
+    let current: Run = { ...REVIEW, printer_report: { ...REVIEW.printer_report, unknown_objects: ['wing', 'tail'] } as Run['printer_report'] }
+    const { calls } = server(PRODUCTION, [], {
+      'GET /batches/9/': () => ({ body: batch([current]) }),
+      'POST /runs/33/resolve/': () => {
+        current = { ...current, printer_report: { ...current.printer_report, unknown_objects: ['tail'] } as Run['printer_report'] }
+        return { body: current }
+      },
+    })
+    const { user } = renderApp('/batches/9', { token: 't' })
+    let review = await screen.findByRole('group', { name: 'Review run 33' })
+    await user.selectOptions(await within(review).findByLabelText(/wing/), '22')
+    await user.click(within(review).getByRole('button', { name: 'Save parts' }))
+    await screen.findByText('Parts saved.')
+    review = screen.getByRole('group', { name: 'Review run 33' })
+    await user.selectOptions(await within(review).findByLabelText(/tail/), '21')
+    await user.click(within(review).getByRole('button', { name: 'Save parts' }))
+    const resolves = calls.filter((c: Call) => c.path === '/runs/33/resolve/')
+    await screen.findByText('Parts saved.')
+    expect(resolves.map((c) => c.body)).toEqual([{ parts: { wing: 22 }, remember: true }, { parts: { tail: 21 }, remember: true }])
+  })
+
   it('lists runs waiting for a person on the dashboard', async () => {
     mockApi({
       'GET /me/': { body: PRODUCTION },

@@ -1,6 +1,6 @@
 import { useCallback, useMemo, type ReactNode } from 'react'
 import { Link } from 'react-router'
-import { api, formErrorMessage, type Page } from '../../api/client'
+import { api, formErrorMessage } from '../../api/client'
 import type { Dashboard, LowSpool, LowStock, Printer, PrintingNow, Product, RejectRate, Run } from '../../api/types'
 import { useUser } from '../../auth/AuthContext'
 import { can, PERM } from '../../auth/permissions'
@@ -49,7 +49,7 @@ export default function DashboardPage() {
   const waiting = useApiData(
     (signal) =>
       canSeeRuns
-        ? api.get<Page<Run>>('/runs/', { query: { status: 'needs_review' }, signal }).then((p) => p.results)
+        ? api.getAll<Run>('/runs/', { query: { status: 'needs_review' }, signal })
         : Promise.resolve([] as Run[]),
     [canSeeRuns],
   )
@@ -60,7 +60,7 @@ export default function DashboardPage() {
   }, [dash, printerList, waiting])
   // only the production sections change by the second; other roles' dashboards are not polled
   const live = !!(dash.data?.printers || dash.data?.printing_now)
-  usePolling(liveReload, { enabled: live, busy: dash.loading || printerList.loading })
+  usePolling(liveReload, { enabled: live, busy: dash.loading || printerList.loading || waiting.loading })
 
   function refresh() {
     dash.reload()
@@ -176,6 +176,11 @@ export default function DashboardPage() {
             </Card>
           )}
 
+          {canSeeRuns && !!waiting.error && (
+            <Card title="Runs waiting for a person">
+              <ErrorBanner message={formErrorMessage(waiting.error)} onRetry={waiting.reload} />
+            </Card>
+          )}
           {canSeeRuns && (waiting.data ?? []).length > 0 && (
             <Card title="Runs waiting for a person">
               <ul className="plain-list">

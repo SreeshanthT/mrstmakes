@@ -26,7 +26,9 @@ export function RunReview({ run, productId, onDone }: { run: Run; productId: num
   const [remember, setRemember] = useState(true)
   const [error, setError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
-  const chosen = Object.entries(picks).filter(([, part]) => part)
+  // only names still waiting: one resolved earlier is not sent again
+  const chosen = Object.entries(picks).filter(([name, part]) => part && unknown.includes(name))
+  const awaitingEstimate = report.pending_reason === 'no_estimate'
 
   async function resolve() {
     setBusy(true)
@@ -52,7 +54,13 @@ export function RunReview({ run, productId, onDone }: { run: Run; productId: num
           Finish run.
         </p>
       )}
-      {unknown.length > 0 && (
+      {unknown.length > 0 && awaitingEstimate && (
+        <p className="muted">
+          Unknown names: {unknown.join(', ')}. The plate is read again when the printer&apos;s estimate arrives; pick the
+          parts then.
+        </p>
+      )}
+      {unknown.length > 0 && !awaitingEstimate && (
         <>
           <p>These object names matched no part. Pick the part for each:</p>
           <ErrorBanner message={formErrorMessage(error, ['parts'])} />
