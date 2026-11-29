@@ -11,6 +11,7 @@ import { Field } from '../../ui/Field'
 import { Loading } from '../../ui/Loading'
 import { PageHeader } from '../../ui/Panel'
 import { GROUPS, metaFor } from './settingsMeta'
+import TariffPanel from './TariffPanel'
 
 /** Same value? Stored decimals carry 2 places ("30.00") while some defaults do not ("30"). */
 function sameValue(a: string, b: string) {
@@ -140,6 +141,7 @@ export default function SettingsPage() {
           )}
         </form>
       )}
+      <TariffPanel />
     </section>
   )
 }
