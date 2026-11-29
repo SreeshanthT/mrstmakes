@@ -67,6 +67,25 @@ class CloseTests(SummaryFixture, TestCase):
             services.close_batch(actor=self.owner, batch_id=self.batch.pk)
         self.assertEqual(err.exception.code, "nothing_printed")
 
+    def test_a_closed_batch_answers_with_what_its_close_made(self):
+        inventory.receive_parts(actor=self.owner, part=self.parts["Head"], batch=None, qty=2, unit_cost=1)
+        self.run_qc(0, 8, at=0)  # 8 legs, heads from parts stock
+        batch, lot, _ = services.close_batch(actor=self.owner, batch_id=self.batch.pk)
+        self.assertEqual(services.batch_summary(batch)["complete_products"], 2)
+        cost = services.batch_costing(batch)
+        self.assertEqual((cost["complete_products"], cost["cost_per_good_unit"]), (2, str(batch.cost_per_good_unit)))
+
+    def test_a_batch_level_product_with_parts_still_counts_in_the_reject_rate(self):
+        from apps.catalog import services as catalog
+        from apps.core.dashboard import reject_rate
+        from apps.core.tests.factories import finished_batch_lot, make_product, make_spool
+
+        cat = make_product("CAT-01", name="Cat")
+        catalog.create_part(actor=self.owner, product_id=cat.pk, name="Ear", qty_per_product=2)
+        finished_batch_lot(self.owner, cat, make_printer("A1-50"), make_spool(), qty=10, good=8)
+        rows = {r["printer"]: (r["good"], r["rejected"]) for r in reject_rate()}
+        self.assertEqual(rows["A1-50"], (8, 2))
+
     def test_waste_is_in_the_cost_per_good_unit(self):
         self.run_qc(4, 16, good_heads=3, at=0)  # 1 head rejected
         batch, lot, _ = services.close_batch(actor=self.owner, batch_id=self.batch.pk)
@@ -106,13 +125,15 @@ class LithophaneCloseTests(LithophaneBatchFixture, TestCase):
         self.assertFalse(StockLot.objects.exists())
         line = batch.runs.get().lines.get()
         self.assertEqual((batch.runs.get().status, line.qty_good, line.qty_rejected), ("qc_done", 2, 1))
-        self.assertIsNotNone(batch.cost_per_good_unit)
+        self.assertIsNotNone(services.cost_per_good_unit(batch))
         # a late reject still moves the counts
         from apps.fulfilment import services as fulfilment
 
+        before = services.cost_per_good_unit(batch)
         fulfilment.reject_unit(actor=self.owner, unit_id=units[1].pk, reason="crack found")
         batch.refresh_from_db()
         self.assertEqual((batch.qty_good, batch.qty_rejected), (1, 2))
+        self.assertEqual(services.cost_per_good_unit(batch), (before * 2).quantize(Decimal("0.01")))  # 2 good -> 1
 
 
 class CloseApiTests(SummaryFixture, APITestCase):

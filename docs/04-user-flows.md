@@ -71,11 +71,11 @@ A product can be made of parts, each with how many go into one product. For exam
 3. **Print runs.** Every print on an assigned printer is a run of that batch. On a connected printer the run is recorded by itself (next section). On a printer without a connection, or when the bridge is down, the run is started (on a printer assigned to the batch) and finished by hand with the same figures: end time, finished or failed, grams per spool, and how many pieces of each part came off the plate.
 4. **QC per run.** People count the good and rejected pieces of each part on the run. A failed or stopped run is all rejected. QC moves no stock.
 5. **Summary.** The batch shows, per part: needed (qty per product × target), printed, good, rejected, still to print, and good pieces already in parts stock. Complete products = the lowest of `good pieces ÷ qty per product` over the parts. Example, target 20: Head 22, Body 20, Tail 18, Leg 76 good gives 18 complete Dinos (Tail is short), with Tail 2 and Leg 4 still to print.
-6. **Close.** When no run is printing, waiting for review or waiting for QC, the batch is closed. A batch can be cancelled only before anything was printed on it; after that it is closed, so what was printed is counted. Parts stock of the same product can fill a shortfall (on by default). The complete products become one stock lot. The good parts left over go to parts stock, at their own cost, for the next batch of that product. The batch is then `closed`.
+6. **Close.** When no run is printing, waiting for review or waiting for QC, the batch is closed (a lithophane batch closes with its unit QC instead). A batch can be cancelled only before anything was printed on it; after that it is closed, so what was printed is counted. Parts stock of the same product can fill a shortfall (on by default). The complete products become one stock lot. The good parts left over go to parts stock, at their own cost, for the next batch of that product. The batch is then `closed`.
 
 The rule stays: only pieces that pass QC reach stock, products and parts alike.
 
-Lithophanes print through runs too. Their QC stays per unit: the units QC (each unit `qc_done` or `rejected`) also finishes the runs and closes the batch, and no stock lot is ever created. Rejected units count as waste.
+Lithophanes print through runs too. Their QC stays per unit: the units QC (each unit `qc_done` or `rejected`) also finishes the runs and closes the batch, and no stock lot is ever created. Rejected units count as waste. When units were printed in several runs, the batch's counts are kept on its last run, so the per-printer reject rate charges that run's printer.
 
 ### Cost and waste
 

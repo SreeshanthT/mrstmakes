@@ -347,7 +347,7 @@ def qc_batch(*, actor, batch_id, qty_good=None, qty_rejected=None, location="", 
         batch = _qc_units(actor, batch, rejected_units or [])
         batch.runs.filter(status=PrintRun.Status.PRINTED).update(status=PrintRun.Status.QC_DONE,
                                                                    updated_at=timezone.now())
-        _close(batch, actor=actor, cost_per_good_unit=cost_per_good_unit(batch))
+        _close(batch, actor=actor, cost_per_good_unit=None)  # batch cost / good, so a late reject moves it
         return batch, None
     _expect_status(batch, PrintBatch.Status.PRINTED)
     if lithophane:
@@ -1338,6 +1338,8 @@ def batch_summary(batch) -> dict:
         })
     complete = min((r["good"] // r["qty_per_product"] for r in rows), default=0)
     with_stock = min(((r["good"] + r["in_part_stock"]) // r["qty_per_product"] for r in rows), default=0)
+    if batch.status == PrintBatch.Status.CLOSED:  # what the close made, parts stock included
+        complete = with_stock = batch.qty_good
     return {"batch": batch.pk, "target": batch.qty_planned, "parts": rows, "complete_products": complete,
             "complete_with_part_stock": with_stock}
 
@@ -1351,7 +1353,10 @@ def _good_piece_costs(runs) -> tuple[dict, Decimal]:
         if run.outcome in BAD_END:
             waste += run.filament_cost + run.electricity_cost + run.wear_cost  # the whole run, once
             continue
-        for ln in run.lines.all():  # a run without pieces keeps its cost; only the batch total has it
+        if run.status == PrintRun.Status.QC_DONE and not any(ln.qty_printed for ln in run.lines.all()):
+            waste += run.filament_cost + run.electricity_cost + run.wear_cost  # QC'd with no pieces: nothing to sell
+            continue
+        for ln in run.lines.all():
             key = ln.part_id if not ln.implicit else "whole"
             waste += ln.unit_cost * ln.qty_skipped  # skipped on the printer: known at the end
             if run.status == PrintRun.Status.QC_DONE:
@@ -1413,6 +1418,9 @@ def batch_costing(batch) -> dict:
     complete = summary["complete_products"]
     per_product = money(waste / complete) if complete else None
     unit = money(product_cost + per_product) if complete and known else None
+    if batch.status == PrintBatch.Status.CLOSED:  # what the close recorded (it may have used parts stock)
+        complete, unit = batch.qty_good, batch.cost_per_good_unit
+        per_product = money(waste / complete) if complete else None
     return {**answer, "parts": parts, "waste": _q(waste), "product_cost": _q(product_cost) if known else None,
             "waste_per_product": _q(per_product) if per_product is not None else None, "complete_products": complete,
             "cost_per_good_unit": _q(unit) if unit is not None else None}
@@ -1460,6 +1468,8 @@ def close_batch(*, actor, batch_id, use_part_stock=True, location="") -> tuple:
     runs = list(batch.runs.filter(status=PrintRun.Status.QC_DONE).prefetch_related("lines").order_by("id"))
     good_cost, waste = _good_piece_costs(runs)
     parts = _summary_parts(batch)
+    if use_part_stock:  # lock the parts lots first (part id order), so the count below holds until they are used
+        inventory.lock_parts([part for _, _, _, part in parts if part is not None])
     stock = {key: inventory.parts_available(part) if part is not None and use_part_stock else 0
              for key, _, _, part in parts}
     complete = min(((good_cost.get(key, (0, 0))[1] + stock[key]) // per for key, _, per, _ in parts), default=0)
