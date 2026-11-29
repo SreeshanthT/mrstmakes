@@ -118,6 +118,43 @@ export interface Dashboard {
 /** in_progress and closed: a batch printed in runs on its assigned printers (P1.8) */
 export type BatchStatus = 'planned' | 'printing' | 'printed' | 'qc_done' | 'in_progress' | 'closed' | 'cancelled'
 
+export interface RunLine {
+  id: number
+  part: number | null
+  part_name: string | null
+  implicit: boolean
+  object_name: string
+  qty_printed: number
+  qty_skipped: number
+  qty_good: number
+  qty_rejected: number
+  /** only with core.view_costs */
+  cost?: string
+  unit_cost?: string
+}
+
+/** One print of a batch printed in runs (docs/05 print_run). */
+export interface Run {
+  id: number
+  batch: number
+  printer: number
+  status: 'printing' | 'needs_review' | 'printed' | 'qc_done' | 'cancelled'
+  outcome: '' | 'finished' | 'failed' | 'stopped'
+  started_at: string
+  ended_at: string | null
+  job_name: string
+  job_file: string
+  objects: { id: string; name: string; skipped?: boolean }[]
+  printer_report: (PrinterReport & { unknown_objects?: string[] }) | Record<string, never>
+  finished_by: '' | 'manual' | 'printer'
+  lines: RunLine[]
+  usages: { spool: number; grams_used: string }[]
+  // only with core.view_costs
+  filament_cost?: string
+  electricity_cost?: string
+  wear_cost?: string
+}
+
 export interface Assignment {
   printer: number
   printer_code: string
@@ -153,6 +190,7 @@ export interface Batch {
   printer_report?: PrinterReport | Record<string, never>
   finished_by?: '' | 'manual' | 'printer'
   assignments?: Assignment[]
+  runs?: Run[]
 }
 
 /** What the printer said when the batch's job ended. */
