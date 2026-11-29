@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router'
 import { api, formErrorMessage } from '../../api/client'
 import type { Printer } from '../../api/types'
 import { useUser } from '../../auth/AuthContext'
@@ -27,6 +28,21 @@ export default function PrintersPage() {
   const [editing, setEditing] = useState<Editing>(null)
   // live status from the shop bridge; paused while a form is open so typing is never disturbed
   usePolling(reload, { busy: loading, enabled: editing === null })
+  const [unassigning, setUnassigning] = useState(false)
+  const [actionError, setActionError] = useState<unknown>(null)
+
+  async function unassign(p: Printer) {
+    setUnassigning(true)
+    setActionError(null)
+    try {
+      await api.post(`/printers/${p.id}/unassign/`)
+      reload()
+    } catch (err) {
+      setActionError(err)
+    } finally {
+      setUnassigning(false)
+    }
+  }
 
   const columns: Column<Printer>[] = [
     { key: 'code', header: 'Code', render: (p) => <strong>{p.code}</strong> },
@@ -43,6 +59,23 @@ export default function PrintersPage() {
           <LiveDetails live={p.live} />
         </>
       ),
+    },
+    {
+      key: 'batch',
+      header: 'Prints for',
+      render: (p) =>
+        p.assignment ? (
+          <>
+            <Link to={`/batches/${p.assignment.batch}`}>{p.assignment.batch_no}</Link>{' '}
+            {can(user, PERM.runBatch) && (
+              <button type="button" className="link-button" disabled={unassigning} onClick={() => void unassign(p)}>
+                Unassign<span className="visually-hidden"> {p.code}</span>
+              </button>
+            )}
+          </>
+        ) : (
+          <span className="muted">No batch</span>
+        ),
     },
     { key: 'watts', header: 'Avg watts', align: 'right', render: (p) => p.avg_watts },
     { key: 'active', header: 'Active', render: (p) => (p.active ? 'Yes' : 'No') },
@@ -96,6 +129,7 @@ export default function PrintersPage() {
         />
       )}
       <ErrorBanner message={error ? formErrorMessage(error) : null} onRetry={reload} />
+      <ErrorBanner message={actionError ? formErrorMessage(actionError) : null} />
       {loading && !data ? (
         <Loading label="Loading printers" />
       ) : (

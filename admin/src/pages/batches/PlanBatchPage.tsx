@@ -114,9 +114,11 @@ export default function PlanBatchPage() {
     event.preventDefault()
     setBusy(true)
     setError(null)
+    // without a printer the batch is printed in runs on the printers assigned to it (P1.8)
+    const onPrinter = printer ? { printer: Number(printer) } : {}
     const body = madeToOrder
-      ? { printer: Number(printer), product: chosen.id, lithophane_units: units }
-      : { printer: Number(printer), product: chosen?.id, qty_planned: Number(qty) }
+      ? { ...onPrinter, product: chosen.id, lithophane_units: units }
+      : { ...onPrinter, product: chosen?.id, qty_planned: Number(qty) }
     try {
       const batch = await api.post<Batch>('/batches/', body)
       navigate(`/batches/${batch.id}`)
@@ -138,9 +140,13 @@ export default function PlanBatchPage() {
       <form className="panel" onSubmit={submit} noValidate aria-label="Plan batch">
         <ErrorBanner message={bannerMessage(error)} />
         <div className="form-grid">
-          <Field label="Printer" errors={fieldErrors(error, 'printer')}>
-            <select value={printer} onChange={(e) => setPrinter(e.target.value)} required>
-              <option value="">Choose a printer</option>
+          <Field
+            label="Printer"
+            errors={fieldErrors(error, 'printer')}
+            hint="Leave it to assign printers after planning: each print on them is recorded as a run of the batch."
+          >
+            <select value={printer} onChange={(e) => setPrinter(e.target.value)}>
+              <option value="">No printer: assign printers after planning</option>
               {printers.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.code} · {p.name} ({p.status})
@@ -160,7 +166,7 @@ export default function PlanBatchPage() {
             </select>
           </Field>
           {chosen && !madeToOrder && (
-            <Field label="Quantity on the plate" errors={fieldErrors(error, 'qty_planned')}>
+            <Field label={printer ? 'Quantity on the plate' : 'Target quantity'} errors={fieldErrors(error, 'qty_planned')}>
               <input type="number" min={1} inputMode="numeric" value={qty} onChange={(e) => setQty(e.target.value)} />
             </Field>
           )}
@@ -177,7 +183,7 @@ export default function PlanBatchPage() {
         )}
         <p className="muted">The batch number is given by the server when the batch is planned.</p>
         <div className="form-actions">
-          <Button type="submit" busy={busy} disabled={!printer || !chosen || qtyMissing || (madeToOrder && units.length === 0)}>
+          <Button type="submit" busy={busy} disabled={!chosen || qtyMissing || (madeToOrder && units.length === 0)}>
             {madeToOrder && units.length > 0 ? `Plan batch of ${units.length}` : 'Plan batch'}
           </Button>
         </div>

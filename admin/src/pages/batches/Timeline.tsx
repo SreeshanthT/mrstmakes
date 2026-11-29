@@ -7,8 +7,15 @@ const STEPS: { status: BatchStatus; label: string }[] = [
   { status: 'qc_done', label: 'QC done' },
 ]
 
-/** Where the batch is: planned → printing → printed → QC done (or cancelled). */
-export function Timeline({ status }: { status: BatchStatus }) {
+const RUN_STEPS: { status: BatchStatus; label: string }[] = [
+  { status: 'planned', label: 'Planned' },
+  { status: 'in_progress', label: 'In progress' },
+  { status: 'closed', label: 'Closed' },
+]
+
+/** Where the batch is: planned → printing → printed → QC done, or for a batch printed in runs
+ * planned → in progress → closed (or cancelled). */
+export function Timeline({ status, inRuns = false }: { status: BatchStatus; inRuns?: boolean }) {
   if (status === 'cancelled') {
     return (
       <p className="timeline-cancelled" role="status">
@@ -16,10 +23,11 @@ export function Timeline({ status }: { status: BatchStatus }) {
       </p>
     )
   }
-  const at = STEPS.findIndex((s) => s.status === status)
+  const steps = inRuns ? RUN_STEPS : STEPS
+  const at = steps.findIndex((s) => s.status === status)
   return (
     <ol className="timeline" aria-label="Batch progress">
-      {STEPS.map((s, i) => (
+      {steps.map((s, i) => (
         <li
           key={s.status}
           className={i < at ? 'done' : i === at ? 'current' : undefined}

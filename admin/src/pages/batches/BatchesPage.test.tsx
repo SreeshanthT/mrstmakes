@@ -255,13 +255,13 @@ describe('plan batch', () => {
     })
     renderApp('/batches/new?product=13', { token: 't' })
     expect(await screen.findByLabelText('Product')).toHaveValue('')
-    expect(screen.queryByLabelText('Quantity on the plate')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText(/Quantity on the plate|Target quantity/)).not.toBeInTheDocument()
   })
 
   it('preselects the product from the link', async () => {
     mockApi({ 'GET /me/': { body: OWNER }, ...LOOKUPS })
     renderApp('/batches/new?product=10', { token: 't' })
     await waitFor(() => expect(screen.getByLabelText('Product')).toHaveValue('10'))
-    expect(screen.getByLabelText('Quantity on the plate')).toBeInTheDocument()
+    expect(screen.getByLabelText('Target quantity')).toBeInTheDocument() // no printer chosen: printed in runs
   })
 })

@@ -39,6 +39,8 @@ export interface Printer {
   /** the LAN access code itself is never sent to the panel */
   access_code_set?: boolean
   live?: LiveStatus | null
+  /** the batch this printer prints for (P1.8), or null */
+  assignment?: { batch: number; batch_no: string } | null
   // Owner only (the API leaves these out for other roles)
   purchase_cost?: string
   resale_value?: string
@@ -113,12 +115,21 @@ export interface Dashboard {
   ledger?: LedgerCheck | null
 }
 
-export type BatchStatus = 'planned' | 'printing' | 'printed' | 'qc_done' | 'cancelled'
+/** in_progress and closed: a batch printed in runs on its assigned printers (P1.8) */
+export type BatchStatus = 'planned' | 'printing' | 'printed' | 'qc_done' | 'in_progress' | 'closed' | 'cancelled'
+
+export interface Assignment {
+  printer: number
+  printer_code: string
+  slot_spools: Record<string, number>
+  assigned_at: string
+}
 
 export interface Batch {
   id: number
   batch_no: string
-  printer: number
+  /** null for a batch printed in runs on the printers assigned to it */
+  printer: number | null
   product: number
   qty_planned: number
   qty_good: number
@@ -141,6 +152,7 @@ export interface Batch {
   slot_spools?: Record<string, number>
   printer_report?: PrinterReport | Record<string, never>
   finished_by?: '' | 'manual' | 'printer'
+  assignments?: Assignment[]
 }
 
 /** What the printer said when the batch's job ended. */
