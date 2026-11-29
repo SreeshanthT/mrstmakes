@@ -20,6 +20,8 @@ const STATUSES: { value: BatchStatus | ''; label: string }[] = [
   { value: 'printing', label: 'Printing' },
   { value: 'printed', label: 'Printed' },
   { value: 'qc_done', label: 'QC done' },
+  { value: 'in_progress', label: 'In progress' },
+  { value: 'closed', label: 'Closed' },
   { value: 'cancelled', label: 'Cancelled' },
 ]
 
@@ -54,7 +56,13 @@ export default function BatchesPage() {
         </Link>
       ),
     },
-    { key: 'printer', header: 'Printer', render: (b) => printerCode(lookups.data, b.printer) },
+    {
+      key: 'printer',
+      header: 'Printer',
+      // a batch printed in runs: the printers assigned to it
+      render: (b) =>
+        b.printer === null ? (b.assignments ?? []).map((a) => a.printer_code).join(', ') || '—' : printerCode(lookups.data, b.printer),
+    },
     { key: 'product', header: 'Product', render: (b) => productLabel(lookups.data, b.product) },
     { key: 'status', header: 'Status', render: (b) => <StatusBadge status={b.status} /> },
     { key: 'planned', header: 'Planned', align: 'right', render: (b) => b.qty_planned },

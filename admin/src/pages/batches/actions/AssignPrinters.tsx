@@ -36,6 +36,7 @@ export function AssignPrinters({
     try {
       onDone(await api.post<Batch>(`/batches/${batch.id}/assign-printer/`, { printer: Number(printer), spools: slots.body }))
       setPrinter('')
+      slots.reset() // the next printer's spools are its own
     } catch (err) {
       setError(err)
     } finally {

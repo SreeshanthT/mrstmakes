@@ -71,5 +71,6 @@ export function useSpoolSlots(legend: string, help: string) {
       {problem && <p className="field-error">{problem}</p>}
     </fieldset>
   )
-  return { problem, body, fieldset }
+  const reset = () => setRows([{ key: nextKey.current++, slot: '1', spool: '' }])
+  return { problem, body, fieldset, reset }
 }

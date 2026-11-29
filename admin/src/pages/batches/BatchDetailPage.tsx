@@ -201,7 +201,7 @@ function BatchDetailPage({ id }: { id: string }) {
         ) : (
           <CountedQcForm batch={b} onDone={qcDone} />
         ))}
-      {canRun && (b.status === 'planned' || b.status === 'printing') && (
+      {canRun && (b.status === 'planned' || b.status === 'printing' || b.status === 'in_progress') && (
         <div className="danger-zone">
           {/* the timeline announces the cancellation, so no notice is added */}
           <CancelAction batch={b} onDone={(next) => done(next, null)} />

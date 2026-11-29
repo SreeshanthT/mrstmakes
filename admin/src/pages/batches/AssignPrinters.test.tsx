@@ -13,6 +13,8 @@ const BATCH: Batch = {
   status: 'planned', started_at: null, ended_at: null, lithophane_units: [], assignments: [],
 }
 
+const posts = (calls: Call[]) => calls.filter((c) => c.method === 'POST')
+
 describe('printers for a batch printed in runs', () => {
   it('plans a batch without a printer', async () => {
     const { calls } = mockApi({
@@ -69,15 +71,25 @@ describe('printers for a batch printed in runs', () => {
     await user.selectOptions(within(panel).getByLabelText('Assign a printer'), '2')
     await user.click(within(panel).getByRole('button', { name: 'Assign printer' }))
     expect(await within(panel).findByText('Printer A1-02 is printing for another batch')).toBeInTheDocument()
+    // the spool rows were cleared after the first assign: A1-02 does not get A1-01's spool
+    expect(posts(calls)[1].body).toEqual({ printer: 2, spools: [] })
     await user.click(within(panel).getByRole('button', { name: 'Unassign A1-01' }))
     expect(await within(panel).findByText('No printer prints for this batch yet.')).toBeInTheDocument()
   })
 
-  it('shows on the printers page which batch a printer prints for', async () => {
-    let printers = [{ ...A1, assignment: { batch: 9, batch_no: 'MSM-20261129-01' } }, A2]
-    mockApi({
+  it('shows on the printers page which batch a printer prints for, moves and unassigns it', async () => {
+    let printers: Printer[] = [{ ...A1, assignment: { batch: 9, batch_no: 'MSM-20261129-01' } }, A2]
+    const other = { ...BATCH, id: 10, batch_no: 'MSM-20261129-02' }
+    const { calls } = mockApi({
       'GET /me/': { body: PRODUCTION },
       'GET /printers/': () => ({ body: page(printers) }),
+      'GET /batches/?status=planned': { body: page([BATCH, other]) },
+      'GET /batches/?status=in_progress': { body: page([]) },
+      'POST /batches/10/assign-printer/': (c: Call) => {
+        const id = (c.body as { printer: number }).printer
+        printers = printers.map((p) => (p.id === id ? { ...p, assignment: { batch: 10, batch_no: other.batch_no } } : p))
+        return { body: other }
+      },
       'POST /printers/1/unassign/': () => {
         printers = [{ ...A1, assignment: null }, A2]
         return { body: printers[0] }
@@ -85,6 +97,9 @@ describe('printers for a batch printed in runs', () => {
     })
     const { user } = renderApp('/printers', { token: 't' })
     expect(await screen.findByRole('link', { name: 'MSM-20261129-01' })).toHaveAttribute('href', '/batches/9')
+    await user.selectOptions(await screen.findByLabelText('Assign A1-01 to a batch'), '10') // move it
+    expect(await screen.findByRole('link', { name: 'MSM-20261129-02' })).toBeInTheDocument()
+    expect(posts(calls)[0]).toMatchObject({ path: '/batches/10/assign-printer/', body: { printer: 1 } })
     await user.click(screen.getByRole('button', { name: 'Unassign A1-01' }))
     await waitFor(() => expect(screen.getAllByText('No batch')).toHaveLength(2))
   })
