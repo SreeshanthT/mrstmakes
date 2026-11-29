@@ -18,7 +18,7 @@ const SETTINGS: Settings = {
 
 describe('settings', () => {
   it('shows every key in its group, unknown keys under Other', async () => {
-    mockApi({ 'GET /me/': { body: OWNER }, 'GET /settings/': { body: SETTINGS } })
+    mockApi({ 'GET /me/': { body: OWNER }, 'GET /settings/': { body: SETTINGS }, 'GET /settings/tariffs/': { body: [] } })
     renderApp('/settings', { token: 't' })
     const costs = (await screen.findByRole('group', { name: 'Costs' }))
     expect(within(costs).getByLabelText('Packing cost (₹ per unit)')).toHaveValue('10.00')
@@ -32,7 +32,7 @@ describe('settings', () => {
   it('saves only the changed keys and shows what came back', async () => {
     const { calls } = mockApi({
       'GET /me/': { body: OWNER },
-      'GET /settings/': { body: SETTINGS },
+      'GET /settings/': { body: SETTINGS }, 'GET /settings/tariffs/': { body: [] },
       'PATCH /settings/': {
         body: { ...SETTINGS, packing_cost: row('8.50', { default: '10.00', updated_by: 'owner' }) },
       },
@@ -63,7 +63,7 @@ describe('settings', () => {
   it('puts each API error under its field and keeps the typed values', async () => {
     mockApi({
       'GET /me/': { body: OWNER },
-      'GET /settings/': { body: SETTINGS },
+      'GET /settings/': { body: SETTINGS }, 'GET /settings/tariffs/': { body: [] },
       'PATCH /settings/': apiError(400, 'validation_error', 'Some settings are not valid', {
         price_ending: ['Must be between 0 and 9.'],
       }),
@@ -95,7 +95,7 @@ describe('settings', () => {
   })
 
   it('fills in a group’s defaults without saving', async () => {
-    const { calls } = mockApi({ 'GET /me/': { body: OWNER }, 'GET /settings/': { body: SETTINGS } })
+    const { calls } = mockApi({ 'GET /me/': { body: OWNER }, 'GET /settings/': { body: SETTINGS }, 'GET /settings/tariffs/': { body: [] } })
     const { user } = renderApp('/settings', { token: 't' })
     await user.click(await screen.findByRole('button', { name: 'Use the defaults for pricing' }))
     expect(screen.getByLabelText('Profit (%)')).toHaveValue('30')
@@ -105,7 +105,7 @@ describe('settings', () => {
 
   it('is read only without the change permission', async () => {
     const reader = { ...OWNER, permissions: OWNER.permissions.filter((p) => p !== 'core.change_setting') }
-    mockApi({ 'GET /me/': { body: reader }, 'GET /settings/': { body: SETTINGS } })
+    mockApi({ 'GET /me/': { body: reader }, 'GET /settings/': { body: SETTINGS }, 'GET /settings/tariffs/': { body: [] } })
     renderApp('/settings', { token: 't' })
     expect(await screen.findByLabelText('Profit (%)')).toBeDisabled()
     expect(screen.queryByRole('button', { name: /Save/ })).not.toBeInTheDocument()

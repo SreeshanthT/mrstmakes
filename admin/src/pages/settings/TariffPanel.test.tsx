@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { Tariff } from '../../api/types'
 import { apiError, mockApi, type Call } from '../../test/api'
 import { OWNER, renderApp } from '../../test/render'
-import { slotProblem } from './tariffRules'
+import { slotProblem, tomorrowIst } from './tariffRules'
 
 const SEED: Tariff = {
   id: 1, effective_from: '2000-01-01', note: 'Flat rate before time-of-day tariffs', in_force: true,
@@ -31,7 +31,7 @@ describe('electricity tariff', () => {
     await user.click(screen.getByRole('button', { name: 'Add tariff' }))
     const form = screen.getByRole('form', { name: 'Add tariff' })
     for (const [i, rate] of [['1', '6'], ['2', '9'], ['3', '4']]) {
-      await user.type(within(form).getByLabelText(`Slot ${i} rate`), rate)
+      await user.type(within(form).getByLabelText(`Slot ${i} rate, ₹ per kWh`), rate)
     }
     await user.type(within(form).getByLabelText('Note'), 'KSEB ToD')
     await user.click(within(form).getByRole('button', { name: 'Save tariff' }))
@@ -54,14 +54,14 @@ describe('electricity tariff', () => {
     const { user } = renderApp('/settings', { token: 't' })
     await user.click(await screen.findByRole('button', { name: 'Add tariff' }))
     const form = screen.getByRole('form', { name: 'Add tariff' })
-    for (const i of ['1', '2', '3']) await user.type(within(form).getByLabelText(`Slot ${i} rate`), '5')
+    for (const i of ['1', '2', '3']) await user.type(within(form).getByLabelText(`Slot ${i} rate, ₹ per kWh`), '5')
     await user.click(within(form).getByRole('button', { name: 'Remove slot 2' }))
     expect(within(form).getByText('No rate from 18:00 to 22:00.')).toBeInTheDocument()
     expect(within(form).getByRole('button', { name: 'Save tariff' })).toBeDisabled()
     await user.click(within(form).getByRole('button', { name: 'Add slot' }))
     await user.type(within(form).getByLabelText('Slot 3 from'), '18:00')
     await user.type(within(form).getByLabelText('Slot 3 to'), '22:00')
-    await user.type(within(form).getByLabelText('Slot 3 rate'), '9')
+    await user.type(within(form).getByLabelText('Slot 3 rate, ₹ per kWh'), '9')
     await user.click(within(form).getByRole('button', { name: 'Save tariff' }))
     expect(await within(form).findByText('Choose another day; a started tariff is never changed.')).toBeInTheDocument()
   })
@@ -84,7 +84,18 @@ describe('slot rules', () => {
     expect(slotProblem([{ start: '06:00', end: '18:00', rate_per_kwh: rate }, { start: '17:00', end: '06:00', rate_per_kwh: rate }]))
       .toBe('Slots overlap at 17:00.')
     expect(slotProblem([{ start: '6am', end: '18:00', rate_per_kwh: rate }])).toBe('Times are HH:MM, for example 06:00.')
-    expect(slotProblem([{ start: '00:00', end: '00:00', rate_per_kwh: '6.005' }])).toBe('Each rate is a number with up to 2 decimals.')
+    expect(slotProblem([{ start: '00:00', end: '00:00', rate_per_kwh: '6.005' }])).toBe('Each rate is a number from 0 to 100000 with up to 2 decimals.')
+    expect(slotProblem([{ start: '00:00', end: '00:00', rate_per_kwh: '.5' }])).toBeNull()
+    expect(slotProblem([{ start: '00:00', end: '00:00', rate_per_kwh: '150000' }])).toMatch(/100000/)
     expect(slotProblem([])).toBe('Add at least one slot.')
+  })
+})
+
+
+describe('the default date', () => {
+  it('is tomorrow in IST, also late at night in UTC', () => {
+    // 2026-11-28 20:00 UTC is 2026-11-29 01:30 IST: tomorrow in IST is the 30th
+    expect(tomorrowIst(new Date('2026-11-28T20:00:00Z'))).toBe('2026-11-30')
+    expect(tomorrowIst(new Date('2026-11-28T10:00:00Z'))).toBe('2026-11-29')
   })
 })

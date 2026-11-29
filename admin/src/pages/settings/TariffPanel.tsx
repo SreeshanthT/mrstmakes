@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { api, fieldErrors, formErrorMessage } from '../../api/client'
 import type { Tariff, TariffSlot } from '../../api/types'
 import { useUser } from '../../auth/AuthContext'
@@ -9,20 +9,15 @@ import { ErrorBanner } from '../../ui/ErrorBanner'
 import { Field } from '../../ui/Field'
 import { Loading } from '../../ui/Loading'
 import { Panel } from '../../ui/Panel'
-import { KSEB, slotProblem } from './tariffRules'
+import { KSEB, slotProblem, tomorrowIst } from './tariffRules'
 
 interface SlotRow extends TariffSlot {
   key: number
 }
 
-function tomorrow(): string {
-  const d = new Date()
-  d.setDate(d.getDate() + 1)
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-}
-
 function AddTariff({ onSaved, onCancel }: { onSaved: () => void; onCancel: () => void }) {
-  const [from, setFrom] = useState(tomorrow)
+  const [from, setFrom] = useState(() => tomorrowIst())
+  const nextKey = useRef(KSEB.length)
   const [note, setNote] = useState('')
   const [rows, setRows] = useState<SlotRow[]>(KSEB.map((s, i) => ({ ...s, key: i })))
   const [error, setError] = useState<unknown>(null)
@@ -49,11 +44,11 @@ function AddTariff({ onSaved, onCancel }: { onSaved: () => void; onCancel: () =>
   }
 
   return (
-    <form onSubmit={submit} noValidate aria-label="Add tariff" className="tariff-form">
-      <ErrorBanner message={formErrorMessage(error, ['effective_from', 'note'])} />
+    <form onSubmit={submit} noValidate aria-label="Add tariff">
+      <ErrorBanner message={formErrorMessage(error, ['effective_from', 'note', 'slots'])} />
       <div className="form-grid">
         <Field label="In force from" errors={fieldErrors(error, 'effective_from')} hint="Tomorrow or later: prints already costed keep their rates.">
-          <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} required />
+          <input type="date" value={from} min={tomorrowIst()} onChange={(e) => setFrom(e.target.value)} required />
         </Field>
         <Field label="Note" errors={fieldErrors(error, 'note')} hint="For example KSEB ToD 2027">
           <input value={note} onChange={(e) => setNote(e.target.value)} />
@@ -77,7 +72,9 @@ function AddTariff({ onSaved, onCancel }: { onSaved: () => void; onCancel: () =>
                 inputMode="decimal"
                 value={r.rate_per_kwh}
                 onChange={(e) => update(r.key, { rate_per_kwh: e.target.value })}
-                aria-label={`Slot ${i + 1} rate`}
+                aria-label={`Slot ${i + 1} rate, ₹ per kWh`}
+                aria-invalid={problem ? true : undefined}
+                aria-describedby={problem ? 'tariff-problem' : undefined}
               />
             </label>
             {rows.length > 1 && (
@@ -90,11 +87,15 @@ function AddTariff({ onSaved, onCancel }: { onSaved: () => void; onCancel: () =>
         <button
           type="button"
           className="link-button"
-          onClick={() => setRows([...rows, { key: Date.now(), start: '', end: '', rate_per_kwh: '' }])}
+          onClick={() => setRows([...rows, { key: nextKey.current++, start: '', end: '', rate_per_kwh: '' }])}
         >
           Add slot
         </button>
-        {problem && <p className="field-error">{problem}</p>}
+        {problem && (
+          <p className="field-error" id="tariff-problem" role="alert">
+            {problem}
+          </p>
+        )}
         {fieldErrors(error, 'slots').length > 0 && <p className="field-error">{fieldErrors(error, 'slots').join(' ')}</p>}
       </fieldset>
       <div className="form-actions">
@@ -124,7 +125,7 @@ export default function TariffPanel() {
       {loading && !data ? (
         <Loading label="Loading tariffs" />
       ) : (
-        <ul className="plain-list tariff-list">
+        <ul className="plain-list">
           {(data ?? []).map((t) => (
             <li key={t.id} aria-label={`Tariff from ${t.effective_from}`}>
               <strong>From {t.effective_from}</strong> {t.note && <span className="muted">{t.note}</span>}{' '}
