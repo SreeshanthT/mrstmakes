@@ -14,6 +14,7 @@ import { PageHeader } from '../../ui/Panel'
 import { StatusBadge } from '../../ui/StatusBadge'
 import { AssignPrinters } from './actions/AssignPrinters'
 import { CancelAction, StartAction } from './actions/StartCancel'
+import { BatchSummary } from './BatchSummary'
 import { RunsPanel } from './RunsPanel'
 import { FinishForm } from './actions/FinishForm'
 import { CountedQcForm, UnitQcForm } from './actions/QcForm'
@@ -54,7 +55,11 @@ function BatchDetailPage({ id }: { id: string }) {
   const b = reloadIsNewer ? loaded.data!.batch : (latest?.batch ?? loaded.data?.batch ?? null)
 
   const canSeeUnits = can(user, PERM.viewLithophane)
-  const needsUnits = canQc && canSeeUnits && b?.status === 'printed' && b.lithophane_units.length > 0
+  // a lithophane batch printed in runs closes with its unit QC once nothing prints or waits (#111)
+  const unitsQcInRuns = !!b && b.printer === null && b.status === 'in_progress' && b.lithophane_units.length > 0 &&
+    (b.runs ?? []).some((r) => r.status === 'printed') &&
+    !(b.runs ?? []).some((r) => r.status === 'printing' || r.status === 'needs_review')
+  const needsUnits = canQc && canSeeUnits && (b?.status === 'printed' || unitsQcInRuns) && b!.lithophane_units.length > 0
   const units = useApiData(
     (signal) =>
       needsUnits ? api.getAll<LithophaneUnit>('/lithophane/', { query: { batch: id }, signal }) : Promise.resolve([]),
@@ -94,7 +99,7 @@ function BatchDetailPage({ id }: { id: string }) {
   }
 
   function qcDone({ batch, lot }: { batch: Batch; lot: Lot | null }) {
-    let message = `QC saved: ${batch.qty_good} good, ${batch.qty_rejected} rejected.`
+    let message = `${batch.status === 'closed' ? 'Batch closed. ' : ''}QC saved: ${batch.qty_good} good, ${batch.qty_rejected} rejected.`
     if (lot) {
       message += ` ${lot.on_hand} units added to stock${lot.location ? ` at ${lot.location}` : ''}`
       message += showCost && lot.unit_cost ? `, ${formatMoney(lot.unit_cost)} each.` : '.'
@@ -213,6 +218,13 @@ function BatchDetailPage({ id }: { id: string }) {
       )}
       {canRun && !inRuns && b.status === 'planned' && <StartAction batch={b} onDone={(next) => done(next, 'Printing started.')} />}
       {canRun && b.status === 'printing' && <FinishForm key={reportKey(b)} batch={b} onDone={(next) => done(next, 'Printing finished. Next: QC.')} />}
+      {inRuns && (b.status === 'in_progress' || b.status === 'closed') && <BatchSummary batch={b} version={version} onClosed={(next, message) => done(next, message)} />}
+      {canQc && unitsQcInRuns && canSeeUnits && units.data && (
+        <>
+          <p className="muted">Saving the unit QC closes the batch and frees its printers. Print every unit first.</p>
+          <UnitQcForm batch={b} units={units.data} onDone={qcDone} />
+        </>
+      )}
       {canQc &&
         b.status === 'printed' &&
         (madeToOrder ? (
@@ -235,7 +247,9 @@ function BatchDetailPage({ id }: { id: string }) {
         </div>
       )}
 
-      {showCost && (b.status === 'printed' || b.status === 'qc_done') && <CostPanel batchId={b.id} version={version} />}
+      {showCost && (b.status === 'printed' || b.status === 'qc_done' || (inRuns && (b.status === 'in_progress' || b.status === 'closed'))) && (
+        <CostPanel batchId={b.id} version={version} />
+      )}
     </section>
   )
 }

@@ -13,6 +13,8 @@ export const PERM = {
   viewParts: 'catalog.view_productpart',
   addPart: 'catalog.add_productpart',
   changePart: 'catalog.change_productpart',
+  viewPartStock: 'inventory.view_partstocklot',
+  adjustPartStock: 'inventory.adjust_partstocklot',
   viewPrinters: 'catalog.view_printer',
   viewLithophane: 'fulfilment.view_lithophaneunit',
   addPrinter: 'catalog.add_printer',

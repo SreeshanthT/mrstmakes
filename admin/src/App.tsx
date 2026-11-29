@@ -12,6 +12,7 @@ import PlanBatchPage from './pages/batches/PlanBatchPage'
 import PrintersPage from './pages/printers/PrintersPage'
 import ProductPage from './pages/products/ProductPage'
 import ProductsPage from './pages/products/ProductsPage'
+import WastePage from './pages/reports/WastePage'
 import SettingsPage from './pages/settings/SettingsPage'
 import SpoolsPage from './pages/spools/SpoolsPage'
 import UsersPage from './pages/users/UsersPage'
@@ -72,6 +73,14 @@ export default function App() {
             element={
               <RequirePerm perm={PERM.viewSpools}>
                 <SpoolsPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="reports/waste"
+            element={
+              <RequirePerm perm={PERM.viewCosts}>
+                <WastePage />
               </RequirePerm>
             }
           />

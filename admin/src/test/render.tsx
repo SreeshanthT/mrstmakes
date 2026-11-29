@@ -33,6 +33,7 @@ export const PRODUCTION_PERMS = [
 ]
 const OWNER_PERMS = [
   ...PRODUCTION_PERMS, 'catalog.add_printer', 'catalog.change_printer', 'core.change_setting', 'core.view_costs',
+  'inventory.adjust_partstocklot',
   'core.view_setting', 'auth.view_user', 'auth.add_user', 'auth.change_user',
 ].sort()
 

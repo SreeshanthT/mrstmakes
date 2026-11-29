@@ -9,6 +9,7 @@ const MENU: { to: string; label: string; perm: Perm; also?: Perm; end?: boolean 
   { to: '/products', label: 'Products', perm: PERM.viewParts, also: PERM.viewProducts },
   { to: '/printers', label: 'Printers', perm: PERM.viewPrinters },
   { to: '/spools', label: 'Spools', perm: PERM.viewSpools },
+  { to: '/reports/waste', label: 'Waste', perm: PERM.viewCosts },
   { to: '/users', label: 'Users', perm: PERM.viewUsers },
   { to: '/settings', label: 'Settings', perm: PERM.viewSettings },
 ]
