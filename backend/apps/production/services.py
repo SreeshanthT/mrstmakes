@@ -1508,3 +1508,83 @@ def close_batch(*, actor, batch_id, use_part_stock=True, location="") -> tuple:
                "parts_left": {str(p.part_id): p.on_hand for p in leftovers}, "printers_unassigned": freed,
                "used_part_stock": use_part_stock})
     return batch, lot, leftovers
+
+
+
+# --- the waste report (docs/05 "Cost snapshot", P1.8) ----------------------------------------------
+def _ist_range(date_from, date_to):
+    import datetime as dt
+    from zoneinfo import ZoneInfo
+
+    from django.conf import settings
+
+    tz = ZoneInfo(settings.TIME_ZONE)
+    start = dt.datetime.combine(date_from, dt.time(0), tzinfo=tz)
+    end = dt.datetime.combine(date_to + dt.timedelta(days=1), dt.time(0), tzinfo=tz)
+    return start, end
+
+
+def waste_report(date_from, date_to, product=None) -> dict:
+    """What was never sold, in money, for runs that ended in the period (IST days, both included) and parts
+    scrapped in it: per product and part, the failed runs per product, the total and its share of the print cost."""
+    from apps.inventory.models import PartStockMovement
+
+    start, end = _ist_range(date_from, date_to)
+    runs = (PrintRun.objects.filter(ended_at__gte=start, ended_at__lt=end).exclude(status=PrintRun.Status.CANCELLED)
+            .select_related("batch__product").prefetch_related("lines__part"))
+    if product is not None:
+        runs = runs.filter(batch__product=product)
+    rows: dict = {}
+    products: dict = {}
+    print_cost = waste = Decimal(0)
+
+    def row(prod, part):
+        key = (prod.pk, part.pk if part else None)
+        return rows.setdefault(key, {"product": prod.pk, "sku": prod.sku, "part": part.pk if part else None,
+                                     "name": part.name if part else prod.name, "rejected": 0, "rejected_cost": Decimal(0),
+                                     "skipped": 0, "skipped_cost": Decimal(0), "scrapped": 0,
+                                     "scrapped_cost": Decimal(0)})
+
+    for run in runs:
+        prod = run.batch.product
+        run_total = run.filament_cost + run.electricity_cost + run.wear_cost
+        print_cost += run_total
+        lines = list(run.lines.all())
+        whole_run = run.outcome in BAD_END or (run.status == PrintRun.Status.QC_DONE
+                                                and not any(ln.qty_printed for ln in lines))
+        if whole_run:
+            p = products.setdefault(prod.pk, {"product": prod.pk, "sku": prod.sku, "failed_runs": 0,
+                                              "failed_cost": Decimal(0)})
+            p["failed_runs"] += 1
+            p["failed_cost"] += run_total
+            waste += run_total
+            continue
+        for ln in lines:
+            r = row(prod, ln.part)
+            r["skipped"] += ln.qty_skipped
+            r["skipped_cost"] += ln.unit_cost * ln.qty_skipped
+            waste += ln.unit_cost * ln.qty_skipped
+            if run.status == PrintRun.Status.QC_DONE:
+                r["rejected"] += ln.qty_rejected
+                r["rejected_cost"] += ln.unit_cost * ln.qty_rejected
+                waste += ln.unit_cost * ln.qty_rejected
+    scraps = (PartStockMovement.objects.filter(movement_type="scrap", occurred_at__gte=start, occurred_at__lt=end)
+              .select_related("lot__part__product"))
+    if product is not None:
+        scraps = scraps.filter(lot__part__product=product)
+    for mv in scraps:
+        part = mv.lot.part
+        r = row(part.product, part)
+        r["scrapped"] += mv.qty
+        r["scrapped_cost"] += mv.lot.unit_cost * mv.qty
+        waste += mv.lot.unit_cost * mv.qty
+    out = []
+    for r in sorted(rows.values(), key=lambda r: (r["sku"], r["part"] or 0)):
+        total = r["rejected_cost"] + r["skipped_cost"] + r["scrapped_cost"]
+        out.append({**r, "rejected_cost": _q(r["rejected_cost"]), "skipped_cost": _q(r["skipped_cost"]),
+                    "scrapped_cost": _q(r["scrapped_cost"]), "total": _q(total)})
+    share = (waste * 100 / print_cost).quantize(Decimal("0.1")) if print_cost else Decimal("0.0")
+    return {"from": date_from.isoformat(), "to": date_to.isoformat(), "total": _q(waste),
+            "print_cost": _q(print_cost), "share_pct": str(share), "parts": out,
+            "failed_runs": [{**p, "failed_cost": _q(p["failed_cost"])}
+                            for p in sorted(products.values(), key=lambda p: p["sku"])]}

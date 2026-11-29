@@ -1,7 +1,9 @@
 from rest_framework import mixins, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
+from rest_framework.views import APIView
 
+from apps.core.exceptions import DomainError
 from apps.core.permissions import VIEW_COSTS, crud_perms
 from apps.inventory.serializers import LotSerializer, PartLotSerializer
 
@@ -156,3 +158,36 @@ class RunViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
         run = services.resolve_run(actor=request.user, run_id=pk, parts=data.validated_data["parts"],
                                    remember=data.validated_data["remember"])
         return self.answer(run.pk)
+
+
+
+class WasteReportView(APIView):
+    """GET /reports/waste/?from=&to=&product=: the waste in money for a period (docs/06)."""
+
+    perms_by_action = {"get": VIEW_COSTS}
+
+    def get(self, request):
+        import datetime
+
+        from django.utils import timezone
+
+        from apps.catalog.models import Product
+
+        params = request.query_params
+        today = timezone.localdate()
+        try:
+            date_from = datetime.date.fromisoformat(params["from"]) if params.get("from") else today.replace(day=1)
+            date_to = datetime.date.fromisoformat(params["to"]) if params.get("to") else today
+        except ValueError:
+            raise DomainError("validation_error", "Some inputs are not valid", {"from": ["Use YYYY-MM-DD."]},
+                              status_code=400) from None
+        if date_from > date_to:
+            raise DomainError("validation_error", "Some inputs are not valid", {"from": ["After 'to'."]},
+                              status_code=400)
+        product = None
+        if params.get("product"):
+            product = Product.objects.filter(pk=params["product"]).first() if params["product"].isdigit() else None
+            if product is None:
+                raise DomainError("validation_error", "Some inputs are not valid", {"product": ["Unknown product."]},
+                                  status_code=400)
+        return Response(services.waste_report(date_from, date_to, product=product))

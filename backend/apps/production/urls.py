@@ -10,4 +10,5 @@ router.register("runs", views.RunViewSet, basename="run")
 urlpatterns = [
     path("bridge/printers/", bridge.BridgePrintersView.as_view()),
     path("bridge/status/", bridge.BridgeStatusView.as_view()),
+    path("reports/waste/", views.WasteReportView.as_view()),
 ] + router.urls
