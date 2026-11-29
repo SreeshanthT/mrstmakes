@@ -98,6 +98,23 @@ describe('batch summary and close', () => {
     expect(await within(summary).findByText('A run of this batch still prints or waits for QC')).toBeInTheDocument()
   })
 
+  it('offers no close while a run waits for QC', async () => {
+    server(PRODUCTION, { 'GET /batches/9/': { body: batch({ runs: [DONE, { ...DONE, id: 32, status: 'printed' }] }) } })
+    renderApp('/batches/9', { token: 't' })
+    expect(await screen.findByText('The batch can close once every run is finished and QC’d.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Close batch' })).not.toBeInTheDocument()
+  })
+
+  it('shows a refused shelf location on its field', async () => {
+    server(PRODUCTION, { 'POST /batches/9/close/': apiError(400, 'validation_error', 'Some inputs are not valid', { location: ['Too long.'] }) })
+    const { user } = renderApp('/batches/9', { token: 't' })
+    const summary = await screen.findByRole('region', { name: 'Summary' })
+    await within(summary).findByRole('table', { name: 'Parts of this batch' })
+    await user.click(within(summary).getByRole('button', { name: 'Close batch' }))
+    await user.click(within(summary).getByRole('button', { name: 'Yes, close batch' }))
+    expect(await within(summary).findByText('Too long.')).toBeInTheDocument()
+  })
+
   it('shows the Owner the waste and the cost per product', async () => {
     server(OWNER)
     renderApp('/batches/9', { token: 't' })

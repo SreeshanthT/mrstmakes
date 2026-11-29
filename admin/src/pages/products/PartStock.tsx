@@ -57,7 +57,10 @@ export function PartStock({ productId }: { productId: number }) {
               {lot.batch_no && <span className="muted"> from {lot.batch_no}</span>}
               {showCost && lot.unit_cost !== undefined && <span className="muted"> · {formatMoney(lot.unit_cost)} each</span>}{' '}
               {canScrap && scrapping !== lot.id && (
-                <button type="button" className="link-button" onClick={() => setScrapping(lot.id)}>
+                <button type="button" className="link-button" onClick={() => {
+                    setError(null)
+                    setScrapping(lot.id)
+                  }}>
                   Scrap<span className="visually-hidden"> {lot.part_name} from lot {lot.id}</span>
                 </button>
               )}
@@ -79,7 +82,13 @@ export function PartStock({ productId }: { productId: number }) {
                   >
                     Scrap parts
                   </Button>
-                  <Button variant="secondary" onClick={() => setScrapping(null)}>
+                  <Button
+                    variant="secondary"
+                    onClick={() => {
+                      setError(null)
+                      setScrapping(null)
+                    }}
+                  >
                     Cancel
                   </Button>
                 </span>

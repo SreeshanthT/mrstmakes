@@ -99,7 +99,7 @@ function BatchDetailPage({ id }: { id: string }) {
   }
 
   function qcDone({ batch, lot }: { batch: Batch; lot: Lot | null }) {
-    let message = `QC saved: ${batch.qty_good} good, ${batch.qty_rejected} rejected.`
+    let message = `${batch.status === 'closed' ? 'Batch closed. ' : ''}QC saved: ${batch.qty_good} good, ${batch.qty_rejected} rejected.`
     if (lot) {
       message += ` ${lot.on_hand} units added to stock${lot.location ? ` at ${lot.location}` : ''}`
       message += showCost && lot.unit_cost ? `, ${formatMoney(lot.unit_cost)} each.` : '.'
@@ -218,9 +218,12 @@ function BatchDetailPage({ id }: { id: string }) {
       )}
       {canRun && !inRuns && b.status === 'planned' && <StartAction batch={b} onDone={(next) => done(next, 'Printing started.')} />}
       {canRun && b.status === 'printing' && <FinishForm key={reportKey(b)} batch={b} onDone={(next) => done(next, 'Printing finished. Next: QC.')} />}
-      {inRuns && <BatchSummary batch={b} version={version} onClosed={(next, message) => done(next, message)} />}
+      {inRuns && (b.status === 'in_progress' || b.status === 'closed') && <BatchSummary batch={b} version={version} onClosed={(next, message) => done(next, message)} />}
       {canQc && unitsQcInRuns && canSeeUnits && units.data && (
-        <UnitQcForm batch={b} units={units.data} onDone={qcDone} />
+        <>
+          <p className="muted">Saving the unit QC closes the batch and frees its printers. Print every unit first.</p>
+          <UnitQcForm batch={b} units={units.data} onDone={qcDone} />
+        </>
       )}
       {canQc &&
         b.status === 'printed' &&

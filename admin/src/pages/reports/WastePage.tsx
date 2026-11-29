@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { api, formErrorMessage } from '../../api/client'
+import { api, fieldErrors, formErrorMessage } from '../../api/client'
 import type { Product, WasteReport } from '../../api/types'
 import { formatMoney } from '../../format'
 import { useApiData } from '../../hooks/useApiData'
@@ -35,10 +35,10 @@ export default function WastePage() {
     <section>
       <PageHeader title="Waste" />
       <div className="form-grid">
-        <Field label="From">
+        <Field label="From" errors={fieldErrors(report.error, 'from')}>
           <input type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} />
         </Field>
-        <Field label="To">
+        <Field label="To" errors={fieldErrors(report.error, 'to')}>
           <input type="date" value={to} min={from} onChange={(e) => setTo(e.target.value)} />
         </Field>
         <Field label="Product">
@@ -52,7 +52,8 @@ export default function WastePage() {
           </select>
         </Field>
       </div>
-      <ErrorBanner message={report.error ? formErrorMessage(report.error) : null} onRetry={report.reload} />
+      <ErrorBanner message={products.error ? formErrorMessage(products.error) : null} onRetry={products.reload} />
+      <ErrorBanner message={report.error ? formErrorMessage(report.error, ['from', 'to']) : null} onRetry={report.reload} />
       {report.loading && !r ? (
         <Loading label="Loading the waste report" />
       ) : r ? (

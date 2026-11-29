@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { api, formErrorMessage } from '../../api/client'
+import { api, fieldErrors, formErrorMessage } from '../../api/client'
 import type { Batch, BatchSummaryData, Lot, PartLot } from '../../api/types'
 import { useUser } from '../../auth/AuthContext'
 import { can, PERM } from '../../auth/permissions'
@@ -40,7 +40,13 @@ export function BatchSummary({
   const [busy, setBusy] = useState(false)
   const s = summary.data
   const lithophane = batch.lithophane_units.length > 0
-  const canClose = can(user, PERM.qcBatch) && batch.status === 'in_progress' && !lithophane
+  const runs = batch.runs ?? []
+  // close_batch refuses while a run prints, waits for a person or waits for QC, and before any run is QC'd
+  const runsOpen = runs.some((r) => r.status === 'printing' || r.status === 'needs_review' || r.status === 'printed')
+  const anyQcDone = runs.some((r) => r.status === 'qc_done')
+  const mayClose = can(user, PERM.qcBatch) && batch.status === 'in_progress' && !lithophane
+  const canClose = mayClose && !runsOpen && anyQcDone
+  const hasParts = !!s && s.parts.some((r) => r.part !== null)
   const complete = s ? (useStock ? s.complete_with_part_stock : s.complete_products) : 0
 
   async function close() {
@@ -112,21 +118,26 @@ export function BatchSummary({
           </p>
         </>
       ) : null}
+      {mayClose && s && !canClose && (
+        <p className="muted">
+          {runsOpen ? 'The batch can close once every run is finished and QC’d.' : 'The batch can close once a run is QC’d.'}
+        </p>
+      )}
       {canClose && s && (
         <div className="close-batch">
-          <ErrorBanner message={formErrorMessage(error, ['location', 'use_part_stock'])} />
+          <ErrorBanner message={formErrorMessage(error, ['location'])} />
           <label className="checkbox">
             <input type="checkbox" checked={useStock} onChange={(e) => setUseStock(e.target.checked)} />
             Use parts stock to complete more products
           </label>
-          <Field label="Shelf location" hint="Where the products are kept, e.g. Shelf A2">
-            <input value={location} onChange={(e) => setLocation(e.target.value)} />
+          <Field label="Shelf location" hint="Where the products are kept, e.g. Shelf A2" errors={fieldErrors(error, 'location')}>
+            <input value={location} maxLength={60} onChange={(e) => setLocation(e.target.value)} />
           </Field>
           {confirming ? (
             <div className="action-row">
               <span>
-                Close the batch: {complete} complete {complete === 1 ? 'product goes' : 'products go'} to stock, and the good
-                parts left over go to parts stock. This cannot be undone.
+                Close the batch: {complete} complete {complete === 1 ? 'product goes' : 'products go'} to stock
+                {hasParts ? ', and the good parts left over go to parts stock' : ''}. This cannot be undone.
               </span>
               <Button busy={busy} onClick={() => void close()}>
                 Yes, close batch
