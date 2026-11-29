@@ -6,6 +6,7 @@ import { can, PERM, type Perm } from '../auth/permissions'
 const MENU: { to: string; label: string; perm: Perm; end?: boolean }[] = [
   { to: '/', label: 'Dashboard', perm: PERM.viewBatches, end: true },
   { to: '/batches', label: 'Batches', perm: PERM.viewBatches },
+  { to: '/products', label: 'Products', perm: PERM.viewParts },
   { to: '/printers', label: 'Printers', perm: PERM.viewPrinters },
   { to: '/spools', label: 'Spools', perm: PERM.viewSpools },
   { to: '/users', label: 'Users', perm: PERM.viewUsers },

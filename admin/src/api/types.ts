@@ -166,6 +166,24 @@ export interface Product {
   active: boolean
 }
 
+export interface PartAlias {
+  id: number
+  part: number
+  alias: string
+  created_at: string
+}
+
+/** One part of a product made of pieces (docs/05 product_part). */
+export interface ProductPart {
+  id: number
+  product: number
+  name: string
+  qty_per_product: number
+  weight_g: string
+  active: boolean
+  aliases: PartAlias[]
+}
+
 export interface LithophaneUnit {
   id: number
   unit_code: string
