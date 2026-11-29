@@ -1,7 +1,9 @@
 from rest_framework import mixins, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
+from rest_framework.views import APIView
 
+from apps.core.exceptions import DomainError
 from apps.core.permissions import VIEW_COSTS, crud_perms
 from apps.inventory.serializers import LotSerializer, PartLotSerializer
 
@@ -156,3 +158,41 @@ class RunViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
         run = services.resolve_run(actor=request.user, run_id=pk, parts=data.validated_data["parts"],
                                    remember=data.validated_data["remember"])
         return self.answer(run.pk)
+
+
+
+class WasteReportView(APIView):
+    """GET /reports/waste/?from=&to=&product=: the waste in money for a period (docs/06)."""
+
+    perms_by_action = {"get": VIEW_COSTS}
+
+    def get(self, request):
+        import datetime
+
+        from django.utils import timezone
+
+        from apps.catalog.models import Product
+
+        params = request.query_params
+        today = timezone.localdate()
+        dates = {}
+        for name, default in (("from", today.replace(day=1)), ("to", today)):
+            try:
+                dates[name] = datetime.date.fromisoformat(params[name]) if params.get(name) else default
+            except ValueError:
+                raise DomainError("validation_error", "Some inputs are not valid", {name: ["Use YYYY-MM-DD."]},
+                                  status_code=400) from None
+            if not datetime.date(2000, 1, 1) <= dates[name] <= datetime.date(2999, 12, 31):
+                raise DomainError("validation_error", "Some inputs are not valid", {name: ["Out of range."]},
+                                  status_code=400)
+        date_from, date_to = dates["from"], dates["to"]
+        if date_from > date_to:
+            raise DomainError("validation_error", "Some inputs are not valid", {"from": ["After 'to'."]},
+                              status_code=400)
+        product = None
+        if params.get("product"):
+            product = Product.objects.filter(pk=params["product"]).first() if params["product"].isdigit() else None
+            if product is None:
+                raise DomainError("validation_error", "Some inputs are not valid", {"product": ["Unknown product."]},
+                                  status_code=400)
+        return Response(services.waste_report(date_from, date_to, product=product))

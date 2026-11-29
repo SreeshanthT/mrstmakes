@@ -1350,20 +1350,33 @@ def _good_piece_costs(runs) -> tuple[dict, Decimal]:
     waste = Decimal(0)
     good_cost: dict = {}
     for run in runs:
-        if run.outcome in BAD_END:
-            waste += run.filament_cost + run.electricity_cost + run.wear_cost  # the whole run, once
-            continue
-        if run.status == PrintRun.Status.QC_DONE and not any(ln.qty_printed for ln in run.lines.all()):
-            waste += run.filament_cost + run.electricity_cost + run.wear_cost  # QC'd with no pieces: nothing to sell
+        whole, lines = run_waste(run)
+        waste += whole + sum((skipped + rejected for _, skipped, rejected in lines), Decimal(0))
+        if whole or run.status != PrintRun.Status.QC_DONE:
             continue
         for ln in run.lines.all():
             key = ln.part_id if not ln.implicit else "whole"
-            waste += ln.unit_cost * ln.qty_skipped  # skipped on the printer: known at the end
-            if run.status == PrintRun.Status.QC_DONE:
-                waste += ln.unit_cost * ln.qty_rejected
-                cost, pieces = good_cost.get(key, (Decimal(0), 0))
-                good_cost[key] = (cost + ln.unit_cost * ln.qty_good, pieces + ln.qty_good)
+            cost, pieces = good_cost.get(key, (Decimal(0), 0))
+            good_cost[key] = (cost + ln.unit_cost * ln.qty_good, pieces + ln.qty_good)
     return good_cost, waste
+
+
+def run_waste(run) -> tuple[Decimal, list]:
+    """One run's waste, the same for the batch cost, the close and the waste report:
+    (its whole cost when the run is waste as a whole, [(line, skipped cost, rejected cost)]). A failed or
+    stopped run is waste as a whole, and so is a QC'd run whose lines hold no piece. A run of a batch
+    printed as a whole that has no lines (a product with parts) says nothing per piece: no waste here."""
+    lines = list(run.lines.all())
+    total = run.filament_cost + run.electricity_cost + run.wear_cost
+    if run.outcome in BAD_END:
+        return total, []
+    if run.status == PrintRun.Status.QC_DONE and lines and not any(ln.qty_printed for ln in lines):
+        return total, []
+    if run.status == PrintRun.Status.QC_DONE and not lines and run.batch.printer_id is None:
+        return total, []  # QC'd with nothing on it: nothing to sell
+    rejected_counted = run.status == PrintRun.Status.QC_DONE
+    return Decimal(0), [(ln, ln.unit_cost * ln.qty_skipped, ln.unit_cost * ln.qty_rejected if rejected_counted
+                         else Decimal(0)) for ln in lines]
 
 
 def _q(value) -> str:
@@ -1508,3 +1521,81 @@ def close_batch(*, actor, batch_id, use_part_stock=True, location="") -> tuple:
                "parts_left": {str(p.part_id): p.on_hand for p in leftovers}, "printers_unassigned": freed,
                "used_part_stock": use_part_stock})
     return batch, lot, leftovers
+
+
+
+# --- the waste report (docs/05 "Cost snapshot", P1.8) ----------------------------------------------
+def _ist_range(date_from, date_to):
+    import datetime as dt
+    from zoneinfo import ZoneInfo
+
+    from django.conf import settings
+
+    tz = ZoneInfo(settings.TIME_ZONE)
+    start = dt.datetime.combine(date_from, dt.time(0), tzinfo=tz)
+    end = dt.datetime.combine(date_to + dt.timedelta(days=1), dt.time(0), tzinfo=tz)
+    return start, end
+
+
+def waste_report(date_from, date_to, product=None) -> dict:
+    """What was never sold, in money, for runs that ended in the period (IST days, both included) and parts
+    scrapped in it: per product and part, the failed runs per product, the total and its share of the print cost."""
+    from apps.inventory.models import PartStockMovement
+
+    start, end = _ist_range(date_from, date_to)
+    runs = (PrintRun.objects.filter(ended_at__gte=start, ended_at__lt=end).exclude(status=PrintRun.Status.CANCELLED)
+            .select_related("batch__product").prefetch_related("lines__part"))
+    if product is not None:
+        runs = runs.filter(batch__product=product)
+    rows: dict = {}
+    products: dict = {}
+    print_cost = waste = Decimal(0)
+
+    def row(prod, part, unmatched=""):
+        key = (prod.pk, part.pk if part else None, unmatched)
+        return rows.setdefault(key, {"product": prod.pk, "sku": prod.sku, "part": part.pk if part else None,
+                                     "name": part.name if part else (unmatched or prod.name), "unmatched": bool(unmatched),
+                                     "rejected": 0, "rejected_cost": Decimal(0), "skipped": 0, "skipped_cost": Decimal(0),
+                                     "scrapped": 0, "scrapped_cost": Decimal(0)})
+
+    for run in runs.select_related("batch"):
+        prod = run.batch.product
+        run_total = run.filament_cost + run.electricity_cost + run.wear_cost
+        print_cost += run_total
+        whole, lines = run_waste(run)  # the same rules as the batch cost and the close
+        if whole:
+            p = products.setdefault(prod.pk, {"product": prod.pk, "sku": prod.sku, "failed_runs": 0,
+                                              "failed_cost": Decimal(0)})
+            p["failed_runs"] += 1
+            p["failed_cost"] += whole
+            waste += whole
+            continue
+        for ln, skipped, rejected in lines:
+            # a name still waiting for its part is its own row, never the whole product's
+            r = row(prod, ln.part, "" if ln.part or ln.implicit else ln.object_name or "(no name)")
+            r["skipped"] += ln.qty_skipped
+            r["skipped_cost"] += skipped
+            if rejected:
+                r["rejected"] += ln.qty_rejected
+            r["rejected_cost"] += rejected
+            waste += skipped + rejected
+    scraps = (PartStockMovement.objects.filter(movement_type="scrap", occurred_at__gte=start, occurred_at__lt=end)
+              .select_related("lot__part__product"))
+    if product is not None:
+        scraps = scraps.filter(lot__part__product=product)
+    for mv in scraps:
+        part = mv.lot.part
+        r = row(part.product, part)
+        r["scrapped"] += mv.qty
+        r["scrapped_cost"] += mv.lot.unit_cost * mv.qty
+        waste += mv.lot.unit_cost * mv.qty
+    out = []
+    for r in sorted(rows.values(), key=lambda r: (r["sku"], r["part"] or 0, r["name"])):
+        total = r["rejected_cost"] + r["skipped_cost"] + r["scrapped_cost"]
+        out.append({**r, "rejected_cost": _q(r["rejected_cost"]), "skipped_cost": _q(r["skipped_cost"]),
+                    "scrapped_cost": _q(r["scrapped_cost"]), "total": _q(total)})
+    share = (waste * 100 / print_cost).quantize(Decimal("0.1")) if print_cost else Decimal("0.0")
+    return {"from": date_from.isoformat(), "to": date_to.isoformat(), "total": _q(waste),
+            "print_cost": _q(print_cost), "share_pct": str(share), "parts": out,
+            "failed_runs": [{**p, "failed_cost": _q(p["failed_cost"])}
+                            for p in sorted(products.values(), key=lambda p: p["sku"])]}

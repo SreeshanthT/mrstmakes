@@ -23,6 +23,7 @@ SECTION_PERMS = {
     "low_spools": "production.view_printbatch",
     "reject_rate": "production.view_printbatch",
     "stock_value": VIEW_COSTS,
+    "waste": VIEW_COSTS,
     "ledger": "production.view_printbatch",
 }
 
@@ -150,11 +151,21 @@ def stock_value():
     return str(Decimal(total).quantize(Decimal("0.01")))
 
 
+def waste():
+    """This month's waste: its total, the print cost and the share (docs/06)."""
+    from apps.production.services import waste_report
+
+    today = timezone.localdate()
+    report = waste_report(today.replace(day=1), today)
+    return {"from": report["from"], "total": report["total"], "print_cost": report["print_cost"],
+            "share_pct": report["share_pct"]}
+
+
 def dashboard_for(user) -> dict:
     with_cost = user.has_perm(VIEW_COSTS)
     builders = {
         "printing_now": printing_now, "printers": printers, "orders_by_status": orders_by_status,
         "ready_to_pack": ready_to_pack, "low_stock": lambda: low_stock(with_cost=with_cost),
-        "low_spools": low_spools, "reject_rate": reject_rate, "stock_value": stock_value, "ledger": ledger,
+        "low_spools": low_spools, "reject_rate": reject_rate, "stock_value": stock_value, "ledger": ledger, "waste": waste,
     }
     return {name: builders[name]() for name, perm in SECTION_PERMS.items() if user.has_perm(perm)}

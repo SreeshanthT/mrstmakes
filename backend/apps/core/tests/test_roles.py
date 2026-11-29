@@ -80,6 +80,7 @@ MATRIX = {
     ("get", "/settings/"): set(),
     ("patch", "/settings/"): set(),
     ("get", "/audit/"): set(),
+    ("get", "/reports/waste/"): set(),
     ("get", "/dashboard/"): {"Production", "Packing", "Support"},
     ("get", "/me/"): {"Production", "Packing", "Support"},
 }
