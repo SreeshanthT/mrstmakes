@@ -166,6 +166,22 @@ export interface Product {
   active: boolean
 }
 
+export interface TariffSlot {
+  start: string
+  end: string
+  rate_per_kwh: string
+}
+
+/** An electricity tariff (GET /settings/tariffs/). */
+export interface Tariff {
+  id: number
+  effective_from: string
+  note: string
+  slots: TariffSlot[]
+  in_force: boolean
+  created_at: string
+}
+
 export interface PartAlias {
   id: number
   part: number

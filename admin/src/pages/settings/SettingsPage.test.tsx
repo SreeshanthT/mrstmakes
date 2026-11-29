@@ -83,7 +83,7 @@ describe('settings', () => {
   })
 
   it('shows a network failure in the banner', async () => {
-    mockApi({ 'GET /me/': { body: OWNER }, 'GET /settings/': { body: SETTINGS } })
+    mockApi({ 'GET /me/': { body: OWNER }, 'GET /settings/': { body: SETTINGS }, 'GET /settings/tariffs/': { body: [] } })
     const { user } = renderApp('/settings', { token: 't' })
     const input = await screen.findByLabelText('Profit (%)')
     vi.stubGlobal('fetch', () => Promise.reject(new TypeError('Failed to fetch')))
