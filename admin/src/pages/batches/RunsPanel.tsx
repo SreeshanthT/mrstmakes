@@ -38,6 +38,7 @@ export function RunsPanel({
   const [finishing, setFinishing] = useState<number | null>(null)
   const [error, setError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
+  const [confirming, setConfirming] = useState<number | null>(null)
   const runs = [...(batch.runs ?? [])].sort((a, b) => b.id - a.id)
   const printing = new Set(runs.filter((r) => r.status === 'printing').map((r) => r.printer))
   const open = batch.status === 'planned' || batch.status === 'in_progress'
@@ -135,14 +136,28 @@ export function RunsPanel({
                     <Button variant="secondary" onClick={() => setFinishing(r.id)}>
                       Finish run<span className="visually-hidden"> {r.id}</span>
                     </Button>
-                    <button
-                      type="button"
-                      className="link-button"
-                      disabled={busy}
-                      onClick={() => void act(`/runs/${r.id}/cancel/`, undefined, 'Run cancelled.')}
-                    >
-                      Cancel run<span className="visually-hidden"> {r.id}</span>
-                    </button>
+                    {confirming === r.id ? (
+                      <>
+                        <span>Cancel this print? It cannot be undone.</span>
+                        <Button
+                          variant="danger"
+                          busy={busy}
+                          onClick={() => {
+                            setConfirming(null)
+                            void act(`/runs/${r.id}/cancel/`, undefined, 'Run cancelled.')
+                          }}
+                        >
+                          Yes, cancel run<span className="visually-hidden"> {r.id}</span>
+                        </Button>
+                        <Button variant="secondary" onClick={() => setConfirming(null)}>
+                          Keep it
+                        </Button>
+                      </>
+                    ) : (
+                      <button type="button" className="link-button" disabled={busy} onClick={() => setConfirming(r.id)}>
+                        Cancel run<span className="visually-hidden"> {r.id}</span>
+                      </button>
+                    )}
                   </div>
                 )}
                 {finishing === r.id && (

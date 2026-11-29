@@ -69,11 +69,10 @@ describe('runs on the batch page', () => {
     expect(within(run).queryByRole('columnheader', { name: 'Cost' })).not.toBeInTheDocument()
   })
 
-  it('starts a print, finishes it with part lines and cancels another', async () => {
+  it('starts a print and finishes it with part lines', async () => {
     const { calls, set } = server(PRODUCTION, batch({ runs: [PRINTING] }), {
       'POST /batches/9/runs/': { status: 201, body: PRINTING },
       'POST /runs/32/finish/': { body: PRINTED },
-      'POST /runs/32/cancel/': { body: PRINTING },
     })
     const { user } = renderApp('/batches/9', { token: 't' })
     await user.click(await screen.findByRole('button', { name: 'Start a print on A1-01' }))
@@ -89,6 +88,7 @@ describe('runs on the batch page', () => {
     await user.click(within(form).getByRole('button', { name: 'Finish run' }))
     expect(await screen.findByText('Run finished. Next: QC.')).toBeInTheDocument()
     const body = calls.find((c) => c.path === '/runs/32/finish/')!.body as Record<string, unknown>
+    expect(Number.isNaN(Date.parse(body.ended_at as string))).toBe(false)
     expect(body).toMatchObject({ outcome: 'finished', spools: [{ spool_id: 5, grams_used: '60' }],
       lines: [{ part: 21, qty_printed: 4 }, { part: 22, qty_printed: 8 }] })
     expect(calls.some((c: Call) => c.path === '/batches/9/runs/' && (c.body as { printer: number }).printer === 1)).toBe(true)
@@ -110,7 +110,22 @@ describe('runs on the batch page', () => {
     expect(await within(form).findByText('Spool #5 has only 900 g left')).toBeInTheDocument()
     await user.click(within(form).getByRole('button', { name: 'Close' }))
     await user.click(within(run).getByRole('button', { name: 'Cancel run 32' }))
+    await user.click(within(run).getByRole('button', { name: 'Yes, cancel run 32' }))
     expect(await screen.findByText('Run cancelled.')).toBeInTheDocument()
+  })
+
+  it('checks the end time and the pieces before sending', async () => {
+    const { calls } = server(PRODUCTION, batch({ runs: [PRINTING] }))
+    const { user } = renderApp('/batches/9', { token: 't' })
+    const run = await screen.findByRole('listitem', { name: 'Run 32' })
+    await user.click(within(run).getByRole('button', { name: 'Finish run 32' }))
+    const form = within(run).getByRole('form', { name: 'Finish run 32' })
+    await user.clear(within(form).getByLabelText('Ended at'))
+    expect(within(form).getByText('Enter the end time.')).toBeInTheDocument()
+    await user.type(await within(form).findByLabelText('Head pieces'), '4.5')
+    expect(within(form).getByText('Pieces are whole numbers (0 or more).')).toBeInTheDocument()
+    expect(within(form).getByRole('button', { name: 'Finish run' })).toBeDisabled()
+    expect(calls.some((c) => c.path === '/runs/32/finish/')).toBe(false)
   })
 
   it('offers no actions without run_printbatch', async () => {

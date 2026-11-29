@@ -6,6 +6,7 @@ import { useApiData } from '../../hooks/useApiData'
 import { Button } from '../../ui/Button'
 import { ErrorBanner } from '../../ui/ErrorBanner'
 import { Field } from '../../ui/Field'
+import { Loading } from '../../ui/Loading'
 
 interface SpoolRow {
   key: number
@@ -39,6 +40,17 @@ export function RunFinishForm({
   const [error, setError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
 
+  const end = endedAt ? new Date(endedAt) : null
+  const timeProblem = !end || Number.isNaN(end.getTime())
+    ? 'Enter the end time.'
+    : end.getTime() < new Date(run.started_at).getTime()
+      ? 'The end is before the start of this run.'
+      : end.getTime() > Date.now() + 60_000
+        ? 'The end is in the future.'
+        : null
+  const pieceProblem = [...Object.values(pieces), qty].some((v) => v.trim() !== '' && !/^\d+$/.test(v.trim()))
+    ? 'Pieces are whole numbers (0 or more).'
+    : null
   const used = rows.filter((r) => r.spool || r.grams)
   const rowProblem = used.some((r) => !r.spool || !(Number(r.grams) > 0))
     ? 'Each spool row needs a spool and the grams used (more than 0).'
@@ -50,11 +62,11 @@ export function RunFinishForm({
 
   async function submit(event: FormEvent) {
     event.preventDefault()
-    if (rowProblem) return
+    if (rowProblem || timeProblem || pieceProblem || !end) return
     setBusy(true)
     setError(null)
     const body: Record<string, unknown> = {
-      ended_at: new Date(endedAt).toISOString(),
+      ended_at: end.toISOString(),
       outcome,
       spools: used.map((r) => ({ spool_id: Number(r.spool), grams_used: r.grams.trim() })),
     }
@@ -79,8 +91,8 @@ export function RunFinishForm({
       <h3>Finish this run</h3>
       <ErrorBanner message={formErrorMessage(error, ['ended_at', 'outcome', 'spools', 'lines', 'qty'])} />
       <div className="form-grid">
-        <Field label="Ended at" errors={fieldErrors(error, 'ended_at')}>
-          <input type="datetime-local" value={endedAt} onChange={(e) => setEndedAt(e.target.value)} />
+        <Field label="Ended at" errors={timeProblem ? [timeProblem] : fieldErrors(error, 'ended_at')}>
+          <input type="datetime-local" value={endedAt} onChange={(e) => setEndedAt(e.target.value)} required />
         </Field>
         <Field label="Outcome" errors={fieldErrors(error, 'outcome')}>
           <select value={outcome} onChange={(e) => setOutcome(e.target.value as 'finished' | 'failed')}>
@@ -91,6 +103,7 @@ export function RunFinishForm({
       </div>
       <fieldset className="spool-rows">
         <legend>Filament used</legend>
+        {spools.error ? <ErrorBanner message={formErrorMessage(spools.error)} onRetry={spools.reload} /> : null}
         {rows.map((r, i) => (
           <div className="spool-row" key={r.key}>
             <label>
@@ -122,7 +135,11 @@ export function RunFinishForm({
       </fieldset>
       <fieldset className="spool-rows">
         <legend>Pieces off the plate</legend>
-        {active.length ? (
+        {parts.error ? (
+          <ErrorBanner message={formErrorMessage(parts.error)} onRetry={parts.reload} />
+        ) : !parts.data ? (
+          <Loading label="Loading parts" />
+        ) : active.length ? (
           active.map((p) => (
             <label key={p.id}>
               {p.name} pieces
@@ -139,12 +156,13 @@ export function RunFinishForm({
             <input inputMode="numeric" value={qty} onChange={(e) => setQty(e.target.value)} />
           </label>
         )}
+        {pieceProblem && <p className="field-error">{pieceProblem}</p>}
         {[...fieldErrors(error, 'lines'), ...fieldErrors(error, 'qty')].length > 0 && (
           <p className="field-error">{[...fieldErrors(error, 'lines'), ...fieldErrors(error, 'qty')].join(' ')}</p>
         )}
       </fieldset>
       <div className="form-actions">
-        <Button type="submit" busy={busy} disabled={!!rowProblem}>
+        <Button type="submit" busy={busy} disabled={!!(rowProblem || timeProblem || pieceProblem) || !parts.data}>
           Finish run
         </Button>
         <Button variant="secondary" onClick={onCancel}>
