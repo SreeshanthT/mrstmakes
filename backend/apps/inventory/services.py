@@ -256,6 +256,13 @@ def receive_parts(*, actor, part, batch, qty, unit_cost) -> PartStockLot:
     return lot
 
 
+def lock_parts(parts) -> None:
+    """Lock the parts lots of these parts, in part id order (the order use_parts takes them in)."""
+    ids = sorted({p.pk for p in parts})
+    if ids:
+        list(PartStockLot.objects.select_for_update().filter(part_id__in=ids).order_by("part_id", "created_at", "id"))
+
+
 def parts_available(part) -> int:
     return PartStockLot.objects.filter(part=part).aggregate(n=Sum("on_hand"))["n"] or 0
 

@@ -176,6 +176,11 @@ class ResolveSerializer(serializers.Serializer):
     remember = serializers.BooleanField(default=True)
 
 
+class CloseSerializer(serializers.Serializer):
+    use_part_stock = serializers.BooleanField(default=True)
+    location = serializers.CharField(max_length=60, required=False, allow_blank=True, default="")
+
+
 class AssignSerializer(serializers.Serializer):
     printer = serializers.PrimaryKeyRelatedField(queryset=Printer.objects.all())
     spools = SlotSpoolSerializer(many=True, required=False, max_length=16)

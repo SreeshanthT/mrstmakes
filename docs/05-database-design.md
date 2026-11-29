@@ -119,7 +119,8 @@ From P1.8 a batch is one product's run toward a target quantity, printed in any 
 | printer_id | FK, nullable | Older batches only; new batches get printers through `printer_assignment` |
 | qty_planned | integer | The target: how many complete products |
 | qty_good, qty_rejected | integer | Set at close: complete products, and rejected pieces over all runs |
-| status | text | `planned` → `in_progress` (first run started) → `closed`, or `cancelled`. Older batches used `printing`, `printed`, `qc_done`; they are migrated to `in_progress` and `closed` |
+| status | text | `planned` → `in_progress` (first run started) → `closed`, or `cancelled`. Batches printed as a whole on their printer still use `printing`, `printed`, `qc_done`; they are migrated to `in_progress` and `closed` when that path is retired |
+| cost_per_good_unit | numeric(12,2), nullable | Set when a batch printed in runs closes: product cost + waste per product. The price suggestion takes it |
 | started_at, ended_at | timestamptz | *Moves to print_run.* Set by the Start and End buttons |
 | electricity_rate | numeric(8,2) | *Moved to print_run* (as the tariff snapshot). Rate per kWh copied from settings at start on batches started before the time-of-day tariff; empty on newer ones |
 | wear_rate | numeric(16,4) | *Moves to print_run.* Printer wear per print hour, copied from the printer at start; empty on batches started before wear was tracked (they get no wear) |

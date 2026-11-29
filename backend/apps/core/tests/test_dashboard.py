@@ -8,7 +8,7 @@ from apps.catalog.models import FilamentSpool
 from apps.core import dashboard
 from apps.core.tests.factories import finished_batch_lot, make_printer, make_product, make_spool, make_user
 from apps.production import services as production
-from apps.production.models import PrintBatch
+from apps.production.models import PrintBatch, PrintRun
 from apps.sales import services as sales
 from apps.sales.models import Channel, Customer
 
@@ -40,6 +40,7 @@ class DashboardTests(APITestCase):
         old, _ = finished_batch_lot(owner, self.cube, self.p2, self.spool, qty=4, good=0)
         long_ago = timezone.now() - timedelta(days=40)
         PrintBatch.objects.filter(pk=old.pk).update(started_at=long_ago - timedelta(hours=2), ended_at=long_ago)
+        PrintRun.objects.filter(batch=old).update(started_at=long_ago - timedelta(hours=2), ended_at=long_ago)
         # printing now on P1
         self.printing = production.start_batch(
             actor=owner, batch_id=production.plan_batch(actor=owner, printer=self.p1, product=self.cube, qty_planned=6).pk

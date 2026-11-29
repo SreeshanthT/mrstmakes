@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import IntegrityError, transaction
+from django.db.models import Max, Min
 from django.utils import timezone
 
 from apps.catalog.models import FilamentSpool, Printer, ProductPart
@@ -62,7 +63,8 @@ def _lock_printer_then_batch(batch_id) -> PrintBatch:
     return _lock(batch_id)
 
 
-OPEN_BATCH = (PrintBatch.Status.PLANNED, PrintBatch.Status.PRINTING, PrintBatch.Status.PRINTED)
+OPEN_BATCH = (PrintBatch.Status.PLANNED, PrintBatch.Status.PRINTING, PrintBatch.Status.PRINTED,
+              PrintBatch.Status.IN_PROGRESS)
 PLANNABLE_UNIT = ("approved", "rejected")  # rejected units go onto a new plate to be reprinted
 ACTIVE_ORDER = ("confirmed", "in_production")
 
@@ -313,7 +315,10 @@ def batch_cost(batch) -> Decimal:
 
 
 def cost_per_good_unit(batch) -> Decimal | None:
-    """Batch cost divided by good units, so rejects are paid for by the good ones."""
+    """Batch cost divided by good units, so rejects are paid for by the good ones. A batch closed from
+    its runs keeps the figure worked out at the close (product cost + waste per product)."""
+    if batch.cost_per_good_unit is not None:
+        return batch.cost_per_good_unit
     if not batch.qty_good:
         return None
     return money(batch_cost(batch) / batch.qty_good)
@@ -326,9 +331,26 @@ def qc_batch(*, actor, batch_id, qty_good=None, qty_rejected=None, location="", 
     Lithophane (unit-tracked) batches are judged unit by unit with `rejected_units` and never create
     a stock lot; the lot is None for them.
     """
+    in_runs = PrintBatch.objects.filter(pk=batch_id, printer__isnull=True).exists()
+    if in_runs:  # its assigned printers first, then the batch, as everywhere
+        list(Printer.objects.select_for_update(of=("self",)).filter(assignment__batch_id=batch_id).order_by("pk"))
     batch = _lock(batch_id)
+    lithophane = batch.product.tracking_level == batch.product.Tracking.UNIT
+    if in_runs and lithophane:
+        # a lithophane batch printed in runs closes here, unit by unit (docs/05)
+        _expect_status(batch, PrintBatch.Status.IN_PROGRESS)
+        if qty_good is not None or qty_rejected is not None:
+            raise DomainError("unit_qc_required", "Lithophane batches are checked per unit: send rejected_units",
+                              status_code=400)
+        _expect_runs_closed(batch, lithophane=True)
+        batch.status = PrintBatch.Status.PRINTED  # what _qc_units expects; it moves on at once
+        batch = _qc_units(actor, batch, rejected_units or [])
+        batch.runs.filter(status=PrintRun.Status.PRINTED).update(status=PrintRun.Status.QC_DONE,
+                                                                   updated_at=timezone.now())
+        _close(batch, actor=actor, cost_per_good_unit=None)  # batch cost / good, so a late reject moves it
+        return batch, None
     _expect_status(batch, PrintBatch.Status.PRINTED)
-    if batch.product.tracking_level == batch.product.Tracking.UNIT:
+    if lithophane:
         if qty_good is not None or qty_rejected is not None:
             raise DomainError("unit_qc_required", "Lithophane batches are checked per unit: send rejected_units",
                               status_code=400)
@@ -1316,8 +1338,32 @@ def batch_summary(batch) -> dict:
         })
     complete = min((r["good"] // r["qty_per_product"] for r in rows), default=0)
     with_stock = min(((r["good"] + r["in_part_stock"]) // r["qty_per_product"] for r in rows), default=0)
+    if batch.status == PrintBatch.Status.CLOSED:  # what the close made, parts stock included
+        complete = with_stock = batch.qty_good
     return {"batch": batch.pk, "target": batch.qty_planned, "parts": rows, "complete_products": complete,
             "complete_with_part_stock": with_stock}
+
+
+def _good_piece_costs(runs) -> tuple[dict, Decimal]:
+    """({part id or "whole": (cost of the good pieces, good pieces)}, waste) over the given runs (lines
+    prefetched). Failed and stopped runs are waste as a whole; rejected and skipped pieces at their cost."""
+    waste = Decimal(0)
+    good_cost: dict = {}
+    for run in runs:
+        if run.outcome in BAD_END:
+            waste += run.filament_cost + run.electricity_cost + run.wear_cost  # the whole run, once
+            continue
+        if run.status == PrintRun.Status.QC_DONE and not any(ln.qty_printed for ln in run.lines.all()):
+            waste += run.filament_cost + run.electricity_cost + run.wear_cost  # QC'd with no pieces: nothing to sell
+            continue
+        for ln in run.lines.all():
+            key = ln.part_id if not ln.implicit else "whole"
+            waste += ln.unit_cost * ln.qty_skipped  # skipped on the printer: known at the end
+            if run.status == PrintRun.Status.QC_DONE:
+                waste += ln.unit_cost * ln.qty_rejected
+                cost, pieces = good_cost.get(key, (Decimal(0), 0))
+                good_cost[key] = (cost + ln.unit_cost * ln.qty_good, pieces + ln.qty_good)
+    return good_cost, waste
 
 
 def _q(value) -> str:
@@ -1358,22 +1404,7 @@ def batch_costing(batch) -> dict:
                 "waste": _q(waste), "product_cost": _q(piece) if piece is not None else None,
                 "waste_per_product": _q(per_product) if per_product is not None else None,
                 "complete_products": complete, "cost_per_good_unit": _q(unit) if unit is not None else None}
-    waste = Decimal(0)
-    good_cost: dict = {}
-    for run in runs:
-        run_total = run.filament_cost + run.electricity_cost + run.wear_cost
-        if run.outcome in BAD_END:
-            waste += run_total  # the whole run, once (its lines are not counted again)
-            continue
-        if not run.lines.all():
-            continue  # a run without pieces keeps its cost; it is shared by the batch total only
-        for ln in run.lines.all():
-            key = ln.part_id if not ln.implicit else "whole"
-            waste += ln.unit_cost * ln.qty_skipped  # skipped on the printer: known at the end
-            if run.status == PrintRun.Status.QC_DONE:
-                waste += ln.unit_cost * ln.qty_rejected
-                cost, pieces = good_cost.get(key, (Decimal(0), 0))
-                good_cost[key] = (cost + ln.unit_cost * ln.qty_good, pieces + ln.qty_good)
+    good_cost, waste = _good_piece_costs(runs)
     parts, product_cost, known = [], Decimal(0), True
     for row in summary["parts"]:
         key = row["part"] if row["part"] is not None else "whole"
@@ -1387,6 +1418,93 @@ def batch_costing(batch) -> dict:
     complete = summary["complete_products"]
     per_product = money(waste / complete) if complete else None
     unit = money(product_cost + per_product) if complete and known else None
+    if batch.status == PrintBatch.Status.CLOSED:  # what the close recorded (it may have used parts stock)
+        complete, unit = batch.qty_good, batch.cost_per_good_unit
+        per_product = money(waste / complete) if complete else None
     return {**answer, "parts": parts, "waste": _q(waste), "product_cost": _q(product_cost) if known else None,
             "waste_per_product": _q(per_product) if per_product is not None else None, "complete_products": complete,
             "cost_per_good_unit": _q(unit) if unit is not None else None}
+
+
+
+# --- closing a batch (docs/04 "Plan, assign, print", step 6) ---------------------------------------
+def _expect_runs_closed(batch, lithophane=False):
+    """Nothing may be printing, waiting for a person or (except lithophane) waiting for QC."""
+    still = [PrintRun.Status.PRINTING, PrintRun.Status.NEEDS_REVIEW] + ([] if lithophane else [PrintRun.Status.PRINTED])
+    open_runs = list(batch.runs.filter(status__in=still).values_list("pk", "status"))
+    if open_runs:
+        raise DomainError("runs_open", "Some runs are still printing, waiting for a person or for QC",
+                          {"runs": [{"run": pk, "status": st} for pk, st in open_runs]})
+    done = PrintRun.Status.PRINTED if lithophane else PrintRun.Status.QC_DONE  # lithophane runs: QC'd per unit
+    if not batch.runs.filter(status=done).exists():
+        raise DomainError("nothing_printed", "Nothing was printed on this batch: cancel it instead")
+
+
+def _close(batch, *, actor, cost_per_good_unit):
+    """The batch is closed: its times from its runs, its printers unassigned."""
+    times = batch.runs.exclude(status=PrintRun.Status.CANCELLED).aggregate(start=Min("started_at"), end=Max("ended_at"))
+    batch.started_at, batch.ended_at = times["start"] or batch.started_at, times["end"] or batch.ended_at
+    batch.status = PrintBatch.Status.CLOSED
+    batch.cost_per_good_unit = cost_per_good_unit
+    batch.save()
+    freed = list(batch.assignments.values_list("printer__code", flat=True))
+    batch.assignments.all().delete()
+    return freed
+
+
+@transaction.atomic
+def close_batch(*, actor, batch_id, use_part_stock=True, location="") -> tuple:
+    """Complete products into stock, leftover good parts into parts stock (docs/04 step 6). Returns
+    (batch, product lot or None, [parts lots])."""
+    list(Printer.objects.select_for_update(of=("self",)).filter(assignment__batch_id=batch_id).order_by("pk"))
+    batch = _lock(batch_id)
+    if batch.printer_id is not None:
+        raise DomainError("wrong_status", "This batch is printed as a whole: record its QC instead",
+                          {"status": batch.status})
+    if batch.product.tracking_level == batch.product.Tracking.UNIT:
+        raise DomainError("unit_qc_required", "A lithophane batch closes with its unit QC (rejected_units)")
+    _expect_status(batch, PrintBatch.Status.IN_PROGRESS)
+    _expect_runs_closed(batch)
+    runs = list(batch.runs.filter(status=PrintRun.Status.QC_DONE).prefetch_related("lines").order_by("id"))
+    good_cost, waste = _good_piece_costs(runs)
+    parts = _summary_parts(batch)
+    if use_part_stock:  # lock the parts lots first (part id order), so the count below holds until they are used
+        inventory.lock_parts([part for _, _, _, part in parts if part is not None])
+    stock = {key: inventory.parts_available(part) if part is not None and use_part_stock else 0
+             for key, _, _, part in parts}
+    complete = min(((good_cost.get(key, (0, 0))[1] + stock[key]) // per for key, _, per, _ in parts), default=0)
+
+    total, used = Decimal(0), {}
+    for key, name, per, part in parts:  # parts in id order: the lock order for parts stock
+        cost, good = good_cost.get(key, (Decimal(0), 0))
+        piece = cost / good if good else Decimal(0)
+        need = complete * per
+        from_batch = min(good, need)
+        used[key] = from_batch
+        total += piece * from_batch
+        if need > from_batch:
+            for lot, n, unit_cost in inventory.use_parts(actor=actor, part=part, qty=need - from_batch, batch=batch):
+                total += unit_cost * n
+    product_cost = money(total / complete) if complete else None
+    lot = None
+    if complete:
+        lot = inventory.receive_batch(actor=actor, batch=batch, qty=complete, unit_cost=product_cost, location=location)
+    leftovers = []
+    for key, (cost, good) in good_cost.items():
+        if key == "whole":
+            continue
+        left = good - used.get(key, 0)
+        if left > 0:
+            part = ProductPart.objects.get(pk=key)
+            leftovers.append(inventory.receive_parts(actor=actor, part=part, batch=batch, qty=left,
+                                                     unit_cost=money(cost / good)))
+    rejected = sum(ln.qty_rejected for run in runs for ln in run.lines.all())
+    before = {"status": batch.status}
+    batch.qty_good, batch.qty_rejected = complete, rejected
+    unit = money(product_cost + waste / complete) if complete else None
+    freed = _close(batch, actor=actor, cost_per_good_unit=unit)
+    audit.log(actor, "update", "production_printbatch", batch.pk, before,
+              {"status": "closed", "complete": complete, "rejected_pieces": rejected, "lot": getattr(lot, "pk", None),
+               "parts_left": {str(p.part_id): p.on_hand for p in leftovers}, "printers_unassigned": freed,
+               "used_part_stock": use_part_stock})
+    return batch, lot, leftovers
