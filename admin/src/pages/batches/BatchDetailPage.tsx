@@ -14,6 +14,7 @@ import { PageHeader } from '../../ui/Panel'
 import { StatusBadge } from '../../ui/StatusBadge'
 import { AssignPrinters } from './actions/AssignPrinters'
 import { CancelAction, StartAction } from './actions/StartCancel'
+import { RunsPanel } from './RunsPanel'
 import { FinishForm } from './actions/FinishForm'
 import { CountedQcForm, UnitQcForm } from './actions/QcForm'
 import { CostPanel } from './CostPanel'
@@ -72,6 +73,17 @@ function BatchDetailPage({ id }: { id: string }) {
     loaded.reload()
   }, [livePrinter, loaded])
   usePolling(reloadLive, { enabled: !!followed, busy: livePrinter.loading || loaded.loading })
+  // a batch printed in runs: while a run prints, its printers' live state and the batch (runs end by themselves)
+  const runPrinting = !!b && b.printer === null && (b.runs ?? []).some((r) => r.status === 'printing')
+  const runPrinters = useApiData(
+    (signal) => (runPrinting ? api.getAll<Printer>('/printers/', { signal }) : Promise.resolve([] as Printer[])),
+    [runPrinting],
+  )
+  const reloadRuns = useCallback(() => {
+    runPrinters.reload()
+    loaded.reload()
+  }, [runPrinters, loaded])
+  usePolling(reloadRuns, { enabled: runPrinting, busy: runPrinters.loading || loaded.loading })
 
   /** Show the batch the action returned at once, then read it again from the server. */
   function done(next: Batch, message: string | null) {
@@ -182,6 +194,21 @@ function BatchDetailPage({ id }: { id: string }) {
           batch={b}
           printers={[...(lookups.data?.printers.values() ?? [])]}
           onDone={(next) => (next ? done(next, 'Printer assigned.') : (setNotice('Printer unassigned.'), loaded.reload()))}
+        />
+      )}
+      {inRuns && (
+        <RunsPanel
+          batch={b}
+          printers={
+            new Map([
+              ...(lookups.data?.printers ?? new Map()),
+              ...(runPrinters.data ?? []).map((p) => [p.id, p] as [number, Printer]),
+            ])
+          }
+          onChange={(message) => {
+            setNotice(message)
+            loaded.reload()
+          }}
         />
       )}
       {canRun && !inRuns && b.status === 'planned' && <StartAction batch={b} onDone={(next) => done(next, 'Printing started.')} />}

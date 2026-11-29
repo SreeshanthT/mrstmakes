@@ -19,7 +19,7 @@ class BatchViewSet(
     mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.CreateModelMixin, viewsets.GenericViewSet
 ):
     queryset = (PrintBatch.objects.select_related("printer", "product")
-                .prefetch_related("lithophane_units", "runs__lines", "runs__usages", "assignments__printer")
+                .prefetch_related("lithophane_units", "runs__lines__part", "runs__usages", "assignments__printer")
                 .order_by("-id"))
     serializer_class = BatchSerializer
     search_fields = ["batch_no", "product__sku"]
@@ -110,7 +110,7 @@ class RunViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
     """Print runs (docs/06): listed and read here, started under their batch, finished and cancelled here."""
 
     queryset = (PrintRun.objects.select_related("printer", "batch")
-                .prefetch_related("lines", "usages").order_by("-started_at", "-id"))
+                .prefetch_related("lines__part", "usages").order_by("-started_at", "-id"))
     serializer_class = RunSerializer
     perms_by_action = {"list": "production.view_printbatch", "retrieve": "production.view_printbatch",
                        "finish": "production.run_printbatch", "cancel": "production.run_printbatch",

@@ -9,9 +9,11 @@ from .models import PrintBatch, PrintRun, PrintRunLine, PrintRunSpoolUsage
 
 
 class RunLineSerializer(serializers.ModelSerializer):
+    part_name = serializers.CharField(source="part.name", default=None, read_only=True)
+
     class Meta:
         model = PrintRunLine
-        fields = ["id", "part", "implicit", "object_name", "qty_printed", "qty_skipped", "qty_good", "qty_rejected",
+        fields = ["id", "part", "part_name", "implicit", "object_name", "qty_printed", "qty_skipped", "qty_good", "qty_rejected",
                   "cost", "unit_cost"]
 
 

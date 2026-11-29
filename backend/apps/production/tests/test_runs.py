@@ -99,6 +99,9 @@ class ManualRunTests(DinoFixture, TestCase):
                                   outcome="finished", spools=[{"spool": self.spool, "grams_used": Decimal("5")}], qty=12)
         line = run.lines.get()
         self.assertEqual((line.implicit, line.part, line.qty_printed, line.cost), (True, None, 12, Decimal("5.30")))
+        from apps.production.serializers import RunLineSerializer
+
+        self.assertIsNone(RunLineSerializer(line).data["part_name"])  # the whole product
 
     def test_bad_lines_are_refused(self):
         cat = make_product("CAT-01", name="Cat")
@@ -247,6 +250,7 @@ class RunApiTests(DinoFixture, APITestCase):
         self.assertEqual((res.status_code, res.data["status"], len(res.data["lines"])), (200, "printed", 2), res.data)
         self.assertEqual([r["id"] for r in self.client.get(f"/api/v1/runs/?batch={self.batch.pk}").data["results"]],
                          [rid])
+        self.assertEqual(sorted(ln["part_name"] for ln in res.data["lines"]), ["Head", "Leg"])
         self.assertEqual(self.client.get("/api/v1/runs/?batch=x").data["results"], [])
         self.assertEqual(self.client.get(f"/api/v1/runs/{rid}/").data["outcome"], "finished")
         res = self.client.post(f"/api/v1/runs/{rid}/cancel/")
