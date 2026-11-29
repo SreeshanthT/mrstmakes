@@ -10,6 +10,8 @@ import BatchDetailPage from './pages/batches/BatchDetailPage'
 import BatchesPage from './pages/batches/BatchesPage'
 import PlanBatchPage from './pages/batches/PlanBatchPage'
 import PrintersPage from './pages/printers/PrintersPage'
+import ProductPage from './pages/products/ProductPage'
+import ProductsPage from './pages/products/ProductsPage'
 import SettingsPage from './pages/settings/SettingsPage'
 import SpoolsPage from './pages/spools/SpoolsPage'
 import UsersPage from './pages/users/UsersPage'
@@ -37,6 +39,26 @@ export default function App() {
             }
           />
           <Route path="batches/:id" element={<BatchDetailPage />} />
+          <Route
+            path="products"
+            element={
+              <RequirePerm perm={PERM.viewParts}>
+                <RequirePerm perm={PERM.viewProducts}>
+                  <ProductsPage />
+                </RequirePerm>
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="products/:id"
+            element={
+              <RequirePerm perm={PERM.viewParts}>
+                <RequirePerm perm={PERM.viewProducts}>
+                  <ProductPage />
+                </RequirePerm>
+              </RequirePerm>
+            }
+          />
           <Route
             path="printers"
             element={
