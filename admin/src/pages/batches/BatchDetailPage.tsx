@@ -12,6 +12,7 @@ import { ErrorBanner } from '../../ui/ErrorBanner'
 import { Loading } from '../../ui/Loading'
 import { PageHeader } from '../../ui/Panel'
 import { StatusBadge } from '../../ui/StatusBadge'
+import { AssignPrinters } from './actions/AssignPrinters'
 import { CancelAction, StartAction } from './actions/StartCancel'
 import { FinishForm } from './actions/FinishForm'
 import { CountedQcForm, UnitQcForm } from './actions/QcForm'
@@ -61,7 +62,7 @@ function BatchDetailPage({ id }: { id: string }) {
 
   // while printing on a connected printer: its live state, and the batch itself (the printer may finish it)
   const printerId = b?.printer
-  const followed = b?.status === 'printing' && lookups.data?.printers.get(b.printer)?.connection === 'bambu_lan'
+  const followed = b?.status === 'printing' && b.printer !== null && lookups.data?.printers.get(b.printer)?.connection === 'bambu_lan'
   const livePrinter = useApiData(
     (signal) => (followed && printerId ? api.get<Printer>(`/printers/${printerId}/`, { signal }) : Promise.resolve(null)),
     [followed, printerId],
@@ -101,6 +102,7 @@ function BatchDetailPage({ id }: { id: string }) {
     )
   }
 
+  const inRuns = b.printer === null  // printed in runs on its assigned printers (P1.8)
   const product = lookups.data?.products.get(b.product)
   const madeToOrder = product ? product.tracking_level === 'unit' : b.lithophane_units.length > 0
   return (
@@ -108,7 +110,7 @@ function BatchDetailPage({ id }: { id: string }) {
       <PageHeader title={b.batch_no}>
         <Link to="/batches">Back to batches</Link>
       </PageHeader>
-      <Timeline status={b.status} />
+      <Timeline status={b.status} inRuns={inRuns} />
       {notice && (
         <p className="notice" role="status">
           {notice}
@@ -123,8 +125,12 @@ function BatchDetailPage({ id }: { id: string }) {
           </dd>
         </div>
         <div>
-          <dt>Printer</dt>
-          <dd>{printerCode(lookups.data, b.printer)}</dd>
+          <dt>{inRuns ? 'Printers' : 'Printer'}</dt>
+          <dd>
+            {inRuns
+              ? (b.assignments ?? []).map((a) => a.printer_code).join(', ') || 'None assigned'
+              : printerCode(lookups.data, b.printer)}
+          </dd>
         </div>
         <div>
           <dt>Product</dt>
@@ -171,7 +177,14 @@ function BatchDetailPage({ id }: { id: string }) {
       )}
       {hasReport(b) && <FromPrinter report={b.printer_report as PrinterReport} finishedBy={b.finished_by ?? ''} />}
 
-      {canRun && b.status === 'planned' && <StartAction batch={b} onDone={(next) => done(next, 'Printing started.')} />}
+      {canRun && inRuns && (b.status === 'planned' || b.status === 'in_progress') && (
+        <AssignPrinters
+          batch={b}
+          printers={[...(lookups.data?.printers.values() ?? [])]}
+          onDone={(next) => (next ? done(next, 'Printer assigned.') : (setNotice('Printer unassigned.'), loaded.reload()))}
+        />
+      )}
+      {canRun && !inRuns && b.status === 'planned' && <StartAction batch={b} onDone={(next) => done(next, 'Printing started.')} />}
       {canRun && b.status === 'printing' && <FinishForm key={reportKey(b)} batch={b} onDone={(next) => done(next, 'Printing finished. Next: QC.')} />}
       {canQc &&
         b.status === 'printed' &&
@@ -188,7 +201,7 @@ function BatchDetailPage({ id }: { id: string }) {
         ) : (
           <CountedQcForm batch={b} onDone={qcDone} />
         ))}
-      {canRun && (b.status === 'planned' || b.status === 'printing') && (
+      {canRun && (b.status === 'planned' || b.status === 'printing' || b.status === 'in_progress') && (
         <div className="danger-zone">
           {/* the timeline announces the cancellation, so no notice is added */}
           <CancelAction batch={b} onDone={(next) => done(next, null)} />

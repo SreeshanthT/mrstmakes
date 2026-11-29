@@ -18,7 +18,8 @@ export async function loadLookups(signal: AbortSignal): Promise<Lookups> {
   }
 }
 
-export function printerCode(lookups: Lookups | null, id: number): string {
+export function printerCode(lookups: Lookups | null, id: number | null): string {
+  if (id === null) return '—'
   return lookups?.printers.get(id)?.code ?? `#${id}`
 }
 
