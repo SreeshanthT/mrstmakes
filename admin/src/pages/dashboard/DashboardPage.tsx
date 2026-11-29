@@ -1,7 +1,7 @@
 import { useCallback, useMemo, type ReactNode } from 'react'
 import { Link } from 'react-router'
-import { api, formErrorMessage } from '../../api/client'
-import type { Dashboard, LowSpool, LowStock, Printer, PrintingNow, Product, RejectRate } from '../../api/types'
+import { api, formErrorMessage, type Page } from '../../api/client'
+import type { Dashboard, LowSpool, LowStock, Printer, PrintingNow, Product, RejectRate, Run } from '../../api/types'
 import { useUser } from '../../auth/AuthContext'
 import { can, PERM } from '../../auth/permissions'
 import { formatDateTime, formatDuration, formatGrams, formatMoney } from '../../format'
@@ -44,10 +44,20 @@ export default function DashboardPage() {
     [canSeePrinters],
   )
   const byCode = useMemo(() => new Map((printerList.data ?? []).map((p) => [p.code, p])), [printerList.data])
+  // runs that wait for a person (unknown names or missing figures), for production roles
+  const canSeeRuns = can(useUser(), PERM.viewBatches)
+  const waiting = useApiData(
+    (signal) =>
+      canSeeRuns
+        ? api.get<Page<Run>>('/runs/', { query: { status: 'needs_review' }, signal }).then((p) => p.results)
+        : Promise.resolve([] as Run[]),
+    [canSeeRuns],
+  )
   const liveReload = useCallback(() => {
     dash.reload()
     printerList.reload()
-  }, [dash, printerList])
+    waiting.reload()
+  }, [dash, printerList, waiting])
   // only the production sections change by the second; other roles' dashboards are not polled
   const live = !!(dash.data?.printers || dash.data?.printing_now)
   usePolling(liveReload, { enabled: live, busy: dash.loading || printerList.loading })
@@ -163,6 +173,24 @@ export default function DashboardPage() {
                   },
                 ]}
               />
+            </Card>
+          )}
+
+          {canSeeRuns && (waiting.data ?? []).length > 0 && (
+            <Card title="Runs waiting for a person">
+              <ul className="plain-list">
+                {(waiting.data ?? []).map((r) => (
+                  <li key={r.id}>
+                    <Link to={`/batches/${r.batch}`}>Run {r.id}</Link>{' '}
+                    <span className="badge badge-needs_review">needs review</span>{' '}
+                    <span className="muted">
+                      {(r.printer_report as { unknown_objects?: string[] }).unknown_objects?.length
+                        ? 'unknown object names'
+                        : 'figures to confirm'}
+                    </span>
+                  </li>
+                ))}
+              </ul>
             </Card>
           )}
 

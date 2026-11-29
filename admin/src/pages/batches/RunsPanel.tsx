@@ -9,6 +9,8 @@ import { ErrorBanner } from '../../ui/ErrorBanner'
 import { StatusBadge } from '../../ui/StatusBadge'
 import { LiveProgress } from '../printers/live'
 import { RunFinishForm } from './RunFinishForm'
+import { RunQcForm } from './RunQcForm'
+import { RunReview } from './RunReview'
 
 const OUTCOME: Record<string, string> = { finished: 'Finished', failed: 'Failed', stopped: 'Stopped' }
 
@@ -34,6 +36,8 @@ export function RunsPanel({
 }) {
   const user = useUser()
   const canRun = can(user, PERM.runBatch)
+  const canQc = can(user, PERM.qcBatch)
+  const lithophane = batch.lithophane_units.length > 0
   const showCost = can(user, PERM.viewCosts)
   const [finishing, setFinishing] = useState<number | null>(null)
   const [error, setError] = useState<unknown>(null)
@@ -131,6 +135,22 @@ export function RunsPanel({
                     {formatMoney(r.wear_cost)}
                   </div>
                 )}
+                {canRun && r.status === 'needs_review' && (
+                  <>
+                    <RunReview run={r} productId={batch.product} onDone={() => onChange('Parts saved.')} />
+                    {finishing !== r.id && (
+                      <Button variant="secondary" onClick={() => setFinishing(r.id)}>
+                        Finish run<span className="visually-hidden"> {r.id}</span>
+                      </Button>
+                    )}
+                  </>
+                )}
+                {canQc && r.status === 'printed' &&
+                  (lithophane ? (
+                    <p className="muted">Lithophane runs are checked unit by unit when the batch closes.</p>
+                  ) : (
+                    <RunQcForm run={r} onDone={() => onChange('QC saved. Nothing moves to stock until the batch closes.')} />
+                  ))}
                 {canRun && r.status === 'printing' && finishing !== r.id && (
                   <div className="action-row">
                     <Button variant="secondary" onClick={() => setFinishing(r.id)}>

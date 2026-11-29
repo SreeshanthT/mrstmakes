@@ -55,7 +55,7 @@ describe('runs on the batch page', () => {
     const run = await screen.findByRole('listitem', { name: 'Run 31' })
     expect(within(run).getByText('A1-01')).toBeInTheDocument()
     expect(within(run).getByText('Filament: spool #5 60 g')).toBeInTheDocument()
-    const leg = within(run).getByText('Leg').closest('tr')!
+    const leg = within(within(run).getByRole('table', { name: 'Pieces of run 31' })).getByText('Leg').closest('tr')!
     expect(within(leg).getAllByRole('cell').map((c) => c.textContent)).toEqual(['Leg', '8', '1', '—', '—', '₹18.53'])
     expect(within(run).getByText(/Cost: filament ₹54.00/)).toBeInTheDocument()
   })

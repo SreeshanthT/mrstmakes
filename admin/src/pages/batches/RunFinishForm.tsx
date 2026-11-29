@@ -51,12 +51,14 @@ export function RunFinishForm({
   const pieceProblem = [...Object.values(pieces), qty].some((v) => v.trim() !== '' && !/^\d+$/.test(v.trim()))
     ? 'Pieces are whole numbers (0 or more).'
     : null
-  const used = rows.filter((r) => r.spool || r.grams)
+  // a run waiting for a person whose filament the printer already gave: only the pieces are missing
+  const taken = run.status === 'needs_review' && run.usages.length > 0
+  const used = taken ? [] : rows.filter((r) => r.spool || r.grams)
   const rowProblem = used.some((r) => !r.spool || !(Number(r.grams) > 0))
     ? 'Each spool row needs a spool and the grams used (more than 0).'
     : new Set(used.map((r) => r.spool)).size !== used.length
       ? 'A spool is listed twice.'
-      : outcome === 'finished' && used.length === 0
+      : outcome === 'finished' && used.length === 0 && !taken
         ? 'Enter the grams used for at least one spool.'
         : null
 
@@ -70,7 +72,11 @@ export function RunFinishForm({
       outcome,
       spools: used.map((r) => ({ spool_id: Number(r.spool), grams_used: r.grams.trim() })),
     }
-    if (active.length) {
+    const anyPieces = active.length ? Object.values(pieces).some((v) => v.trim() !== '') : qty.trim() !== ''
+    const keepLines = run.status === 'needs_review' && !anyPieces
+    if (keepLines) {
+      // the lines already on the run stay (resolved names, the printer's counts)
+    } else if (active.length) {
       body.lines = active
         .filter((p) => pieces[p.id] !== undefined && pieces[p.id].trim() !== '')
         .map((p) => ({ part: p.id, qty_printed: Number(pieces[p.id]) }))
@@ -101,6 +107,11 @@ export function RunFinishForm({
           </select>
         </Field>
       </div>
+      {taken ? (
+        <p className="muted">
+          Filament from the printer: {run.usages.map((u) => `spool #${u.spool} ${Number(u.grams_used)} g`).join(', ')}.
+        </p>
+      ) : (
       <fieldset className="spool-rows">
         <legend>Filament used</legend>
         {spools.error ? <ErrorBanner message={formErrorMessage(spools.error)} onRetry={spools.reload} /> : null}
@@ -133,8 +144,12 @@ export function RunFinishForm({
         {rowProblem && <p className="field-error">{rowProblem}</p>}
         {fieldErrors(error, 'spools').length > 0 && <p className="field-error">{fieldErrors(error, 'spools').join(' ')}</p>}
       </fieldset>
+      )}
       <fieldset className="spool-rows">
         <legend>Pieces off the plate</legend>
+        {run.status === 'needs_review' && run.lines.length > 0 && (
+          <p className="muted">Leave these empty to keep the pieces already on the run.</p>
+        )}
         {parts.error ? (
           <ErrorBanner message={formErrorMessage(parts.error)} onRetry={parts.reload} />
         ) : !parts.data ? (
