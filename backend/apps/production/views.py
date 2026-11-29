@@ -175,12 +175,17 @@ class WasteReportView(APIView):
 
         params = request.query_params
         today = timezone.localdate()
-        try:
-            date_from = datetime.date.fromisoformat(params["from"]) if params.get("from") else today.replace(day=1)
-            date_to = datetime.date.fromisoformat(params["to"]) if params.get("to") else today
-        except ValueError:
-            raise DomainError("validation_error", "Some inputs are not valid", {"from": ["Use YYYY-MM-DD."]},
-                              status_code=400) from None
+        dates = {}
+        for name, default in (("from", today.replace(day=1)), ("to", today)):
+            try:
+                dates[name] = datetime.date.fromisoformat(params[name]) if params.get(name) else default
+            except ValueError:
+                raise DomainError("validation_error", "Some inputs are not valid", {name: ["Use YYYY-MM-DD."]},
+                                  status_code=400) from None
+            if not datetime.date(2000, 1, 1) <= dates[name] <= datetime.date(2999, 12, 31):
+                raise DomainError("validation_error", "Some inputs are not valid", {name: ["Out of range."]},
+                                  status_code=400)
+        date_from, date_to = dates["from"], dates["to"]
         if date_from > date_to:
             raise DomainError("validation_error", "Some inputs are not valid", {"from": ["After 'to'."]},
                               status_code=400)

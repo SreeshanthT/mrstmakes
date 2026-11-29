@@ -22,7 +22,6 @@ class WasteReportTests(SummaryFixture, TestCase):
         r1 = self.run_qc(4, 8, good_legs=6, at=0)  # 2 legs rejected
         self.run_qc(4, 8, at=1, outcome="failed")  # the whole run
         leg = r1.lines.get(part=self.parts["Leg"])
-        PrintRun.objects.filter(pk=r1.pk)  # skipped legs on another run
         r3 = self.start(self.a2, self.t0 + timedelta(hours=3))
         r3 = self.finish(r3, hours=1, lines=self.lines(0, 8))
         r3.lines.filter(part=self.parts["Leg"]).update(qty_skipped=1)
@@ -54,6 +53,68 @@ class WasteReportTests(SummaryFixture, TestCase):
         self.assertNotEqual(services.waste_report(*self.period(), product=self.dino)["total"], "0.00")
 
 
+class WasteFollowUps(SummaryFixture, TestCase):
+    """From the #112 review: the report and the batch cost agree run by run."""
+
+    def test_a_batch_level_batch_of_a_product_with_parts_is_not_waste(self):
+        from apps.core.tests.factories import finished_batch_lot, make_printer, make_spool
+
+        finished_batch_lot(self.owner, self.dino, make_printer("A1-60"), make_spool(), qty=10, good=10)
+        today = timezone.localdate()
+        report = services.waste_report(today - timedelta(days=1), today)
+        self.assertEqual((report["total"], report["failed_runs"]), ("0.00", []))
+
+    def test_report_and_batch_cost_agree(self):
+        self.run_qc(4, 8, good_legs=6, at=0)
+        self.run_qc(4, 8, at=1, outcome="failed")
+        cost = services.batch_costing(self.batch)
+        today = timezone.localdate()
+        self.assertEqual(services.waste_report(today - timedelta(days=1), today)["total"], cost["waste"])
+
+    def test_a_cancelled_run_is_left_out_and_a_stopped_run_is_whole(self):
+        cancelled = self.start(self.a2)
+        services.cancel_run(actor=self.owner, run_id=cancelled.pk)
+        stopped = self.run_qc(4, 8, at=0, outcome="failed")
+        PrintRun.objects.filter(pk=stopped.pk).update(outcome="stopped")
+        today = timezone.localdate()
+        report = services.waste_report(today - timedelta(days=1), today)
+        self.assertEqual(report["failed_runs"][0]["failed_runs"], 1)
+
+    def test_the_ist_day_boundary(self):
+        from zoneinfo import ZoneInfo
+
+        run = self.run_qc(4, 8, good_legs=6, at=0)
+        day = timezone.localdate() - timedelta(days=5)
+        late = timezone.datetime.combine(day, timezone.datetime.min.time(), tzinfo=ZoneInfo("Asia/Kolkata"))
+        PrintRun.objects.filter(pk=run.pk).update(started_at=late - timedelta(hours=2),
+                                                  ended_at=late - timedelta(minutes=1))  # 23:59 IST the day before
+        self.assertEqual(services.waste_report(day, day)["total"], "0.00")
+        self.assertNotEqual(services.waste_report(day - timedelta(days=1), day - timedelta(days=1))["total"], "0.00")
+
+    def test_a_lithophane_reject_is_waste(self):
+        from apps.production.tests.test_lithophane_batches import LithophaneBatchFixture
+        from apps.core.tests.factories import make_printer
+        from apps.sales.models import Channel, Customer
+
+        helper = LithophaneBatchFixture()
+        helper.owner, helper.whatsapp = self.owner, Channel.objects.get(code="whatsapp")
+        helper.customer = Customer.objects.create(name="Anu")
+        helper.litho = make_product("LTH-A5", name="Lithophane A5", tracking_level="unit")
+        _, units = helper.units(2)
+        batch = services.plan_batch(actor=self.owner, product=helper.litho, lithophane_units=[u.pk for u in units])
+        printer = make_printer("A1-61")
+        services.assign_printer(actor=self.owner, printer_id=printer.pk, batch_id=batch.pk)
+        run = services.start_run(actor=self.owner, batch_id=batch.pk, printer_id=printer.pk,
+                                 started_at=timezone.now() - timedelta(hours=2))
+        services.finish_run(actor=self.owner, run_id=run.pk, ended_at=run.started_at + timedelta(hours=1),
+                            outcome="finished", spools=[{"spool": self.spool, "grams_used": Decimal("20")}])
+        services.qc_batch(actor=self.owner, batch_id=batch.pk, rejected_units=[units[0].pk])
+        today = timezone.localdate()
+        report = services.waste_report(today - timedelta(days=1), today, product=helper.litho)
+        self.assertEqual(report["total"], services.batch_costing(batch)["waste"])
+        self.assertNotEqual(report["total"], "0.00")
+
+
 class WasteApiTests(SummaryFixture, APITestCase):
     def test_owner_reads_the_report_and_others_do_not(self):
         self.run_qc(4, 8, good_legs=6)
@@ -61,7 +122,8 @@ class WasteApiTests(SummaryFixture, APITestCase):
         res = self.client.get("/api/v1/reports/waste/")
         self.assertEqual(res.status_code, 200, res.data)
         self.assertNotEqual(res.data["total"], "0.00")
-        for bad in ("?from=yesterday", "?from=2026-12-02&to=2026-12-01", "?product=999999", "?product=x"):
+        for bad in ("?from=yesterday", "?from=2026-12-02&to=2026-12-01", "?product=999999", "?product=x",
+                    "?to=9999-12-31"):
             with self.subTest(bad):
                 self.assertEqual(self.client.get(f"/api/v1/reports/waste/{bad}").status_code, 400)
         dash = self.client.get("/api/v1/dashboard/").data["waste"]
