@@ -12,14 +12,11 @@ import { PageHeader } from '../../ui/Panel'
 import { StatusBadge } from '../../ui/StatusBadge'
 import { Table, type Column } from '../../ui/Table'
 import { Tabs } from '../../ui/Tabs'
-import { loadLookups, printerCode, productLabel } from './lookups'
+import { loadLookups, productLabel } from './lookups'
 
 const STATUSES: { value: BatchStatus | ''; label: string }[] = [
   { value: '', label: 'All' },
   { value: 'planned', label: 'Planned' },
-  { value: 'printing', label: 'Printing' },
-  { value: 'printed', label: 'Printed' },
-  { value: 'qc_done', label: 'QC done' },
   { value: 'in_progress', label: 'In progress' },
   { value: 'closed', label: 'Closed' },
   { value: 'cancelled', label: 'Cancelled' },
@@ -58,16 +55,14 @@ export default function BatchesPage() {
     },
     {
       key: 'printer',
-      header: 'Printer',
-      // a batch printed in runs: the printers assigned to it
-      render: (b) =>
-        b.printer === null ? (b.assignments ?? []).map((a) => a.printer_code).join(', ') || '—' : printerCode(lookups.data, b.printer),
+      header: 'Printers',
+      render: (b) => (b.assignments ?? []).map((a) => a.printer_code).join(', ') || '—',
     },
     { key: 'product', header: 'Product', render: (b) => productLabel(lookups.data, b.product) },
     { key: 'status', header: 'Status', render: (b) => <StatusBadge status={b.status} /> },
     { key: 'planned', header: 'Planned', align: 'right', render: (b) => b.qty_planned },
-    { key: 'good', header: 'Good', align: 'right', render: (b) => (b.status === 'qc_done' ? b.qty_good : '—') },
-    { key: 'rejected', header: 'Rejected', align: 'right', render: (b) => (b.status === 'qc_done' ? b.qty_rejected : '—') },
+    { key: 'good', header: 'Good', align: 'right', render: (b) => (b.status === 'closed' ? b.qty_good : '—') },
+    { key: 'rejected', header: 'Rejected', align: 'right', render: (b) => (b.status === 'closed' ? b.qty_rejected : '—') },
     { key: 'started', header: 'Started', render: (b) => formatDateTime(b.started_at) },
     { key: 'ended', header: 'Ended', render: (b) => formatDateTime(b.ended_at) },
   ]

@@ -8,17 +8,11 @@ from apps.core.models import TimeStamped
 class PrintBatch(TimeStamped):
     class Status(models.TextChoices):
         PLANNED = "planned"
-        IN_PROGRESS = "in_progress"  # P1.8: printed in runs (PrintRun)
-        PRINTING = "printing"  # older batches, printed as a whole
-        PRINTED = "printed"
-        QC_DONE = "qc_done"
-        CLOSED = "closed"  # P1.8: complete products in stock
+        IN_PROGRESS = "in_progress"  # printed in runs (PrintRun) on its assigned printers
+        CLOSED = "closed"  # complete products in stock
         CANCELLED = "cancelled"
 
     batch_no = models.CharField(max_length=30, unique=True)
-    # older batches only; from P1.8 printers are assigned (PrinterAssignment) and each print is a PrintRun
-    printer = models.ForeignKey("catalog.Printer", on_delete=models.PROTECT, related_name="batches", null=True,
-                                blank=True)
     product = models.ForeignKey("catalog.Product", on_delete=models.PROTECT, related_name="batches")
     qty_planned = models.PositiveIntegerField()
     qty_good = models.PositiveIntegerField(default=0)
@@ -26,28 +20,17 @@ class PrintBatch(TimeStamped):
     status = models.CharField(max_length=12, choices=Status.choices, default=Status.PLANNED)
     started_at = models.DateTimeField(null=True, blank=True)
     ended_at = models.DateTimeField(null=True, blank=True)
-    electricity_rate = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True)
-    filament_cost = models.DecimalField(max_digits=12, decimal_places=2, default=0)
-    electricity_cost = models.DecimalField(max_digits=12, decimal_places=2, default=0)
-    wear_rate = models.DecimalField(max_digits=16, decimal_places=4, null=True, blank=True)  # per hour, at start
-    wear_cost = models.DecimalField(max_digits=12, decimal_places=2, default=0)
-    # set when a batch printed in runs closes: product cost + waste per product (docs/05), for the price
+    # set when the batch closes: product cost + waste per product (docs/05), for the price; a lithophane
+    # batch leaves it empty (its cost per good unit is the batch cost / good units)
     cost_per_good_unit = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
-    # following a connected printer (docs/04 "Batches follow the printer")
-    job_name = models.CharField(max_length=255, blank=True)  # the printer job linked to this batch
-    job_file = models.CharField(max_length=255, blank=True)
-    slot_spools = models.JSONField(default=dict, blank=True)  # {"<slicer filament number>": spool id}, set at start
-    printer_report = models.JSONField(default=dict, blank=True)  # what the printer said at the end
-    finished_by = models.CharField(max_length=8, blank=True)  # "manual" or "printer"
 
     class Meta:
         permissions = [("run_printbatch", "Can start, finish and cancel print batches"),
                        ("qc_printbatch", "Can record QC for print batches")]
-        indexes = [models.Index(fields=["status", "printer"])]
+        indexes = [models.Index(fields=["status"], name="batch_status_idx")]
         constraints = [
             models.CheckConstraint(
-                condition=models.Q(status__in=["planned", "in_progress", "printing", "printed", "qc_done", "closed",
-                                               "cancelled"]),
+                condition=models.Q(status__in=["planned", "in_progress", "closed", "cancelled"]),
                 name="batch_status_valid",
             ),
             models.CheckConstraint(
@@ -61,18 +44,6 @@ class PrintBatch(TimeStamped):
 
     def __str__(self):
         return self.batch_no
-
-
-class BatchSpoolUsage(models.Model):
-    batch = models.ForeignKey(PrintBatch, on_delete=models.CASCADE, related_name="usages")
-    spool = models.ForeignKey("catalog.FilamentSpool", on_delete=models.PROTECT, related_name="usages")
-    grams_used = models.DecimalField(max_digits=8, decimal_places=2)
-
-    class Meta:
-        constraints = [
-            models.UniqueConstraint(fields=["batch", "spool"], name="usage_unique_batch_spool"),
-            models.CheckConstraint(condition=models.Q(grams_used__gt=0), name="usage_grams_positive"),
-        ]
 
 
 class PrinterAssignment(models.Model):

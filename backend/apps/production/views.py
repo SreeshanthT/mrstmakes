@@ -10,22 +10,21 @@ from apps.inventory.serializers import LotSerializer, PartLotSerializer
 from . import services
 from .models import PrintBatch, PrintRun
 from .serializers import (
-    AssignSerializer, BatchCreateSerializer, CloseSerializer, BatchSerializer, FinishSerializer, QcSerializer, RunFinishSerializer,
-    ResolveSerializer, RunQcSerializer, RunSerializer, RunStartSerializer, StartSerializer,
+    AssignSerializer, BatchCreateSerializer, BatchSerializer, CloseSerializer, QcSerializer, ResolveSerializer,
+    RunFinishSerializer, RunQcSerializer, RunSerializer, RunStartSerializer,
 )
 
 
 class BatchViewSet(
     mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.CreateModelMixin, viewsets.GenericViewSet
 ):
-    queryset = (PrintBatch.objects.select_related("printer", "product")
+    queryset = (PrintBatch.objects.select_related("product")
                 .prefetch_related("lithophane_units", "runs__lines__part", "runs__usages", "assignments__printer")
                 .order_by("-id"))
     serializer_class = BatchSerializer
     search_fields = ["batch_no", "product__sku"]
     perms_by_action = {
         **crud_perms("production", "printbatch", read_only=True), "create": "production.add_printbatch",
-        "start": "production.run_printbatch", "finish": "production.run_printbatch",
         "cancel": "production.run_printbatch", "qc": "production.qc_printbatch",
         "cost": ("production.view_printbatch", VIEW_COSTS), "summary": "production.view_printbatch",
         "assign_printer": "production.run_printbatch", "runs": "production.run_printbatch",
@@ -62,26 +61,16 @@ class BatchViewSet(
                         status=201)
 
     @action(detail=True, methods=["post"])
-    def start(self, request, pk=None):
-        data = StartSerializer(data=request.data)
-        data.is_valid(raise_exception=True)
-        slot_spools = {r["slot"]: r["spool"].pk for r in data.validated_data.get("spools", [])}
-        batch = services.start_batch(actor=request.user, batch_id=pk, slot_spools=slot_spools)
-        return Response(BatchSerializer(batch, context={"request": request}).data)
-
-    @action(detail=True, methods=["post"])
-    def finish(self, request, pk=None):
-        data = FinishSerializer(data=request.data)
-        data.is_valid(raise_exception=True)
-        batch = services.finish_batch(actor=request.user, batch_id=pk, **data.validated_data)
-        return Response(BatchSerializer(batch, context={"request": request}).data)
-
-    @action(detail=True, methods=["post"])
     def qc(self, request, pk=None):
+        if {"qty_good", "qty_rejected"} & set(request.data):  # an old client: never close with every unit passed
+            raise DomainError("unit_qc_required", "Lithophane batches are checked per unit: send rejected_units",
+                              status_code=400)
         data = QcSerializer(data=request.data)
         data.is_valid(raise_exception=True)
-        batch, lot = services.qc_batch(actor=request.user, batch_id=pk, **data.validated_data)
-        return Response({"batch": BatchSerializer(batch, context={"request": request}).data, "lot": LotSerializer(lot, context={"request": request}).data if lot else None})
+        batch = services.qc_batch(actor=request.user, batch_id=pk, **data.validated_data)
+        # a lithophane batch: no stock lot, each unit belongs to its order
+        return Response({"batch": BatchSerializer(self.queryset.get(pk=batch.pk), context={"request": request}).data,
+                         "lot": None})
 
     @action(detail=True, methods=["post"])
     def cancel(self, request, pk=None):

@@ -67,7 +67,7 @@ A product can be made of parts, each with how many go into one product. For exam
 ### Plan, assign, print
 
 1. **Plan.** The batch gets a product and a target quantity, and a number like `MSM-20261128-01`. No printer is chosen yet.
-2. **Assign.** Before printing, a printer is assigned to the batch ("A1-01 now prints for MSM-20261128-01"), with the spool that feeds each filament number of the sliced job. A printer works for one batch at a time; a batch can have several printers at once. Assigning the printer to another batch moves it. A closed or cancelled batch has no printers, and a printer that is made inactive leaves its batch. While a printer is assigned it cannot print a batch planned on it as a whole (the older path), so one print is never counted twice.
+2. **Assign.** Before printing, a printer is assigned to the batch ("A1-01 now prints for MSM-20261128-01"), with the spool that feeds each filament number of the sliced job. A printer works for one batch at a time; a batch can have several printers at once. Assigning the printer to another batch moves it. A closed or cancelled batch has no printers, and a printer that is made inactive leaves its batch.
 3. **Print runs.** Every print on an assigned printer is a run of that batch. On a connected printer the run is recorded by itself (next section). On a printer without a connection, or when the bridge is down, the run is started (on a printer assigned to the batch) and finished by hand with the same figures: end time, finished or failed, grams per spool, and how many pieces of each part came off the plate.
 4. **QC per run.** People count the good and rejected pieces of each part on the run. A failed or stopped run is all rejected. QC moves no stock.
 5. **Summary.** The batch shows, per part: needed (qty per product × target), printed, good, rejected, still to print, and good pieces already in parts stock. Complete products = the lowest of `good pieces ÷ qty per product` over the parts. Example, target 20: Head 22, Body 20, Tail 18, Leg 76 good gives 18 complete Dinos (Tail is short), with Tail 2 and Leg 4 still to print.
@@ -75,7 +75,7 @@ A product can be made of parts, each with how many go into one product. For exam
 
 The rule stays: only pieces that pass QC reach stock, products and parts alike.
 
-Lithophanes print through runs too. Their QC stays per unit: the units QC (each unit `qc_done` or `rejected`) also finishes the runs and closes the batch, and no stock lot is ever created. Rejected units count as waste. When units were printed in several runs, the batch's counts are kept on its last run, so the per-printer reject rate charges that run's printer.
+Lithophanes print through runs too. Their QC stays per unit: the units QC (each unit `qc_done` or `rejected`) also finishes the runs and closes the batch, and no stock lot is ever created. Rejected units count as waste. When units were printed in several runs, a failed or stopped run is all rejected, and the units judged are kept on the finished runs, newest first, so the per-printer reject rate charges those printers.
 
 ### Cost and waste
 

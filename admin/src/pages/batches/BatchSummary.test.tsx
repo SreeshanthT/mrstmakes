@@ -33,7 +33,7 @@ const COST = {
 
 function batch(over: Partial<Batch> = {}): Batch {
   return {
-    id: 9, batch_no: 'MSM-20261129-01', printer: null, product: 10, qty_planned: 4, qty_good: 0, qty_rejected: 0,
+    id: 9, batch_no: 'MSM-20261129-01', product: 10, qty_planned: 4, qty_good: 0, qty_rejected: 0,
     status: 'in_progress', started_at: null, ended_at: null, lithophane_units: [], assignments: [], runs: [DONE], ...over,
   }
 }

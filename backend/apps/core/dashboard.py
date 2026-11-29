@@ -108,9 +108,9 @@ def low_spools():
 
 
 def reject_rate(now=None):
-    """Rejected pieces per printer, over the QC'd runs that ended in the window (P1.8: in pieces, by the
-    run's printer; older batches count through their mirrored runs)."""
-    from apps.production.models import PrintBatch, PrintRunLine
+    """Rejected pieces per printer, over the QC'd runs that ended in the window (in pieces, by the run's
+    printer)."""
+    from apps.production.models import PrintRunLine
 
     since = (now or timezone.now()) - REJECT_WINDOW
     totals: dict = {}
@@ -118,15 +118,6 @@ def reject_rate(now=None):
               .values(printer__code=F("run__printer__code"))
               .annotate(batches=Count("run__batch", distinct=True), good=Sum("qty_good"), rejected=Sum("qty_rejected"))):
         totals[r["printer__code"]] = r
-    # a batch printed as a whole whose runs have no lines (a product with parts): its own counts
-    for r in (PrintBatch.objects.filter(status=PrintBatch.Status.QC_DONE, ended_at__gte=since, printer__isnull=False)
-              .exclude(runs__lines__isnull=False)
-              .values("printer__code").annotate(batches=Count("id"), good=Sum("qty_good"), rejected=Sum("qty_rejected"))):
-        row = totals.setdefault(r["printer__code"], {"printer__code": r["printer__code"], "batches": 0, "good": 0,
-                                                    "rejected": 0})
-        row["batches"] += r["batches"]
-        row["good"] = (row["good"] or 0) + (r["good"] or 0)
-        row["rejected"] = (row["rejected"] or 0) + (r["rejected"] or 0)
     rows = [totals[k] for k in sorted(totals)]
     result = []
     for r in rows:

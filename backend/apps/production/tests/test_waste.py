@@ -56,14 +56,6 @@ class WasteReportTests(SummaryFixture, TestCase):
 class WasteFollowUps(SummaryFixture, TestCase):
     """From the #112 review: the report and the batch cost agree run by run."""
 
-    def test_a_batch_level_batch_of_a_product_with_parts_is_not_waste(self):
-        from apps.core.tests.factories import finished_batch_lot, make_printer, make_spool
-
-        finished_batch_lot(self.owner, self.dino, make_printer("A1-60"), make_spool(), qty=10, good=10)
-        today = timezone.localdate()
-        report = services.waste_report(today - timedelta(days=1), today)
-        self.assertEqual((report["total"], report["failed_runs"]), ("0.00", []))
-
     def test_report_and_batch_cost_agree(self):
         self.run_qc(4, 8, good_legs=6, at=0)
         self.run_qc(4, 8, at=1, outcome="failed")

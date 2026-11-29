@@ -26,7 +26,7 @@ const PRINTING: Run = { ...PRINTED, id: 32, printer: 2, status: 'printing', outc
 
 function batch(over: Partial<Batch> = {}): Batch {
   return {
-    id: 9, batch_no: 'MSM-20261129-01', printer: null, product: 10, qty_planned: 10, qty_good: 0, qty_rejected: 0,
+    id: 9, batch_no: 'MSM-20261129-01', product: 10, qty_planned: 10, qty_good: 0, qty_rejected: 0,
     status: 'in_progress', started_at: null, ended_at: null, lithophane_units: [],
     assignments: [{ printer: 1, printer_code: 'A1-01', slot_spools: {}, assigned_at: '' }, { printer: 2, printer_code: 'A1-02', slot_spools: {}, assigned_at: '' }],
     runs: [PRINTED, PRINTING], ...over,

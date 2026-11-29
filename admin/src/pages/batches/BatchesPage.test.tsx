@@ -17,9 +17,9 @@ const LITHO: Product = { ...DINO, id: 11, sku: 'LTH-A5', name: 'Lithophane A5', 
 
 function batch(over: Partial<Batch>): Batch {
   return {
-    id: 1, batch_no: 'MSM-20261125-P1-01', printer: 1, product: 10, qty_planned: 10, qty_good: 9, qty_rejected: 1,
-    status: 'qc_done', started_at: '2026-11-25T04:30:00Z', ended_at: '2026-11-25T06:30:00Z', lithophane_units: [],
-    ...over,
+    id: 1, batch_no: 'MSM-20261125-P1-01', product: 10, qty_planned: 10, qty_good: 9, qty_rejected: 1,
+    status: 'closed', started_at: '2026-11-25T04:30:00Z', ended_at: '2026-11-25T06:30:00Z', lithophane_units: [],
+    assignments: [{ printer: 1, printer_code: 'A1-01', slot_spools: {}, assigned_at: '2026-11-25T04:00:00Z' }], ...over,
   }
 }
 
@@ -35,8 +35,8 @@ describe('batches list', () => {
       ...LOOKUPS,
       'GET /batches/': (call) => ({
         body: page(
-          call.query.get('status') === 'printing'
-            ? [batch({ id: 2, batch_no: 'MSM-20261125-P2-01', printer: 2, status: 'printing', ended_at: null })]
+          call.query.get('status') === 'in_progress'
+            ? [batch({ id: 2, batch_no: 'MSM-20261125-02', status: 'in_progress', ended_at: null, assignments: [] })]
             : [batch({})],
         ),
       }),
@@ -45,12 +45,12 @@ describe('batches list', () => {
     const row = (await screen.findByText('MSM-20261125-P1-01')).closest('tr')!
     expect(within(row).getByText('A1-01')).toBeInTheDocument()
     expect(within(row).getByText('DSK-001 Desk dino')).toBeInTheDocument()
-    expect(within(row).getByText('qc done')).toBeInTheDocument()
+    expect(within(row).getByText('closed')).toBeInTheDocument()
 
-    await user.click(screen.getByRole('link', { name: 'Printing' }))
-    expect(await screen.findByText('MSM-20261125-P2-01')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Printing' })).toHaveAttribute('aria-current', 'page')
-    expect(calls.filter((c) => c.path === '/batches/').at(-1)!.query.get('status')).toBe('printing')
+    await user.click(screen.getByRole('link', { name: 'In progress' }))
+    expect(await screen.findByText('MSM-20261125-02')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'In progress' })).toHaveAttribute('aria-current', 'page')
+    expect(calls.filter((c) => c.path === '/batches/').at(-1)!.query.get('status')).toBe('in_progress')
   })
 
   it('offers the first page when a page is out of range', async () => {
@@ -96,15 +96,13 @@ describe('plan batch', () => {
       'GET /batches/7/': { body: created },
     })
     const { user } = renderApp('/batches/new', { token: 't' })
-    const printer = await screen.findByLabelText('Printer')
-    expect(within(printer).queryByText(/OLD-01/)).not.toBeInTheDocument() // inactive printers are hidden
-    await user.selectOptions(printer, '1')
+    await screen.findByLabelText('Product')
     await user.selectOptions(screen.getByLabelText('Product'), '10')
-    await user.type(screen.getByLabelText('Quantity on the plate'), '12')
+    await user.type(screen.getByLabelText('Target quantity'), '12')
     await user.click(screen.getByRole('button', { name: 'Plan batch' }))
 
     expect(await screen.findByRole('heading', { name: 'MSM-20261125-P1-02' })).toBeInTheDocument()
-    expect(calls.find((c) => c.method === 'POST')!.body).toEqual({ printer: 1, product: 10, qty_planned: 12 })
+    expect(calls.find((c) => c.method === 'POST')!.body).toEqual({ product: 10, qty_planned: 12 })
   })
 
   it('picks lithophane units instead of a quantity', async () => {
@@ -121,9 +119,9 @@ describe('plan batch', () => {
       'GET /batches/8/': { body: created },
     })
     const { user } = renderApp('/batches/new', { token: 't' })
-    await user.selectOptions(await screen.findByLabelText('Printer'), '1')
+    await screen.findByLabelText('Product')
     await user.selectOptions(screen.getByLabelText('Product'), '11')
-    expect(screen.queryByLabelText('Quantity on the plate')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Target quantity')).not.toBeInTheDocument()
     const picker = await screen.findByRole('group', { name: 'Lithophane units on this plate' })
     expect(within(picker).getByText('reprint')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Plan batch' })).toBeDisabled()
@@ -133,7 +131,7 @@ describe('plan batch', () => {
 
     expect(await screen.findByRole('heading', { name: 'MSM-20261125-P1-03' })).toBeInTheDocument()
     expect(calls.find((c) => c.path === '/lithophane/')!.query.get('plannable_for')).toBe('11')
-    expect(calls.find((c) => c.method === 'POST')!.body).toEqual({ printer: 1, product: 11, lithophane_units: [21, 22] })
+    expect(calls.find((c) => c.method === 'POST')!.body).toEqual({ product: 11, lithophane_units: [21, 22] })
   })
 
   it('shows API errors on the right input or in the banner', async () => {
@@ -142,11 +140,11 @@ describe('plan batch', () => {
     })
     mockApi({ 'GET /me/': { body: OWNER }, ...LOOKUPS, 'POST /batches/': () => answer })
     const { user } = renderApp('/batches/new', { token: 't' })
-    await user.selectOptions(await screen.findByLabelText('Printer'), '2')
+    await screen.findByLabelText('Product')
     await user.selectOptions(screen.getByLabelText('Product'), '10')
-    await user.type(screen.getByLabelText('Quantity on the plate'), '0')
+    await user.type(screen.getByLabelText('Target quantity'), '0')
     await user.click(screen.getByRole('button', { name: 'Plan batch' }))
-    expect(await screen.findByLabelText('Quantity on the plate')).toHaveAccessibleDescription(/greater than or equal to 1/)
+    expect(await screen.findByLabelText('Target quantity')).toHaveAccessibleDescription(/greater than or equal to 1/)
 
     answer = apiError(409, 'batch_no_unavailable', 'Could not issue a batch number; try again')
     await user.click(screen.getByRole('button', { name: 'Plan batch' }))
@@ -172,7 +170,7 @@ describe('plan batch', () => {
       },
     })
     const { user } = renderApp('/batches/new', { token: 't' })
-    await user.selectOptions(await screen.findByLabelText('Printer'), '1')
+    await screen.findByLabelText('Product')
     await user.selectOptions(screen.getByLabelText('Product'), '11')
     await user.click(await screen.findByRole('checkbox', { name: /LP-0001/ }))
     await user.click(screen.getByRole('button', { name: 'Plan batch of 1' }))
@@ -202,7 +200,7 @@ describe('plan batch', () => {
       }),
     })
     const { user } = renderApp('/batches/new', { token: 't' })
-    await user.selectOptions(await screen.findByLabelText('Printer'), '1')
+    await screen.findByLabelText('Product')
     await user.selectOptions(screen.getByLabelText('Product'), '11')
     await user.click(await screen.findByRole('checkbox', { name: /LP-0001/ }))
     await user.click(screen.getByRole('button', { name: 'Plan batch of 1' }))
@@ -239,10 +237,10 @@ describe('plan batch', () => {
   it('needs a quantity before planning a stock product', async () => {
     mockApi({ 'GET /me/': { body: OWNER }, ...LOOKUPS })
     const { user } = renderApp('/batches/new', { token: 't' })
-    await user.selectOptions(await screen.findByLabelText('Printer'), '1')
+    await screen.findByLabelText('Product')
     await user.selectOptions(screen.getByLabelText('Product'), '10')
     expect(screen.getByRole('button', { name: 'Plan batch' })).toBeDisabled()
-    await user.type(screen.getByLabelText('Quantity on the plate'), '3')
+    await user.type(screen.getByLabelText('Target quantity'), '3')
     expect(screen.getByRole('button', { name: 'Plan batch' })).toBeEnabled()
   })
 
@@ -262,6 +260,6 @@ describe('plan batch', () => {
     mockApi({ 'GET /me/': { body: OWNER }, ...LOOKUPS })
     renderApp('/batches/new?product=10', { token: 't' })
     await waitFor(() => expect(screen.getByLabelText('Product')).toHaveValue('10'))
-    expect(screen.getByLabelText('Target quantity')).toBeInTheDocument() // no printer chosen: printed in runs
+    expect(screen.getByLabelText('Target quantity')).toBeInTheDocument()
   })
 })

@@ -10,7 +10,7 @@ import { Loading } from '../../ui/Loading'
 import { PageHeader } from '../../ui/Panel'
 import { loadLookups } from './lookups'
 
-const FIELDS = ['printer', 'product', 'qty_planned', 'lithophane_units']
+const FIELDS = ['product', 'qty_planned', 'lithophane_units']
 
 /**
  * Messages for the unit picker. A validation error carries messages; a service error about the units
@@ -89,7 +89,6 @@ export default function PlanBatchPage() {
   const navigate = useNavigate()
   const [params] = useSearchParams()
   const lookups = useApiData(loadLookups)
-  const [printer, setPrinter] = useState('')
   const [product, setProduct] = useState(params.get('product') ?? '')
   const [qty, setQty] = useState('')
   const [units, setUnits] = useState<number[]>([])
@@ -97,7 +96,6 @@ export default function PlanBatchPage() {
   const [error, setError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
 
-  const printers = [...(lookups.data?.printers.values() ?? [])].filter((p) => p.active)
   const products = [...(lookups.data?.products.values() ?? [])].filter((p) => p.active)
   // only an active product can be planned; a ?product= link to anything else is ignored
   const chosen = products.find((p) => p.id === Number(product))
@@ -114,11 +112,10 @@ export default function PlanBatchPage() {
     event.preventDefault()
     setBusy(true)
     setError(null)
-    // without a printer the batch is printed in runs on the printers assigned to it (P1.8)
-    const onPrinter = printer ? { printer: Number(printer) } : {}
+    // printed in runs on the printers assigned to it after planning
     const body = madeToOrder
-      ? { ...onPrinter, product: chosen.id, lithophane_units: units }
-      : { ...onPrinter, product: chosen?.id, qty_planned: Number(qty) }
+      ? { product: chosen.id, lithophane_units: units }
+      : { product: chosen?.id, qty_planned: Number(qty) }
     try {
       const batch = await api.post<Batch>('/batches/', body)
       navigate(`/batches/${batch.id}`)
@@ -129,7 +126,7 @@ export default function PlanBatchPage() {
     }
   }
 
-  if (lookups.loading && !lookups.data) return <Loading label="Loading printers and products" />
+  if (lookups.loading && !lookups.data) return <Loading label="Loading products" />
 
   return (
     <section>
@@ -140,20 +137,6 @@ export default function PlanBatchPage() {
       <form className="panel" onSubmit={submit} noValidate aria-label="Plan batch">
         <ErrorBanner message={bannerMessage(error)} />
         <div className="form-grid">
-          <Field
-            label="Printer"
-            errors={fieldErrors(error, 'printer')}
-            hint="Leave it to assign printers after planning: each print on them is recorded as a run of the batch."
-          >
-            <select value={printer} onChange={(e) => setPrinter(e.target.value)}>
-              <option value="">No printer: assign printers after planning</option>
-              {printers.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.code} · {p.name} ({p.status})
-                </option>
-              ))}
-            </select>
-          </Field>
           <Field label="Product" errors={fieldErrors(error, 'product')}>
             <select value={chosen ? String(chosen.id) : ''} onChange={(e) => chooseProduct(e.target.value)} required>
               <option value="">Choose a product</option>
@@ -166,7 +149,7 @@ export default function PlanBatchPage() {
             </select>
           </Field>
           {chosen && !madeToOrder && (
-            <Field label={printer ? 'Quantity on the plate' : 'Target quantity'} errors={fieldErrors(error, 'qty_planned')}>
+            <Field label="Target quantity" errors={fieldErrors(error, 'qty_planned')}>
               <input type="number" min={1} inputMode="numeric" value={qty} onChange={(e) => setQty(e.target.value)} />
             </Field>
           )}

@@ -207,15 +207,6 @@ class RunLineFollowUps(PlateFixture, TestCase):
                                    remember=False)
         self.assertEqual(run.status, "printed")
 
-    def test_runs_of_batch_level_batches_are_not_resolved(self):
-        old = services.plan_batch(actor=self.owner, printer=make_printer("A1-09"), product=self.dino, qty_planned=1)
-        services.start_batch(actor=self.owner, batch_id=old.pk)
-        run = PrintRun.objects.get(batch=old)
-        with self.assertRaises(DomainError) as err:
-            services.resolve_run(actor=self.owner, run_id=run.pk, parts={"x": self.parts["Leg"]})
-        self.assertEqual(err.exception.code, "batch_level_run")
-
-
 class ResolveApiTests(PlateFixture, APITestCase):
     def test_errors_use_the_shared_shape(self):
         run = self.print_plate(DINO_PLATE[:-1] + ["mystery"])

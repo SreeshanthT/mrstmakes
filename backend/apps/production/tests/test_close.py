@@ -75,17 +75,6 @@ class CloseTests(SummaryFixture, TestCase):
         cost = services.batch_costing(batch)
         self.assertEqual((cost["complete_products"], cost["cost_per_good_unit"]), (2, str(batch.cost_per_good_unit)))
 
-    def test_a_batch_level_product_with_parts_still_counts_in_the_reject_rate(self):
-        from apps.catalog import services as catalog
-        from apps.core.dashboard import reject_rate
-        from apps.core.tests.factories import finished_batch_lot, make_product, make_spool
-
-        cat = make_product("CAT-01", name="Cat")
-        catalog.create_part(actor=self.owner, product_id=cat.pk, name="Ear", qty_per_product=2)
-        finished_batch_lot(self.owner, cat, make_printer("A1-50"), make_spool(), qty=10, good=8)
-        rows = {r["printer"]: (r["good"], r["rejected"]) for r in reject_rate()}
-        self.assertEqual(rows["A1-50"], (8, 2))
-
     def test_waste_is_in_the_cost_per_good_unit(self):
         self.run_qc(4, 16, good_heads=3, at=0)  # 1 head rejected
         batch, lot, _ = services.close_batch(actor=self.owner, batch_id=self.batch.pk)
@@ -100,13 +89,6 @@ class CloseTests(SummaryFixture, TestCase):
         self.assertEqual(sales.latest_cost_batch(self.dino), batch)
         self.assertEqual(services.cost_per_good_unit(batch), batch.cost_per_good_unit)
 
-    def test_batch_level_batches_close_through_qc(self):
-        old = services.plan_batch(actor=self.owner, printer=make_printer("A1-09"), product=self.dino, qty_planned=1)
-        with self.assertRaises(DomainError) as err:
-            services.close_batch(actor=self.owner, batch_id=old.pk)
-        self.assertEqual(err.exception.code, "wrong_status")
-
-
 class LithophaneCloseTests(LithophaneBatchFixture, TestCase):
     def test_unit_qc_closes_a_lithophane_batch_printed_in_runs(self):
         _, units = self.units(3)
@@ -120,8 +102,8 @@ class LithophaneCloseTests(LithophaneBatchFixture, TestCase):
         self.assertEqual(err.exception.code, "runs_open")
         services.finish_run(actor=self.owner, run_id=run.pk, ended_at=run.started_at + timedelta(hours=1),
                             outcome="finished", spools=[{"spool": self.spool, "grams_used": Decimal("30")}])
-        batch, lot = services.qc_batch(actor=self.owner, batch_id=batch.pk, rejected_units=[units[0].pk])
-        self.assertEqual((batch.status, batch.qty_good, batch.qty_rejected, lot), ("closed", 2, 1, None))
+        batch = services.qc_batch(actor=self.owner, batch_id=batch.pk, rejected_units=[units[0].pk])
+        self.assertEqual((batch.status, batch.qty_good, batch.qty_rejected), ("closed", 2, 1))
         self.assertFalse(StockLot.objects.exists())
         line = batch.runs.get().lines.get()
         self.assertEqual((batch.runs.get().status, line.qty_good, line.qty_rejected), ("qc_done", 2, 1))

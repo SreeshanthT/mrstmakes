@@ -35,7 +35,6 @@ MATRIX = {
     ("patch", f"/spools/{MISSING}/"): {"Production"},
     ("get", "/batches/"): {"Production"},
     ("post", "/batches/"): {"Production"},
-    ("post", f"/batches/{MISSING}/start/"): {"Production"},
     ("post", f"/batches/{MISSING}/assign-printer/"): {"Production"},
     ("post", f"/printers/{MISSING}/unassign/"): {"Production"},
     ("post", f"/batches/{MISSING}/runs/"): {"Production"},
@@ -45,7 +44,6 @@ MATRIX = {
     ("post", f"/runs/{MISSING}/cancel/"): {"Production"},
     ("post", f"/runs/{MISSING}/resolve/"): {"Production"},
     ("post", f"/runs/{MISSING}/qc/"): {"Production"},
-    ("post", f"/batches/{MISSING}/finish/"): {"Production"},
     ("post", f"/batches/{MISSING}/cancel/"): {"Production"},
     ("post", f"/batches/{MISSING}/qc/"): {"Production"},
     ("get", f"/batches/{MISSING}/cost/"): set(),
@@ -123,7 +121,7 @@ class CustomRoleTests(APITestCase):
         self.client.force_authenticate(viewer)
         self.assertEqual(self.client.get("/api/v1/batches/").status_code, 200)
         self.assertEqual(self.client.post("/api/v1/batches/", {}, format="json").status_code, 403)
-        self.assertEqual(self.client.post(f"/api/v1/batches/{MISSING}/start/").status_code, 403)
+        self.assertEqual(self.client.post(f"/api/v1/batches/{MISSING}/cancel/").status_code, 403)
         self.assertEqual(self.client.get("/api/v1/orders/").status_code, 403)
 
     def test_view_costs_shows_cost_fields_whatever_the_role(self):

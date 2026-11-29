@@ -336,7 +336,7 @@ def cancel_order(*, actor, order_id) -> SalesOrder:
     _expect_status(order, *CANCELLABLE)
     from apps.fulfilment.models import LithophaneUnit
 
-    on_plate = Q(batch__status__in=("planned", "printing", "printed"))  # already on a print plate
+    on_plate = Q(batch__status__in=("planned", "in_progress"))  # already on a print plate
     # lock only the unit rows (PostgreSQL refuses FOR UPDATE with COUNT or on the nullable side of a join)
     started = len(
         LithophaneUnit.objects.select_for_update(of=("self",))
@@ -363,8 +363,7 @@ def latest_cost_batch(product):
     from apps.production.models import PrintBatch
 
     return (
-        PrintBatch.objects.filter(product=product, status__in=(PrintBatch.Status.QC_DONE, PrintBatch.Status.CLOSED),
-                                  qty_good__gt=0)
+        PrintBatch.objects.filter(product=product, status=PrintBatch.Status.CLOSED, qty_good__gt=0)
         .order_by("-ended_at", "-id")
         .first()
     )

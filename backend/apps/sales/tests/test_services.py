@@ -324,7 +324,7 @@ class SuggestPriceTests(TestCase):
 
         newer, _ = finished_batch_lot(self.owner, self.dino, self.printer, self.spool, qty=9, good=3)
         p = services.suggest_price(self.dino, self.amazon)
-        self.assertEqual((p["batch_no"], p["cost_per_good_unit"]), (newer.batch_no, Decimal("27.53")))
+        self.assertEqual((p["batch_no"], p["cost_per_good_unit"]), (newer.batch_no, Decimal("27.54")))  # 9.18 a piece + 6 x 9.18 waste / 3
 
     def test_round_to_ending(self):
         cases = [("103.44", 9, "109"), ("109.00", 9, "109"), ("109.01", 9, "119"), ("100.00", 0, "100"),

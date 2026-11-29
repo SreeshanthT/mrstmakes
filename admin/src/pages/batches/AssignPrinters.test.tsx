@@ -9,7 +9,7 @@ const A2: Printer = { ...A1, id: 2, code: 'A1-02' }
 const DINO: Product = { id: 10, sku: 'DINO-01', name: 'Dino', category: 'toy', tracking_level: 'batch', base_price: '0', reorder_level: 0, active: true }
 const SPOOL: Spool = { id: 5, material: 'PLA', colour: 'white', brand: '', grams_initial: '1000', grams_left: '900', opened_at: null }
 const BATCH: Batch = {
-  id: 9, batch_no: 'MSM-20261129-01', printer: null, product: 10, qty_planned: 20, qty_good: 0, qty_rejected: 0,
+  id: 9, batch_no: 'MSM-20261129-01', product: 10, qty_planned: 20, qty_good: 0, qty_rejected: 0,
   status: 'planned', started_at: null, ended_at: null, lithophane_units: [], assignments: [],
 }
 

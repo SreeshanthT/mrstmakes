@@ -82,13 +82,6 @@ class BatchCostTests(SummaryFixture, TestCase):
         cost = services.batch_costing(self.batch)
         self.assertEqual((cost["complete_products"], cost["cost_per_good_unit"]), (0, None))
 
-    def test_a_batch_level_batch_keeps_its_figure(self):
-        product, printer, spool = make_product("OLD-01"), make_printer("A1-30"), make_spool()
-        batch, _ = finished_batch_lot(self.owner, product, printer, spool, qty=9, good=8)
-        cost = services.batch_costing(batch)
-        self.assertEqual((cost["batch_cost"], cost["cost_per_good_unit"], cost["waste"]), ("82.60", "10.33", None))
-
-
 class SummaryFollowUps(SummaryFixture, TestCase):
     """From the #110 review."""
 

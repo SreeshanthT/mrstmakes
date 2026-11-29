@@ -116,7 +116,7 @@ export interface Dashboard {
 }
 
 /** in_progress and closed: a batch printed in runs on its assigned printers (P1.8) */
-export type BatchStatus = 'planned' | 'printing' | 'printed' | 'qc_done' | 'in_progress' | 'closed' | 'cancelled'
+export type BatchStatus = 'planned' | 'in_progress' | 'closed' | 'cancelled'
 
 export interface BatchSummaryRow {
   part: number | null
@@ -227,8 +227,6 @@ export interface Assignment {
 export interface Batch {
   id: number
   batch_no: string
-  /** null for a batch printed in runs on the printers assigned to it */
-  printer: number | null
   product: number
   qty_planned: number
   qty_good: number
@@ -238,24 +236,11 @@ export interface Batch {
   ended_at: string | null
   /** unit codes of the lithophanes on this plate */
   lithophane_units: string[]
-  // Owner only
-  electricity_rate?: string | null
-  filament_cost?: string
-  electricity_cost?: string
-  wear_rate?: string | null
-  wear_cost?: string
-  // following a connected printer
-  job_name?: string
-  job_file?: string
-  /** slicer filament number -> spool id, given at Start */
-  slot_spools?: Record<string, number>
-  printer_report?: PrinterReport | Record<string, never>
-  finished_by?: '' | 'manual' | 'printer'
   assignments?: Assignment[]
   runs?: Run[]
 }
 
-/** What the printer said when the batch's job ended. */
+/** What the printer said when a run's job ended. */
 export interface PrinterReport {
   ended_at: string
   state: 'finished' | 'failed' | 'stopped'

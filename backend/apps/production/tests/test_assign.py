@@ -30,23 +30,20 @@ class AssignServiceTests(TestCase):
             self.assign(printer, batch)
         self.assertEqual(err.exception.code, code)
 
-    def test_a_batch_without_a_printer_gets_the_new_number(self):
+    def test_a_batch_gets_the_day_number(self):
         today = timezone.localdate()
-        self.assertIsNone(self.batch.printer)
         self.assertEqual(self.batch.batch_no, f"MSM-{today:%Y%m%d}-01")
-        old = services.plan_batch(actor=self.owner, printer=self.a1, product=self.product, qty_planned=1)
-        self.assertEqual(old.batch_no, f"MSM-{today:%Y%m%d}-P{self.a1.pk}-01")  # the batch-level path
         nxt = services.plan_batch(actor=self.owner, product=self.product, qty_planned=1)
-        self.assertEqual(nxt.batch_no, f"MSM-{today:%Y%m%d}-02")  # the P..-01 number does not count
+        self.assertEqual(nxt.batch_no, f"MSM-{today:%Y%m%d}-02")
 
     def test_a_number_clash_is_retried(self):
         today = timezone.localdate()
         real = services.next_batch_no
         calls = []
 
-        def first_taken(printer=None):
+        def first_taken():
             calls.append(1)
-            return f"MSM-{today:%Y%m%d}-01" if len(calls) == 1 else real(printer)
+            return f"MSM-{today:%Y%m%d}-01" if len(calls) == 1 else real()
 
         with mock.patch.object(services, "next_batch_no", side_effect=first_taken):
             batch = services.plan_batch(actor=self.owner, product=self.product, qty_planned=1)
@@ -75,16 +72,13 @@ class AssignServiceTests(TestCase):
         other = services.plan_batch(actor=self.owner, product=self.product, qty_planned=2)
         PrintRun.objects.create(batch=other, printer=self.a1, started_at=timezone.now())
         self.refused("printer_busy", self.a1)
-        # the old path: printing a batch planned on the printer
-        old = services.plan_batch(actor=self.owner, printer=self.a2, product=self.product, qty_planned=1)
-        services.start_batch(actor=self.owner, batch_id=old.pk)
-        self.refused("printer_busy", self.a2)
 
-    def test_closed_cancelled_and_old_style_batches_take_no_printers(self):
+    def test_closed_and_cancelled_batches_take_no_printers(self):
         PrintBatch.objects.filter(pk=self.batch.pk).update(status="closed")
         self.refused("wrong_status", self.a1)
-        old = services.plan_batch(actor=self.owner, printer=self.a2, product=self.product, qty_planned=1)
-        self.refused("wrong_status", self.a1, old)
+        other = services.plan_batch(actor=self.owner, product=self.product, qty_planned=1)
+        PrintBatch.objects.filter(pk=other.pk).update(status="cancelled")
+        self.refused("wrong_status", self.a1, other)
 
     def test_cancel_and_unassign_free_the_printers(self):
         self.assign(self.a1)
@@ -94,21 +88,6 @@ class AssignServiceTests(TestCase):
         services.unassign_printer(actor=self.owner, printer_id=self.a2.pk)  # nothing to do
         services.cancel_batch(actor=self.owner, batch_id=self.batch.pk)
         self.assertFalse(PrinterAssignment.objects.exists())
-
-    def test_an_assigned_printer_cannot_start_an_old_style_batch(self):
-        old = services.plan_batch(actor=self.owner, printer=self.a1, product=self.product, qty_planned=1)
-        self.assign(self.a1)
-        with self.assertRaises(DomainError) as err:
-            services.start_batch(actor=self.owner, batch_id=old.pk)
-        self.assertEqual(err.exception.code, "printer_busy")
-
-    def test_the_old_start_refuses_a_batch_without_a_printer(self):
-        for call in (lambda: services.start_batch(actor=self.owner, batch_id=self.batch.pk),
-                     lambda: services.finish_batch(actor=self.owner, batch_id=self.batch.pk,
-                                                   ended_at=timezone.now(), spools=[])):
-            with self.subTest(call), self.assertRaises(DomainError) as err:
-                call()
-            self.assertEqual(err.exception.code, "no_printer")
 
     def test_missing_printer_or_batch_is_404(self):
         for kwargs in ({"printer_id": 999999, "batch_id": self.batch.pk}, {"printer_id": self.a1.pk, "batch_id": 999999}):
@@ -131,7 +110,8 @@ class AssignApiTests(APITestCase):
     def test_plan_assign_and_unassign_over_http(self):
         self.client.force_authenticate(self.maker)
         res = self.client.post("/api/v1/batches/", {"product": self.product.pk, "qty_planned": 20}, format="json")
-        self.assertEqual((res.status_code, res.data["printer"], res.data["assignments"]), (201, None, []))
+        self.assertEqual((res.status_code, res.data["assignments"]), (201, []))
+        self.assertNotIn("printer", res.data)
         bid = res.data["id"]
         res = self.client.post(f"/api/v1/batches/{bid}/assign-printer/",
                                {"printer": self.printer.pk, "spools": [{"slot": "1", "spool": self.spool.pk}]},
@@ -156,8 +136,6 @@ class AssignApiTests(APITestCase):
                                                                        {"slot": "1", "spool": self.spool.pk}]},
                                format="json")
         self.assertEqual(res.status_code, 400)
-        res = self.client.post(f"/api/v1/batches/{batch.pk}/start/")
-        self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "no_printer"))
 
     def test_a_status_filter_does_not_break_the_answer(self):
         self.client.force_authenticate(self.maker)

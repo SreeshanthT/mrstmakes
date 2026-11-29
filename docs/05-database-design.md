@@ -110,32 +110,17 @@ A product without parts is printed as a whole and counts as one part, qty 1, wit
 
 **print_batch**
 
-From P1.8 a batch is one product's run toward a target quantity, printed in any number of print runs on the printers assigned to it (docs/04). The printing columns below marked *moves to print_run* stay until the old batch-level path is retired; new prints write them on the run.
+A batch is one product's run toward a target quantity, printed in any number of print runs on the printers assigned to it (docs/04). Times, spools, the printer's report and the costs live on each run. Batches planned on one printer before #119 were moved onto runs by migration `production/0011`: planned ones lost their printer, printing ones kept their open run (still followed; the printer is not assigned), printed ones became `in_progress` (a run of a product with parts went to `needs_review` for its pieces), and QC'd ones became `closed` at the cost per good unit their lot was received at.
 
 | Column | Type | Notes |
 |---|---|---|
-| batch_no | text, unique | New batches: `MSM-20261128-01`, the date then the day's number (highest so far + 1, retried if two batches are planned at once). Older batches keep `MSM-20261108-P1-01`, which also carried `P` + the printer's id |
+| batch_no | text, unique | `MSM-20261128-01`, the date then the day's number (highest so far + 1, retried if two batches are planned at once). Older batches keep `MSM-20261108-P1-01`, which also carried `P` + the printer's id |
 | product_id | FK | One product per batch |
-| printer_id | FK, nullable | Older batches only; new batches get printers through `printer_assignment` |
 | qty_planned | integer | The target: how many complete products |
 | qty_good, qty_rejected | integer | Set at close: complete products, and rejected pieces over all runs |
-| status | text | `planned` → `in_progress` (first run started) → `closed`, or `cancelled`. Batches printed as a whole on their printer still use `printing`, `printed`, `qc_done`; they are migrated to `in_progress` and `closed` when that path is retired |
-| cost_per_good_unit | numeric(12,2), nullable | Set when a batch printed in runs closes: product cost + waste per product. The price suggestion takes it |
-| started_at, ended_at | timestamptz | *Moves to print_run.* Set by the Start and End buttons |
-| electricity_rate | numeric(8,2) | *Moved to print_run* (as the tariff snapshot). Rate per kWh copied from settings at start on batches started before the time-of-day tariff; empty on newer ones |
-| wear_rate | numeric(16,4) | *Moves to print_run.* Printer wear per print hour, copied from the printer at start; empty on batches started before wear was tracked (they get no wear) |
-| filament_cost, electricity_cost, wear_cost | numeric(12,2) | *Moves to print_run.* Snapshots, filled when the batch ends |
-| job_name, job_file | text | *Moves to print_run.* The printer job linked to the batch |
-| slot_spools | jsonb, default `{}` | *Moves to printer_assignment and print_run.* Which spool feeds each slicer filament number, given at Start: `{"1": 12}` |
-| printer_report | jsonb, default `{}` | *Moves to print_run.* What the printer said at the end: `ended_at`, `state` (`finished`, `failed`, `stopped`), `progress_pct`, `grams` per filament number, `hours`, `estimate_minutes`, and `pending_reason` when a person must confirm (`no_estimate`, `no_filament_used`, `spools_not_matched`, `spool_too_low`) |
-| finished_by | text | *Moves to print_run.* `manual` (Finish form) or `printer`; empty until finished |
-
-**batch_spool_usage** (*moves to print_run_spool_usage*)
-
-| Column | Type | Notes |
-|---|---|---|
-| batch_id, spool_id | FK | Unique together |
-| grams_used | numeric(8,2) | Entered by Production at the end of the print |
+| status | text | `planned` → `in_progress` (first run started) → `closed`, or `cancelled` (checked) |
+| cost_per_good_unit | numeric(12,2), nullable | Set at close: product cost + waste per product. The price suggestion takes it. Empty on lithophane batches (batch cost ÷ good units, so a late reject moves it) |
+| started_at, ended_at | timestamptz | Set at close from the first run's start and the last run's end |
 
 **printer_assignment** (P1.8)
 
@@ -512,7 +497,6 @@ Example with parts: a run printing 4 Heads of 20 g and 8 Legs of 5 g costs 60.00
 | shipment | awb |
 | lithophane_unit | unit_code |
 | sync_event | (source, external_id) |
-| batch_spool_usage | (batch_id, spool_id) |
 | product_part | (product_id, lower(name)) |
 | part_alias | (product_id, lower(alias)) |
 | printer_assignment | printer_id |
