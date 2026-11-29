@@ -118,6 +118,68 @@ export interface Dashboard {
 /** in_progress and closed: a batch printed in runs on its assigned printers (P1.8) */
 export type BatchStatus = 'planned' | 'printing' | 'printed' | 'qc_done' | 'in_progress' | 'closed' | 'cancelled'
 
+export interface BatchSummaryRow {
+  part: number | null
+  name: string
+  qty_per_product: number
+  needed: number
+  printed: number
+  good: number
+  rejected: number
+  awaiting_qc: number
+  in_part_stock: number
+  to_print: number
+}
+
+/** GET /batches/{id}/summary/ */
+export interface BatchSummaryData {
+  batch: number
+  target: number
+  parts: BatchSummaryRow[]
+  complete_products: number
+  complete_with_part_stock: number
+}
+
+/** Good parts left over from a closed batch (GET /part-stock/). */
+export interface PartLot {
+  id: number
+  part: number
+  part_name: string
+  product: number
+  batch: number | null
+  batch_no: string | null
+  on_hand: number
+  /** only with core.view_costs */
+  unit_cost?: string
+  created_at: string
+}
+
+export interface WasteRow {
+  product: number
+  sku: string
+  part: number | null
+  name: string
+  unmatched: boolean
+  rejected: number
+  rejected_cost: string
+  skipped: number
+  skipped_cost: string
+  scrapped: number
+  scrapped_cost: string
+  total: string
+}
+
+/** GET /reports/waste/ */
+export interface WasteReport {
+  from: string
+  to: string
+  total: string
+  print_cost: string
+  share_pct: string
+  parts: WasteRow[]
+  failed_runs: { product: number; sku: string; failed_runs: number; failed_cost: string }[]
+}
+
 export interface RunLine {
   id: number
   part: number | null
@@ -269,6 +331,11 @@ export interface BatchCost {
   wear_cost: string
   batch_cost: string
   cost_per_good_unit: string | null
+  // a batch printed in runs (P1.8)
+  waste?: string | null
+  product_cost?: string | null
+  waste_per_product?: string | null
+  complete_products?: number
 }
 
 export interface Lot {

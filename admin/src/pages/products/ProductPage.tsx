@@ -11,6 +11,7 @@ import { Field } from '../../ui/Field'
 import { Loading } from '../../ui/Loading'
 import { PageHeader, Panel } from '../../ui/Panel'
 import { Table, type Column } from '../../ui/Table'
+import { PartStock } from './PartStock'
 
 interface PartValues {
   name: string
@@ -203,6 +204,7 @@ export default function ProductPage() {
       ) : (
         <Table caption="Parts" columns={columns} rows={parts.data ?? []} rowKey={(row) => row.id} empty="No parts: printed as a whole." />
       )}
+      {!perUnit && can(user, PERM.viewPartStock) && (parts.data ?? []).length > 0 && <PartStock productId={p.id} />}
     </section>
   )
 }

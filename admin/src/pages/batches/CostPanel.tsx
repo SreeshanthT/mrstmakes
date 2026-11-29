@@ -34,6 +34,24 @@ export function CostPanel({ batchId, version }: { batchId: number; version: numb
               <strong>{formatMoney(cost.data.batch_cost)}</strong>
             </dd>
           </div>
+          {cost.data.waste != null && (
+            <div>
+              <dt>Waste</dt>
+              <dd>{formatMoney(cost.data.waste)}</dd>
+            </div>
+          )}
+          {cost.data.product_cost != null && (
+            <div>
+              <dt>Product cost</dt>
+              <dd>{formatMoney(cost.data.product_cost)}</dd>
+            </div>
+          )}
+          {cost.data.waste_per_product != null && (
+            <div>
+              <dt>Waste per product</dt>
+              <dd>{formatMoney(cost.data.waste_per_product)}</dd>
+            </div>
+          )}
           <div>
             <dt>Per good unit</dt>
             <dd>
