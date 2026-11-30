@@ -34,6 +34,12 @@ export const SETTING_META: Record<string, SettingMeta> = {
     hint: 'Suggested prices round up to a whole number ending in this digit (9 gives ₹149, ₹299).',
   },
   gst_on_fees_pct: { label: 'GST on channel fees', group: 'Pricing', unit: '%' },
+  store_gst_pct: {
+    label: 'GST in store prices',
+    group: 'Pricing',
+    unit: '%',
+    hint: 'Included in own-store prices. Keep 0 until a GSTIN is registered.',
+  },
   channel_stock_buffer: {
     label: 'Marketplace stock buffer',
     group: 'Stock',

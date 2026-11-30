@@ -544,6 +544,14 @@ def finish_run(*, actor, run_id, ended_at, outcome, spools, lines=None, qty=None
     return run
 
 
+def time_costs(started_at, ended_at, watts, tariff_snapshot: dict, wear_rate) -> tuple[Decimal, Decimal]:
+    """Electricity and printer wear for printing from `started_at` to `ended_at` (docs/05 "Cost snapshot").
+    Shared by finished runs and store quotes, so both are costed the same way."""
+    hours = Decimal((ended_at - started_at) // timedelta(microseconds=1)) / Decimal(3_600_000_000)
+    electricity = money(tariff.electricity_cost(started_at, ended_at, watts, tariff_snapshot))
+    return electricity, money(hours * (wear_rate or 0))
+
+
 def _close_run(run, *, ended_at, outcome, spools, finished_by):
     """Deduct the spools, price the run and free its printer. Refusals (spool_too_low) leave nothing behind
     when the caller is atomic."""
@@ -562,11 +570,10 @@ def _close_run(run, *, ended_at, outcome, spools, finished_by):
         spool.grams_left -= grams
         spool.save(update_fields=["grams_left", "updated_at"])
         filament += grams / 1000 * spool.cost_per_kg
-    hours = Decimal((ended_at - run.started_at) // timedelta(microseconds=1)) / Decimal(3_600_000_000)
     run.ended_at = ended_at
     run.filament_cost = money(filament)
-    run.electricity_cost = money(tariff.electricity_cost(run.started_at, ended_at, run.printer.avg_watts, run.tariff))
-    run.wear_cost = money(hours * (run.wear_rate or 0))
+    run.electricity_cost, run.wear_cost = time_costs(run.started_at, ended_at, run.printer.avg_watts, run.tariff,
+                                                     run.wear_rate)
     run.status, run.outcome, run.finished_by = PrintRun.Status.PRINTED, outcome, finished_by
     run.save()
     _free_printer(run)
