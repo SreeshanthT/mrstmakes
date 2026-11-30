@@ -377,6 +377,32 @@ On confirm, a custom (unit-tracked) item gets one `lithophane_unit` per qty, sta
 
 Customer photos are personal data (DPDP Act 2023): they are kept only as long as the order needs them. A nightly job (`purge_lithophane_photos`, 04:00 IST; also a management command) deletes the photo **and the preview made from it** and stamps `photo_deleted_at`: for a cancelled order right away; for a delivered order (even one returned later) `lithophane_return_window_days` (setting, default 7) after the delivery; for an order that was never delivered because every parcel came back or was lost (RTO or lost, whether recorded by staff or only by the carrier webhook), one window after the last parcel reached that state. A setting that is not a whole number of days raises an Owner alert and the default is used, so photos are never kept by mistake. A file that cannot be deleted raises an Owner alert and is retried the next night.
 
+### Lithophane geometry
+
+How a photo becomes a flat lithophane panel (phase 2). The browser preview (TypeScript) and the server (`production/lithophane_geometry.py`, used for the slice) both follow this spec. The parity fixtures in `backend/apps/production/tests/fixtures/lithophane/` (`expected.json`) keep them within 1 % on volume.
+
+**Parameters** (from the size, with defaults): `width_mm`, `height_mm`, `min_mm` 0.8, `max_mm` 3.0, `border_mm` 3.0, `brightness` 0 (−1..1), `contrast` 1 (0..4). Pixel size `mm_per_px`: **0.4** in production (the nozzle width; finer only slows slicing, see `slicer/README.md`).
+
+Rounding: `round(x)` below always means `floor(x + 0.5)` (JavaScript's `Math.round`), never banker's rounding.
+
+1. **Orient and crop:** apply the photo's EXIF orientation, then centre-crop it to `width_mm / height_mm`. Transparent areas are composited onto white; 16-bit photos are scaled to 8 bits (`value / 257`), not clipped.
+2. **Grid:** `nx = max(2, round(width_mm / mm_per_px))` cells across and `ny` likewise down. Thickness is sampled at the `(nx + 1) × (ny + 1)` **vertices**, so the panel is exactly `width_mm × height_mm`. The photo is resampled to that vertex grid (the server uses Lanczos). Row 0 is the top of the picture.
+3. **Luma:** grayscale `0..1`, then `luma = clamp((luma − 0.5) × contrast + 0.5 + brightness, 0, 1)`.
+4. **Thickness:** `t = min_mm + (1 − luma) × (max_mm − min_mm)`. Dark is thick, so less light passes.
+5. **Border:** `bx = round(border_mm / (width_mm / nx))` and `by` likewise. The first and last `bx + 1` vertex columns and `by + 1` vertex rows are set to `max_mm` (nothing when `bx`, or `by`, is 0).
+6. **Mesh:** each cell with corners `a` (top-left), `b` (top-right), `c` (bottom-left), `d` (bottom-right) is split into triangles `(a, c, b)` and `(b, c, d)`.
+   - The relief is on top (+Z) and the back is flat at Z = 0, joined by side walls along the outline.
+   - Seen from the relief side, the picture reads the right way round.
+   - For printing, the panel stands on its bottom edge: picture height along +Z, relief facing −Y.
+
+**Stats** (what the estimate uses):
+- `volume_mm3`: the volume of that mesh, `Σ cells (area / 2) × ((a + b + c) / 3 + (b + c + d) / 3)`, where `area = (width_mm / nx) × (height_mm / ny)`. It equals the STL's volume exactly.
+- `max_thickness`: the largest vertex thickness.
+- `footprint`: `[width_mm, height_mm]`.
+- `detail_mm`: `Σ |t[row][i+1] − t[row][i]|` over every vertex row, border included. It is the image-detail term of the print-time estimate (`slicer/README.md`). It depends on `mm_per_px`, so it is always computed at the production pixel size.
+
+Refused: photos over 40 megapixels, unreadable or floating-point images, and impossible parameters: non-finite numbers, a side over 256 mm (the A1's build volume), `min_mm ≥ max_mm`, a border that leaves no picture, or a pixel size that makes more than 4 million vertices.
+
 Printing is blocked until `approved_at` is set. A rejected unit goes back to `printing` through a new batch, and the old rejected print is counted in that batch's rejects. A unit that passed QC but is found faulty later (`POST /lithophane/{id}/reject/`) moves one from its batch's `qty_good` to `qty_rejected`, so the batch's cost per good unit stays right.
 
 ## System tables
