@@ -45,7 +45,7 @@ The phase-2 store is our own build and starts with lithophanes (docs/01, "Store:
 - **Pricing:** the browser shows an instant estimate (the server prices the model's volume with a fitted formula), then the worker slices the real model and fixes the final price before payment.
 - **Sizes and designs:** stored as data and managed in the admin panel, so a new size or ready-made design needs no code.
 - **Later in phase 2:** a product list and cart for the other categories, GST invoices, refunds through the API. Refunds are done in the Razorpay dashboard until then.
-- The slicer runs in the Celery worker, which needs about 2 GB of RAM; this feeds the hosting choice.
+- The slicer runs in its own Celery worker (a `slicer` queue, one slice at a time), which needs up to about 3 GB of RAM per slice; this feeds the hosting choice. Measurements and the CLI setup: [slicer/README.md](../slicer/README.md).
 - The 3D landing page stays as the brand page. A static lithophane landing page (`website/lithophane/`) links to the store.
 
 ## Repositories and running parts
@@ -85,5 +85,5 @@ Use GitHub with GitHub Actions for now. Moving to GitLab later is possible: code
 
 ## Open questions
 
-- [ ] AWS or a simple VPS for hosting? The host must also run Redis, the Celery worker and the slicer image (about 2 GB of RAM).
+- [ ] AWS or a simple VPS for hosting? The host must also run Redis, the Celery worker and the slicer image (up to about 3 GB of RAM per slice, see slicer/README.md).
 - [x] Admin panel: React from the start (decided Nov 24, 2026), in `admin/` with Vite and TypeScript, starting with the production screens. Django admin stays as a back office for superusers. In development Vite forwards `/api` to Django; how the built panel is served in production is decided with hosting.

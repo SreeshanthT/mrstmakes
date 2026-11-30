@@ -202,7 +202,7 @@ This plan stays at high level. Detail lives in separate documents:
 - [ ] Is a GSTIN already registered, and is the business a proprietorship or a company? Amazon and Flipkart will probably need it in phase 1, so confirm the current rules.
 - [ ] Where do we ship from, and when do we expect the second printer?
 - [ ] Lithophane offer: sizes, price, turnaround, and how the customer pays for a WhatsApp order (for example a UPI payment link; not checked yet). Preview approval happens on WhatsApp in phase 1.
-- [ ] Hosting for the Ops core: AWS (you already use it) or a simple VPS. The phase-2 store adds a slicer worker that needs about 2 GB of RAM.
+- [ ] Hosting for the Ops core: AWS (you already use it) or a simple VPS. The phase-2 store adds a slicer worker that needs up to about 3 GB of RAM per slice (slicer/README.md).
 - [ ] WhatsApp Business: the app first, or the official API from the start?
 - [ ] Monthly budget for tools in phase 1.
 

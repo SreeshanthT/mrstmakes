@@ -16,3 +16,6 @@ Thumbs.db
 .pytest_cache/
 printer-bridge/bridge.toml
 *.log
+
+# Slicer spike: sliced samples (large)
+slicer/out/

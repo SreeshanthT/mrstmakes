@@ -1,0 +1,94 @@
+# Slicer spike (issue #152)
+
+Can the server slice a customer's lithophane headless, how long does it take, and how close can an instant estimate get? This folder is a time-boxed proof, not production code. Measured Nov 30, 2026 on the owner's PC (Docker Desktop, 12 CPUs, 8 GB given to Docker).
+
+| File | What it is |
+|---|---|
+| `Dockerfile` | Ubuntu 24.04 + OrcaSlicer **v2.4.2** Linux AppImage (pinned by version and SHA-256), extracted, CLI as entrypoint |
+| `flatten_profiles.py` | Turns the OrcaSlicer system presets into self-contained JSON in `profiles/` |
+| `profiles/` | `machine_a1_0.4.json` (Bambu Lab A1, 0.4 nozzle), `filament_pla.json` (Bambu PLA Basic @BBL A1), `process_lithophane.json` (0.12 mm Fine @BBL A1 + 100 % infill, zig-zag, no supports, 5 mm brim) |
+| `calibrate.py` | Builds sample lithophanes, slices them in the container, fits the estimate |
+| `calibration.csv` | The 23 calibration slices |
+
+## Result: it works
+
+```bash
+docker build -t msm-slicer slicer/
+# (re)generate the profiles from the presets inside the image
+docker run --rm -v "$PWD/slicer/profiles:/out" --entrypoint python3 msm-slicer /opt/flatten_profiles.py /out
+# slice one STL; the sliced file is out/sliced.3mf, the CLI's summary out/result.json
+docker run --rm -v "$PWD/slicer/profiles:/profiles:ro" -v "$PWD/work:/work" msm-slicer \
+  --slice 0 --arrange 1 --orient 0 \
+  --load-settings "/profiles/machine_a1_0.4.json;/profiles/process_lithophane.json" \
+  --load-filaments /profiles/filament_pla.json \
+  --outputdir /work/out --export-3mf sliced.3mf /work/model.stl
+```
+
+On Windows Git Bash, prefix with `MSYS_NO_PATHCONV=1` and use `$(pwd -W)`.
+
+The `.3mf` carries `Metadata/slice_info.config` with `prediction` (seconds) and `used_g`, the same file the printer bridge already reads, so `msm_bridge.slice_info.read_estimate` parses it unchanged.
+
+### Blockers met (all solved)
+
+1. **Missing libraries:** the AppImage needs `libsm6`, `libice6` and `libmspack0t64` besides GL/GTK/WebKit. They are in the Dockerfile now.
+2. **Profile inheritance:** the CLI does not resolve `inherits`, so `flatten_profiles.py` merges each preset's chain into one file.
+3. **Error -17, "process not compatible with printer":** the CLI takes the printer's system name from `inherits` unless the machine profile says `"from": "system"`. The flattened machine profile is the system preset unchanged, so it is marked `system`. The process and filament profiles list `Bambu Lab A1 0.4 nozzle` in `compatible_printers`.
+4. **No display:** `glfwInit ... Failed to detect any supported platform` is logged. Only the plate thumbnail is skipped; slicing works. No Xvfb needed.
+
+### Open points for production
+
+- **`printer_model_id` is empty** in the sliced file. OrcaSlicer looks for it in `profiles/BBL/machine_full/`, which its BBL profiles lack. Before sending a quote's `.3mf` straight to the A1, check that the printer and the bridge accept it. If not, set `printer_model_id` to the A1's id in `slice_info.config` after slicing.
+- **OrcaSlicer vs Bambu Studio:**
+  - Bambu Studio's own CLI (installed on the shop PC) gives **5 % more time and 3 % more grams** on the same model and profiles: 259 min and 37.6 g against 246 min and 36.4 g for the astronaut 100×150 at 0.4 mm.
+  - Bambu Studio is what the shop prints with, and its CLI reports peak RAM and fills the printer model.
+  - Its Linux AppImage drops into the same Dockerfile. That swap is worth doing when the production slicer runner is built (#154). The fitted numbers below would then be re-run with `calibrate.py`.
+
+## Calibration
+
+23 slices across 12 real photos (scikit-image samples) and 3 synthetic edge cases (all white, all black, a gradient), at 5 sizes from 80×80 to 200×250 mm:
+- the model: thickness `0.8 + (1 − luma) × 2.2` mm, a 3 mm full-thickness border, 0.25 mm per pixel
+- printed **standing up** (picture height = print height), as lithophanes usually are for detail.
+
+**Grams: easy.** `grams = volume_cm3 × 1.24 × flow` with **flow = 0.9639**, mean error **0.5 %**, max 2.2 %.
+
+**Minutes: needs an image-detail term.** A busy photo prints much slower than a smooth one of the same weight, because each layer is one row of the picture and the walls follow every bump. For example, at 100×150 the gradient took 177 min and the camera photo 284 min, for the same 36 g.
+
+| Formula | Fitted coefficients | Mean error | Max error |
+|---|---|---|---|
+| `a + b·grams + c·layers` | a 30.08, b 3.843, c 0.02782 | 26.6 % | 129 % |
+| `a + b·grams + c·layers + d·detail_mm` | a −9.112, b 1.881, c 0.04686, d 0.01194 | **9.8 %** | 30.7 % |
+
+- `layers = picture height / 0.12`.
+- `detail_mm` is the thickness change summed along every pixel row, at 0.25 mm per pixel (`calibrate.detail_mm`). The browser already has the heightmap, so it can send this number with the volume.
+- The biggest misses are the synthetic cases (gradient 80×80, white, black). Real photos stay within 20 %.
+- The scale of `detail_mm` depends on the pixel size, so the estimate must compute it at the calibration pixel size.
+- **For the estimate issues (#156, #161):** the estimate input needs `detail_mm` as well as the volume. The final price always comes from the real slice anyway.
+
+## Slice time and memory
+
+| Size (mm) | Triangles at 0.25 mm/px | Slice time | Peak RAM |
+|---|---|---|---|
+| 80×80 | 0.4 M | 9–16 s | 0.5 GB |
+| 100×150, 150×100 | 1.0 M | 35–71 s | 0.96 GB |
+| 150×200 | 1.9 M | 165–233 s | 1.8 GB |
+| 200×250 | 3.2 M | 510–939 s | 3.0 GB |
+
+At **0.4 mm per pixel** (the nozzle width, so no printable detail is lost in practice):
+- the worst sample (Hubble, 200×250) slices in **258 s** instead of 939 s, with 2.2 GB peak RAM instead of 3.0 GB;
+- the astronaut 100×150 slices in 22 s instead of 53 s;
+- grams are unchanged;
+- the predicted print time is 5–13 % shorter, because there are fewer tiny moves.
+
+**Recommendation:** build production models at 0.4 mm per pixel, refit the formula at that resolution in #156, and plan for:
+- final quotes in under 30 s for small panels, and up to about 5 min for the largest;
+- the slicer worker needing **up to about 3 GB per slice**. Run it with concurrency 1, on a host with at least 4 GB of RAM. This is the input to the hosting decision (#36, #190).
+
+## Decision: where slicing runs
+
+- **The image:** a separate Celery worker image. It holds the backend code and the slicer and listens on its own `slicer` queue with concurrency 1.
+- **The rest:** the web app and the default worker stay small, and only this worker needs the large image and RAM.
+- **Development:** without a broker the slice runs inline, as planned in #164.
+
+## Print time note
+
+The predicted print times are long: 2–4 h for small panels, 4–15 h for 200×250. That is normal for standing lithophanes at 0.12 mm. The landing page and the store should show a turnaround that allows for it (#189).
