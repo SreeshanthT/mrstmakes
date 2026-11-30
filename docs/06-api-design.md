@@ -221,6 +221,28 @@ Rules for every inbound hook:
 - **Answer fast:** return 200 as soon as the event is stored; applying runs in a Celery task and sets `applied` or `failed` with the error text. A nightly job retries `failed` events and alerts the Owner if any remain.
 - **Outbound:** stock numbers pushed to channels are available stock minus a small buffer, sent by a scheduled task and after every stock change, and recorded in `channel_listing.qty_pushed`.
 
+## Public store API (phase 2)
+
+A small set of endpoints for website customers, in the `store` app under `/api/v1/store/`. Customers do not log in.
+
+- **Permission:** each public view sets an explicit public permission class (`core/permissions.py`); every other endpoint stays deny by default.
+- **Abuse limits:** per-IP throttling on every endpoint; creating a quote or an order also needs a Cloudflare Turnstile token, because slicing costs CPU.
+- **CORS:** only the store's origin.
+- **Errors:** the same error shape as above.
+- **Rules:** the `store` app holds no business rules of its own beyond quotes; pricing, orders and lithophane units use the services of `production`, `sales` and `fulfilment`.
+
+Planned endpoints (detail added by each issue):
+
+| Method and path | What it does |
+|---|---|
+| GET `/store/lithophane/options/` | Active sizes with their limits and a "from" price |
+| POST `/store/lithophane/estimate/` | Instant price from the model's volume and size |
+| POST `/store/lithophane/quotes/` | Create a quote and get a signed upload URL for the cropped photo |
+| GET `/store/lithophane/quotes/{id}/` | Poll the quote: slicing, then the final price |
+| GET `/store/designs/` | Published ready-made designs with prices per size |
+| POST `/store/orders/` | Create the order from a quote and start a Razorpay payment |
+| POST `/hooks/razorpay/` | Signed payment webhook: marks the order paid and confirms it |
+
 ## Backend code layout
 
 One Django project (modular monolith, as in the tech stack). Each app owns its tables from the database design.
@@ -236,6 +258,7 @@ backend/
     inventory/         stock_lot, stock_movement, stock_reservation
     sales/             channel, channel_listing, customer, sales_order, order_item
     fulfilment/        shipment, shipment_event, lithophane_unit
+    store/             (phase 2) public store endpoints, lithophane_quote
 ```
 
 Inside each app: `models.py` (tables and check constraints), `services.py` (all business rules), `serializers.py`, `views.py`, `urls.py`, `tests/`.
@@ -260,4 +283,4 @@ The first skeleton (models, migrations, the inventory and production services, a
 - **Admin screens (decided):** a React admin panel in `admin/` on these endpoints (see `02-tech-stack.md`); Django admin stays as a superuser back office.
 - **Token lifetime:** one token per login that never expires is simplest; expiry after some days is safer. Decide with the roles document.
 - **Real-time printer status** (Bambu MQTT) is future scope and would add a worker, not new public endpoints.
-- **Public store API** (phase 2) is a separate, smaller set of endpoints for customers; it is not designed here.
+- **Public store API** (phase 2): see the section below. Endpoint details are filled in by the phase-2 issues as they are built.

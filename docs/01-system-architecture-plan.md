@@ -7,7 +7,8 @@ Nov 8, 2026 (updated Nov 9, 2026) · Live version: https://claude.ai/artifact/NH
 Build one small custom "Ops core" for print batches and stock, and buy everything else (store, payments, shipping, marketplace connectors). No ready-made tool tracks print batches, filament and lithophane orders, so that part is ours; the rest is commodity and already solved.
 
 - **Build:** Ops core in Django (your stack): print batches, filament spools, stock lots, orders view, lithophane request pipeline, one dashboard, stock sync to every channel.
-- **Buy or rent:** payment gateway, online store in phase 2 (Shopify or our own build), shipping aggregator, automation tool (n8n or Zapier), WhatsApp Business.
+- **Build in phase 2:** our own store, lithophanes first: photo upload, live 3D preview, a price from a real slice, and payment (decided Nov 30, 2026; see "Store: two options").
+- **Buy or rent:** payment gateway (Razorpay), shipping aggregator, automation tool (n8n or Zapier), WhatsApp Business.
 - **Add later:** AI chatbot first, call assistant last.
 - **Check before selling kids' toys:** India's toy safety order needs a BIS licence and ISI mark (see Compliance). It can change what we launch first.
 
@@ -15,7 +16,9 @@ Build one small custom "Ops core" for print batches and stock, and buy everythin
 
 ```mermaid
 flowchart TD
-  W["Online store"] <--> OPS
+  W["Own store (phase 2)<br/>lithophane preview and checkout"] <--> OPS
+  OPS <--> WK["Worker (Celery)<br/>slicer: OrcaSlicer CLI"]
+  OPS <--> PAY["Razorpay<br/>payments"]
   A["Amazon India<br/>Selling Partner API"] <--> OPS
   F["Flipkart<br/>Seller API"] <--> OPS
   subgraph OPS["Ops core (built by us): the single source of truth"]
@@ -175,7 +178,7 @@ Other items to confirm with a CA or advisor (this is not legal advice):
 ```mermaid
 flowchart LR
   G{{"Gate: BIS answer before any kids toy is sold"}} --> P1
-  P1["1. Core and sell<br/>Ops core, Amazon and Flipkart,<br/>lithophane orders by WhatsApp,<br/>shipping aggregator"] --> P2["2. Own store<br/>Shopify or own build,<br/>chosen when this phase starts"]
+  P1["1. Core and sell<br/>Ops core, Amazon and Flipkart,<br/>lithophane orders by WhatsApp,<br/>shipping aggregator"] --> P2["2. Own store<br/>own build, lithophanes first:<br/>3D preview, sliced price,<br/>Razorpay"]
   P2 --> P3["3. Automate<br/>n8n workflows<br/>AI chatbot with live order status<br/>on WhatsApp and store"]
   P3 --> P4["4. Call assistant<br/>Only when call volume justifies it"]
 ```
@@ -194,16 +197,24 @@ This plan stays at high level. Detail lives in separate documents:
 
 ## Open decisions
 
-- [ ] Store platform: decided to wait. The own store comes in phase 2, and we choose between Shopify and our own build when that phase starts. Pros and cons are below.
+- [x] Store platform: **our own build** (decided Nov 30, 2026). Lithophanes come first: the customer uploads a photo, sees a live 3D preview, gets a price from a real slice and pays with Razorpay. Shopify has no preview-and-approve step for this. Reasons are below.
 - [ ] BIS route for kids' toys: apply for the licence, or launch with decor, gadgets and lithophanes first? Ask BIS before deciding (questions are listed under Compliance).
 - [ ] Is a GSTIN already registered, and is the business a proprietorship or a company? Amazon and Flipkart will probably need it in phase 1, so confirm the current rules.
 - [ ] Where do we ship from, and when do we expect the second printer?
 - [ ] Lithophane offer: sizes, price, turnaround, and how the customer pays for a WhatsApp order (for example a UPI payment link; not checked yet). Preview approval happens on WhatsApp in phase 1.
-- [ ] Hosting for the Ops core: AWS (you already use it) or a simple VPS.
+- [ ] Hosting for the Ops core: AWS (you already use it) or a simple VPS. The phase-2 store adds a slicer worker that needs about 2 GB of RAM.
 - [ ] WhatsApp Business: the app first, or the official API from the start?
 - [ ] Monthly budget for tools in phase 1.
 
-## Store: two options (decide at the start of phase 2)
+## Store: two options (decided Nov 30, 2026: B, own build)
+
+**Decision:** option B. The store starts with lithophanes, where an own build is clearly better:
+
+- the live 3D preview (with a "light on" view) replaces the WhatsApp preview step;
+- the price comes from a real slice of the customer's model (print hours and filament), priced with the same cost rules as the batches;
+- a paid order lands in the Ops core with its lithophane unit already approved.
+
+Flat panels only in the first version. Sizes and ready-made designs are data that staff manage in the admin panel. A general product list and cart for the other categories come later in phase 2. Details: [tech stack](02-tech-stack.md), [user flows](04-user-flows.md), [API design](06-api-design.md).
 
 | Option | Good | Costs |
 | --- | --- | --- |

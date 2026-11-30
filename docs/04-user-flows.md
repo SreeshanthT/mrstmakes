@@ -2,7 +2,7 @@
 
 Nov 9, 2026 · Live version (with drawn diagrams): https://claude.ai/artifact/C78LnTetAeymkTvbJvK24i
 
-Detail page for the [system architecture plan](01-system-architecture-plan.md). It shows what each kind of user does, step by step. In phase 1 orders come from Amazon, Flipkart and WhatsApp (lithophane); the own store comes in phase 2 and is not decided yet (Shopify or our own build).
+Detail page for the [system architecture plan](01-system-architecture-plan.md). It shows what each kind of user does, step by step. In phase 1 orders come from Amazon, Flipkart and WhatsApp (lithophane); the own store comes in phase 2 as our own build, starting with lithophanes (decided Nov 30, 2026).
 
 The diagrams below use Mermaid, which GitHub and VS Code (with a Mermaid extension) render.
 
@@ -39,6 +39,27 @@ flowchart LR
 ```
 
 Made to order: no stock lot is involved, and each lithophane is tracked per unit.
+
+## Web lithophane order
+
+From phase 2 the customer can order on the website instead. The WhatsApp flow above stays for customers who prefer it.
+
+```mermaid
+flowchart LR
+  A["Pick a size<br/>flat panel"] --> B["Upload and crop photo<br/>consent checkbox"]
+  B --> C["Live 3D preview<br/>light on and off"]
+  C --> D["Instant estimate<br/>price in about a second"]
+  D --> E["Final quote<br/>server slices the model"]
+  E --> F["Checkout<br/>Razorpay"]
+  F --> G["Paid order in Ops core<br/>unit already approved"]
+  G --> H["Print, QC, ship<br/>as any lithophane unit"]
+  H --> I["Delivered<br/>photo then deleted"]
+```
+
+- **Instant estimate:** the browser builds the model and sends its volume; the server prices it. The **final quote** comes from a real slice, usually within a minute, and holds for 7 days. If it differs a lot from the estimate, the customer accepts the new price before paying.
+- The customer approved the 3D preview at checkout, so the unit skips the preview step and is ready to print once paid. The sliced file is kept for the printer.
+- A ready-made design works the same way, without the photo upload.
+- Photos and quotes that never become a paid order are deleted after 24 hours.
 
 ## Staff: batch to shipment
 
