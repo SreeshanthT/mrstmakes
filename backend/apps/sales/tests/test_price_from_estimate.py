@@ -110,9 +110,15 @@ class PriceFromEstimateTests(TestCase):
         self.assertEqual(ctx.exception.code, "fees_too_high")
 
     def test_negative_inputs_are_refused(self):
-        for kw in ({"grams": -1}, {"minutes": -5}, {"extras": "-2"}):
-            with self.subTest(kw), self.assertRaises(DomainError):
+        for kw in ({"grams": -1}, {"minutes": -5}, {"extras": "-2"}, {"grams": "abc"}, {"grams": "NaN"},
+                   {"minutes": "Infinity"}, {"cost_per_kg": "-900"}, {"cost_per_kg": None}, {"grams": True},
+                   {"minutes": "1e20"}):
+            with self.subTest(kw), self.assertRaises(DomainError) as ctx:
                 self.price(**kw)
+            self.assertEqual((ctx.exception.code, list(ctx.exception.fields)), ("validation_error", list(kw)))
+
+    def test_float_inputs_are_taken_as_written(self):
+        self.assertEqual(self.price(cost_per_kg=900.1, grams=0.1)["filament"], Decimal("0.09"))
 
     def test_default_start_is_now(self):
         p = services.price_from_estimate(grams=50, minutes=120, printer=self.printer, cost_per_kg=Decimal("900"),

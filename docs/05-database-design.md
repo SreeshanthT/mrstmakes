@@ -332,7 +332,7 @@ Customers are separate from staff logins. A store account, if added in phase 2, 
 
 Order numbers are `MST-<n>`, sequential from `MST-10001`. A WhatsApp order entered without a reference uses its order number as `channel_order_ref`.
 
-Prices are entered GST-exclusive. `unit_price` defaults to the channel listing price, else the product base price; `gst_rate` defaults to 0. `subtotal` = Σ qty × unit_price; `gst_amount` = Σ qty × unit_price × gst_rate / 100 (each line rounded to 0.01); `total` = subtotal + shipping_fee + gst_amount.
+Prices are entered GST-exclusive (a store quote's price includes `store_gst_pct`; the store order issue records it so GST is not added twice). `unit_price` defaults to the channel listing price, else the product base price; `gst_rate` defaults to 0. `subtotal` = Σ qty × unit_price; `gst_amount` = Σ qty × unit_price × gst_rate / 100 (each line rounded to 0.01); `total` = subtotal + shipping_fee + gst_amount.
 
 An order is `ready` when every item is reserved from stock or, for custom items, has an approved lithophane unit that has been printed and passed QC.
 
@@ -502,7 +502,7 @@ Batches printed before P1.8 get one backfilled run each: their start, end, spool
 | Suggested price | raw price rounded **up** to the next whole number ending in `price_ending` (for example 103.44 to 109) |
 | Rounding | suggested price - (full unit cost + shipping + profit + commission + GST on commission): the real extra kept after fees, so the shown steps add up exactly |
 
-Cost per good unit comes from the product's latest `closed` (before P1.8: `qc_done`) batch with complete products; without one the answer is `409 no_cost_data`. If c x (1 + g) is 1 or more the answer is `409 fees_too_high`; a setting that is not a valid non-negative number (or a `price_ending` that is not one digit) gives `409 invalid_setting`. Printer wear is charged per print hour inside the batch cost; `wear_per_unit` is an optional flat extra per unit (default 0, so wear is not counted twice). Extra wear, packing, own time and shipping are settings: `wear_per_unit`, `packing_cost`, `own_time_per_unit`, `shipping_cost_per_unit`. Prices are GST-exclusive like order prices: output GST on the sale is added on the order (`order_item.gst_rate`), not here.
+Cost per good unit comes from the product's latest `closed` (before P1.8: `qc_done`) batch with complete products; without one the answer is `409 no_cost_data`. If c x (1 + g) is 1 or more the answer is `409 fees_too_high`; a setting that is not a valid non-negative number (or a `price_ending` that is not one digit) gives `409 invalid_setting`. Printer wear is charged per print hour inside the batch cost; `wear_per_unit` is an optional flat extra per unit (default 0, so wear is not counted twice). Extra wear, packing, own time and shipping are settings: `wear_per_unit`, `packing_cost`, `own_time_per_unit`, `shipping_cost_per_unit`. Suggested channel prices are GST-exclusive like order prices: output GST on the sale is added on the order (`order_item.gst_rate`), not here. Store quotes are the exception: their price **includes** `store_gst_pct` (next section), so an order line made from a quote records that rate as already included and never adds GST on top. The rounding step can come out at −0.01 when the raw price already ends in the price ending, because each fee is rounded on its own.
 
 ### Price from an estimate (store quotes)
 

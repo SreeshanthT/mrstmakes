@@ -411,9 +411,8 @@ def price_from_estimate(*, grams, minutes, printer, cost_per_kg, channel, extras
     from apps.core import tariff
     from apps.production.services import time_costs
 
-    grams, minutes, extras = Decimal(str(grams)), Decimal(str(minutes)), Decimal(str(extras))
-    if grams < 0 or minutes < 0 or extras < 0:
-        raise DomainError("validation_error", "Grams, minutes and extras cannot be negative", status_code=400)
+    grams, minutes = _amount("grams", grams), _amount("minutes", minutes)
+    extras, cost_per_kg = _amount("extras", extras), _amount("cost_per_kg", cost_per_kg)
     start = started_at or timezone.now()
     in_force = tariff.tariff_at(start)
     if in_force is None:
@@ -422,13 +421,27 @@ def price_from_estimate(*, grams, minutes, printer, cost_per_kg, channel, extras
     electricity, printer_wear = time_costs(start, end, printer.avg_watts, tariff.tariff_snapshot(in_force),
                                            printer.wear_rate_per_hour())
     steps = {
-        "filament": money(grams / 1000 * Decimal(cost_per_kg)),
+        "filament": money(grams / 1000 * cost_per_kg),
         "electricity": electricity,
         "printer_wear": printer_wear,
         **_unit_extras(),
         "extras": money(extras),
     }
     return _price_tail(steps, channel, store_gst_rate=_setting("store_gst_pct") / 100)
+
+
+def _amount(name, value) -> Decimal:
+    """A finite, non-negative number (via str, so a float such as 0.1 is not taken at binary precision)."""
+    from decimal import InvalidOperation
+
+    try:
+        number = Decimal(str(value))
+    except (InvalidOperation, ValueError, TypeError):
+        number = None
+    if isinstance(value, bool) or number is None or not number.is_finite() or number < 0 or number.adjusted() > 9:
+        raise DomainError("validation_error", "Some inputs are not valid",
+                          {name: ["A finite number, 0 or more, is required."]}, status_code=400)
+    return number
 
 
 def _unit_extras() -> dict:
