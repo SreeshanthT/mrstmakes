@@ -32,9 +32,10 @@ With the default roles:
 
 | Role | In this panel |
 |---|---|
-| Owner | Every production screen, including cost figures |
-| Production Manager | Production screens without costs; printers are read only |
-| Packing, Support | A "no access yet" page (their screens come later) |
+| Owner | Every screen, including cost figures |
+| Production Manager | Production screens without costs; printers are read only; lithophane units (view, reject after QC) |
+| Support | Orders (enter, confirm, cancel, add customers) and lithophane units (photo, preview, customer approval); lands on Orders |
+| Packing | Orders, read only; lands on Orders |
 
 ## Screens
 
@@ -45,6 +46,8 @@ With the default roles:
 | Spools | List with cost per kg, add, edit; spools under the low-filament setting are highlighted | List without cost per kg, add, edit |
 | Batches | List filtered by status, with pages; plan a batch (quantity, or approved lithophane units for made-to-order products) | Same |
 | Batch page | Start, finish (end time and grams per spool), QC (good and rejected counts with shelf location, or failed lithophane units), cancel; cost panel (filament, electricity, wear, per good unit) | Same, without the cost panel |
+| Orders | List by status with search; New order (channel, marketplace order id unless WhatsApp, find or add a customer, items with optional price, shipping fee, payment); order page with Confirm (shows the stock shortfall) and Cancel after a confirm step, both sent with an `Idempotency-Key`, and the order's lithophane units. Needs `sales.view_salesorder`; the actions need their own permissions. Support and Packing see it too | Not shown |
+| Lithophane | Units by status with search; unit page with the photo and preview, Photo upload (consent time, size, file), Preview upload, Customer approved (after a confirm step), Reject after QC (reason), and a Plan a batch link for an approved unit. Files go straight to the storage link the API answers with. Support uploads and approves | View and Reject after QC only |
 | Users | Staff logins with role, active state and last sign-in. Add a user (username, name, email, role, password twice), and manage one: details and role, set a new password, deactivate or reactivate after a confirm step. Your own role and login cannot be changed here, and only a superuser manages a superuser. Needs `auth.view_user`, `add_user`, `change_user` | Not shown |
 | Live printers (Printers, Dashboard, Batch page) | For printers connected through the printer bridge: online or offline, state, job, progress bar with time left and layers, temperatures and printer errors. Refreshed every 10 s while the page is visible (paused while a form is open). The printer form has a Connection section (type, IP, access code; the code is write-only) for `catalog.change_printer`. At Start, which spool feeds each filament number (optional); while printing, a "Printer now" panel; after the job, "From the printer" with end time, hours and grams, and a pre-filled Finish form when a person must confirm | Same, without the Connection section |
 | Settings | Every Owner setting from `/settings/` in groups (Costs, Pricing, Stock, Printing, Lithophane, and Other for keys the panel does not know yet), with default, allowed range and who changed it last; one Save sends only the changed keys; errors show under each field; a group can be reset to its defaults. Needs `core.view_setting` to open, `core.change_setting` to save | Not shown |

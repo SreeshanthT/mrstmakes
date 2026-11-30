@@ -10,6 +10,8 @@ import LoginPage from './pages/LoginPage'
 import BatchDetailPage from './pages/batches/BatchDetailPage'
 import BatchesPage from './pages/batches/BatchesPage'
 import PlanBatchPage from './pages/batches/PlanBatchPage'
+import LithophanePage from './pages/lithophane/LithophanePage'
+import LithophaneUnitPage from './pages/lithophane/LithophaneUnitPage'
 import NewOrderPage from './pages/orders/NewOrderPage'
 import OrderPage from './pages/orders/OrderPage'
 import OrdersPage from './pages/orders/OrdersPage'
@@ -60,6 +62,22 @@ export default function App() {
             element={
               <RequirePerm perm={PERM.viewBatches} production>
                 <BatchDetailPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="lithophane"
+            element={
+              <RequirePerm perm={PERM.viewLithophane}>
+                <LithophanePage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="lithophane/:id"
+            element={
+              <RequirePerm perm={PERM.viewLithophane}>
+                <LithophaneUnitPage />
               </RequirePerm>
             }
           />
