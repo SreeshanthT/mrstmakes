@@ -2,6 +2,9 @@
 import io
 import os
 import subprocess
+import sys
+import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -23,17 +26,18 @@ SLICE_INFO = """<?xml version="1.0" encoding="UTF-8"?>
     <metadata key="index" value="1"/>
     <metadata key="prediction" value="{seconds}"/>
     <object identify_id="14" name="model.stl" skipped="false" />
-    <filament id="1" type="PLA" used_g="{grams}"/>
+    <filament id="1" type="PLA" used_g="{grams}"/>{extra}
   </plate>
 </config>
 """
 
 
-def sliced_3mf(seconds="14820", grams="36.83", gcode=b"; HEADER_BLOCK_START\n; total layer number: 1250\n") -> bytes:
+def sliced_3mf(seconds="14820", grams="36.83", gcode=b"; HEADER_BLOCK_START\n; total layer number: 1250\n",
+               extra="") -> bytes:
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as z:
         if seconds is not None:
-            z.writestr("Metadata/slice_info.config", SLICE_INFO.format(seconds=seconds, grams=grams))
+            z.writestr("Metadata/slice_info.config", SLICE_INFO.format(seconds=seconds, grams=grams, extra=extra))
         if gcode is not None:
             z.writestr("Metadata/plate_1.gcode", gcode)
     return out.getvalue()
@@ -54,7 +58,7 @@ def fake_run(data=None, returncode=0, stderr=b""):
 class SliceStlTests(SimpleTestCase):
     def test_success_reads_minutes_grams_layers_and_keeps_the_file(self):
         data = sliced_3mf()
-        with mock.patch.object(slicer.subprocess, "run", side_effect=fake_run(data)) as run:
+        with mock.patch.object(slicer, "_run", side_effect=fake_run(data)) as run:
             result = slicer.slice_stl(b"solid model")
         self.assertEqual((result.minutes, result.grams, result.layers), (247, 36.83, 1250))
         self.assertEqual(result.gcode_3mf, data)
@@ -65,37 +69,42 @@ class SliceStlTests(SimpleTestCase):
                       cmd)
         self.assertEqual(kwargs["timeout"], 42)
 
+    def test_grams_of_every_filament_slot_are_added(self):
+        data = sliced_3mf(grams="30.5", extra='\n    <filament id="2" type="PLA" used_g="6.25"/>')
+        with mock.patch.object(slicer, "_run", side_effect=fake_run(data)):
+            self.assertEqual(slicer.slice_stl(b"x").grams, 36.75)
+
     def test_missing_layer_line_still_slices(self):
-        with mock.patch.object(slicer.subprocess, "run", side_effect=fake_run(sliced_3mf(gcode=b"G28\n"))):
+        with mock.patch.object(slicer, "_run", side_effect=fake_run(sliced_3mf(gcode=b"G28\n"))):
             self.assertIsNone(slicer.slice_stl(b"x").layers)
 
     def test_timeout_fails(self):
         boom = subprocess.TimeoutExpired(cmd="slicer", timeout=42)
-        with mock.patch.object(slicer.subprocess, "run", side_effect=boom), self.assertRaises(SliceFailed) as ctx:
+        with mock.patch.object(slicer, "_run", side_effect=boom), self.assertRaises(SliceFailed) as ctx:
             slicer.slice_stl(b"x")
         self.assertIn("42 s", ctx.exception.reason)
 
     def test_non_zero_exit_fails_with_the_output_tail(self):
         run = fake_run(returncode=239, stderr=b"run found error, return -17, exit...\n")
-        with mock.patch.object(slicer.subprocess, "run", side_effect=run), self.assertRaises(SliceFailed) as ctx:
+        with mock.patch.object(slicer, "_run", side_effect=run), self.assertRaises(SliceFailed) as ctx:
             slicer.slice_stl(b"x")
         self.assertIn("239", ctx.exception.reason)
         self.assertIn("return -17", ctx.exception.reason)
 
     def test_no_output_file_fails(self):
-        with mock.patch.object(slicer.subprocess, "run", side_effect=fake_run(None)), \
+        with mock.patch.object(slicer, "_run", side_effect=fake_run(None)), \
                 self.assertRaises(SliceFailed):
             slicer.slice_stl(b"x")
 
     def test_file_without_an_estimate_fails(self):
         for data in (sliced_3mf(seconds=None), sliced_3mf(seconds="", grams="0"), b"not a zip"):
             with self.subTest(len(data)), \
-                    mock.patch.object(slicer.subprocess, "run", side_effect=fake_run(data)), \
+                    mock.patch.object(slicer, "_run", side_effect=fake_run(data)), \
                     self.assertRaises(SliceFailed):
                 slicer.slice_stl(b"x")
 
     def test_binary_that_cannot_start_fails(self):
-        with mock.patch.object(slicer.subprocess, "run", side_effect=FileNotFoundError("no such file")), \
+        with mock.patch.object(slicer, "_run", side_effect=FileNotFoundError("no such file")), \
                 self.assertRaises(SliceFailed):
             slicer.slice_stl(b"x")
 
@@ -104,6 +113,26 @@ class SliceStlTests(SimpleTestCase):
         with self.assertRaises(SliceFailed) as ctx:
             slicer.slice_stl(b"x")
         self.assertIn("SLICER_BIN", ctx.exception.reason)
+
+
+class RunTimeoutTests(SimpleTestCase):
+    def test_timeout_kills_the_slicer_started_by_a_launcher(self):
+        # a launcher that starts a long "slicer" child and waits for it, like AppRun's wrapper scripts
+        launcher = ("import subprocess, sys; "
+                    "subprocess.run([sys.executable, '-c', 'import time; time.sleep(60)'])")
+        with tempfile.TemporaryDirectory() as tmp:
+            started = time.monotonic()
+            with self.assertRaises(subprocess.TimeoutExpired):
+                slicer._run([sys.executable, "-c", launcher], cwd=Path(tmp), timeout=1)
+            # without killing the group, the child would hold the pipes open and this would take 60 s
+            self.assertLess(time.monotonic() - started, 20)
+
+    def test_output_and_exit_code_come_back(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = slicer._run([sys.executable, "-c", "import sys; print('hi'); sys.exit(3)"], cwd=Path(tmp),
+                               timeout=30)
+        self.assertEqual(proc.returncode, 3)
+        self.assertIn(b"hi", proc.stdout)
 
 
 class VendoredSliceInfoTests(SimpleTestCase):
