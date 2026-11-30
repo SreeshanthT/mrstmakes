@@ -14,7 +14,8 @@ from apps.sales import services as sales
 from apps.sales.models import Channel, Customer
 
 OUR_APPS = ("core", "catalog", "production", "inventory", "sales", "fulfilment")
-EDITABLE = {"catalog.product", "catalog.printer", "catalog.filamentspool", "sales.channel", "sales.customer"}
+EDITABLE = {"catalog.product", "catalog.printer", "catalog.filamentspool", "catalog.lithophanesize", "sales.channel",
+            "sales.customer"}
 
 
 class AdminTests(TestCase):

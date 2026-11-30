@@ -174,3 +174,72 @@ class FilamentSpool(TimeStamped):
 
     def __str__(self):
         return f"{self.material} {self.colour} #{self.pk}"
+
+
+class LithophaneSize(TimeStamped):
+    """A flat lithophane size the store offers (docs/05 "lithophane_size"). Each size belongs to a
+    unit-tracked lithophane product, so orders and print plates group by size. Sizes are made inactive,
+    never deleted. Geometry follows docs/05 "Lithophane geometry"."""
+
+    class Orientation(models.TextChoices):
+        PORTRAIT = "portrait"
+        LANDSCAPE = "landscape"
+        SQUARE = "square"
+
+    name = models.CharField(max_length=80)
+    width_mm = models.DecimalField(max_digits=6, decimal_places=1)
+    height_mm = models.DecimalField(max_digits=6, decimal_places=1)
+    orientation = models.CharField(max_length=10, choices=Orientation.choices, editable=False)
+    min_thickness_mm = models.DecimalField(max_digits=4, decimal_places=2, default=Decimal("0.80"))
+    max_thickness_mm = models.DecimalField(max_digits=4, decimal_places=2, default=Decimal("3.00"))
+    border_mm = models.DecimalField(max_digits=4, decimal_places=1, default=Decimal("3.0"))
+    addon_name = models.CharField(max_length=80, blank=True)  # e.g. "Wooden stand"; price included in the size
+    addon_price = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="lithophane_sizes")
+    active = models.BooleanField(default=True)
+    sort_order = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ["sort_order", "id"]
+        constraints = [
+            models.UniqueConstraint(Lower("name"), name="lithophane_size_name_unique"),
+            models.CheckConstraint(condition=models.Q(width_mm__gt=0, height_mm__gt=0,
+                                                      width_mm__lte=256, height_mm__lte=256),
+                                   name="lithophane_size_fits_the_printer"),
+            models.CheckConstraint(condition=models.Q(min_thickness_mm__gt=0,
+                                                      max_thickness_mm__gt=models.F("min_thickness_mm")),
+                                   name="lithophane_size_thickness_valid"),
+            models.CheckConstraint(condition=models.Q(border_mm__gte=0, addon_price__gte=0),
+                                   name="lithophane_size_not_negative"),
+            models.CheckConstraint(
+                condition=models.Q(width_mm__gt=models.F("border_mm") * 2, height_mm__gt=models.F("border_mm") * 2),
+                name="lithophane_size_border_leaves_room"),
+            models.CheckConstraint(condition=models.Q(orientation__in=["portrait", "landscape", "square"]),
+                                   name="lithophane_size_orientation_valid"),
+        ]
+
+    def __str__(self):
+        return self.name
+
+    @staticmethod
+    def orientation_for(width, height) -> str:
+        if width == height:
+            return LithophaneSize.Orientation.SQUARE
+        return LithophaneSize.Orientation.PORTRAIT if height > width else LithophaneSize.Orientation.LANDSCAPE
+
+    def clean(self):
+        import unicodedata
+
+        super().clean()
+        self.name = " ".join(unicodedata.normalize("NFC", self.name or "").split())
+        self.addon_name = " ".join(unicodedata.normalize("NFC", self.addon_name or "").split())
+        if self.name and LithophaneSize.objects.filter(name__iexact=self.name).exclude(pk=self.pk).exists():
+            raise ValidationError({"name": "A size with this name already exists (any case)."})
+        if self.product_id and not (self.product.category == Product.Category.LITHOPHANE
+                                    and self.product.tracking_level == Product.Tracking.UNIT):
+            raise ValidationError({"product": "Choose a unit-tracked lithophane product."})
+
+    def save(self, *args, **kwargs):
+        if self.width_mm is not None and self.height_mm is not None:
+            self.orientation = self.orientation_for(self.width_mm, self.height_mm)
+        super().save(*args, **kwargs)
