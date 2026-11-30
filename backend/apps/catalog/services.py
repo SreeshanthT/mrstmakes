@@ -8,7 +8,7 @@ from rest_framework.exceptions import NotFound
 from apps.core import audit
 from apps.core.exceptions import DomainError
 
-from .models import PartAlias, Product, ProductPart
+from .models import LithophaneSize, PartAlias, Product, ProductPart
 
 CONNECTION_FIELDS = ("connection", "host", "serial_no")
 
@@ -159,3 +159,83 @@ def remember_alias(*, actor, part, object_name):
     from .matching import without_extension
 
     return add_alias(actor=actor, part_id=part.pk, alias=without_extension(object_name))
+
+
+# ---- lithophane sizes (docs/05 "lithophane_size") ---------------------------------------------------------
+
+SIZE_FIELDS = ("name", "width_mm", "height_mm", "min_thickness_mm", "max_thickness_mm", "border_mm", "addon_name",
+               "addon_price", "product", "active", "sort_order")
+
+
+def _size_snapshot(size) -> dict:
+    out = {}
+    for f in SIZE_FIELDS + ("orientation",):
+        value = getattr(size, "product_id" if f == "product" else f)
+        if isinstance(value, Decimal):  # as stored, whatever was typed ("250" is "250.0")
+            value = format(value, f".{LithophaneSize._meta.get_field(f).decimal_places}f")
+        out[f] = value
+    return out
+
+
+def _check_size(size) -> None:
+    """The size's rules as 400s with the field named, before the database constraints would refuse it."""
+    errors = {}
+    if not (0 < size.width_mm <= 256):
+        errors["width_mm"] = ["Between 0 and 256 mm (the printer's build volume)."]
+    if not (0 < size.height_mm <= 256):
+        errors["height_mm"] = ["Between 0 and 256 mm (the printer's build volume)."]
+    if not size.min_thickness_mm > 0:
+        errors["min_thickness_mm"] = ["Must be more than 0."]
+    if not size.max_thickness_mm > size.min_thickness_mm:
+        errors["max_thickness_mm"] = ["Must be more than the minimum thickness."]
+    if size.border_mm < 0:
+        errors["border_mm"] = ["Cannot be negative."]
+    elif "width_mm" not in errors and "height_mm" not in errors \
+            and 2 * size.border_mm >= min(size.width_mm, size.height_mm):
+        errors["border_mm"] = ["The border must leave room for the picture."]
+    if size.addon_price < 0:
+        errors["addon_price"] = ["Cannot be negative."]
+    product = size.product
+    if product.deleted_at is not None or not (product.category == Product.Category.LITHOPHANE
+                                              and product.tracking_level == Product.Tracking.UNIT):
+        errors["product"] = ["Choose a unit-tracked lithophane product."]
+    if errors:
+        raise DomainError("validation_error", "Some inputs are not valid", errors, status_code=400)
+    if LithophaneSize.objects.filter(name__iexact=size.name).exclude(pk=size.pk).exists():
+        raise DomainError("duplicate_name", f"A size called {size.name} already exists.",
+                          {"name": ["A size with this name already exists (any case)."]}, status_code=400)
+
+
+def _tidy(size) -> None:
+    size.name = _clean_name(size.name, "name")
+    size.addon_name = " ".join((size.addon_name or "").split())
+
+
+@transaction.atomic
+def create_size(*, actor, **values) -> LithophaneSize:
+    size = LithophaneSize(**{k: v for k, v in values.items() if k in SIZE_FIELDS})
+    _tidy(size)
+    _check_size(size)
+    size.save()
+    audit.log(actor, "create", "catalog_lithophanesize", size.pk, None, _size_snapshot(size))
+    return size
+
+
+@transaction.atomic
+def update_size(*, actor, size_id, **changes) -> LithophaneSize:
+    size = LithophaneSize.objects.select_for_update().select_related("product").filter(pk=size_id).first()
+    if size is None:
+        raise NotFound("Size not found.")
+    before = _size_snapshot(size)
+    for field, value in changes.items():
+        if field in SIZE_FIELDS:
+            setattr(size, field, value)
+    _tidy(size)
+    _check_size(size)
+    size.save()
+    after = _size_snapshot(size)
+    changed = [k for k in after if after[k] != before[k]]
+    if changed:
+        audit.log(actor, "update", "catalog_lithophanesize", size.pk,
+                  {k: before[k] for k in changed}, {k: after[k] for k in changed})
+    return size

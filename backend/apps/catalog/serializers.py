@@ -4,7 +4,7 @@ from rest_framework import serializers
 from apps.core.exceptions import DomainError
 from apps.core.permissions import can_see_costs
 
-from .models import FilamentSpool, PartAlias, Printer, Product, ProductPart
+from .models import FilamentSpool, LithophaneSize, PartAlias, Printer, Product, ProductPart
 from .secrets import encrypt_code
 
 
@@ -112,3 +112,16 @@ class ProductPartSerializer(serializers.ModelSerializer):
                   "updated_at"]
         read_only_fields = ["product", "created_at", "updated_at"]
         extra_kwargs = {"qty_per_product": {"min_value": 1}, "weight_g": {"min_value": 0}}
+
+
+class LithophaneSizeSerializer(serializers.ModelSerializer):
+    product = serializers.PrimaryKeyRelatedField(queryset=Product.objects.filter(deleted_at__isnull=True))
+    product_sku = serializers.CharField(source="product.sku", read_only=True)
+
+    class Meta:
+        model = LithophaneSize
+        fields = ["id", "name", "width_mm", "height_mm", "orientation", "min_thickness_mm", "max_thickness_mm",
+                  "border_mm", "addon_name", "addon_price", "product", "product_sku", "active", "sort_order",
+                  "created_at", "updated_at"]
+        read_only_fields = ["orientation", "created_at", "updated_at"]
+        validators = []  # the name check (any case) and the rules are in services.create_size / update_size

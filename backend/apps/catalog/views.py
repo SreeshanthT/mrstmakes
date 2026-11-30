@@ -7,9 +7,10 @@ from apps.core.permissions import crud_perms
 from apps.core.viewsets import NoDeleteViewSet
 
 from . import services
-from .models import FilamentSpool, PartAlias, Printer, Product, ProductPart
+from .models import FilamentSpool, LithophaneSize, PartAlias, Printer, Product, ProductPart
 from .serializers import (
-    FilamentSpoolSerializer, PartAliasSerializer, PrinterSerializer, ProductPartSerializer, ProductSerializer,
+    FilamentSpoolSerializer, LithophaneSizeSerializer, PartAliasSerializer, PrinterSerializer, ProductPartSerializer,
+    ProductSerializer,
 )
 
 PART_PERMS = {"view": "catalog.view_productpart", "add": "catalog.add_productpart",
@@ -118,3 +119,24 @@ class PartAliasViewSet(viewsets.GenericViewSet):
         row = get_object_or_404(self.get_queryset(), pk=pk)
         services.remove_alias(actor=request.user, alias_id=row.pk)
         return Response(status=204)
+
+
+class LithophaneSizeViewSet(NoDeleteViewSet):
+    """/lithophane-sizes/: the flat sizes the store offers (docs/06). Made inactive, never deleted."""
+
+    queryset = LithophaneSize.objects.select_related("product").order_by("sort_order", "id")
+    serializer_class = LithophaneSizeSerializer
+    perms_by_action = crud_perms("catalog", "lithophanesize")
+
+    def create(self, request, *args, **kwargs):
+        data = self.get_serializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        size = services.create_size(actor=request.user, **data.validated_data)
+        return Response(self.get_serializer(self.get_queryset().get(pk=size.pk)).data, status=201)
+
+    def update(self, request, *args, **kwargs):
+        size = self.get_object()
+        data = self.get_serializer(size, data=request.data, partial=True)
+        data.is_valid(raise_exception=True)
+        size = services.update_size(actor=request.user, size_id=size.pk, **data.validated_data)
+        return Response(self.get_serializer(self.get_queryset().get(pk=size.pk)).data)

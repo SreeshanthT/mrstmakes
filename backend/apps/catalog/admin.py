@@ -2,7 +2,7 @@ from django.contrib import admin
 
 from apps.core.admin_base import AuditedAdmin, ReadOnlyAdmin
 
-from .models import FilamentSpool, PartAlias, Printer, Product, ProductPart
+from .models import FilamentSpool, LithophaneSize, PartAlias, Printer, Product, ProductPart
 
 
 @admin.register(Product)
@@ -57,3 +57,13 @@ class ProductPartAdmin(ReadOnlyAdmin):
 class PartAliasAdmin(ReadOnlyAdmin):
     list_display = ["alias", "part", "product"]
     search_fields = ["alias", "part__name", "product__sku"]
+
+
+@admin.register(LithophaneSize)
+class LithophaneSizeAdmin(AuditedAdmin):
+    # the model's clean() refuses a product that is not a unit-tracked lithophane, as the panel does
+    list_display = ["name", "width_mm", "height_mm", "orientation", "addon_name", "addon_price", "product", "active",
+                    "sort_order"]
+    list_filter = ["active", "orientation"]
+    search_fields = ["name"]
+    readonly_fields = ["orientation"]

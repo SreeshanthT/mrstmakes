@@ -8,5 +8,6 @@ router.register("printers", views.PrinterViewSet, basename="printer")
 router.register("spools", views.FilamentSpoolViewSet, basename="spool")
 router.register("parts", views.ProductPartViewSet, basename="part")
 router.register("aliases", views.PartAliasViewSet, basename="alias")
+router.register("lithophane-sizes", views.LithophaneSizeViewSet, basename="lithophane-size")
 
 urlpatterns = router.urls

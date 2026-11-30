@@ -84,6 +84,19 @@ A product without parts is printed as a whole and counts as one part, qty 1, wit
 | product_id | FK | Copied from the part, so the database can keep an alias unique per product |
 | alias | text | An object name from the sliced file that means this part, saved when a person resolves a run; unique per product, ignoring case |
 
+**lithophane_size** (P2.2): the flat lithophane sizes the store offers. They are data, so a new size needs no code; made inactive, never deleted.
+
+| Column | Type | Notes |
+|---|---|---|
+| name | text, unique ignoring case | For example `15 x 20 cm` |
+| width_mm, height_mm | numeric(6,1) | More than 0 and at most 256 (the A1's build volume) |
+| orientation | text | `portrait`, `landscape` or `square`, set from the sizes on save |
+| min_thickness_mm, max_thickness_mm | numeric(4,2) | Default 0.80 and 3.00; 0 < min < max (docs "Lithophane geometry") |
+| border_mm | numeric(4,1) | Default 3.0; twice the border must be less than both sides |
+| addon_name, addon_price | text, numeric(10,2) | Optional extra included with the size, such as a wooden stand; the price is added to the quote as extras. Not negative |
+| product_id | FK | A unit-tracked lithophane product (checked in the service and in Django admin), so orders and print plates group by size |
+| active, sort_order | bool, int | The store lists active sizes by `sort_order` |
+
 **printer**
 
 | Column | Type | Notes |
