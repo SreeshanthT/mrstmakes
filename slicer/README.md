@@ -28,6 +28,20 @@ On Windows Git Bash, prefix with `MSYS_NO_PATHCONV=1` and use `$(pwd -W)`.
 
 The `.3mf` carries `Metadata/slice_info.config` with `prediction` (seconds) and `used_g`, the same file the printer bridge already reads, so `msm_bridge.slice_info.read_estimate` parses it unchanged.
 
+### Backend integration test (#154)
+
+`apps/production/slicer.py` runs the same command. Its real-slicer test is skipped unless `SLICER_BIN` is set; run it inside the image (the repo mounted read-only):
+
+```bash
+docker run --rm -v "$PWD:/repo:ro" -w /repo/backend \
+  -e SLICER_BIN=/opt/orca/AppRun -e SLICER_PROFILES_DIR=/repo/slicer/profiles -e PYTHONDONTWRITEBYTECODE=1 \
+  --entrypoint sh msm-slicer -c 'python3 -m venv /tmp/v && /tmp/v/bin/pip install -q -r requirements.txt \
+    && /tmp/v/bin/python manage.py test apps.production.tests.test_slicer'
+```
+
+On the shop PC it also runs against the installed Bambu Studio:
+`SLICER_BIN="C:/Program Files/Bambu Studio/bambu-studio.exe" python manage.py test apps.production.tests.test_slicer`.
+
 ### Blockers met (all solved)
 
 1. **Missing libraries:** the AppImage needs `libsm6`, `libice6` and `libmspack0t64` besides GL/GTK/WebKit. They are in the Dockerfile now.

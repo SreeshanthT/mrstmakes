@@ -36,6 +36,14 @@ For S3 set:
 | `STORAGE_LINK_SECONDS` | Lifetime of upload and download links, default 600 (10 minutes) |
 | `MEDIA_ROOT`, `MEDIA_URL` | Local storage folder and link prefix |
 
+Store quotes are sliced with a Bambu-family slicer CLI (`apps/production/slicer.py`; set-up and measurements in [slicer/README.md](../slicer/README.md)):
+
+| Variable | Meaning |
+|---|---|
+| `SLICER_BIN` | Path of the OrcaSlicer or Bambu Studio executable (in the slicer image `/opt/orca/AppRun`). Empty: slicing fails with a clear reason |
+| `SLICER_PROFILES_DIR` | Folder with the flattened profiles; default `slicer/profiles` in this repo |
+| `SLICER_TIMEOUT_SECONDS` | Longest a slice may run, default 600 (a 200×250 mm panel takes about 4–5 min) |
+
 Without a bucket, upload and download links point at `MEDIA_URL/<key>?token=...` on this server. The token is signed, names the key, the method (GET or PUT) and the upload Content-Type, and expires like a presigned URL.
 
 Shipping goes through `apps/fulfilment/carriers/`: `SHIPPING_CARRIER` picks the aggregator client (default `fake`, which needs no account), `SHIPPING_WEBHOOK_SECRET` verifies tracking webhooks, and `SHIPPING_FAKE_FAIL=1` makes the fake carrier fail so the 502 path can be tried. The fake carrier is refused when `DJANGO_DEBUG=0` unless `SHIPPING_ALLOW_FAKE=1`, so production cannot silently book fake labels or accept webhooks signed with the development secret.
