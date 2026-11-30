@@ -504,6 +504,30 @@ Batches printed before P1.8 get one backfilled run each: their start, end, spool
 
 Cost per good unit comes from the product's latest `closed` (before P1.8: `qc_done`) batch with complete products; without one the answer is `409 no_cost_data`. If c x (1 + g) is 1 or more the answer is `409 fees_too_high`; a setting that is not a valid non-negative number (or a `price_ending` that is not one digit) gives `409 invalid_setting`. Printer wear is charged per print hour inside the batch cost; `wear_per_unit` is an optional flat extra per unit (default 0, so wear is not counted twice). Extra wear, packing, own time and shipping are settings: `wear_per_unit`, `packing_cost`, `own_time_per_unit`, `shipping_cost_per_unit`. Prices are GST-exclusive like order prices: output GST on the sale is added on the order (`order_item.gst_rate`), not here.
 
+### Price from an estimate (store quotes)
+
+A made-to-order store item (a lithophane quote) has no batch yet, so its cost comes from the slicer's (or the instant estimate's) grams and minutes, costed the way a run is. `sales.services.price_from_estimate` uses the same code as finished runs for electricity and wear (`production.services.time_costs`), and the same tail as the suggested price.
+
+| Step | Formula |
+|---|---|
+| Filament | `grams / 1000 x cost_per_kg` |
+| Electricity | the tariff in force at the start (now, by default) over `minutes`, at the printer's `avg_watts`, split by slot like a run |
+| Printer wear | `minutes / 60 x` the printer's wear rate |
+| Full unit cost | filament + electricity + printer wear + `wear_per_unit` + packing + own time + extras (for example a stand) |
+| Cost to cover, profit | as above |
+| Price | (cost to cover + profit) / (1 / (1 + s) - c x (1 + g)), rounded **up** to the price ending, with s = `store_gst_pct` / 100 (default 0, until a GSTIN is registered). The store price **includes** GST, and the payment fee (c, the store channel's commission) is charged on the whole amount paid |
+| Store GST | price - price / (1 + s) |
+| Rounding | price - (full unit cost + shipping + profit + commission + GST on commission + store GST) |
+
+With s = 0 this is the suggested-price formula. If `1 / (1 + s)` is not more than `c x (1 + g)` the answer is `409 fees_too_high`; no tariff in force gives `409 no_tariff`. A quote carries no batch waste: a reject allowance can be added through extras.
+
+Worked example (it is a test, `test_price_from_estimate`):
+- Inputs: 50 g of PLA at 900 per kg and 120 minutes on a 100 W printer at 8 per kWh. The printer wears 6.00 per hour, and the store channel takes 2 %.
+- Settings: wear 1, packing 10, shipping 50, profit 30 %, GST on fees 18 %, price ending 9.
+- Costs: filament 45.00, electricity 1.60 and printer wear 12.00, so the full unit cost is 69.60. The cost to cover is 119.60 and the profit 35.88.
+- Price: (119.60 + 35.88) / (1 − 0.0236) = 159.24, rounded up to **169**. The commission is 3.38, GST on it 0.61 and the rounding 9.53.
+- With `store_gst_pct` 18: (119.60 + 35.88) / (1/1.18 − 0.0236) = 188.72, rounded up to **189**, of which store GST is 28.83.
+
 `unit_cost` on the stock lot stores the product cost (without waste, which is reported on its own). The suggested price is computed on screen and when a listing is edited; it is not stored, so the number the owner sets in `channel_listing.price` is always the real one.
 
 Example with made-up numbers: a 2-hour batch on a 100 W average printer at 8 per kWh costs 1.60 in electricity. With 90 g of PLA at 900 per kg (81.00) and 9 good units, the cost per good unit is about 9.18 before packing, wear, shipping, commission and profit. If the printer cost 30,000, has a 6,000 parts budget, can be sold for 6,000 and lasts 5,000 hours, wear is 6.00 per hour: 12.00 for the batch, and the cost per good unit becomes (81.00 + 1.60 + 12.00) / 9 = 10.51.

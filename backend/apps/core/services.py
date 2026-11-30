@@ -14,6 +14,7 @@ DEFAULTS = {
     "shipping_cost_per_unit": "60.00",
     "price_ending": "9",  # suggested prices round up to a whole number ending in this digit
     "gst_on_fees_pct": "18",  # GST the channel charges on its commission
+    "store_gst_pct": "0",  # GST included in own-store prices; 0 until a GSTIN is registered
     "lithophane_return_window_days": "7",  # customer photos are deleted this long after delivery
     "channel_stock_buffer": "1",  # units held back from marketplace stock figures
     "spool_low_grams": "100",  # the dashboard lists spools with less filament than this
@@ -40,6 +41,7 @@ SETTING_RULES = {
     "shipping_cost_per_unit": ("decimal", Decimal("0"), Decimal("100000")),
     "price_ending": ("integer", 0, 9),
     "gst_on_fees_pct": ("decimal", Decimal("0"), Decimal("100")),
+    "store_gst_pct": ("decimal", Decimal("0"), Decimal("100")),
     "lithophane_return_window_days": ("integer", 0, 365),
     "channel_stock_buffer": ("integer", 0, 1000),
     "spool_low_grams": ("integer", 0, 10000),

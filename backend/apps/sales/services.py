@@ -1,4 +1,5 @@
 """All sales rules. Views call these; webhooks and tasks can too."""
+import datetime
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import IntegrityError, transaction
@@ -397,43 +398,79 @@ def suggest_price(product, channel) -> dict:
         raise DomainError(
             "no_cost_data", f"{product.sku} has no QC'd batch with good units yet", {"product": product.pk}
         )
+    steps = {"cost_per_good_unit": cost_per_good_unit(batch), **_unit_extras()}
+    return {"batch_no": batch.batch_no, **_price_tail(steps, channel)}
+
+
+def price_from_estimate(*, grams, minutes, printer, cost_per_kg, channel, extras=Decimal(0),
+                        started_at=None) -> dict:
+    """The price of a made-to-order print from the slicer's (or the estimate's) grams and minutes,
+    costed like a run (filament, electricity by the tariff, printer wear) and then priced like
+    `suggest_price`, with the own store's GST included (docs/05 "Price from an estimate").
+    Every step as Decimals; the named steps add up to `suggested_price`."""
+    from apps.core import tariff
+    from apps.production.services import time_costs
+
+    grams, minutes, extras = Decimal(str(grams)), Decimal(str(minutes)), Decimal(str(extras))
+    if grams < 0 or minutes < 0 or extras < 0:
+        raise DomainError("validation_error", "Grams, minutes and extras cannot be negative", status_code=400)
+    start = started_at or timezone.now()
+    in_force = tariff.tariff_at(start)
+    if in_force is None:
+        raise DomainError("no_tariff", "No electricity tariff is in force; add one in Settings")
+    end = start + datetime.timedelta(microseconds=int(minutes * 60_000_000))
+    electricity, printer_wear = time_costs(start, end, printer.avg_watts, tariff.tariff_snapshot(in_force),
+                                           printer.wear_rate_per_hour())
+    steps = {
+        "filament": money(grams / 1000 * Decimal(cost_per_kg)),
+        "electricity": electricity,
+        "printer_wear": printer_wear,
+        **_unit_extras(),
+        "extras": money(extras),
+    }
+    return _price_tail(steps, channel, store_gst_rate=_setting("store_gst_pct") / 100)
+
+
+def _unit_extras() -> dict:
+    return {
+        "wear": money(_setting("wear_per_unit")),
+        "packing": money(_setting("packing_cost")),
+        "own_time": money(_setting("own_time_per_unit")),
+    }
+
+
+def _price_tail(steps: dict, channel, store_gst_rate=None) -> dict:
+    """From the unit cost steps to the price: shipping, profit, the channel's fee (and GST on it),
+    the store's GST when given, rounded up to the price ending. The steps add up to the price."""
     commission_rate = Decimal(channel.commission_pct) / 100
     gst_rate = _setting("gst_on_fees_pct") / 100
     fee_rate = commission_rate * (1 + gst_rate)
-    if fee_rate >= 1:
+    keep_rate = 1 / (1 + store_gst_rate) if store_gst_rate is not None else Decimal(1)  # share not owed as GST
+    if fee_rate >= keep_rate:
         raise DomainError("fees_too_high", "Commission plus GST on it take the whole price", {"channel": channel.pk})
     ending = _setting("price_ending")
     if ending != ending.to_integral_value() or ending > 9:
         raise DomainError("invalid_setting", "Setting price_ending must be one digit, 0 to 9", {"key": "price_ending"})
     ending = int(ending)
 
-    steps = {
-        "cost_per_good_unit": cost_per_good_unit(batch),
-        "wear": money(_setting("wear_per_unit")),
-        "packing": money(_setting("packing_cost")),
-        "own_time": money(_setting("own_time_per_unit")),
-    }
     full_unit_cost = sum(steps.values(), Decimal("0"))
     shipping = money(_setting("shipping_cost_per_unit"))
     cost_to_cover = full_unit_cost + shipping
     profit = money(cost_to_cover * _setting("profit_pct") / 100)
-    raw_price = (cost_to_cover + profit) / (1 - fee_rate)  # commission is a share of the selling price
+    raw_price = (cost_to_cover + profit) / (keep_rate - fee_rate)  # fees are a share of the selling price
     suggested = round_to_ending(raw_price, ending)
     # The channel charges its commission on the price the product actually sells at.
     commission = money(suggested * commission_rate)
     gst_on_commission = money(commission * gst_rate)
     parts = full_unit_cost + shipping + profit + commission + gst_on_commission
-    return {
-        "batch_no": batch.batch_no,
-        **steps,
-        "full_unit_cost": full_unit_cost,
-        "shipping": shipping,
-        "profit": profit,
-        "commission": commission,
-        "gst_on_commission": gst_on_commission,
-        "rounding": suggested - parts,
-        "suggested_price": money(suggested),
-    }
+    result = {**steps, "full_unit_cost": full_unit_cost, "shipping": shipping, "profit": profit,
+              "commission": commission, "gst_on_commission": gst_on_commission}
+    if store_gst_rate is not None:
+        result["store_gst"] = money(suggested - suggested * keep_rate)
+        parts += result["store_gst"]
+    result["rounding"] = suggested - parts
+    result["suggested_price"] = money(suggested)
+    return result
 
 
 # ---- marketplace stock figures (docs/06 "Outbound") ------------------------------------
