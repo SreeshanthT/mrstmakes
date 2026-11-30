@@ -17,15 +17,18 @@ INSTALLED_APPS = [
     "django.contrib.admin",
     "rest_framework",
     "rest_framework.authtoken",
+    "corsheaders",
     "apps.core",
     "apps.catalog",
     "apps.production",
     "apps.inventory",
     "apps.sales",
     "apps.fulfilment",
+    "apps.store",
 ]
 
 MIDDLEWARE = [
+    "corsheaders.middleware.CorsMiddleware",  # first, so even refusals carry the CORS headers
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -148,7 +151,22 @@ REST_FRAMEWORK = {
         "rest_framework.filters.OrderingFilter",
     ],
     "EXCEPTION_HANDLER": "apps.core.exceptions.api_exception_handler",
+    # Public store API (apps/store): per-IP limits per scope; staff endpoints are not throttled.
+    "DEFAULT_THROTTLE_RATES": {
+        "store_read": os.environ.get("STORE_THROTTLE_READ", "120/min"),
+        "store_estimate": os.environ.get("STORE_THROTTLE_ESTIMATE", "60/min"),
+        "store_quote": os.environ.get("STORE_THROTTLE_QUOTE", "20/hour"),
+        "store_order": os.environ.get("STORE_THROTTLE_ORDER", "20/hour"),
+    },
 }
+
+# Public store API: the store frontend's origins may call /api/v1/store/ from the browser (nothing else).
+CORS_ALLOWED_ORIGINS = [o.strip() for o in os.environ.get("STORE_ALLOWED_ORIGINS", "").split(",") if o.strip()]
+CORS_URLS_REGEX = r"^/api/v1/store/.*$"
+# Cloudflare Turnstile on quote and order creation. The fake token "test-pass" works only when allowed.
+TURNSTILE_SECRET = os.environ.get("TURNSTILE_SECRET", "")
+TURNSTILE_ALLOW_FAKE = os.environ.get("TURNSTILE_ALLOW_FAKE", "1" if DEBUG else "0") == "1"
+TURNSTILE_TIMEOUT_SECONDS = 5
 
 # Logs go to the console (the worker's and the web server's output). ERROR on apps.core.alerts is an Owner alert.
 LOGGING = {

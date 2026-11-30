@@ -36,6 +36,15 @@ For S3 set:
 | `STORAGE_LINK_SECONDS` | Lifetime of upload and download links, default 600 (10 minutes) |
 | `MEDIA_ROOT`, `MEDIA_URL` | Local storage folder and link prefix |
 
+The public store API (`apps/store`, docs/06 "Public store API") needs:
+
+| Variable | Meaning |
+|---|---|
+| `STORE_ALLOWED_ORIGINS` | Comma-separated origins of the store frontend allowed to call `/api/v1/store/` (CORS), e.g. `https://store.mrstmakes.com` |
+| `TURNSTILE_SECRET` | Cloudflare Turnstile secret key; without it quote and order creation is refused |
+| `TURNSTILE_ALLOW_FAKE` | `1` accepts the token `test-pass` (default on with `DJANGO_DEBUG`; never in production) |
+| `STORE_THROTTLE_READ`, `_ESTIMATE`, `_QUOTE`, `_ORDER` | Per-IP limits, default `120/min`, `60/min`, `20/hour`, `20/hour` |
+
 Store quotes are sliced with a Bambu-family slicer CLI (`apps/production/slicer.py`; set-up and measurements in [slicer/README.md](../slicer/README.md)):
 
 | Variable | Meaning |

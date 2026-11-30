@@ -12,6 +12,7 @@ urlpatterns = [
     path("api/v1/", include("apps.inventory.urls")),
     path("api/v1/", include("apps.sales.urls")),
     path("api/v1/", include("apps.fulfilment.urls")),
+    path("api/v1/", include("apps.store.urls")),
     # Local storage links (no S3 bucket): the signed token in the link is the permission.
     path(f"{settings.MEDIA_URL.strip('/')}/<path:key>", local_file_view, name="local-file"),
 ]

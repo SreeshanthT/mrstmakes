@@ -225,9 +225,10 @@ Rules for every inbound hook:
 
 A small set of endpoints for website customers, in the `store` app under `/api/v1/store/`. Customers do not log in.
 
-- **Permission:** each public view sets an explicit public permission class (`core/permissions.py`); every other endpoint stays deny by default.
-- **Abuse limits:** per-IP throttling on every endpoint; creating a quote or an order also needs a Cloudflare Turnstile token, because slicing costs CPU.
-- **CORS:** only the store's origin.
+- **Permission:** each public view (`apps/store/views.py`, base `PublicStoreView`) sets `permission_classes = [PublicStorePermission]` **and** `public_store = True`; the permission refuses any view without the flag, so every other endpoint stays deny by default. Store views take no token (`authentication_classes = []`).
+- **Abuse limits:** per-IP throttling on every endpoint, by scope: `store_read` (120/min), `store_estimate` (60/min), `store_quote` (20/hour), `store_order` (20/hour); env `STORE_THROTTLE_READ` and so on. Over the limit: **429** `throttled`, with `Retry-After`.
+- **Turnstile:** creating a quote or an order also needs a Cloudflare Turnstile token (field `turnstile_token`), because slicing costs CPU. It is checked against Cloudflare with `TURNSTILE_SECRET`; a failed, missing or uncheckable token (network error, no secret) is **400** `captcha_failed`. The fake token `test-pass` works only with `TURNSTILE_ALLOW_FAKE` (on by default with `DJANGO_DEBUG`), like the fake carrier.
+- **CORS:** only the store's origins (`STORE_ALLOWED_ORIGINS`, comma separated) and only on `/api/v1/store/`; staff endpoints send no CORS headers.
 - **Errors:** the same error shape as above.
 - **Rules:** the `store` app holds no business rules of its own beyond quotes; pricing, orders and lithophane units use the services of `production`, `sales` and `fulfilment`.
 
@@ -235,6 +236,7 @@ Planned endpoints (detail added by each issue):
 
 | Method and path | What it does |
 |---|---|
+| GET `/store/health/` | `{"status": "ok"}`: the store frontend checks that the API answers (`store_read`) |
 | GET `/store/lithophane/options/` | Active sizes with their limits and a "from" price |
 | POST `/store/lithophane/estimate/` | Instant price from the model's volume and size |
 | POST `/store/lithophane/quotes/` | Create a quote and get a signed upload URL for the cropped photo |
