@@ -24,7 +24,14 @@ function Picture({ label, url, heic }: { label: string; url: string | null; heic
       </p>
     )
   }
-  return <img className="unit-image" src={url} alt={label} />
+  return <Image label={label} url={url} />
+}
+
+/** The link may point at a file that never arrived (an upload that failed): say so instead of a broken image. */
+function Image({ label, url }: { label: string; url: string }) {
+  const [failed, setFailed] = useState<string | null>(null)
+  if (failed === url) return <p className="field-error">The {label.toLowerCase()} file is missing. Upload it again.</p>
+  return <img className="unit-image" src={url} alt={label} onError={() => setFailed(url)} />
 }
 
 const isHeic = (url: string | null) => !!url && /\.heic$/i.test(url.split('?')[0])

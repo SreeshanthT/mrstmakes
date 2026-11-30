@@ -21,6 +21,7 @@ function ImageForm({
   title,
   action,
   extra,
+  blocked = false,
   fields = [],
   note,
   onDone,
@@ -30,18 +31,21 @@ function ImageForm({
   title: string
   action: 'photo' | 'preview'
   extra?: () => Record<string, string>
+  /** a reason the form cannot be sent yet (e.g. a field left empty) */
+  blocked?: boolean
   fields?: string[]
   note?: ReactNode
   onDone: (d: Done) => void
   children?: (error: unknown) => ReactNode
 }) {
   const [file, setFile] = useState<File | null>(null)
+  const [picker, setPicker] = useState(0) // a new key clears the file input after an upload
   const [error, setError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
   const type = file ? imageType(file) : null
 
   async function upload() {
-    if (!file || !type) return
+    if (!file || !type || blocked) return
     setBusy(true)
     setError(null)
     let answer: LithophaneUnitDetail
@@ -50,20 +54,22 @@ function ImageForm({
     } catch (err) {
       setError(err)
       setBusy(false)
-      if (err instanceof ApiError && err.code === 'wrong_status') onDone({ unit: null, message: '' })
+      // the unit moved on meanwhile: reload it, and keep the reason on the page (this form may go away)
+      if (err instanceof ApiError && err.code === 'wrong_status') onDone({ unit: null, message: err.message })
       return
     }
     try {
       await api.putFile(answer.upload_url ?? '', file, type)
     } catch (err) {
       setBusy(false)
-      const why = err instanceof ApiError ? err.message : 'The upload failed'
+      const why = (err instanceof ApiError ? err.message : 'The upload failed').replace(/\.\s*$/, '')
       setError(new ApiError(0, 'upload_failed', `${why}. The file did not upload: choose it and upload again.`))
       onDone({ unit: null, message: '' })
       return
     }
     setBusy(false)
     setFile(null)
+    setPicker((n) => n + 1)
     onDone({ unit: null, message: `${title} uploaded.` })
   }
 
@@ -81,11 +87,11 @@ function ImageForm({
             ...(file && !type ? ['Choose a JPEG, PNG, WebP or HEIC image.'] : []),
           ]}
         >
-          <input type="file" accept={IMAGE_TYPES.join(',')} onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+          <input key={picker} type="file" accept={IMAGE_TYPES.join(',')} onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
         </Field>
       </div>
       <div className="form-actions">
-        <Button onClick={() => void upload()} busy={busy} disabled={!file || !type}>
+        <Button onClick={() => void upload()} busy={busy} disabled={!file || !type || blocked}>
           Upload {title.toLowerCase()}
         </Button>
       </div>
@@ -96,12 +102,14 @@ function ImageForm({
 export function PhotoForm({ unit, onDone }: { unit: LithophaneUnitDetail; onDone: (d: Done) => void }) {
   const [consent, setConsent] = useState(() => toLocalInput(new Date()))
   const [size, setSize] = useState(unit.size)
+  const consentValid = !!consent && !Number.isNaN(new Date(consent).getTime())
   return (
     <ImageForm
       unit={unit}
       title="Photo"
       action="photo"
       fields={['consent_at', 'size']}
+      blocked={!consentValid}
       extra={() => ({ consent_at: new Date(consent).toISOString(), size: size.trim() })}
       onDone={onDone}
       note={
@@ -114,7 +122,9 @@ export function PhotoForm({ unit, onDone }: { unit: LithophaneUnitDetail; onDone
     >
       {(error) => (
         <>
-          <Field label="Consent given at" errors={fieldErrors(error, 'consent_at')} hint="When the customer agreed to the photo being used.">
+          <Field
+            label="Consent given at"
+            errors={[...fieldErrors(error, 'consent_at'), ...(consentValid ? [] : ['Enter when the customer agreed.'])]} hint="When the customer agreed to the photo being used.">
             <input type="datetime-local" value={consent} max={toLocalInput(new Date())} onChange={(e) => setConsent(e.target.value)} />
           </Field>
           <Field label="Size" errors={fieldErrors(error, 'size')}>
@@ -153,7 +163,8 @@ export function ApproveAction({ unit, onDone }: { unit: LithophaneUnitDetail; on
     } catch (err) {
       setError(err)
       setBusy(false)
-      if (err instanceof ApiError && err.code === 'wrong_status') onDone({ unit: null, message: '' })
+      // the unit moved on meanwhile: reload it, and keep the reason on the page (this form may go away)
+      if (err instanceof ApiError && err.code === 'wrong_status') onDone({ unit: null, message: err.message })
     }
   }
 
@@ -195,7 +206,8 @@ export function RejectAction({ unit, onDone }: { unit: LithophaneUnitDetail; onD
       onDone({ unit: next, message: 'Rejected. The unit goes onto a new plate to be printed again.' })
     } catch (err) {
       setError(err)
-      if (err instanceof ApiError && err.code === 'wrong_status') onDone({ unit: null, message: '' })
+      // the unit moved on meanwhile: reload it, and keep the reason on the page (this form may go away)
+      if (err instanceof ApiError && err.code === 'wrong_status') onDone({ unit: null, message: err.message })
     } finally {
       setBusy(false)
     }

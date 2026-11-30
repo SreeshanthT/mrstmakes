@@ -145,6 +145,54 @@ describe('lithophane', () => {
     expect(screen.getByText('MST-10003')).not.toHaveAttribute('href') // Production sees no orders
   })
 
+  it('keeps the reason on the page when the unit moved on meanwhile', async () => {
+    const qcDone: LithophaneUnitDetail = { ...SENT, status: 'qc_done', batch: 7 }
+    let reads = 0
+    mockApi({
+      'GET /me/': { body: PRODUCTION },
+      'GET /lithophane/21/': () => ({ body: reads++ === 0 ? qcDone : { ...qcDone, status: 'rejected' } }),
+      'POST /lithophane/21/reject/': apiError(409, 'wrong_status', 'Lithophane is rejected; this needs qc_done', { status: 'rejected' }),
+    })
+    const { user } = renderApp('/lithophane/21', { token: 't' })
+    const form = await screen.findByRole('region', { name: 'Reject after QC' })
+    await user.type(within(form).getByLabelText('What is wrong'), 'crack')
+    await user.click(within(form).getByRole('button', { name: 'Reject unit' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('Lithophane is rejected; this needs qc_done')
+    expect(await screen.findByText('Rejected: it goes onto a new plate to be printed again.')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Reject after QC' })).not.toBeInTheDocument()
+  })
+
+  it('says when an image file is missing instead of showing it broken', async () => {
+    mockApi({ 'GET /me/': { body: SUPPORT }, 'GET /lithophane/21/': { body: WITH_PHOTO } })
+    renderApp('/lithophane/21', { token: 't' })
+    fireEvent.error(await screen.findByRole('img', { name: 'Photo' }))
+    expect(screen.getByText('The photo file is missing. Upload it again.')).toBeInTheDocument()
+  })
+
+  it('needs the consent time, and words a storage outage once', async () => {
+    const { fetchMock } = mockApi({
+      'GET /me/': { body: SUPPORT },
+      'GET /lithophane/21/': { body: UNIT },
+      'POST /lithophane/21/photo/': { body: { ...WITH_PHOTO, upload_url: UPLOAD } },
+    })
+    const { user } = renderApp('/lithophane/21', { token: 't' })
+    const form = await screen.findByRole('region', { name: 'Photo' })
+    await user.upload(within(form).getByLabelText('Photo file'), jpeg())
+    fireEvent.change(within(form).getByLabelText('Consent given at'), { target: { value: '' } })
+    expect(within(form).getByText('Enter when the customer agreed.')).toBeInTheDocument()
+    expect(within(form).getByRole('button', { name: 'Upload photo' })).toBeDisabled()
+    fireEvent.change(within(form).getByLabelText('Consent given at'), { target: { value: '2026-11-30T09:00' } })
+    const real = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (input, init) => {
+      if ((init?.method ?? 'GET') === 'PUT') throw new TypeError('Failed to fetch')
+      return real(input, init)
+    })
+    await user.click(within(form).getByRole('button', { name: 'Upload photo' }))
+    expect(await within(form).findByRole('alert')).toHaveTextContent(
+      'Cannot reach the file storage. Check your connection and try again. The file did not upload: choose it and upload again.',
+    )
+  })
+
   it('offers Support no reject, and Production no upload or approval', async () => {
     mockApi({ 'GET /me/': { body: SUPPORT }, 'GET /lithophane/21/': { body: { ...SENT, status: 'qc_done' } } })
     const { unmount } = renderApp('/lithophane/21', { token: 't' })
