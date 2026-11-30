@@ -10,7 +10,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 # Runtime libraries the AppImage does not bundle (GL, GTK, WebKit), plus
 # python3 for the profile flattener.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        ca-certificates curl python3 time \
+        ca-certificates curl python3 python3-venv time \
         libgl1 libegl1 libglu1-mesa libgtk-3-0t64 libwebkit2gtk-4.1-0 \
         libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 libsecret-1-0 \
         libfontconfig1 libdbus-1-3 libsm6 libice6 libmspack0t64 locales \
