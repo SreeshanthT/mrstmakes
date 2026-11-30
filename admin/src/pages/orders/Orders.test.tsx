@@ -1,0 +1,228 @@
+import { screen, within } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import type { Channel, Customer, LithophaneUnit, Order, OrderDetail, Product } from '../../api/types'
+import { apiError, mockApi, page, type Call } from '../../test/api'
+import { PRODUCTION, renderApp, SUPPORT } from '../../test/render'
+
+const WHATSAPP: Channel = { id: 1, code: 'whatsapp', kind: 'whatsapp', commission_pct: '0.00', active: true }
+const AMAZON: Channel = { id: 2, code: 'amazon', kind: 'marketplace', commission_pct: '15.00', active: true }
+const DINO: Product = { id: 10, sku: 'DSK-001', name: 'Desk dino', category: 'decor', tracking_level: 'batch', base_price: '149.00', reorder_level: 12, active: true }
+const LITHO: Product = { ...DINO, id: 11, sku: 'LTH-A5', name: 'Lithophane A5', category: 'lithophane', tracking_level: 'unit' }
+const ANU: Customer = { id: 5, name: 'Anu', phone: '9800000000', email: '', address_json: {}, source_channel: null, active: true }
+
+const ORDER: Order = {
+  id: 7, order_no: 'MST-10003', channel: 1, channel_code: 'whatsapp', channel_order_ref: 'MST-10003', customer: 5,
+  customer_name: 'Anu', status: 'new', subtotal: '899.00', shipping_fee: '60.00', gst_amount: '107.88', total: '1066.88',
+  payment_status: 'pending', placed_at: '2026-11-30T05:00:00Z', created_at: '2026-11-30T05:00:00Z', updated_at: '2026-11-30T05:00:00Z',
+}
+const DETAIL: OrderDetail = {
+  ...ORDER,
+  items: [{ id: 70, product: 11, sku: 'LTH-A5', qty: 1, unit_price: '899.00', gst_rate: '12.00', unit_cost: null }],
+  shipments: [],
+}
+const UNIT: LithophaneUnit = { id: 21, unit_code: 'LP-0001', order: 7, order_no: 'MST-10003', product: 11, status: 'awaiting_photo', size: '', approved_at: null, batch: null }
+
+const posts = (calls: Call[]) => calls.filter((c) => c.method === 'POST')
+
+describe('orders', () => {
+  it('opens the panel for Support on the orders, without the production screens', async () => {
+    mockApi({ 'GET /me/': { body: SUPPORT }, 'GET /orders/': { body: page([ORDER]) } })
+    renderApp('/', { token: 't' })
+    expect(await screen.findByRole('heading', { name: 'Orders' })).toBeInTheDocument()
+    expect(await screen.findByRole('link', { name: 'MST-10003' })).toHaveAttribute('href', '/orders/7')
+    const menu = screen.getByRole('navigation', { name: 'Main' })
+    expect(within(menu).getByRole('link', { name: 'Orders' })).toBeInTheDocument()
+    expect(within(menu).queryByRole('link', { name: 'Batches' })).not.toBeInTheDocument()
+    expect(within(menu).queryByRole('link', { name: 'Dashboard' })).not.toBeInTheDocument()
+  })
+
+  it('shows Production no orders', async () => {
+    mockApi({ 'GET /me/': { body: PRODUCTION }, 'GET /dashboard/': { body: {} }, 'GET /products/': { body: page([]) }, 'GET /printers/': { body: page([]) }, 'GET /runs/': { body: page([]) } })
+    renderApp('/orders', { token: 't' })
+    expect(await screen.findByRole('heading', { name: 'No access' })).toBeInTheDocument()
+    expect(within(screen.getByRole('navigation', { name: 'Main' })).queryByRole('link', { name: 'Orders' })).not.toBeInTheDocument()
+  })
+
+  it('sends the status filter and the search to the list', async () => {
+    const { calls } = mockApi({ 'GET /me/': { body: SUPPORT }, 'GET /orders/': { body: page([ORDER]) } })
+    const { user } = renderApp('/orders', { token: 't' })
+    await user.click(await screen.findByRole('link', { name: 'Confirmed' }))
+    await user.type(screen.getByRole('searchbox', { name: 'Search orders' }), 'Anu')
+    await user.click(screen.getByRole('button', { name: 'Search' }))
+    await screen.findByRole('link', { name: 'MST-10003' })
+    const last = calls.filter((c) => c.path === '/orders/').at(-1)!
+    expect([last.query.get('status'), last.query.get('search')]).toEqual(['confirmed', 'Anu'])
+  })
+
+  it('enters a WhatsApp order for a new customer', async () => {
+    const { calls } = mockApi({
+      'GET /me/': { body: SUPPORT },
+      'GET /channels/': { body: page([WHATSAPP, AMAZON, { ...AMAZON, id: 3, code: 'old', active: false }]) },
+      'GET /products/': { body: page([DINO, LITHO]) },
+      'POST /customers/': { status: 201, body: ANU },
+      'POST /orders/': { status: 201, body: DETAIL },
+      'GET /orders/7/': { body: DETAIL },
+    })
+    const { user } = renderApp('/orders/new', { token: 't' })
+    const form = await screen.findByRole('form', { name: 'New order' })
+    expect(within(form).queryByRole('option', { name: 'old' })).not.toBeInTheDocument()
+    await user.selectOptions(within(form).getByLabelText('Channel'), 'whatsapp')
+    expect(within(form).getByLabelText('Reference (optional)')).toBeInTheDocument()
+    await user.click(within(form).getByRole('button', { name: 'New customer' }))
+    const added = within(form).getByRole('group', { name: 'New customer' })
+    await user.type(within(added).getByLabelText('Name'), 'Anu')
+    await user.type(within(added).getByLabelText('Phone'), '9800000000')
+    await user.type(within(added).getByLabelText('City'), 'Kochi')
+    await user.click(within(added).getByRole('button', { name: 'Add customer' }))
+    expect(await within(form).findByText('Anu')).toBeInTheDocument()
+    const item = within(form).getByRole('group', { name: 'Item 1' })
+    await user.selectOptions(within(item).getByLabelText('Product'), 'LTH-A5 · Lithophane A5 (made to order)')
+    await user.type(within(item).getByLabelText(/Unit price/), '899')
+    await user.clear(within(form).getByLabelText('Shipping fee (₹)'))
+    await user.type(within(form).getByLabelText('Shipping fee (₹)'), '60')
+    await user.click(within(form).getByRole('button', { name: 'Save order' }))
+    expect(await screen.findByRole('heading', { name: 'MST-10003' })).toBeInTheDocument()
+    expect(posts(calls).map((c) => c.body)).toEqual([
+      { name: 'Anu', phone: '9800000000', email: '', address_json: { city: 'Kochi' }, source_channel: 1 },
+      { channel: 1, channel_order_ref: '', customer: 5, items: [{ product: 11, qty: 1, unit_price: '899' }], shipping_fee: '60', payment_status: 'pending' },
+    ])
+  })
+
+  it('asks a marketplace order for its id and shows the errors where they belong', async () => {
+    mockApi({
+      'GET /me/': { body: SUPPORT },
+      'GET /channels/': { body: page([AMAZON]) },
+      'GET /products/': { body: page([DINO]) },
+      'GET /customers/': { body: page([ANU]) },
+      'POST /orders/': () => apiError(400, 'validation_error', 'Invalid input', { items: [{ qty: ['Ensure this value is less than or equal to 10000.'] }] }),
+    })
+    const { user } = renderApp('/orders/new', { token: 't' })
+    const form = await screen.findByRole('form', { name: 'New order' })
+    await user.selectOptions(within(form).getByLabelText('Channel'), 'amazon')
+    await user.type(within(form).getByRole('searchbox', { name: 'Find a customer' }), 'Anu')
+    await user.click(within(form).getByRole('button', { name: 'Find' }))
+    await user.click(await within(form).findByRole('button', { name: 'Anu' }))
+    await user.selectOptions(within(form).getByLabelText('Product'), 'DSK-001 · Desk dino')
+    const save = within(form).getByRole('button', { name: 'Save order' })
+    expect(save).toBeDisabled() // the marketplace order id is missing
+    await user.type(within(form).getByLabelText('Marketplace order id'), '402-1')
+    await user.clear(within(form).getByLabelText('Qty'))
+    await user.type(within(form).getByLabelText('Qty'), '20000')
+    await user.click(save)
+    expect(await within(form).findByText('Ensure this value is less than or equal to 10000.')).toBeInTheDocument()
+  })
+
+  it('shows a duplicate order in the banner, not as a field message', async () => {
+    mockApi({
+      'GET /me/': { body: SUPPORT },
+      'GET /channels/': { body: page([AMAZON]) },
+      'GET /products/': { body: page([DINO]) },
+      'GET /customers/': { body: page([ANU]) },
+      'POST /orders/': () => apiError(409, 'duplicate_order', 'Order 402-1 from amazon is already recorded', { channel_order_ref: '402-1' }),
+    })
+    const { user } = renderApp('/orders/new', { token: 't' })
+    const form = await screen.findByRole('form', { name: 'New order' })
+    await user.selectOptions(within(form).getByLabelText('Channel'), 'amazon')
+    await user.type(within(form).getByLabelText('Marketplace order id'), '402-1')
+    await user.type(within(form).getByRole('searchbox', { name: 'Find a customer' }), 'Anu{Enter}')
+    await user.click(await within(form).findByRole('button', { name: 'Anu' }))
+    await user.selectOptions(within(form).getByLabelText('Product'), 'DSK-001 · Desk dino')
+    await user.click(within(form).getByRole('button', { name: 'Save order' }))
+    expect(await within(form).findByRole('alert')).toHaveTextContent('Order 402-1 from amazon is already recorded')
+    expect(within(form).getAllByRole('alert')).toHaveLength(1)
+  })
+
+  it('confirms with an Idempotency-Key, shows the stock shortfall, and keeps the key for the retry', async () => {
+    let short = true
+    const { calls } = mockApi({
+      'GET /me/': { body: SUPPORT },
+      'GET /orders/7/': { body: { ...DETAIL, items: [{ ...DETAIL.items[0], product: 10, sku: 'DSK-001', qty: 3 }] } },
+      'POST /orders/7/confirm/': () =>
+        short
+          ? apiError(409, 'insufficient_stock', 'Not enough stock for 1 item(s), 2 unit(s) short', {
+              items: [{ order_item_id: 70, product_id: 10, sku: 'DSK-001', requested: 3, available: 1, shortfall: 2 }],
+            })
+          : { body: { ...DETAIL, status: 'confirmed' } },
+      'GET /lithophane/': { body: page([UNIT]) },
+    })
+    const { user } = renderApp('/orders/7', { token: 't' })
+    await user.click(await screen.findByRole('button', { name: 'Confirm order' }))
+    const table = await screen.findByRole('table', { name: 'Stock short' })
+    expect(within(table).getByText('DSK-001').closest('tr')).toHaveTextContent('DSK-001312')
+    short = false
+    await user.click(screen.getByRole('button', { name: 'Confirm order' }))
+    expect(await screen.findByText('confirmed')).toBeInTheDocument()
+    const keys = posts(calls).map((c) => c.headers['Idempotency-Key'])
+    expect(keys).toHaveLength(2)
+    expect(keys[0]).toMatch(/^[\w-]{16,}$/)
+    expect(keys[1]).toBe(keys[0])
+    // a confirmed lithophane order lists its units
+    expect(await screen.findByText('LP-0001')).toBeInTheDocument()
+    expect(calls.find((c) => c.path === '/lithophane/')!.query.get('order')).toBe('7')
+    expect(screen.queryByRole('button', { name: 'Confirm order' })).not.toBeInTheDocument()
+  })
+
+  it('reloads the order when someone else moved it meanwhile', async () => {
+    let reads = 0
+    mockApi({
+      'GET /me/': { body: SUPPORT },
+      'GET /orders/7/': () => {
+        reads += 1
+        return { body: reads === 1 ? DETAIL : { ...DETAIL, status: 'confirmed' } }
+      },
+      'POST /orders/7/confirm/': () => apiError(409, 'wrong_status', 'Order is confirmed; this needs new', { status: 'confirmed' }),
+    })
+    const { user } = renderApp('/orders/7', { token: 't' })
+    await user.click(await screen.findByRole('button', { name: 'Confirm order' }))
+    expect(await screen.findByText('Order is confirmed; this needs new')).toBeInTheDocument()
+    expect(await screen.findByText('confirmed')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Confirm order' })).not.toBeInTheDocument()
+  })
+
+  it('says when more customers match, and that a lost answer may have saved the order', async () => {
+    mockApi({
+      'GET /me/': { body: SUPPORT },
+      'GET /channels/': { body: page([WHATSAPP]) },
+      'GET /products/': { body: page([DINO]) },
+      'GET /customers/': { body: { ...page([ANU]), count: 30, next: 'http://localhost/api/v1/customers/?page=2&search=Anu' } },
+    })
+    const { user } = renderApp('/orders/new', { token: 't' })
+    const form = await screen.findByRole('form', { name: 'New order' })
+    await user.selectOptions(within(form).getByLabelText('Channel'), 'whatsapp')
+    await user.type(within(form).getByRole('searchbox', { name: 'Find a customer' }), 'Anu{Enter}')
+    expect(await within(form).findByText(/More customers match/)).toBeInTheDocument()
+    await user.click(within(form).getByRole('button', { name: 'Anu' }))
+    await user.selectOptions(within(form).getByLabelText('Product'), 'DSK-001 · Desk dino')
+    vi.mocked(fetch).mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    await user.click(within(form).getByRole('button', { name: 'Save order' }))
+    expect(await within(form).findByRole('alert')).toHaveTextContent('check the Orders list before saving it again')
+  })
+
+  it('asks before cancelling', async () => {
+    const { calls } = mockApi({
+      'GET /me/': { body: SUPPORT },
+      'GET /orders/7/': { body: DETAIL },
+      'POST /orders/7/cancel/': { body: { ...DETAIL, status: 'cancelled' } },
+    })
+    const { user } = renderApp('/orders/7', { token: 't' })
+    await user.click(await screen.findByRole('button', { name: 'Cancel order' }))
+    await user.click(within(screen.getByRole('group', { name: 'Confirm cancel' })).getByRole('button', { name: 'Keep it' }))
+    expect(posts(calls)).toHaveLength(0)
+    await user.click(screen.getByRole('button', { name: 'Cancel order' }))
+    await user.click(screen.getByRole('button', { name: 'Yes, cancel the order' }))
+    expect(await screen.findByText('cancelled')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Actions' })).not.toBeInTheDocument()
+    expect(posts(calls).map((c) => c.path)).toEqual(['/orders/7/cancel/'])
+  })
+
+  it('hides the actions from a role that may only look at orders', async () => {
+    const packing = { id: 4, username: 'packer', role: 'Packing', permissions: ['catalog.view_product', 'sales.view_salesorder', 'sales.ship_salesorder'] }
+    mockApi({ 'GET /me/': { body: packing }, 'GET /orders/': { body: page([ORDER]) }, 'GET /orders/7/': { body: DETAIL } })
+    const { user } = renderApp('/orders', { token: 't' })
+    expect(screen.queryByRole('link', { name: 'New order' })).not.toBeInTheDocument()
+    await user.click(await screen.findByRole('link', { name: 'MST-10003' }))
+    expect(await screen.findByRole('heading', { name: 'MST-10003' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Actions' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Lithophane units' })).not.toBeInTheDocument()
+  })
+})

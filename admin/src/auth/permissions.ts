@@ -24,6 +24,13 @@ export const PERM = {
   changeSpool: 'catalog.change_filamentspool',
   viewSettings: 'core.view_setting',
   changeSettings: 'core.change_setting',
+  viewOrders: 'sales.view_salesorder',
+  addOrder: 'sales.add_salesorder',
+  confirmOrder: 'sales.confirm_salesorder',
+  cancelOrder: 'sales.cancel_salesorder',
+  viewCustomers: 'sales.view_customer',
+  addCustomer: 'sales.add_customer',
+  viewChannels: 'sales.view_channel',
   viewUsers: 'auth.view_user',
   addUser: 'auth.add_user',
   changeUser: 'auth.change_user',
@@ -35,7 +42,12 @@ export function can(user: { permissions?: readonly string[] } | null | undefined
   return !!user?.permissions?.includes(perm)
 }
 
-/** The panel is the production module for now. Every screen reads batches, products and printers. */
-export function canUsePanel(user: { permissions?: readonly string[] } | null | undefined): boolean {
+/** The production screens read batches, products and printers together. */
+export function canUseProduction(user: { permissions?: readonly string[] } | null | undefined): boolean {
   return can(user, PERM.viewBatches) && can(user, PERM.viewProducts) && can(user, PERM.viewPrinters)
+}
+
+/** The panel opens for the production roles and for the order roles (Support, Packing). */
+export function canUsePanel(user: { permissions?: readonly string[] } | null | undefined): boolean {
+  return canUseProduction(user) || can(user, PERM.viewOrders)
 }

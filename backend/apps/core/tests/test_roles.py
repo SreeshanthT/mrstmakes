@@ -63,7 +63,7 @@ MATRIX = {
     ("post", f"/orders/{MISSING}/ship/"): {"Packing"},
     ("get", "/customers/"): {"Support"},
     ("post", "/customers/"): {"Support"},
-    ("get", "/channels/"): set(),
+    ("get", "/channels/"): {"Support"},  # the order form lists them
     ("get", "/listings/"): set(),
     ("get", "/listings/price-suggestion/"): set(),
     ("get", "/shipments/"): {"Packing", "Support"},

@@ -1,11 +1,13 @@
 import { NavLink, Outlet } from 'react-router'
 import { useAuth, useUser } from '../auth/AuthContext'
-import { can, PERM, type Perm } from '../auth/permissions'
+import { can, canUseProduction, PERM, type Perm } from '../auth/permissions'
 
 /** Each menu item needs a permission; the menu shows only what the signed-in user can open. */
-const MENU: { to: string; label: string; perm: Perm; also?: Perm; end?: boolean }[] = [
-  { to: '/', label: 'Dashboard', perm: PERM.viewBatches, end: true },
-  { to: '/batches', label: 'Batches', perm: PERM.viewBatches },
+/** `production`: the item needs the production screens as a whole (batches, products and printers). */
+const MENU: { to: string; label: string; perm: Perm; also?: Perm; end?: boolean; production?: boolean }[] = [
+  { to: '/', label: 'Dashboard', perm: PERM.viewBatches, end: true, production: true },
+  { to: '/batches', label: 'Batches', perm: PERM.viewBatches, production: true },
+  { to: '/orders', label: 'Orders', perm: PERM.viewOrders },
   { to: '/products', label: 'Products', perm: PERM.viewParts, also: PERM.viewProducts },
   { to: '/printers', label: 'Printers', perm: PERM.viewPrinters },
   { to: '/spools', label: 'Spools', perm: PERM.viewSpools },
@@ -33,7 +35,10 @@ export default function AppShell() {
       </header>
       <div className="app-body">
         <nav className="app-nav" aria-label="Main">
-          {MENU.filter((item) => can(user, item.perm) && (!item.also || can(user, item.also))).map((item) => (
+          {MENU.filter(
+            (item) =>
+              can(user, item.perm) && (!item.also || can(user, item.also)) && (!item.production || canUseProduction(user)),
+          ).map((item) => (
             <NavLink key={item.to} to={item.to} end={item.end}>
               {item.label}
             </NavLink>

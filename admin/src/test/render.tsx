@@ -31,11 +31,22 @@ export const PRODUCTION_PERMS = [
   'fulfilment.view_lithophaneunit', 'inventory.view_partstocklot', 'inventory.view_stocklot',
   'production.add_printbatch', 'production.qc_printbatch', 'production.run_printbatch', 'production.view_printbatch',
 ]
+/** Support (roles.py): orders, customers and lithophane approval, no production screens. */
+const SUPPORT_PERMS = [
+  'catalog.view_product', 'fulfilment.approve_lithophane', 'fulfilment.mark_return_shipment',
+  'fulfilment.upload_lithophane', 'fulfilment.view_lithophaneunit', 'fulfilment.view_shipment',
+  'inventory.view_stocklot', 'sales.add_customer', 'sales.add_salesorder', 'sales.cancel_salesorder',
+  'sales.change_customer', 'sales.confirm_salesorder', 'sales.view_channel', 'sales.view_customer',
+  'sales.view_salesorder',
+]
+
 const OWNER_PERMS = [
   ...PRODUCTION_PERMS, 'catalog.add_printer', 'catalog.change_printer', 'core.change_setting', 'core.view_costs',
   'inventory.adjust_partstocklot',
   'core.view_setting', 'auth.view_user', 'auth.add_user', 'auth.change_user',
+  ...SUPPORT_PERMS.filter((p) => !PRODUCTION_PERMS.includes(p)),
 ].sort()
 
 export const OWNER = { id: 1, username: 'owner', role: 'Owner', is_superuser: true, permissions: OWNER_PERMS }
 export const PRODUCTION = { id: 2, username: 'maker', role: 'Production Manager', permissions: PRODUCTION_PERMS }
+export const SUPPORT = { id: 3, username: 'support', role: 'Support', permissions: SUPPORT_PERMS }

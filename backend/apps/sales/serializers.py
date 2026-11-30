@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from apps.catalog.models import Product
+from apps.core.permissions import can_see_costs
 
 from .models import Channel, ChannelListing, Customer, OrderItem, SalesOrder
 
@@ -109,6 +110,12 @@ class OrderItemSerializer(serializers.ModelSerializer):
     class Meta:
         model = OrderItem
         fields = ["id", "product", "sku", "qty", "unit_price", "gst_rate", "unit_cost"]
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if not can_see_costs(self.context):  # the cost snapshot taken at ship time needs core.view_costs
+            data.pop("unit_cost", None)
+        return data
 
 
 class OrderSerializer(serializers.ModelSerializer):

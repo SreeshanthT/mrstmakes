@@ -166,13 +166,13 @@ class OrderViewSet(
         data = OrderCreateSerializer(data=request.data)
         data.is_valid(raise_exception=True)
         order = services.create_order(actor=request.user, **data.validated_data)
-        return Response(OrderDetailSerializer(order).data, status=201)
+        return Response(OrderDetailSerializer(order, context=self.get_serializer_context()).data, status=201)
 
     def _detail(self, order):
         order = SalesOrder.objects.select_related("channel", "customer").prefetch_related("items__product").get(
             pk=order.pk
         )
-        return Response(OrderDetailSerializer(order).data)
+        return Response(OrderDetailSerializer(order, context=self.get_serializer_context()).data)
 
     @action(detail=True, methods=["post"])
     @idempotent

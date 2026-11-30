@@ -30,8 +30,8 @@ DEFAULT_ROLES = {
         "inventory.view_stocklot",
     ),
     SUPPORT: (
-        "catalog.view_product", "sales.view_salesorder", "sales.add_salesorder", "sales.confirm_salesorder",
-        "sales.cancel_salesorder", "sales.view_customer", "sales.add_customer", "sales.change_customer",
+        "catalog.view_product", "sales.view_channel", "sales.view_salesorder", "sales.add_salesorder",
+        "sales.confirm_salesorder", "sales.cancel_salesorder", "sales.view_customer", "sales.add_customer", "sales.change_customer",
         "fulfilment.view_shipment", "fulfilment.mark_return_shipment",
         "fulfilment.view_lithophaneunit", "fulfilment.upload_lithophane", "fulfilment.approve_lithophane",
         "inventory.view_stocklot",
