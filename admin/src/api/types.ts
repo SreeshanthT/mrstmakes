@@ -297,16 +297,33 @@ export interface ProductPart {
   aliases: PartAlias[]
 }
 
+export type LithophaneStatus = 'awaiting_photo' | 'preview_sent' | 'approved' | 'printing' | 'qc_done' | 'rejected'
+
+/** A row of GET /lithophane/. Storage keys are never sent; the detail has short-lived links. */
 export interface LithophaneUnit {
   id: number
   unit_code: string
   order: number
   order_no: string
+  order_item?: number
   product: number
-  status: string
+  status: LithophaneStatus
   size: string
+  consent_at?: string | null
   approved_at: string | null
   batch: number | null
+  has_photo?: boolean
+  has_preview?: boolean
+  /** set when the photo was deleted after the return window (docs/05) */
+  photo_deleted_at?: string | null
+  created_at?: string
+}
+
+/** GET /lithophane/{id}/; the photo and preview actions add `upload_url` to PUT the file to. */
+export interface LithophaneUnitDetail extends LithophaneUnit {
+  photo_url: string | null
+  preview_url: string | null
+  upload_url?: string
 }
 
 /** GET /batches/{id}/cost/ (Owner only) */

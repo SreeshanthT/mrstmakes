@@ -109,7 +109,15 @@ export default function OrderPage() {
     { key: 'gst', header: 'GST %', align: 'right', render: (i) => i.gst_rate },
   ]
   const unitColumns: Column<LithophaneUnit>[] = [
-    { key: 'code', header: 'Unit', render: (u) => <strong>{u.unit_code}</strong> },
+    {
+      key: 'code',
+      header: 'Unit',
+      render: (u) => (
+        <Link to={`/lithophane/${u.id}`}>
+          <strong>{u.unit_code}</strong>
+        </Link>
+      ),
+    },
     { key: 'size', header: 'Size', render: (u) => u.size || '—' },
     { key: 'status', header: 'Status', render: (u) => <StatusBadge status={u.status} /> },
   ]

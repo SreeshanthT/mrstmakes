@@ -822,3 +822,17 @@ fieldset.panel .link-button {
   gap: var(--space-4);
   align-items: flex-start;
 }
+
+.unit-images {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: var(--space-4);
+}
+
+.unit-image {
+  display: block;
+  max-width: 100%;
+  max-height: 360px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+}

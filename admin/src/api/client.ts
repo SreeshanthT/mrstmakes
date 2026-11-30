@@ -135,12 +135,30 @@ async function getAll<T>(path: string, options: Omit<RequestOptions, 'body'> = {
   return rows
 }
 
+/**
+ * PUT a file to an upload link from the API (an S3 presigned URL, or a local storage link in development).
+ * The link itself is the permission, so no token is sent: S3 refuses a request with a second auth method.
+ */
+async function putFile(url: string, file: Blob, contentType: string): Promise<void> {
+  let res: Response
+  try {
+    res = await fetch(url, { method: 'PUT', headers: { 'Content-Type': contentType }, body: file })
+  } catch {
+    throw new ApiError(0, 'network_error', 'Cannot reach the file storage. Check your connection and try again.')
+  }
+  if (!res.ok) {
+    const error = await readError(res) // local links answer in the shared error shape; S3 answers XML
+    throw error.code === 'error' ? new ApiError(res.status, 'upload_failed', `The upload failed (${res.status})`) : error
+  }
+}
+
 export const api = {
   get: <T>(path: string, options?: Omit<RequestOptions, 'body'>) => request<T>('GET', path, options),
   getAll,
   post: <T>(path: string, body?: unknown, options?: RequestOptions) => request<T>('POST', path, { ...options, body }),
   patch: <T>(path: string, body: unknown, options?: RequestOptions) => request<T>('PATCH', path, { ...options, body }),
   delete: <T = void>(path: string, options?: RequestOptions) => request<T>('DELETE', path, options),
+  putFile,
 }
 
 /**
