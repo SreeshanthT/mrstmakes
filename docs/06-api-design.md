@@ -212,7 +212,7 @@ Outside systems never write to the tables directly. Each one has an inbound endp
 | POST `/hooks/marketplace/{channel}/` | Marketplace tool or our polling job | Creates or updates an order from the payload; unique on (channel, channel order ref) |
 | POST `/hooks/shipping/` | Shipping aggregator | Adds a `shipment_event` and updates shipment and order status. Statuses only move forward (`created`, `picked_up`, `in_transit`, then a final `delivered`, `rto` or `lost`); `delivered` sets `delivered_at` and the order to `delivered`. An unknown AWB fails the event (retried nightly). A payload that cannot be parsed is answered 400 and not stored |
 | POST `/hooks/whatsapp/` | WhatsApp Business (phase 3) | Photo and reply messages for lithophane requests; before that, staff enter these by hand |
-| POST `/hooks/store/` | Own store (phase 2) | Order created or paid |
+| POST `/hooks/razorpay/` | Razorpay (phase 2) | Payment captured or failed for a store order; marks the order paid and confirms it. Orders themselves are created by `POST /store/orders/`, so the own store needs no order webhook |
 
 Rules for every inbound hook:
 
@@ -241,7 +241,7 @@ Planned endpoints (detail added by each issue):
 | GET `/store/lithophane/quotes/{id}/` | Poll the quote: slicing, then the final price |
 | GET `/store/designs/` | Published ready-made designs with prices per size |
 | POST `/store/orders/` | Create the order from a quote and start a Razorpay payment |
-| POST `/hooks/razorpay/` | Signed payment webhook: marks the order paid and confirms it |
+| POST `/hooks/razorpay/` | Signed payment webhook (see "Webhooks and integrations") |
 
 ## Backend code layout
 
@@ -283,4 +283,4 @@ The first skeleton (models, migrations, the inventory and production services, a
 - **Admin screens (decided):** a React admin panel in `admin/` on these endpoints (see `02-tech-stack.md`); Django admin stays as a superuser back office.
 - **Token lifetime:** one token per login that never expires is simplest; expiry after some days is safer. Decide with the roles document.
 - **Real-time printer status** (Bambu MQTT) is future scope and would add a worker, not new public endpoints.
-- **Public store API** (phase 2): see the section below. Endpoint details are filled in by the phase-2 issues as they are built.
+- **Public store API** (phase 2): see [Public store API](#public-store-api-phase-2) above. Endpoint details are filled in by the phase-2 issues as they are built.

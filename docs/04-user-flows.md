@@ -53,13 +53,13 @@ flowchart LR
   E --> F["Checkout<br/>Razorpay"]
   F --> G["Paid order in Ops core<br/>unit already approved"]
   G --> H["Print, QC, ship<br/>as any lithophane unit"]
-  H --> I["Delivered<br/>photo then deleted"]
+  H --> I["Delivered<br/>photo deleted after<br/>the return window"]
 ```
 
 - **Instant estimate:** the browser builds the model and sends its volume; the server prices it. The **final quote** comes from a real slice, usually within a minute, and holds for 7 days. If it differs a lot from the estimate, the customer accepts the new price before paying.
 - The customer approved the 3D preview at checkout, so the unit skips the preview step and is ready to print once paid. The sliced file is kept for the printer.
 - A ready-made design works the same way, without the photo upload.
-- Photos and quotes that never become a paid order are deleted after 24 hours.
+- A quote that never becomes a paid order is deleted with its photo and sliced file when it expires (7 days). Photos of paid orders follow the lithophane retention rule (deleted after the return window, docs/05).
 
 ## Staff: batch to shipment
 

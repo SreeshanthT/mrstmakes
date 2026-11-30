@@ -52,7 +52,7 @@ The Owner adds and changes staff logins in the admin panel (Users), through `/us
 
 - Every login uses a token, so access can be revoked per person.
 - An audit log records who did what and when, for batches, stock changes and order edits.
-- Customer logins are handled by the store platform and are kept completely separate from staff logins.
+- Store customers (phase 2) do not log in. The public store endpoints are the one deliberate exception to role checks: each sets an explicit public permission class, with per-IP throttling and a Cloudflare Turnstile check on quote and order creation (docs/06, "Public store API"). These endpoints never return other customers' data.
 - New roles are added by combining permissions, not by changing code.
 - Changes to a role's permissions, or to a user's roles, made in Django admin, and group changes made by `create_roles`, are written to the audit log (`auth_group`, `auth_user`).
 - The Django admin (`/admin/`, superusers) is a back office only: catalog, channels and customers can be added and edited there (each save is audited, nothing is deleted); stock, batches, orders, shipments, lithophane units, listings, settings and the logs are view-only, so it can never bypass the stock services, the status actions or the audit log.

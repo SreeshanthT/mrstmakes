@@ -23,7 +23,7 @@
 
 ## What this is
 
-One small custom system, the **Ops core**, tracks what the business makes and sells: print batches, filament, stock lots, orders, shipments and made-to-order lithophanes. Everything else (payments, shipping, marketplaces, the online store) is bought or rented and only talks to the Ops core, so stock and orders are never held in two places.
+One small custom system, the **Ops core**, tracks what the business makes and sells: print batches, filament, stock lots, orders, shipments and made-to-order lithophanes. The phase-2 online store is our own build as well, starting with lithophanes. Everything else (payments, shipping, marketplaces) is bought or rented and only talks to the Ops core, so stock and orders are never held in two places.
 
 ```mermaid
 flowchart LR
@@ -74,7 +74,7 @@ flowchart LR
 | Phase | Goal |
 |---|---|
 | 1 | Ops core, Amazon and Flipkart orders, lithophane orders through WhatsApp |
-| 2 | Own online store (Shopify or own build, decided then) |
+| 2 | Own online store (own build, lithophanes first: 3D preview, sliced price, Razorpay) |
 | 3 | Automation (n8n) and AI chatbot |
 | 4 | Call assistant |
 

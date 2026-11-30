@@ -4,7 +4,7 @@ Nov 8, 2026 (updated Nov 9, 2026) · Live version: https://claude.ai/artifact/NH
 
 ## Goal and recommendation
 
-Build one small custom "Ops core" for print batches and stock, and buy everything else (store, payments, shipping, marketplace connectors). No ready-made tool tracks print batches, filament and lithophane orders, so that part is ours; the rest is commodity and already solved.
+Build one small custom "Ops core" for print batches and stock, and buy everything else (payments, shipping, marketplace connectors). The phase-2 store is our own build too (see below). No ready-made tool tracks print batches, filament and lithophane orders, so that part is ours; the rest is commodity and already solved.
 
 - **Build:** Ops core in Django (your stack): print batches, filament spools, stock lots, orders view, lithophane request pipeline, one dashboard, stock sync to every channel.
 - **Build in phase 2:** our own store, lithophanes first: photo upload, live 3D preview, a price from a real slice, and payment (decided Nov 30, 2026; see "Store: two options").
