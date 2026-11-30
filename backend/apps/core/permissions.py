@@ -32,6 +32,14 @@ class RolePermission(BasePermission):
         return user.has_perms((needed,) if isinstance(needed, str) else tuple(needed))
 
 
+class PublicStorePermission(BasePermission):
+    """The public store API (docs/06): customers do not log in. Allowed only on views that also set
+    `public_store = True`, so putting this class on any other view by mistake still refuses it."""
+
+    def has_permission(self, request, view):
+        return getattr(view, "public_store", False) is True
+
+
 def has_perm_in_context(context, perm: str) -> bool:
     """True when the serializer's request user has `perm`. Cached in the context, so a list of rows
     costs one lookup. Without a request (internal use) the answer is False, so costs stay hidden."""

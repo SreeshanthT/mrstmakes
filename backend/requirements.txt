@@ -8,3 +8,4 @@ cryptography>=44
 numpy>=2.0
 Pillow>=11.0
 numpy-stl>=3.2
+django-cors-headers>=4.4
