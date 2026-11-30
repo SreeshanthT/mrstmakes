@@ -1279,3 +1279,48 @@ def waste_report(date_from, date_to, product=None) -> dict:
             "print_cost": _q(print_cost), "share_pct": str(share), "parts": out,
             "failed_runs": [{**p, "failed_cost": _q(p["failed_cost"])}
                             for p in sorted(products.values(), key=lambda p: p["sku"])]}
+
+
+# ---- lithophane instant estimate (docs/05 "Lithophane estimate") -----------------------------------------
+
+
+def _rule_setting(key) -> Decimal:
+    """A numeric setting inside its SETTING_RULES range (coefficients may be negative), or 409 invalid_setting."""
+    from decimal import InvalidOperation
+
+    from apps.core.services import SETTING_RULES, get_decimal
+
+    _, low, high = SETTING_RULES[key]
+    try:
+        value = get_decimal(key)
+    except (InvalidOperation, ValueError):
+        value = None
+    if value is None or not value.is_finite() or not Decimal(low) <= value <= Decimal(high):
+        raise DomainError("invalid_setting", f"Setting {key} is not a valid number", {"key": key})
+    return value
+
+
+def estimate_lithophane(*, volume_mm3, height_mm, detail_mm) -> dict:
+    """Grams, minutes and layers of a standing lithophane panel from its geometry stats
+    (lithophane_geometry.stats), by the fitted settings, so it can be retuned without a deploy.
+
+    grams = volume_cm3 x density x flow; layers = ceil(height / layer_mm) (printed standing);
+    minutes = a + b x grams + c x layers + d x detail_mm, at least 1."""
+    from decimal import InvalidOperation
+
+    try:
+        volume, height, detail = (Decimal(str(v)) for v in (volume_mm3, height_mm, detail_mm))
+    except (InvalidOperation, ValueError, TypeError):
+        volume = height = detail = Decimal("NaN")
+    if any(not v.is_finite() or v < 0 for v in (volume, height, detail)):
+        raise DomainError("validation_error", "Volume, height and detail must be finite and not negative",
+                          status_code=400)
+    grams = volume / 1000 * _rule_setting("lithophane_density") * _rule_setting("lithophane_flow_factor")
+    layers = int((height / _rule_setting("lithophane_layer_mm")).to_integral_value(rounding="ROUND_CEILING"))
+    minutes = (_rule_setting("lithophane_minutes_a") + _rule_setting("lithophane_minutes_b") * grams
+               + _rule_setting("lithophane_minutes_c") * layers + _rule_setting("lithophane_minutes_d") * detail)
+    return {
+        "grams": grams.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+        "minutes": max(1, int(minutes.to_integral_value(rounding=ROUND_HALF_UP))),
+        "layers": layers,
+    }

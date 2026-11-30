@@ -504,6 +504,23 @@ Batches printed before P1.8 get one backfilled run each: their start, end, spool
 
 Cost per good unit comes from the product's latest `closed` (before P1.8: `qc_done`) batch with complete products; without one the answer is `409 no_cost_data`. If c x (1 + g) is 1 or more the answer is `409 fees_too_high`; a setting that is not a valid non-negative number (or a `price_ending` that is not one digit) gives `409 invalid_setting`. Printer wear is charged per print hour inside the batch cost; `wear_per_unit` is an optional flat extra per unit (default 0, so wear is not counted twice). Extra wear, packing, own time and shipping are settings: `wear_per_unit`, `packing_cost`, `own_time_per_unit`, `shipping_cost_per_unit`. Suggested channel prices are GST-exclusive like order prices: output GST on the sale is added on the order (`order_item.gst_rate`), not here. Store quotes are the exception: their price **includes** `store_gst_pct` (next section), so an order line made from a quote records that rate as already included and never adds GST on top. The rounding step can come out at −0.01 when the raw price already ends in the price ending, because each fee is rounded on its own.
 
+### Lithophane estimate
+
+The instant estimate turns a panel's geometry stats (see "Lithophane geometry") into grams and minutes without slicing (`production.services.estimate_lithophane`). The panel prints standing, so its picture height is the print height.
+
+| Step | Formula |
+|---|---|
+| Grams | `volume_mm3 / 1000 x lithophane_density x lithophane_flow_factor` |
+| Layers | `ceil(height_mm / lithophane_layer_mm)` |
+| Minutes | `a + b x grams + c x layers + d x detail_mm` (settings `lithophane_minutes_a` … `_d`), rounded, at least 1 |
+
+The defaults were fitted on 23 real slices (`slicer/README.md`, "Production fit"): grams within 0.5 % and minutes within 8.5 % on average. The image-detail term matters: a busy photo prints much slower than a smooth one of the same weight. These are "precise" settings, stored to 6 decimal places. The coefficients may be negative, and each has a range in `SETTING_RULES`; a stored value outside it gives `409 invalid_setting`. After a profile change, rerun `slicer/calibrate.py` and enter the new values in Settings.
+
+A quote is priced with `sales.services.quote_price(grams, minutes, extras)`:
+- **Inputs:** `price_from_estimate` (next section) on the active `store` channel, with the printer in `store_pricing_printer` (its watts and wear) and filament at `lithophane_cost_per_kg`, priced as if printing started now.
+- **Not configured:** a missing or inactive printer, or no active store channel, gives `409 store_not_configured`.
+- **Final quote:** the same function prices it from the real slice's grams and minutes.
+
 ### Price from an estimate (store quotes)
 
 A made-to-order store item (a lithophane quote) has no batch yet, so its cost comes from the slicer's (or the instant estimate's) grams and minutes, costed the way a run is. `sales.services.price_from_estimate` uses the same code as finished runs for electricity and wear (`production.services.time_costs`), and the same tail as the suggested price.

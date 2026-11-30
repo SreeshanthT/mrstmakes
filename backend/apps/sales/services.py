@@ -430,6 +430,25 @@ def price_from_estimate(*, grams, minutes, printer, cost_per_kg, channel, extras
     return _price_tail(steps, channel, store_gst_rate=_setting("store_gst_pct") / 100)
 
 
+def quote_price(*, grams, minutes, extras=Decimal(0)) -> dict:
+    """The price of a store quote (a made-to-order lithophane) priced now, on the active store channel and
+    the printer set in `store_pricing_printer`, with filament at `lithophane_cost_per_kg`. 409
+    store_not_configured when either is missing."""
+    from apps.catalog.models import Printer
+
+    printer_id = _setting("store_pricing_printer")
+    printer = (Printer.objects.filter(pk=int(printer_id), active=True).first()
+               if printer_id == printer_id.to_integral_value() and printer_id > 0 else None)
+    if printer is None:
+        raise DomainError("store_not_configured", "Choose the printer that prices store quotes in Settings",
+                          {"key": "store_pricing_printer"})
+    channel = Channel.objects.filter(kind=Channel.Kind.STORE, active=True).order_by("pk").first()
+    if channel is None:
+        raise DomainError("store_not_configured", "No active store channel exists", {"channel": None})
+    return price_from_estimate(grams=grams, minutes=minutes, printer=printer,
+                               cost_per_kg=_setting("lithophane_cost_per_kg"), channel=channel, extras=extras)
+
+
 def _amount(name, value) -> Decimal:
     """A finite, non-negative number (via str, so a float such as 0.1 is not taken at binary precision)."""
     from decimal import InvalidOperation

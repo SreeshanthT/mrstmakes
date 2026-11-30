@@ -6,13 +6,17 @@ Throwaway prototype, not production code. The production heightmap generator com
     docker build -t msm-slicer slicer/
     python slicer/calibrate.py            # writes slicer/calibration.csv and prints the fit
 
-Model per sample: a flat panel, thickness = min + (1 - luma) * (max - min), 0.8 to 3.0 mm,
-with a 3 mm border at full thickness. The panel is printed standing up (see README).
+Models are built with the production geometry (backend/apps/production/lithophane_geometry.py, docs/05
+"Lithophane geometry") at its production pixel size, so volume and detail_mm are exactly what the store
+computes. The panel is printed standing up (see README). The first spike run (0.25 mm per pixel, its own
+heightmap code) is kept in calibration_spike_0.25mm.csv.
 """
 
 from __future__ import annotations
 
 import csv
+import io
+import math
 import os
 import shutil
 import subprocess
@@ -26,6 +30,9 @@ from PIL import Image
 from stl import mesh as stlmesh
 
 from msm_bridge.slice_info import read_estimate
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
+from apps.production import lithophane_geometry as geo  # noqa: E402  (pure module, no Django needed)
 
 HERE = Path(__file__).resolve().parent
 PLA_DENSITY = 1.24  # g/cm3
@@ -168,14 +175,17 @@ def main() -> None:
     rows = []
     for k, (name, img) in enumerate(sample_images()):
         for w, h in (SIZES if name in ("astronaut", "gradient") else [SIZES[k % len(SIZES)]]):
-            t = heightmap(img, w, h)
-            m = panel_mesh(t)
-            volume, _, _ = m.get_mass_properties()
-            detail = detail_mm(t)
-            stand_up(m)
+            # the production geometry (backend/apps/production/lithophane_geometry.py), as the server builds it
+            params = geo.LithophaneParams(width_mm=w, height_mm=h)
+            buf = io.BytesIO()
+            img.save(buf, "PNG")
+            hm = geo.heightmap(buf.getvalue(), params, geo.DEFAULT_MM_PER_PX)
+            stats = geo.stats(hm, params)
+            volume, detail = stats["volume_mm3"], stats["detail_mm"]
             stl_path = work / f"{name}_{w}x{h}.stl"
-            m.save(str(stl_path))
-            layers = h / LAYER  # standing up: the picture height is the print height
+            stl_path.write_bytes(geo.to_stl(hm, params, standing=True))
+            triangles = (stl_path.stat().st_size - 84) // 50
+            layers = math.ceil(h / LAYER)  # standing up: the picture height is the print height
             try:
                 minutes, grams, wall, peak = slice_stl(stl_path, out_dir)
             except RuntimeError as exc:
@@ -186,7 +196,7 @@ def main() -> None:
             row = dict(sample=stl_path.stem, width_mm=w, height_mm=h, volume_cm3=round(volume / 1000, 3),
                        layers=round(layers), detail_mm=round(detail),
                        minutes=minutes, grams=round(grams, 2),
-                       slice_s=round(wall, 1), peak_mib=round(peak), triangles=len(m.vectors))
+                       slice_s=round(wall, 1), peak_mib=round(peak), triangles=triangles)
             rows.append(row)
             print(row, flush=True)
     shutil.rmtree(work, ignore_errors=True)
