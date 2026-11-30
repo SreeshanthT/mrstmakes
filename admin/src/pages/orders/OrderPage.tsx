@@ -25,7 +25,12 @@ function shortfalls(error: unknown): Shortfall[] {
  * Confirm or cancel. Each attempt carries one Idempotency-Key, kept until the action succeeds, so a retry
  * after a lost answer replays the first result instead of running the action twice.
  */
-function useOrderAction(orderId: string, action: 'confirm' | 'cancel', onDone: (o: OrderDetail) => void) {
+function useOrderAction(
+  orderId: string,
+  action: 'confirm' | 'cancel',
+  onDone: (o: OrderDetail) => void,
+  onStale: () => void,
+) {
   const key = useRef<string | null>(null)
   const [error, setError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
@@ -41,6 +46,8 @@ function useOrderAction(orderId: string, action: 'confirm' | 'cancel', onDone: (
       onDone(order)
     } catch (err) {
       setError(err)
+      // someone else moved the order meanwhile: show its real status and buttons
+      if (err instanceof ApiError && err.code === 'wrong_status') onStale()
     } finally {
       setBusy(false)
     }
@@ -74,8 +81,13 @@ export default function OrderPage() {
     setCurrent(next)
     setConfirmingCancel(false)
   }
-  const confirm = useOrderAction(id, 'confirm', done)
-  const cancel = useOrderAction(id, 'cancel', done)
+  const stale = () => {
+    setCurrent(null)
+    setConfirmingCancel(false)
+    order.reload()
+  }
+  const confirm = useOrderAction(id, 'confirm', done, stale)
+  const cancel = useOrderAction(id, 'cancel', done, stale)
 
   if (order.loading && !o) return <Loading label="Loading the order" />
   if (!o) {

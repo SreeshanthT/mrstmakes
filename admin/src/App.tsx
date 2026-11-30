@@ -42,7 +42,7 @@ export default function App() {
           <Route
             path="batches"
             element={
-              <RequirePerm perm={PERM.viewBatches}>
+              <RequirePerm perm={PERM.viewBatches} production>
                 <BatchesPage />
               </RequirePerm>
             }
@@ -50,7 +50,7 @@ export default function App() {
           <Route
             path="batches/new"
             element={
-              <RequirePerm perm={PERM.planBatch}>
+              <RequirePerm perm={PERM.planBatch} production>
                 <PlanBatchPage />
               </RequirePerm>
             }
@@ -58,7 +58,7 @@ export default function App() {
           <Route
             path="batches/:id"
             element={
-              <RequirePerm perm={PERM.viewBatches}>
+              <RequirePerm perm={PERM.viewBatches} production>
                 <BatchDetailPage />
               </RequirePerm>
             }

@@ -69,7 +69,11 @@ export default function NewOrderPage() {
   const needsRef = !!chosen && chosen.kind !== 'whatsapp'
   const fieldError = asFieldError(error)
   const banner =
-    error instanceof ApiError && error.status !== 400 ? error.message : formErrorMessage(fieldError ?? error, FIELDS)
+    error instanceof ApiError && error.code === 'network_error'
+      ? `${error.message} The order may have been saved: check the Orders list before saving it again.`
+      : error instanceof ApiError && error.status !== 400
+        ? error.message
+        : formErrorMessage(fieldError ?? error, FIELDS)
   const filled = rows.every((r) => r.product && Number(r.qty) >= 1)
   const ready = !!chosen && !!customer && filled && (!needsRef || !!ref.trim())
 
@@ -137,7 +141,7 @@ export default function NewOrderPage() {
             </Field>
           )}
         </div>
-        <CustomerPicker value={customer} onChange={setCustomer} errors={fieldErrors(fieldError, 'customer')} />
+        <CustomerPicker value={customer} channel={chosen?.id ?? null} onChange={setCustomer} errors={fieldErrors(fieldError, 'customer')} />
         <fieldset className="order-items">
           <legend>Items</legend>
           {rows.map((r, i) => (

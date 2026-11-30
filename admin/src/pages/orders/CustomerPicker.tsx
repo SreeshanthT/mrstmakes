@@ -18,7 +18,15 @@ const ADDRESS: { key: keyof Address; label: string }[] = [
 ]
 
 /** Add a customer and hand it back (POST /customers/). */
-function NewCustomer({ onCreated, onClose }: { onCreated: (c: Customer) => void; onClose: () => void }) {
+function NewCustomer({
+  channel,
+  onCreated,
+  onClose,
+}: {
+  channel: number | null
+  onCreated: (c: Customer) => void
+  onClose: () => void
+}) {
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
   const [email, setEmail] = useState('')
@@ -36,7 +44,13 @@ function NewCustomer({ onCreated, onClose }: { onCreated: (c: Customer) => void;
         .filter(([, v]) => v),
     )
     try {
-      onCreated(await api.post<Customer>('/customers/', { name: name.trim(), phone: phone.trim(), email: email.trim(), address_json }))
+      onCreated(
+        await api.post<Customer>('/customers/', {
+          name: name.trim(), phone: phone.trim(), email: email.trim(), address_json,
+          // where we first saw them (docs/05)
+          ...(channel ? { source_channel: channel } : {}),
+        }),
+      )
     } catch (err) {
       setError(err)
       setBusy(false)
@@ -77,10 +91,13 @@ function NewCustomer({ onCreated, onClose }: { onCreated: (c: Customer) => void;
 /** Find an existing customer by name, phone or email, or add a new one. */
 export function CustomerPicker({
   value,
+  channel,
   onChange,
   errors,
 }: {
   value: Customer | null
+  /** the order's channel, kept on a customer added here */
+  channel: number | null
   onChange: (c: Customer | null) => void
   errors: string[]
 }) {
@@ -91,8 +108,8 @@ export function CustomerPicker({
   const found = useApiData(
     (signal) =>
       search === null
-        ? Promise.resolve([] as Customer[])
-        : api.get<Page<Customer>>('/customers/', { query: { search }, signal }).then((p) => p.results),
+        ? Promise.resolve(null)
+        : api.get<Page<Customer>>('/customers/', { query: { search }, signal }),
     [search],
   )
 
@@ -112,12 +129,14 @@ export function CustomerPicker({
     )
   }
 
-  const matches = (found.data ?? []).filter((c) => c.active)
+  const matches = (found.data?.results ?? []).filter((c) => c.active)
+  const more = !!found.data?.next
   return (
     <fieldset className={errors.length ? 'customer-picker field-invalid' : 'customer-picker'}>
       <legend>Customer</legend>
       {adding ? (
         <NewCustomer
+          channel={channel}
           onCreated={(c) => {
             setAdding(false)
             onChange(c)
@@ -170,6 +189,7 @@ export function CustomerPicker({
               </ul>
             )
           )}
+          {more && !found.loading && <p className="muted">More customers match. Add the phone number to narrow the search.</p>}
         </>
       )}
       {errors.length > 0 && (

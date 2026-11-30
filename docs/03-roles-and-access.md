@@ -19,7 +19,7 @@ Permissions are Django's own `view_`, `add_` and `change_` for each model (nothi
 | `production.run_printbatch` | Start, finish and cancel a print batch; assign printers; start, finish, resolve and cancel print runs |
 | `production.qc_printbatch` | Record QC (good and rejected counts, per run from P1.8) and close a batch |
 | `inventory.adjust_partstocklot` | Scrap or adjust parts stock (P1.8) |
-| `core.view_costs` | Every cost figure: batch costs and `/cost/`, run costs and run line `cost` / `unit_cost`, parts stock `unit_cost`, the waste report, lot `unit_cost`, printer cost and wear fields, spool `cost_per_kg` (it can still be entered when adding a spool), stock value, price suggestion |
+| `core.view_costs` | Every cost figure: batch costs and `/cost/`, run costs and run line `cost` / `unit_cost`, parts stock `unit_cost`, the waste report, lot `unit_cost`, order item `unit_cost`, printer cost and wear fields, spool `cost_per_kg` (it can still be entered when adding a spool), stock value, price suggestion |
 | `inventory.adjust_stocklot` | Adjust a lot's count |
 | `sales.confirm_salesorder`, `sales.cancel_salesorder`, `sales.ship_salesorder` | The order actions |
 | `fulfilment.mark_return_shipment`, `fulfilment.restock_shipment` | Returns |

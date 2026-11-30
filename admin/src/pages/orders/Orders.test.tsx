@@ -1,5 +1,5 @@
 import { screen, within } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Channel, Customer, LithophaneUnit, Order, OrderDetail, Product } from '../../api/types'
 import { apiError, mockApi, page, type Call } from '../../test/api'
 import { PRODUCTION, renderApp, SUPPORT } from '../../test/render'
@@ -83,7 +83,7 @@ describe('orders', () => {
     await user.click(within(form).getByRole('button', { name: 'Save order' }))
     expect(await screen.findByRole('heading', { name: 'MST-10003' })).toBeInTheDocument()
     expect(posts(calls).map((c) => c.body)).toEqual([
-      { name: 'Anu', phone: '9800000000', email: '', address_json: { city: 'Kochi' } },
+      { name: 'Anu', phone: '9800000000', email: '', address_json: { city: 'Kochi' }, source_channel: 1 },
       { channel: 1, channel_order_ref: '', customer: 5, items: [{ product: 11, qty: 1, unit_price: '899' }], shipping_fee: '60', payment_status: 'pending' },
     ])
   })
@@ -160,6 +160,42 @@ describe('orders', () => {
     expect(await screen.findByText('LP-0001')).toBeInTheDocument()
     expect(calls.find((c) => c.path === '/lithophane/')!.query.get('order')).toBe('7')
     expect(screen.queryByRole('button', { name: 'Confirm order' })).not.toBeInTheDocument()
+  })
+
+  it('reloads the order when someone else moved it meanwhile', async () => {
+    let reads = 0
+    mockApi({
+      'GET /me/': { body: SUPPORT },
+      'GET /orders/7/': () => {
+        reads += 1
+        return { body: reads === 1 ? DETAIL : { ...DETAIL, status: 'confirmed' } }
+      },
+      'POST /orders/7/confirm/': () => apiError(409, 'wrong_status', 'Order is confirmed; this needs new', { status: 'confirmed' }),
+    })
+    const { user } = renderApp('/orders/7', { token: 't' })
+    await user.click(await screen.findByRole('button', { name: 'Confirm order' }))
+    expect(await screen.findByText('Order is confirmed; this needs new')).toBeInTheDocument()
+    expect(await screen.findByText('confirmed')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Confirm order' })).not.toBeInTheDocument()
+  })
+
+  it('says when more customers match, and that a lost answer may have saved the order', async () => {
+    mockApi({
+      'GET /me/': { body: SUPPORT },
+      'GET /channels/': { body: page([WHATSAPP]) },
+      'GET /products/': { body: page([DINO]) },
+      'GET /customers/': { body: { ...page([ANU]), count: 30, next: 'http://localhost/api/v1/customers/?page=2&search=Anu' } },
+    })
+    const { user } = renderApp('/orders/new', { token: 't' })
+    const form = await screen.findByRole('form', { name: 'New order' })
+    await user.selectOptions(within(form).getByLabelText('Channel'), 'whatsapp')
+    await user.type(within(form).getByRole('searchbox', { name: 'Find a customer' }), 'Anu{Enter}')
+    expect(await within(form).findByText(/More customers match/)).toBeInTheDocument()
+    await user.click(within(form).getByRole('button', { name: 'Anu' }))
+    await user.selectOptions(within(form).getByLabelText('Product'), 'DSK-001 · Desk dino')
+    vi.mocked(fetch).mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    await user.click(within(form).getByRole('button', { name: 'Save order' }))
+    expect(await within(form).findByRole('alert')).toHaveTextContent('check the Orders list before saving it again')
   })
 
   it('asks before cancelling', async () => {
