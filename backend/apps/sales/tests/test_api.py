@@ -69,7 +69,8 @@ class ChannelApiTests(ApiTestCase):
         amazon = Channel.objects.get(code="amazon")
         for role in ("Production", "Packing", "Support"):
             self.login(role)
-            self.assertEqual(self.client.get("/api/v1/channels/").status_code, 403, role)
+            # Support lists channels for the order form (docs/03), but may not change them
+            self.assertEqual(self.client.get("/api/v1/channels/").status_code, 200 if role == "Support" else 403, role)
             self.assertEqual(
                 self.client.post("/api/v1/channels/", {"code": "x", "kind": "store"}, format="json").status_code,
                 403, role,

@@ -371,3 +371,90 @@ export interface RoleRow {
   users: number
   permissions: string[]
 }
+
+export type OrderStatus =
+  | 'new' | 'confirmed' | 'in_production' | 'ready' | 'shipped' | 'delivered' | 'cancelled' | 'returned'
+export type PaymentStatus = 'pending' | 'paid' | 'refunded' | 'cod'
+
+/** A sales channel (GET /channels/). */
+export interface Channel {
+  id: number
+  code: string
+  kind: 'marketplace' | 'store' | 'whatsapp'
+  commission_pct: string
+  active: boolean
+}
+
+/** The shipping address the panel writes (docs/05 customer.address_json). */
+export interface Address {
+  line1?: string
+  line2?: string
+  city?: string
+  state?: string
+  pincode?: string
+}
+
+export interface Customer {
+  id: number
+  name: string
+  phone: string
+  email: string
+  address_json: Address
+  source_channel: number | null
+  active: boolean
+}
+
+/** A row of GET /orders/. */
+export interface Order {
+  id: number
+  order_no: string
+  channel: number
+  channel_code: string
+  channel_order_ref: string
+  customer: number
+  customer_name: string
+  status: OrderStatus
+  subtotal: string
+  shipping_fee: string
+  gst_amount: string
+  total: string
+  payment_status: PaymentStatus
+  placed_at: string
+  created_at: string
+  updated_at: string
+}
+
+export interface OrderItem {
+  id: number
+  product: number
+  sku: string
+  qty: number
+  unit_price: string
+  gst_rate: string
+  unit_cost: string | null
+}
+
+export interface ShipmentSummary {
+  id: number
+  awb: string
+  carrier: string
+  status: string
+  shipped_at: string | null
+  delivered_at: string | null
+}
+
+/** GET /orders/{id}/ */
+export interface OrderDetail extends Order {
+  items: OrderItem[]
+  shipments: ShipmentSummary[]
+}
+
+/** One line of a 409 insufficient_stock answer to POST /orders/{id}/confirm/. */
+export interface Shortfall {
+  order_item_id: number
+  product_id: number
+  sku: string
+  requested: number
+  available: number
+  shortfall: number
+}

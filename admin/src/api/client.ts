@@ -46,6 +46,8 @@ interface RequestOptions {
   signal?: AbortSignal
   /** Send the request without the token (login). */
   anonymous?: boolean
+  /** Extra request headers, e.g. Idempotency-Key for an action that must not run twice. */
+  headers?: Record<string, string>
 }
 
 function buildUrl(path: string, query?: Query): string {
@@ -80,7 +82,7 @@ async function readError(res: Response): Promise<ApiError> {
 }
 
 async function request<T>(method: string, path: string, options: RequestOptions = {}): Promise<T> {
-  const headers: Record<string, string> = { Accept: 'application/json' }
+  const headers: Record<string, string> = { ...options.headers, Accept: 'application/json' }
   const token = options.anonymous ? null : readToken()
   if (token) headers.Authorization = `Token ${token}`
   if (options.body !== undefined) headers['Content-Type'] = 'application/json'

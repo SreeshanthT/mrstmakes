@@ -302,7 +302,7 @@ A nightly check recomputes each lot (product and part lots) from its movements a
 |---|---|---|
 | name | text | |
 | phone, email | text | Optional; marketplaces may give neither |
-| address_json | jsonb | Shipping address as received |
+| address_json | jsonb | Shipping address as received. The admin panel writes `line1`, `line2`, `city`, `state`, `pincode` (only the lines filled in) |
 | source_channel_id | FK | Where we first saw them |
 
 Customers are separate from staff logins. A store account, if added in phase 2, links to this table.

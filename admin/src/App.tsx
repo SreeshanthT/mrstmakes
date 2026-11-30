@@ -1,6 +1,7 @@
 import { Navigate, Route, Routes } from 'react-router'
 import { AuthProvider } from './auth/AuthContext'
-import { PERM } from './auth/permissions'
+import { useUser } from './auth/AuthContext'
+import { canUseProduction, PERM } from './auth/permissions'
 import RequireAuth from './auth/RequireAuth'
 import RequirePerm from './auth/RequirePerm'
 import AppShell from './layout/AppShell'
@@ -9,6 +10,9 @@ import LoginPage from './pages/LoginPage'
 import BatchDetailPage from './pages/batches/BatchDetailPage'
 import BatchesPage from './pages/batches/BatchesPage'
 import PlanBatchPage from './pages/batches/PlanBatchPage'
+import NewOrderPage from './pages/orders/NewOrderPage'
+import OrderPage from './pages/orders/OrderPage'
+import OrdersPage from './pages/orders/OrdersPage'
 import PrintersPage from './pages/printers/PrintersPage'
 import ProductPage from './pages/products/ProductPage'
 import ProductsPage from './pages/products/ProductsPage'
@@ -16,6 +20,11 @@ import WastePage from './pages/reports/WastePage'
 import SettingsPage from './pages/settings/SettingsPage'
 import SpoolsPage from './pages/spools/SpoolsPage'
 import UsersPage from './pages/users/UsersPage'
+
+/** The production dashboard, or the orders for a role that works with orders only (Support, Packing). */
+function Home() {
+  return canUseProduction(useUser()) ? <DashboardPage /> : <Navigate to="/orders" replace />
+}
 
 export default function App() {
   return (
@@ -29,8 +38,15 @@ export default function App() {
             </RequireAuth>
           }
         >
-          <Route index element={<DashboardPage />} />
-          <Route path="batches" element={<BatchesPage />} />
+          <Route index element={<Home />} />
+          <Route
+            path="batches"
+            element={
+              <RequirePerm perm={PERM.viewBatches}>
+                <BatchesPage />
+              </RequirePerm>
+            }
+          />
           <Route
             path="batches/new"
             element={
@@ -39,7 +55,42 @@ export default function App() {
               </RequirePerm>
             }
           />
-          <Route path="batches/:id" element={<BatchDetailPage />} />
+          <Route
+            path="batches/:id"
+            element={
+              <RequirePerm perm={PERM.viewBatches}>
+                <BatchDetailPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="orders"
+            element={
+              <RequirePerm perm={PERM.viewOrders}>
+                <OrdersPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="orders/new"
+            element={
+              <RequirePerm perm={PERM.addOrder}>
+                <RequirePerm perm={PERM.viewChannels}>
+                  <RequirePerm perm={PERM.viewCustomers}>
+                    <NewOrderPage />
+                  </RequirePerm>
+                </RequirePerm>
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="orders/:id"
+            element={
+              <RequirePerm perm={PERM.viewOrders}>
+                <OrderPage />
+              </RequirePerm>
+            }
+          />
           <Route
             path="products"
             element={

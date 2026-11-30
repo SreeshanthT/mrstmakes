@@ -1,0 +1,224 @@
+import { useRef, useState } from 'react'
+import { Link, useParams } from 'react-router'
+import { ApiError, api, formErrorMessage } from '../../api/client'
+import { newIdempotencyKey } from '../../api/idempotency'
+import type { LithophaneUnit, OrderDetail, Shortfall } from '../../api/types'
+import { useUser } from '../../auth/AuthContext'
+import { can, PERM } from '../../auth/permissions'
+import { formatDateTime, formatMoney } from '../../format'
+import { useApiData } from '../../hooks/useApiData'
+import { Button } from '../../ui/Button'
+import { ErrorBanner } from '../../ui/ErrorBanner'
+import { Loading } from '../../ui/Loading'
+import { PageHeader } from '../../ui/Panel'
+import { StatusBadge } from '../../ui/StatusBadge'
+import { Table, type Column } from '../../ui/Table'
+import { CANCELLABLE, PAYMENT_LABELS } from './orderStatus'
+
+function shortfalls(error: unknown): Shortfall[] {
+  if (!(error instanceof ApiError) || error.code !== 'insufficient_stock') return []
+  const items = (error.fields as { items?: unknown }).items
+  return Array.isArray(items) ? (items as Shortfall[]) : []
+}
+
+/**
+ * Confirm or cancel. Each attempt carries one Idempotency-Key, kept until the action succeeds, so a retry
+ * after a lost answer replays the first result instead of running the action twice.
+ */
+function useOrderAction(orderId: string, action: 'confirm' | 'cancel', onDone: (o: OrderDetail) => void) {
+  const key = useRef<string | null>(null)
+  const [error, setError] = useState<unknown>(null)
+  const [busy, setBusy] = useState(false)
+  async function run() {
+    key.current ??= newIdempotencyKey()
+    setBusy(true)
+    setError(null)
+    try {
+      const order = await api.post<OrderDetail>(`/orders/${orderId}/${action}/`, undefined, {
+        headers: { 'Idempotency-Key': key.current },
+      })
+      key.current = null
+      onDone(order)
+    } catch (err) {
+      setError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return { run, error, busy, clear: () => setError(null) }
+}
+
+const SHORTFALL_COLUMNS: Column<Shortfall>[] = [
+  { key: 'sku', header: 'Product', render: (s) => s.sku },
+  { key: 'requested', header: 'Ordered', align: 'right', render: (s) => s.requested },
+  { key: 'available', header: 'Available', align: 'right', render: (s) => s.available },
+  { key: 'short', header: 'Short', align: 'right', render: (s) => s.shortfall },
+]
+
+export default function OrderPage() {
+  const { id = '' } = useParams()
+  const user = useUser()
+  const canViewUnits = can(user, PERM.viewLithophane)
+  const order = useApiData((signal) => api.get<OrderDetail>(`/orders/${id}/`, { signal }), [id])
+  const [current, setCurrent] = useState<OrderDetail | null>(null)
+  const o = current?.id === Number(id) ? current : order.data
+  const units = useApiData(
+    (signal) =>
+      canViewUnits && o && o.status !== 'new'
+        ? api.getAll<LithophaneUnit>('/lithophane/', { query: { order: id }, signal })
+        : Promise.resolve([] as LithophaneUnit[]),
+    [canViewUnits, id, o?.status],
+  )
+  const [confirmingCancel, setConfirmingCancel] = useState(false)
+  const done = (next: OrderDetail) => {
+    setCurrent(next)
+    setConfirmingCancel(false)
+  }
+  const confirm = useOrderAction(id, 'confirm', done)
+  const cancel = useOrderAction(id, 'cancel', done)
+
+  if (order.loading && !o) return <Loading label="Loading the order" />
+  if (!o) {
+    return (
+      <section>
+        <PageHeader title="Order">
+          <Link to="/orders">Back to orders</Link>
+        </PageHeader>
+        <ErrorBanner message={formErrorMessage(order.error)} onRetry={order.reload} />
+      </section>
+    )
+  }
+
+  const short = shortfalls(confirm.error)
+  const itemColumns: Column<OrderDetail['items'][number]>[] = [
+    { key: 'sku', header: 'Product', render: (i) => i.sku },
+    { key: 'qty', header: 'Qty', align: 'right', render: (i) => i.qty },
+    { key: 'price', header: 'Unit price', align: 'right', render: (i) => formatMoney(i.unit_price) },
+    { key: 'gst', header: 'GST %', align: 'right', render: (i) => i.gst_rate },
+  ]
+  const unitColumns: Column<LithophaneUnit>[] = [
+    { key: 'code', header: 'Unit', render: (u) => <strong>{u.unit_code}</strong> },
+    { key: 'size', header: 'Size', render: (u) => u.size || '—' },
+    { key: 'status', header: 'Status', render: (u) => <StatusBadge status={u.status} /> },
+  ]
+
+  return (
+    <section>
+      <PageHeader title={o.order_no}>
+        <Link to="/orders">Back to orders</Link>
+      </PageHeader>
+      <ErrorBanner message={order.error && current ? formErrorMessage(order.error) : null} onRetry={order.reload} />
+      <div className="panel">
+        <dl className="facts">
+          <dt>Status</dt>
+          <dd>
+            <StatusBadge status={o.status} />
+          </dd>
+          <dt>Channel</dt>
+          <dd>
+            {o.channel_code}
+            {o.channel_order_ref && o.channel_order_ref !== o.order_no && ` · ${o.channel_order_ref}`}
+          </dd>
+          <dt>Customer</dt>
+          <dd>{o.customer_name}</dd>
+          <dt>Placed</dt>
+          <dd>{formatDateTime(o.placed_at)}</dd>
+          <dt>Payment</dt>
+          <dd>{PAYMENT_LABELS[o.payment_status] ?? o.payment_status}</dd>
+          <dt>Subtotal</dt>
+          <dd>{formatMoney(o.subtotal)}</dd>
+          <dt>Shipping</dt>
+          <dd>{formatMoney(o.shipping_fee)}</dd>
+          <dt>GST</dt>
+          <dd>{formatMoney(o.gst_amount)}</dd>
+          <dt>Total</dt>
+          <dd>
+            <strong>{formatMoney(o.total)}</strong>
+          </dd>
+        </dl>
+      </div>
+
+      {(o.status === 'new' && can(user, PERM.confirmOrder)) || (CANCELLABLE.includes(o.status) && can(user, PERM.cancelOrder)) ? (
+        <section className="panel" aria-label="Actions">
+          <ErrorBanner message={short.length ? null : formErrorMessage(confirm.error)} />
+          {short.length > 0 && (
+            <div className="error-banner" role="alert">
+              <p>Not enough stock to confirm. Print more, or change the order.</p>
+              <Table caption="Stock short" columns={SHORTFALL_COLUMNS} rows={short} rowKey={(s) => s.order_item_id} />
+            </div>
+          )}
+          {confirmingCancel ? (
+            <div className="confirm" role="group" aria-label="Confirm cancel">
+              <ErrorBanner message={formErrorMessage(cancel.error)} />
+              <p>
+                Cancel {o.order_no}? Reserved stock is given back
+                {o.status !== 'new' && ' and its lithophane units stop'}. This cannot be undone.
+              </p>
+              <div className="form-actions">
+                <Button variant="danger" onClick={() => void cancel.run()} busy={cancel.busy}>
+                  Yes, cancel the order
+                </Button>
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    setConfirmingCancel(false)
+                    cancel.clear()
+                  }}
+                  disabled={cancel.busy}
+                >
+                  Keep it
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="form-actions">
+              {o.status === 'new' && can(user, PERM.confirmOrder) && (
+                <Button onClick={() => void confirm.run()} busy={confirm.busy}>
+                  Confirm order
+                </Button>
+              )}
+              {CANCELLABLE.includes(o.status) && can(user, PERM.cancelOrder) && (
+                <Button variant="danger" onClick={() => setConfirmingCancel(true)} disabled={confirm.busy}>
+                  Cancel order
+                </Button>
+              )}
+            </div>
+          )}
+          {o.status === 'new' && can(user, PERM.confirmOrder) && (
+            <p className="muted">Confirming reserves the stock; a made-to-order item gets its lithophane units.</p>
+          )}
+        </section>
+      ) : null}
+
+      <section className="panel" aria-label="Items">
+        <h2>Items</h2>
+        <Table caption="Items" columns={itemColumns} rows={o.items} rowKey={(i) => i.id} />
+      </section>
+
+      {canViewUnits && (units.loading || units.error || (units.data ?? []).length > 0) && (
+        <section className="panel" aria-label="Lithophane units">
+          <h2>Lithophane units</h2>
+          <ErrorBanner message={units.error ? formErrorMessage(units.error) : null} onRetry={units.reload} />
+          {units.loading && !units.data ? (
+            <Loading label="Loading lithophane units" />
+          ) : units.error ? null : (
+            <Table caption="Lithophane units" columns={unitColumns} rows={units.data ?? []} rowKey={(u) => u.id} />
+          )}
+        </section>
+      )}
+
+      {o.shipments.length > 0 && (
+        <section className="panel" aria-label="Shipments">
+          <h2>Shipments</h2>
+          <ul className="plain-list">
+            {o.shipments.map((s) => (
+              <li key={s.id}>
+                {s.carrier || 'Carrier'} {s.awb} · <StatusBadge status={s.status} />
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </section>
+  )
+}

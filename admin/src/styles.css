@@ -532,15 +532,19 @@ a.btn {
   min-height: 38px;
 }
 
-.unit-picker {
-  margin: 0;
+.unit-picker,
+.customer-picker,
+.order-items {
+  margin: 0 0 var(--space-4);
   padding: var(--space-4);
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--surface-100);
 }
 
-.unit-picker legend {
+.unit-picker legend,
+.customer-picker legend,
+.order-items legend {
   padding: 0 var(--space-1);
   font-size: 13px;
   font-weight: 600;
@@ -555,7 +559,18 @@ a.btn {
   gap: var(--space-2);
 }
 
-.unit-picker.field-invalid {
+.order-items .form-grid {
+  align-items: end;
+  margin-bottom: var(--space-3);
+}
+
+.subform {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.unit-picker.field-invalid,
+.customer-picker.field-invalid {
   border-color: var(--error);
 }
 
