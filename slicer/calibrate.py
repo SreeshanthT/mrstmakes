@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import csv
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -180,12 +181,15 @@ def main() -> None:
             except RuntimeError as exc:
                 print(f"{stl_path.name}: {exc}", file=sys.stderr)
                 continue
+            finally:
+                stl_path.unlink(missing_ok=True)  # up to ~150 MB each
             row = dict(sample=stl_path.stem, width_mm=w, height_mm=h, volume_cm3=round(volume / 1000, 3),
                        layers=round(layers), detail_mm=round(detail),
                        minutes=minutes, grams=round(grams, 2),
                        slice_s=round(wall, 1), peak_mib=round(peak), triangles=len(m.vectors))
             rows.append(row)
             print(row, flush=True)
+    shutil.rmtree(work, ignore_errors=True)
     if not rows:
         sys.exit("no samples sliced")
     with open(HERE / "calibration.csv", "w", newline="", encoding="utf-8") as f:

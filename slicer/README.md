@@ -59,19 +59,19 @@ The `.3mf` carries `Metadata/slice_info.config` with `prediction` (seconds) and 
 | `a + b·grams + c·layers + d·detail_mm` | a −9.112, b 1.881, c 0.04686, d 0.01194 | **9.8 %** | 30.7 % |
 
 - `layers = picture height / 0.12`.
-- `detail_mm` is the thickness change summed along every pixel row, at 0.25 mm per pixel (`calibrate.detail_mm`). The browser already has the heightmap, so it can send this number with the volume.
+- `detail_mm` is the thickness change summed along every pixel row of the **whole heightmap, border included** (the step from the 3 mm border into the picture counts), at 0.25 mm per pixel (`calibrate.detail_mm`). The browser must compute the same quantity, border included; the all-white sample's 4 294 comes from the border alone. The browser already has the heightmap, so it can send this number with the volume.
 - The biggest misses are the synthetic cases (gradient 80×80, white, black). Real photos stay within 20 %.
 - The scale of `detail_mm` depends on the pixel size, so the estimate must compute it at the calibration pixel size.
 - **For the estimate issues (#156, #161):** the estimate input needs `detail_mm` as well as the volume. The final price always comes from the real slice anyway.
 
 ## Slice time and memory
 
-| Size (mm) | Triangles at 0.25 mm/px | Slice time | Peak RAM |
+| Size (mm) | Triangles at 0.25 mm/px | Slice time | Peak RAM (range) |
 |---|---|---|---|
-| 80×80 | 0.4 M | 9–16 s | 0.5 GB |
-| 100×150, 150×100 | 1.0 M | 35–71 s | 0.96 GB |
-| 150×200 | 1.9 M | 165–233 s | 1.8 GB |
-| 200×250 | 3.2 M | 510–939 s | 3.0 GB |
+| 80×80 | 0.4 M | 9–16 s | 0.27–0.48 GB |
+| 100×150, 150×100 | 1.0 M | 35–71 s | 0.33–0.96 GB |
+| 150×200 | 1.9 M | 165–233 s | 0.69–1.84 GB |
+| 200×250 | 3.2 M | 510–939 s | 0.8–3.0 GB (only the busiest photo reached 3 GB) |
 
 At **0.4 mm per pixel** (the nozzle width, so no printable detail is lost in practice):
 - the worst sample (Hubble, 200×250) slices in **258 s** instead of 939 s, with 2.2 GB peak RAM instead of 3.0 GB;
