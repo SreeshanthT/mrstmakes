@@ -139,3 +139,50 @@ class SizeApiTests(APITestCase):
         self.client.force_authenticate(None)
         self.assertEqual(self.client.get(url).status_code, 401)
         self.assertTrue(LithophaneSize.objects.filter(pk=self.size.pk).exists())
+
+
+class SizeSelfReviewTests(APITestCase):
+    def setUp(self):
+        self.owner = make_user()
+        self.product = litho_product()
+        self.size = services.create_size(actor=self.owner, **size_values(self.product))
+
+    def test_a_product_with_sizes_keeps_category_and_tracking(self):
+        self.client.force_authenticate(self.owner)
+        for change in ({"tracking_level": "batch"}, {"category": "decor"}):
+            with self.subTest(change):
+                res = self.client.patch(f"/api/v1/products/{self.product.pk}/", change, format="json")
+                self.assertEqual((res.status_code, res.data["error"]["code"]), (400, "product_has_sizes"))
+        res = self.client.patch(f"/api/v1/products/{self.product.pk}/", {"name": "Lithophane A5",
+                                                                        "category": "lithophane"}, format="json")
+        self.assertEqual(res.status_code, 200, res.data)  # unchanged category and other edits are fine
+
+    def test_a_size_whose_product_changed_can_still_be_deactivated(self):
+        Product.objects.filter(pk=self.product.pk).update(tracking_level="batch")  # e.g. changed in Django admin
+        size = services.update_size(actor=self.owner, size_id=self.size.pk, active=False)
+        self.assertFalse(size.active)
+        with self.assertRaises(DomainError):  # choosing such a product is still refused
+            services.update_size(actor=self.owner, size_id=self.size.pk, product=make_product("DINO-09"))
+
+    def test_audit_formats_an_untouched_addon_price(self):
+        size = services.create_size(actor=self.owner, name="8 x 8 cm", width_mm=Decimal("80"),
+                                    height_mm=Decimal("80"), product=self.product)
+        row = AuditLog.objects.get(table_name="catalog_lithophanesize", action="create", row_id=str(size.pk))
+        self.assertEqual((row.after_json["addon_price"], row.after_json["border_mm"]), ("0.00", "3.0"))
+
+    def test_a_name_taken_at_the_same_moment_is_a_400(self):
+        from unittest import mock
+
+        with mock.patch.object(services, "_check_size"):  # both requests passed the check before either saved
+            with self.assertRaises(DomainError) as ctx:
+                services.create_size(actor=self.owner, **size_values(self.product, name="15 X 20 CM"))
+        self.assertEqual((ctx.exception.code, ctx.exception.status_code), ("duplicate_name", 400))
+
+    def test_admin_tidies_names_and_checks_them_in_any_case(self):
+        size = LithophaneSize(**size_values(self.product, name="  15  x 20 CM ", addon_name=" Oak   stand "))
+        with self.assertRaises(ValidationError) as ctx:
+            size.clean()
+        self.assertIn("name", ctx.exception.message_dict)
+        size = LithophaneSize(**size_values(self.product, name="  10  x 15 cm ", addon_name=" Oak   stand "))
+        size.clean()
+        self.assertEqual((size.name, size.addon_name), ("10 x 15 cm", "Oak stand"))

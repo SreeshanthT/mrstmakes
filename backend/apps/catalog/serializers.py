@@ -21,6 +21,14 @@ class ProductSerializer(serializers.ModelSerializer):
             raise DomainError("parts_not_allowed", "A product with parts cannot be unit-tracked.",
                               {"tracking_level": ["Remove the parts first, or keep it batch-tracked."]},
                               status_code=400)
+        # a product that lithophane sizes point at stays a unit-tracked lithophane (docs/05 lithophane_size)
+        if self.instance is not None and self.instance.lithophane_sizes.exists():
+            moved = {f: attrs[f] for f in ("category", "tracking_level")
+                     if f in attrs and attrs[f] != getattr(self.instance, f)}
+            if moved:
+                raise DomainError("product_has_sizes", "Lithophane sizes use this product.",
+                                  {f: ["Lithophane sizes use this product; point them at another first."]
+                                   for f in moved}, status_code=400)
         return attrs
 
 

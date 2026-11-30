@@ -228,7 +228,13 @@ class LithophaneSize(TimeStamped):
         return LithophaneSize.Orientation.PORTRAIT if height > width else LithophaneSize.Orientation.LANDSCAPE
 
     def clean(self):
+        import unicodedata
+
         super().clean()
+        self.name = " ".join(unicodedata.normalize("NFC", self.name or "").split())
+        self.addon_name = " ".join(unicodedata.normalize("NFC", self.addon_name or "").split())
+        if self.name and LithophaneSize.objects.filter(name__iexact=self.name).exclude(pk=self.pk).exists():
+            raise ValidationError({"name": "A size with this name already exists (any case)."})
         if self.product_id and not (self.product.category == Product.Category.LITHOPHANE
                                     and self.product.tracking_level == Product.Tracking.UNIT):
             raise ValidationError({"product": "Choose a unit-tracked lithophane product."})

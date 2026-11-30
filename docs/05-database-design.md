@@ -94,7 +94,7 @@ A product without parts is printed as a whole and counts as one part, qty 1, wit
 | min_thickness_mm, max_thickness_mm | numeric(4,2) | Default 0.80 and 3.00; 0 < min < max (docs "Lithophane geometry") |
 | border_mm | numeric(4,1) | Default 3.0; twice the border must be less than both sides |
 | addon_name, addon_price | text, numeric(10,2) | Optional extra included with the size, such as a wooden stand; the price is added to the quote as extras. Not negative |
-| product_id | FK | A unit-tracked lithophane product (checked in the service and in Django admin), so orders and print plates group by size |
+| product_id | FK | A unit-tracked lithophane product (checked when chosen, in the service and in Django admin), so orders and print plates group by size. A product that sizes use keeps its category and tracking level (400 `product_has_sizes`) |
 | active, sort_order | bool, int | The store lists active sizes by `sort_order` |
 
 **printer**
