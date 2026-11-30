@@ -134,7 +134,7 @@ class ParityFixtureTests(SimpleTestCase):
 
     def test_fixtures_match_expected_json(self):
         spec = json.loads((FIXTURES / "expected.json").read_text(encoding="utf-8"))
-        self.assertEqual(len(spec["cases"]), 3)
+        self.assertEqual(len(spec["cases"]), 4)
         for case in spec["cases"]:
             with self.subTest(case["image"]):
                 p = LithophaneParams(**case["params"])
@@ -143,3 +143,68 @@ class ParityFixtureTests(SimpleTestCase):
                 self.assertAlmostEqual(s["volume_mm3"], want["volume_mm3"], delta=want["volume_mm3"] * 0.01)
                 self.assertEqual(s["max_thickness"], want["max_thickness"])
                 self.assertAlmostEqual(s["detail_mm"], want["detail_mm"], delta=want["detail_mm"] * 0.01)
+
+
+class SelfReviewEdgeCaseTests(SimpleTestCase):
+    def test_sixteen_bit_photos_are_scaled_not_clipped(self):
+        ramp = np.tile(np.linspace(0, 65535, 100), (100, 1)).astype(np.uint16)
+        out = io.BytesIO()
+        Image.fromarray(ramp, "I;16").save(out, "PNG")
+        p = LithophaneParams(width_mm=50, height_mm=50, border_mm=0)
+        hm = geo.heightmap(out.getvalue(), p, mm_per_px=1)
+        self.assertAlmostEqual(float(hm[25, 0]), 3.0, delta=0.05)  # black end
+        self.assertAlmostEqual(float(hm[25, -1]), 0.8, delta=0.05)  # white end
+        self.assertAlmostEqual(float(hm.mean()), 1.9, delta=0.1)
+
+    def test_transparent_areas_count_as_white(self):
+        rgba = np.zeros((60, 60, 4), dtype=np.uint8)  # black, fully transparent
+        p = LithophaneParams(width_mm=30, height_mm=30, border_mm=0)
+        hm = geo.heightmap(png(rgba, "RGBA"), p, mm_per_px=1)
+        self.assertTrue(np.allclose(hm, 0.8))
+
+    def test_rounding_is_half_up_like_javascript(self):
+        self.assertEqual(geo.round_half_up(252.5), 253)
+        self.assertEqual(geo.round_half_up(12.5), 13)
+        self.assertEqual(geo.round_half_up(2.4999), 2)
+        p = LithophaneParams(width_mm=101, height_mm=150, border_mm=5)
+        self.assertEqual(geo.grid_size(p, 0.4), (253, 375))  # Python's round() would give 252
+        hm = geo.heightmap(solid(255), p, mm_per_px=0.4)
+        bx = 13  # 5 mm / (101 / 253) = 12.52 -> 13
+        self.assertTrue(np.allclose(hm[200, :bx + 1], 3.0))
+        self.assertAlmostEqual(float(hm[200, bx + 1]), 0.8)
+
+    def test_sizes_and_numbers_are_bounded(self):
+        for bad in (dict(width_mm=float("inf"), height_mm=100), dict(width_mm=float("nan"), height_mm=100),
+                    dict(width_mm=300, height_mm=100), dict(width_mm=100, height_mm=100, contrast=float("inf"))):
+            with self.subTest(bad), self.assertRaises(GeometryError):
+                geo.heightmap(solid(0), LithophaneParams(**bad))
+        with self.assertRaises(GeometryError):
+            geo.heightmap(solid(0), LithophaneParams(width_mm=200, height_mm=200), mm_per_px=0.05)
+        with self.assertRaises(GeometryError):
+            geo.heightmap(solid(0), LithophaneParams(width_mm=100, height_mm=100), mm_per_px=float("nan"))
+
+    def test_corrupt_files_raise_geometry_error(self):
+        good = png(np.full((40, 40), 100))
+        for data in (good[:60], good[:8] + b"\x00" * 200, b""):
+            with self.subTest(len(data)), self.assertRaises(GeometryError):
+                geo.heightmap(data, LithophaneParams(width_mm=20, height_mm=20, border_mm=0))
+
+    def test_orientation_top_row_up_and_relief_facing_minus_y(self):
+        a = np.full((40, 30), 255)
+        a[:4] = 0  # dark band along the top of the picture, dark band down the left
+        a[:, :3] = 0
+        p = LithophaneParams(width_mm=30, height_mm=40, border_mm=0)
+        hm = geo.heightmap(png(a), p, mm_per_px=1)
+        flat = load_stl(geo.to_stl(hm, p))
+        thick = flat.vectors.reshape(-1, 3)
+        thick = thick[thick[:, 2] > 2.9]  # vertices of the dark (thick) bands
+        # flat, seen from above (the relief side): the top of the picture is at +Y, its left at small X
+        self.assertGreater(thick[:, 1].max(), 39)
+        self.assertLess(thick[:, 0].min(), 1)
+        self.assertTrue(((thick[:, 1] > 35) | (thick[:, 0] < 4)).all())
+        standing = load_stl(geo.to_stl(hm, p, standing=True)).vectors.reshape(-1, 3)
+        relief = standing[standing[:, 1] < -2.9]  # the thick bands stick out towards -Y
+        self.assertGreater(len(relief), 0)
+        self.assertTrue(((relief[:, 2] > 35) | (relief[:, 0] < 4)).all())  # top of the picture is up
+        self.assertGreater(relief[:, 2].max(), 39)
+        self.assertTrue((standing[:, 1] <= 1e-6).all())  # the flat back is at y = 0, relief in front

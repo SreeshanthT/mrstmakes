@@ -6,14 +6,17 @@ shared fixtures in tests/fixtures/lithophane/ keep the two within 1 % of each ot
 from __future__ import annotations
 
 import io
+import math
 from dataclasses import dataclass
 
 import numpy as np
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageOps
 from stl import mesh as stlmesh
 
 DEFAULT_MM_PER_PX = 0.4  # the nozzle width; finer only slows slicing (slicer/README.md)
 MAX_PIXELS = 40_000_000  # refuse bigger photos before decoding them fully
+MAX_SIDE_MM = 256.0  # the A1's build volume
+MAX_VERTICES = 4_000_000  # keeps the mesh (and the slice) to a sane size
 
 
 class GeometryError(ValueError):
@@ -31,8 +34,12 @@ class LithophaneParams:
     contrast: float = 1.0  # luma scaled around 0.5, > 0
 
     def validate(self) -> None:
-        if not (self.width_mm > 0 and self.height_mm > 0):
-            raise GeometryError("Width and height must be positive.")
+        values = (self.width_mm, self.height_mm, self.min_mm, self.max_mm, self.border_mm,
+                  self.brightness, self.contrast)
+        if not all(isinstance(v, (int, float)) and math.isfinite(v) for v in values):
+            raise GeometryError("Every parameter must be a finite number.")
+        if not (0 < self.width_mm <= MAX_SIDE_MM and 0 < self.height_mm <= MAX_SIDE_MM):
+            raise GeometryError(f"Width and height must be between 0 and {MAX_SIDE_MM:g} mm.")
         if not (0 < self.min_mm < self.max_mm):
             raise GeometryError("Thickness must satisfy 0 < min < max.")
         if self.border_mm < 0 or 2 * self.border_mm >= min(self.width_mm, self.height_mm):
@@ -41,11 +48,21 @@ class LithophaneParams:
             raise GeometryError("Brightness must be -1..1 and contrast 0..4.")
 
 
+def round_half_up(x: float) -> int:
+    """floor(x + 0.5): the spec's rounding, the same as JavaScript's Math.round (Python's round()
+    sends .5 to the even number, which would give the browser a different grid on exact ties)."""
+    return int(math.floor(x + 0.5))
+
+
 def grid_size(params: LithophaneParams, mm_per_px: float) -> tuple[int, int]:
     """Cells across and down; the vertex grid is one larger each way."""
-    if mm_per_px <= 0:
-        raise GeometryError("mm_per_px must be positive.")
-    return max(2, round(params.width_mm / mm_per_px)), max(2, round(params.height_mm / mm_per_px))
+    if not (isinstance(mm_per_px, (int, float)) and math.isfinite(mm_per_px) and mm_per_px > 0):
+        raise GeometryError("mm_per_px must be a positive number.")
+    nx = max(2, round_half_up(params.width_mm / mm_per_px))
+    ny = max(2, round_half_up(params.height_mm / mm_per_px))
+    if (nx + 1) * (ny + 1) > MAX_VERTICES:
+        raise GeometryError("The pixel size is too fine for this panel.")
+    return nx, ny
 
 
 def heightmap(image_bytes: bytes, params: LithophaneParams, mm_per_px: float = DEFAULT_MM_PER_PX) -> np.ndarray:
@@ -54,12 +71,12 @@ def heightmap(image_bytes: bytes, params: LithophaneParams, mm_per_px: float = D
     nx, ny = grid_size(params, mm_per_px)
     img = _open(image_bytes)
     img = _crop_to_aspect(img, params.width_mm / params.height_mm)
-    luma = np.asarray(img.convert("L").resize((nx + 1, ny + 1), Image.Resampling.LANCZOS),
+    luma = np.asarray(_to_gray(img).resize((nx + 1, ny + 1), Image.Resampling.LANCZOS),
                       dtype=np.float64) / 255.0
     luma = np.clip((luma - 0.5) * params.contrast + 0.5 + params.brightness, 0.0, 1.0)
     t = params.min_mm + (1.0 - luma) * (params.max_mm - params.min_mm)
-    bx = round(params.border_mm / (params.width_mm / nx))
-    by = round(params.border_mm / (params.height_mm / ny))
+    bx = round_half_up(params.border_mm / (params.width_mm / nx))
+    by = round_half_up(params.border_mm / (params.height_mm / ny))
     if bx > 0:
         t[:, :bx + 1] = params.max_mm
         t[:, nx - bx:] = params.max_mm
@@ -129,11 +146,26 @@ def _open(image_bytes: bytes) -> Image.Image:
         if img.width * img.height > MAX_PIXELS:
             raise GeometryError("The photo is too large.")
         img.load()
+        return ImageOps.exif_transpose(img)
     except GeometryError:
         raise
-    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError) as exc:
+    except Exception as exc:  # decoders raise many kinds (OSError, SyntaxError, struct.error, ...)
         raise GeometryError("The photo cannot be read.") from exc
-    return ImageOps.exif_transpose(img)
+
+
+def _to_gray(img: Image.Image) -> Image.Image:
+    """8-bit grayscale. Transparent areas count as white (no plastic needed there), and 16-bit
+    photos are scaled down, not clipped, as a browser canvas does."""
+    if img.mode in ("I;16", "I;16L", "I;16B", "I;16N", "I"):
+        a = np.asarray(img, dtype=np.float64) / 257.0
+        return Image.fromarray(np.clip(np.rint(a), 0, 255).astype(np.uint8), "L")
+    if img.mode == "F":
+        raise GeometryError("Floating-point images are not supported.")
+    if img.mode in ("RGBA", "LA", "PA", "RGBa", "La") or "transparency" in img.info:
+        rgba = img.convert("RGBA")
+        white = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
+        img = Image.alpha_composite(white, rgba)
+    return img.convert("L")
 
 
 def _crop_to_aspect(img: Image.Image, aspect: float) -> Image.Image:

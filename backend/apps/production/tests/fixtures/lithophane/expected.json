@@ -44,6 +44,21 @@
         "max_thickness": 3.2,
         "detail_mm": 28876.028
       }
+    },
+    {
+      "image": "gradient.png",
+      "params": {
+        "width_mm": 101,
+        "height_mm": 60,
+        "border_mm": 5
+      },
+      "mm_per_px": 0.4,
+      "_note": "Rounding ties: 101 / 0.4 = 252.5 cells and 5 mm = 12.5 cells round up (floor(x + 0.5)).",
+      "expected": {
+        "volume_mm3": 13316.2,
+        "max_thickness": 3.0,
+        "detail_mm": 511.487
+      }
     }
   ]
 }
