@@ -50,7 +50,8 @@ class EstimateTests(TestCase):
             services.estimate_lithophane(volume_mm3=1, height_mm=1, detail_mm=1)
         self.assertEqual((ctx.exception.code, ctx.exception.fields["key"]), ("invalid_setting", "lithophane_layer_mm"))
         set_settings(COEFFICIENTS)
-        for bad in ({"volume_mm3": -1}, {"height_mm": "NaN"}, {"detail_mm": "abc"}, {"volume_mm3": None}):
+        for bad in ({"volume_mm3": -1}, {"height_mm": "NaN"}, {"detail_mm": "abc"}, {"volume_mm3": None},
+                    {"volume_mm3": "1e40"}, {"height_mm": "1e999999"}, {"height_mm": 257}, {"detail_mm": "1e8"}):
             args = {"volume_mm3": 1, "height_mm": 1, "detail_mm": 1, **bad}
             with self.subTest(bad), self.assertRaises(DomainError) as ctx:
                 services.estimate_lithophane(**args)

@@ -1312,8 +1312,11 @@ def estimate_lithophane(*, volume_mm3, height_mm, detail_mm) -> dict:
         volume, height, detail = (Decimal(str(v)) for v in (volume_mm3, height_mm, detail_mm))
     except (InvalidOperation, ValueError, TypeError):
         volume = height = detail = Decimal("NaN")
-    if any(not v.is_finite() or v < 0 for v in (volume, height, detail)):
-        raise DomainError("validation_error", "Volume, height and detail must be finite and not negative",
+    # a 256 mm panel 10 mm thick is far beyond any real panel; the caps keep crafted input from huge numbers
+    limits = (Decimal(256 * 256 * 10), Decimal(256), Decimal(10_000_000))
+    if any(not v.is_finite() or not 0 <= v <= cap for v, cap in zip((volume, height, detail), limits)):
+        raise DomainError("validation_error", "Volume, height and detail must be finite, not negative and of a "
+                          "real panel's size",
                           status_code=400)
     grams = volume / 1000 * _rule_setting("lithophane_density") * _rule_setting("lithophane_flow_factor")
     layers = int((height / _rule_setting("lithophane_layer_mm")).to_integral_value(rounding="ROUND_CEILING"))
