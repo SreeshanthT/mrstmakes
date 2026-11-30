@@ -52,6 +52,28 @@ export const SETTING_META: Record<string, SettingMeta> = {
     unit: 'grams',
     hint: 'The dashboard and spool list flag spools with less filament than this.',
   },
+  store_pricing_printer: {
+    label: 'Printer for store quotes',
+    group: 'Pricing',
+    unit: 'printer id',
+    hint: 'Its watts and wear price store quotes. 0 means not set, and the store cannot quote.',
+  },
+  lithophane_cost_per_kg: { label: 'Lithophane filament price', group: 'Lithophane', unit: '₹ per kg', hint: 'Used for store quotes.' },
+  lithophane_density: { label: 'Filament density', group: 'Lithophane', unit: 'g per cm³', hint: 'For the instant estimate.' },
+  lithophane_flow_factor: {
+    label: 'Estimate: flow factor',
+    group: 'Lithophane',
+    hint: 'Grams = volume × density × this. Fitted from real slices (slicer/README.md).',
+  },
+  lithophane_minutes_a: { label: 'Estimate: base minutes (a)', group: 'Lithophane', unit: 'minutes' },
+  lithophane_minutes_b: { label: 'Estimate: minutes per gram (b)', group: 'Lithophane' },
+  lithophane_minutes_c: { label: 'Estimate: minutes per layer (c)', group: 'Lithophane' },
+  lithophane_minutes_d: {
+    label: 'Estimate: minutes per mm of detail (d)',
+    group: 'Lithophane',
+    hint: 'Minutes = a + b × grams + c × layers + d × detail. Refit with slicer/calibrate.py after a profile change.',
+  },
+  lithophane_layer_mm: { label: 'Lithophane layer height', group: 'Lithophane', unit: 'mm' },
   lithophane_return_window_days: {
     label: 'Photo keeping time',
     group: 'Lithophane',

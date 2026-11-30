@@ -78,6 +78,47 @@ On the shop PC it also runs against the installed Bambu Studio:
 - The scale of `detail_mm` depends on the pixel size, so the estimate must compute it at the calibration pixel size.
 - **For the estimate issues (#156, #161):** the estimate input needs `detail_mm` as well as the volume. The final price always comes from the real slice anyway.
 
+## Production fit (#156): 0.4 mm per pixel, production geometry
+
+The same 23 samples were rebuilt with `backend/apps/production/lithophane_geometry.py` at 0.4 mm per pixel, which is what the store uses, and sliced again. The data is in `calibration.csv`; the first spike run is kept in `calibration_spike_0.25mm.csv`.
+
+- **Grams:** flow = **0.9643**, error 0.5 % mean, 2.0 % max.
+- **Minutes:** `a + b·grams + c·layers + d·detail_mm`, fitted as a −4.47218, b 1.87854, c 0.04832, d 0.01857. Error **8.5 % mean**, 25 % max; on real photos only, 6.4 % mean and 18 % max.
+- **Without the detail term:** 24.2 % mean, 103 % max.
+- **Defaults and retuning:** these are the defaults of the `lithophane_*` settings (docs/05 "Lithophane estimate"). After a profile change, rerun `python slicer/calibrate.py` and enter the new values in Settings.
+- **Slice time and RAM:** at 0.4 mm every sample sliced in at most **248 s** (the Hubble photo, 200×250), with at most **2.2 GB** peak RAM. Small panels take 5–35 s.
+
+The estimate below comes from `estimate_lithophane` with those defaults, compared with each real slice:
+
+| Sample | Sliced min | Estimate min | Error | Sliced g | Estimate g | Error |
+|---|---|---|---|---|---|---|
+| astronaut_100x150 | 247 | 263 | +6.5 % | 36.8 | 37.1 | +0.6 % |
+| astronaut_150x200 | 411 | 443 | +7.8 % | 73.0 | 73.4 | +0.7 % |
+| astronaut_200x250 | 590 | 631 | +6.9 % | 120.6 | 121.3 | +0.6 % |
+| astronaut_150x100 | 216 | 229 | +6.0 % | 37.4 | 37.4 | -0.1 % |
+| astronaut_80x80 | 130 | 132 | +1.5 % | 16.5 | 16.5 | -0.3 % |
+| camera_150x200 | 440 | 439 | -0.2 % | 71.6 | 71.5 | -0.2 % |
+| coffee_200x250 | 471 | 516 | +9.6 % | 131.8 | 131.8 | +0.0 % |
+| chelsea_150x100 | 200 | 194 | -3.0 % | 37.6 | 37.4 | -0.4 % |
+| rocket_80x80 | 105 | 86 | -18.1 % | 19.4 | 19.2 | -1.0 % |
+| cat_100x150 | 232 | 235 | +1.3 % | 38.4 | 38.5 | +0.3 % |
+| immunohistochemistry_150x200 | 484 | 464 | -4.1 % | 62.7 | 63.1 | +0.6 % |
+| hubble_deep_field_200x250 | 804 | 718 | -10.7 % | 169.9 | 169.6 | -0.2 % |
+| coins_150x100 | 247 | 254 | +2.8 % | 40.2 | 40.2 | +0.0 % |
+| page_80x80 | 129 | 152 | +17.8 % | 13.3 | 13.3 | +0.1 % |
+| retina_100x150 | 183 | 171 | -6.6 % | 38.1 | 38.2 | +0.2 % |
+| moon_150x200 | 285 | 285 | +0.0 % | 75.9 | 76.1 | +0.3 % |
+| white_200x250 | 295 | 251 | -14.9 % | 56.9 | 55.8 | -2.0 % |
+| black_150x100 | 117 | 137 | +17.1 % | 54.5 | 53.8 | -1.3 % |
+| gradient_100x150 | 179 | 148 | -17.3 % | 36.5 | 36.4 | -0.3 % |
+| gradient_150x200 | 246 | 244 | -0.8 % | 71.4 | 71.4 | -0.1 % |
+| gradient_200x250 | 317 | 362 | +14.2 % | 117.9 | 117.8 | -0.0 % |
+| gradient_150x100 | 127 | 123 | -3.1 % | 36.6 | 36.3 | -0.7 % |
+| gradient_80x80 | 96 | 72 | -25.0 % | 16.1 | 15.9 | -1.0 % |
+| **Mean (absolute)** | | | **8.5 %** | | | **0.5 %** |
+
+Max error: minutes 25.0 %, grams 2.0 %. Real photos only (no white, black, gradient): minutes mean 6.4 %, max 18.1 %.
+
 ## Slice time and memory
 
 | Size (mm) | Triangles at 0.25 mm/px | Slice time | Peak RAM (range) |

@@ -18,6 +18,16 @@ DEFAULTS = {
     "lithophane_return_window_days": "7",  # customer photos are deleted this long after delivery
     "channel_stock_buffer": "1",  # units held back from marketplace stock figures
     "spool_low_grams": "100",  # the dashboard lists spools with less filament than this
+    # Lithophane instant estimate (docs/05 "Lithophane estimate"; fitted in slicer/README.md)
+    "lithophane_density": "1.24",  # g/cm3 of the filament
+    "lithophane_flow_factor": "0.964300",
+    "lithophane_minutes_a": "-4.472180",
+    "lithophane_minutes_b": "1.878540",  # minutes per gram
+    "lithophane_minutes_c": "0.048320",  # minutes per layer
+    "lithophane_minutes_d": "0.018570",  # minutes per mm of image detail
+    "lithophane_layer_mm": "0.12",  # layer height of the lithophane profile
+    "lithophane_cost_per_kg": "900.00",  # filament price used for store quotes
+    "store_pricing_printer": "0",  # printer id whose watts and wear price store quotes; 0 = not set
 }
 
 
@@ -45,11 +55,22 @@ SETTING_RULES = {
     "lithophane_return_window_days": ("integer", 0, 365),
     "channel_stock_buffer": ("integer", 0, 1000),
     "spool_low_grams": ("integer", 0, 10000),
+    "lithophane_density": ("precise", Decimal("0.5"), Decimal("3")),
+    "lithophane_flow_factor": ("precise", Decimal("0.5"), Decimal("1.5")),
+    "lithophane_minutes_a": ("precise", Decimal("-1000"), Decimal("1000")),
+    "lithophane_minutes_b": ("precise", Decimal("-100"), Decimal("100")),
+    "lithophane_minutes_c": ("precise", Decimal("-10"), Decimal("10")),
+    "lithophane_minutes_d": ("precise", Decimal("-10"), Decimal("10")),
+    "lithophane_layer_mm": ("precise", Decimal("0.04"), Decimal("0.4")),
+    "lithophane_cost_per_kg": ("decimal", Decimal("0"), Decimal("100000")),
+    "store_pricing_printer": ("integer", 0, 1_000_000_000),
 }
+PRECISE_PLACES = Decimal("0.000001")  # "precise" settings (fitted coefficients) keep 6 decimal places
 
 
 def parse_setting(key: str, raw) -> str:
-    """The value to store for `key`, normalised (decimals to 2 places), or ValueError with the reason."""
+    """The value to store for `key`, normalised (decimals to 2 places, "precise" ones to 6), or ValueError
+    with the reason."""
     if key not in SETTING_RULES:
         raise ValueError("Unknown setting.")
     kind, low, high = SETTING_RULES[key]
@@ -67,6 +88,9 @@ def parse_setting(key: str, raw) -> str:
         if value != value.to_integral_value():
             raise ValueError("A whole number is required.")
         return str(int(value))
+    if kind == "precise":
+        value = value.quantize(PRECISE_PLACES, rounding=ROUND_HALF_UP)
+        return str(value.copy_abs() if value == 0 else value)
     return str((value + 0).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP).copy_abs() if value == 0
                else value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 

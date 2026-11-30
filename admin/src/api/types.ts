@@ -357,7 +357,7 @@ export interface Lot {
 export interface SettingRow {
   value: string
   default: string
-  kind: 'decimal' | 'integer'
+  kind: 'decimal' | 'integer' | 'precise'
   min: string
   max: string
   updated_at: string | null
