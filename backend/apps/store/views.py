@@ -7,8 +7,9 @@ from apps.core.permissions import PublicStorePermission
 
 
 def client_ip(request) -> str | None:
-    """The caller's address as the web server saw it (a proxy in front must set REMOTE_ADDR correctly)."""
-    return request.META.get("REMOTE_ADDR")
+    """The caller's address by the same rule as the throttle: REMOTE_ADDR, or the address the trusted
+    proxies (TRUSTED_PROXY_COUNT) appended to X-Forwarded-For; never a client-chosen header."""
+    return ScopedRateThrottle().get_ident(request)
 
 
 class PublicStoreView(APIView):

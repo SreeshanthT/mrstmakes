@@ -22,7 +22,7 @@ def verify_turnstile(token, ip: str | None) -> None:
     token = token if isinstance(token, str) else ""
     if not token or len(token) > 2048:
         raise _failed()
-    if settings.TURNSTILE_ALLOW_FAKE and token == FAKE_TOKEN:
+    if token == FAKE_TOKEN and settings.TURNSTILE_ALLOW_FAKE and not settings.TURNSTILE_SECRET:
         return
     if not settings.TURNSTILE_SECRET:
         log.error("Turnstile is not configured (TURNSTILE_SECRET); store requests are refused")
@@ -38,6 +38,13 @@ def verify_turnstile(token, ip: str | None) -> None:
         raise _failed() from None
     if not (isinstance(answer, dict) and answer.get("success") is True):
         raise _failed()
+    hosts = _store_hosts()
+    if hosts and answer.get("hostname") not in hosts:  # a token solved on some other site
+        raise _failed()
+
+
+def _store_hosts() -> set[str]:
+    return {urllib.parse.urlsplit(origin).hostname for origin in settings.CORS_ALLOWED_ORIGINS} - {None}
 
 
 def _failed() -> DomainError:

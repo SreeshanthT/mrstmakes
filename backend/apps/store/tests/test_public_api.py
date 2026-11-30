@@ -23,6 +23,24 @@ class NotFlaggedView(PublicStoreView):
         return Response({"secret": True})
 
 
+class ClientIpTests(SimpleTestCase):
+    def test_client_ip_ignores_a_client_chosen_forwarded_header(self):
+        from apps.store.views import client_ip
+
+        request = APIRequestFactory().get("/", HTTP_X_FORWARDED_FOR="1.2.3.4", REMOTE_ADDR="203.0.113.9")
+        self.assertEqual(client_ip(request), "203.0.113.9")
+
+    def test_with_a_trusted_proxy_the_address_it_appended_is_used(self):
+        from rest_framework.settings import api_settings
+
+        from apps.store.views import client_ip
+
+        request = APIRequestFactory().get("/", HTTP_X_FORWARDED_FOR="1.2.3.4, 198.51.100.7",
+                                          REMOTE_ADDR="10.0.0.2")
+        with mock.patch.object(api_settings, "NUM_PROXIES", 1):
+            self.assertEqual(client_ip(request), "198.51.100.7")
+
+
 class PublicPermissionTests(APITestCase):
     def setUp(self):
         cache.clear()
@@ -47,6 +65,7 @@ class PublicPermissionTests(APITestCase):
         "DEFAULT_PERMISSION_CLASSES": ["apps.core.permissions.RolePermission"],
         "EXCEPTION_HANDLER": "apps.core.exceptions.api_exception_handler",
         "DEFAULT_THROTTLE_RATES": {"store_read": "2/min"},
+        "NUM_PROXIES": 0,
     })
     def test_throttle_answers_429_in_the_shared_shape(self):
         from rest_framework.settings import api_settings
@@ -57,6 +76,11 @@ class PublicPermissionTests(APITestCase):
             res = self.client.get("/api/v1/store/health/")
         self.assertEqual(codes, [200, 200, 429])
         self.assertEqual(res.status_code, 429)
+        # a made-up X-Forwarded-For on each call is not a new client
+        with mock.patch.object(ScopedRateThrottle, "THROTTLE_RATES", api_settings.DEFAULT_THROTTLE_RATES):
+            spoofed = [self.client.get("/api/v1/store/health/", HTTP_X_FORWARDED_FOR=f"198.51.100.{i}").status_code
+                       for i in range(3)]
+        self.assertEqual(spoofed, [429, 429, 429])
         self.assertEqual(res.data["error"]["code"], "throttled")
         self.assertIn("Retry-After", res.headers)
 
@@ -119,13 +143,26 @@ class TurnstileTests(SimpleTestCase):
                     self.check_refused(token)
         m.assert_not_called()
 
-    def test_fake_token_is_refused_unless_allowed(self):
+    def test_fake_token_works_only_when_allowed_and_no_secret_is_set(self):
         with mock.patch.object(services.urllib.request, "urlopen", return_value=siteverify({"success": False})):
-            self.check_refused(services.FAKE_TOKEN)
-        with override_settings(TURNSTILE_ALLOW_FAKE=True), \
+            self.check_refused(services.FAKE_TOKEN)  # not allowed
+            with override_settings(TURNSTILE_ALLOW_FAKE=True):
+                self.check_refused(services.FAKE_TOKEN)  # allowed, but a real secret is set: checked for real
+        with override_settings(TURNSTILE_ALLOW_FAKE=True, TURNSTILE_SECRET=""), \
                 mock.patch.object(services.urllib.request, "urlopen") as m:
             services.verify_turnstile(services.FAKE_TOKEN, None)
         m.assert_not_called()
+
+    @override_settings(CORS_ALLOWED_ORIGINS=[ORIGIN, "http://localhost:5174"])
+    def test_token_must_come_from_a_store_host(self):
+        for host, ok in (("store.mrstmakes.com", True), ("localhost", True), ("evil.example", False), (None, False)):
+            body = {"success": True, **({"hostname": host} if host else {})}
+            with self.subTest(host), mock.patch.object(services.urllib.request, "urlopen",
+                                                       return_value=siteverify(body)):
+                if ok:
+                    services.verify_turnstile("real-token", None)
+                else:
+                    self.check_refused()
 
     @override_settings(TURNSTILE_SECRET="")
     def test_no_secret_refuses(self):

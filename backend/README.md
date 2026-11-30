@@ -42,7 +42,9 @@ The public store API (`apps/store`, docs/06 "Public store API") needs:
 |---|---|
 | `STORE_ALLOWED_ORIGINS` | Comma-separated origins of the store frontend allowed to call `/api/v1/store/` (CORS), e.g. `https://store.mrstmakes.com` |
 | `TURNSTILE_SECRET` | Cloudflare Turnstile secret key; without it quote and order creation is refused |
-| `TURNSTILE_ALLOW_FAKE` | `1` accepts the token `test-pass` (default on with `DJANGO_DEBUG`; never in production) |
+| `TURNSTILE_ALLOW_FAKE` | `1` accepts the token `test-pass` (default on with `DJANGO_DEBUG`), only while `TURNSTILE_SECRET` is empty |
+| `TRUSTED_PROXY_COUNT` | How many proxies in front (nginx, a load balancer) append to `X-Forwarded-For`; default 0 uses `REMOTE_ADDR`. The throttle and the Turnstile check identify the client by it, never by a header the client chose |
+| `CACHE_REDIS_URL` | Redis for Django's cache, e.g. `redis://localhost:6379/1`. **Needed in production**: throttle counters live in the cache, so without it each web worker counts on its own and a restart resets the limits |
 | `STORE_THROTTLE_READ`, `_ESTIMATE`, `_QUOTE`, `_ORDER` | Per-IP limits, default `120/min`, `60/min`, `20/hour`, `20/hour` |
 
 Store quotes are sliced with a Bambu-family slicer CLI (`apps/production/slicer.py`; set-up and measurements in [slicer/README.md](../slicer/README.md)):

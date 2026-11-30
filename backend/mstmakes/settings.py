@@ -151,6 +151,9 @@ REST_FRAMEWORK = {
         "rest_framework.filters.OrderingFilter",
     ],
     "EXCEPTION_HANDLER": "apps.core.exceptions.api_exception_handler",
+    # Who the client is: REMOTE_ADDR, unless that many trusted proxies (nginx, a load balancer) sit in front
+    # and append to X-Forwarded-For. Never None: DRF would then trust the whole client-supplied header.
+    "NUM_PROXIES": int(os.environ.get("TRUSTED_PROXY_COUNT", "0")),
     # Public store API (apps/store): per-IP limits per scope; staff endpoints are not throttled.
     "DEFAULT_THROTTLE_RATES": {
         "store_read": os.environ.get("STORE_THROTTLE_READ", "120/min"),
@@ -160,10 +163,17 @@ REST_FRAMEWORK = {
     },
 }
 
+# Throttle counters (and any other cache) are shared between web workers only through Redis: set
+# CACHE_REDIS_URL in production, or each process counts on its own and restarts reset the limits.
+CACHE_REDIS_URL = os.environ.get("CACHE_REDIS_URL", "")
+CACHES = {"default": ({"BACKEND": "django.core.cache.backends.redis.RedisCache", "LOCATION": CACHE_REDIS_URL}
+                      if CACHE_REDIS_URL else {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"})}
+
 # Public store API: the store frontend's origins may call /api/v1/store/ from the browser (nothing else).
 CORS_ALLOWED_ORIGINS = [o.strip() for o in os.environ.get("STORE_ALLOWED_ORIGINS", "").split(",") if o.strip()]
 CORS_URLS_REGEX = r"^/api/v1/store/.*$"
-# Cloudflare Turnstile on quote and order creation. The fake token "test-pass" works only when allowed.
+# Cloudflare Turnstile on quote and order creation. The fake token "test-pass" works only when allowed
+# and no real secret is set, so a production server with a secret never takes it.
 TURNSTILE_SECRET = os.environ.get("TURNSTILE_SECRET", "")
 TURNSTILE_ALLOW_FAKE = os.environ.get("TURNSTILE_ALLOW_FAKE", "1" if DEBUG else "0") == "1"
 TURNSTILE_TIMEOUT_SECONDS = 5
