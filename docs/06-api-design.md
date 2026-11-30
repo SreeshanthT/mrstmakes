@@ -6,9 +6,9 @@ Live copy: https://claude.ai/artifact/DBfaGovQ5P1iR7pPut3ngh
 
 ## Conventions
 
-- **Style:** JSON over HTTPS, built with Django REST Framework. Resources are plural nouns (`/orders/`); things that are not plain create or update are actions on a resource (`POST /batches/{id}/start/`).
+- **Style:** JSON over HTTPS, built with Django REST Framework. Resources are plural nouns (`/orders/`); things that are not plain create or update are actions on a resource (`POST /batches/{id}/close/`).
 - **Base path and version:** `/api/v1/`. A breaking change gets `/api/v2/`; adding fields is not breaking.
-- **Auth:** staff send `Authorization: Token <key>` from the login endpoint. The role (Owner, Production, Packing, Support) comes from the user's group; each endpoint declares which roles may call it (see `03-roles-and-access.md`). Integrations (marketplace sync, aggregator webhooks) use their own service tokens or signed webhooks, never a staff login.
+- **Auth:** staff send `Authorization: Token <key>` from the login endpoint. Each endpoint declares the Django permission each action needs (`perms_by_action`) and checks `user.has_perm`; roles are groups holding permissions (see `03-roles-and-access.md`). Login and `/me/` return `role` (display only: "Owner" for a superuser, else the group) and `permissions` (sorted `app_label.codename` list). Integrations (marketplace sync, aggregator webhooks) use their own service tokens or signed webhooks, never a staff login.
 - **Money and time:** money is a string with two decimals (`"149.00"`) so it never turns into a float; times are ISO 8601 in UTC.
 - **Lists:** page-number pagination (`?page=2`, 25 per page), `?search=`, `?ordering=` and simple filters such as `?status=printing`.
 - **Errors:** one shape for every failure, with a stable `code` the admin can show in the right language:
@@ -29,82 +29,111 @@ Live copy: https://claude.ai/artifact/DBfaGovQ5P1iR7pPut3ngh
 
 ## Endpoints
 
-O = Owner, Pr = Production, Pk = Packing, S = Support. Read means GET only. Everything not listed for a role is refused with 403.
+Each endpoint needs the Django permission shown (`app_label.codename`; "view" is for GET, "create" POST, "edit" PATCH). A user without it gets 403; a superuser has every permission. Which role holds which permission by default is in `03-roles-and-access.md`. `core.view_costs` also decides whether cost fields appear in other answers.
 
 **Account**
 
-| Method and path | What it does | Roles |
+| Method and path | What it does | Permission |
 |---|---|---|
-| POST `/auth/login/` | Username and password in, token out | all |
-| POST `/auth/logout/` | Deletes the token | all |
-| GET `/me/` | Current user and role | all |
+| POST `/auth/login/` | Username and password in, token out | none (signs in) |
+| POST `/auth/logout/` | Deletes the token | signed in |
+| GET `/me/` | Current user and role | signed in |
 
 **Catalog and printers**
 
-| Method and path | What it does | Roles |
+| Method and path | What it does | Permission |
 |---|---|---|
-| GET, POST `/products/`; GET, PATCH `/products/{id}/` | Product list, create, edit; no delete, set `active` false | read: all; write: O |
-| GET, POST `/printers/`; GET, PATCH `/printers/{id}/` | Printers and their status. The wear fields (`purchase_cost`, `resale_value`, `parts_budget`, `life_hours`) are returned to the Owner only; 400 when `life_hours` is 0 or the resale value is above the price plus the parts budget | read: all; write: O |
-| GET, POST `/spools/`; GET, PATCH `/spools/{id}/` | Filament spools | read: all; write: O, Pr |
+| GET, POST `/products/`; GET, PATCH `/products/{id}/` | Product list, create, edit; no delete, set `active` false | `catalog.view_product`; create `add_product`; edit `change_product` |
+| GET, POST `/printers/`; GET, PATCH `/printers/{id}/` | Printers and their status. Connection fields `connection` (`none` or `bambu_lan`, which needs `host` and `serial_no`), `host`, write-only `access_code` (8 letters or digits; `""` clears it) and read-only `access_code_set`. `live` is `null` or the latest bridge report: `online` (a report in the last 60 s), `last_seen`, `reported_at`, `state`, `job_name`, `job_file`, `progress_pct`, `layer`, `total_layers`, `remaining_min`, `nozzle_temp`, `bed_temp`, `error_code`, `estimate_minutes`, `estimate_grams`, and from P1.8 `objects` (the plate's objects; `null` until the bridge has read the sliced file, `[]` when it lists none) and `skipped_objects`. The wear fields (`purchase_cost`, `resale_value`, `parts_budget`, `life_hours`) are returned only with `core.view_costs`; 400 when `life_hours` is 0 or the resale value is above the price plus the parts budget | `catalog.view_printer`; create `add_printer`; edit `change_printer` |
+| GET, POST `/spools/`; GET, PATCH `/spools/{id}/` | Filament spools | `catalog.view_filamentspool`; create `add_filamentspool`; edit `change_filamentspool` |
 
 **Production**
 
-| Method and path | What it does | Roles |
+| Method and path | What it does | Permission |
 |---|---|---|
-| GET, POST `/batches/`; GET `/batches/{id}/` | Plan a batch; the server issues the batch number. For a lithophane product send `lithophane_units` (ids) instead of `qty_planned`: each unit must be `approved` (or `rejected`, to reprint), of this product, of an active order, and not in another open batch (409 `lithophane_not_approved`, `unit_product_mismatch`, `order_not_active`, `unit_in_other_batch`, `qty_mismatch`, `batch_no_unavailable` (retry); 400 `units_required`, `units_not_allowed`, `duplicate_unit`, `unit_not_found`, `qty_required`). Start moves the units to `printing` (409 `order_not_active` if an order was cancelled meanwhile); cancel puts them back to `approved`. An order whose units are on an open batch cannot be cancelled until that batch is | O, Pr |
-| POST `/batches/{id}/start/` | Print started; printer becomes busy | O, Pr |
-| POST `/batches/{id}/finish/` | Print ended; takes grams used per spool | O, Pr |
-| POST `/batches/{id}/qc/` | Good and rejected counts; creates the stock lot. For a lithophane batch send `rejected_units` (ids; empty means all passed) instead: passed units become `qc_done`, the rest `rejected`, the counts follow, **no stock lot is created**, and the orders move to `ready` when all their units passed. Errors: 400 `unit_qc_required` (counts sent for a lithophane batch), `units_not_allowed`, `qty_required`, `unit_not_in_batch` | O, Pr |
-| POST `/batches/{id}/cancel/` | Cancel before QC | O, Pr |
-| GET `/batches/{id}/cost/` | Cost snapshot (batch responses carry `electricity_rate`, `filament_cost`, `electricity_cost`, `wear_rate` and `wear_cost` for the Owner only) (`filament_cost`, `electricity_cost`, `wear_cost`, `batch_cost`) and cost per good unit | O |
+| GET, POST `/batches/`; GET `/batches/{id}/` | Plan a batch; the server issues the batch number. For a lithophane product send `lithophane_units` (ids) instead of `qty_planned`: each unit must be `approved` (or `rejected`, to reprint), of this product, of an active order, and not in another open batch (409 `lithophane_not_approved`, `unit_product_mismatch`, `order_not_active`, `unit_in_other_batch`, `qty_mismatch`, `batch_no_unavailable` (retry); 400 `units_required`, `units_not_allowed`, `duplicate_unit`, `unit_not_found`, `qty_required`). The first run moves the units to `printing` (409 `order_not_active` if an order was cancelled meanwhile); cancel puts them back to `approved`. An order whose units are on an open batch cannot be cancelled until that batch is | `production.view_printbatch`; plan `add_printbatch` |
+| POST `/batches/{id}/qc/` | A lithophane batch only, checked unit by unit: `rejected_units` (ids; empty means all passed). Passed units become `qc_done`, the rest `rejected`, the counts follow, **no stock lot is created** (the answer's `lot` is null), and the orders move to `ready` when all their units passed. Needs the batch `in_progress` with a printed run and nothing printing or waiting; its runs become `qc_done` and the batch `closed`. Errors: 409 `close_required` (not a lithophane batch: use `/close/`), `wrong_status`, `runs_open`, `nothing_printed`; 400 `unit_not_in_batch`, `unit_qc_required` (counts sent: lithophanes are checked per unit) | `production.qc_printbatch` |
+| POST `/batches/{id}/cancel/` | Cancel before QC. From P1.8 only while no run is printing, printed or QC'd (409 `has_runs`; close the batch instead); its printers are unassigned | `production.run_printbatch` |
+
+**Parts, print runs and batch close (P1.8)**
+
+Every print is a run of a batch (docs/04 "Staff: batch to shipment"); the batch-level start, finish and count QC were retired in #119. A lithophane batch closes with `/batches/{id}/qc/` and `rejected_units`.
+
+| Method and path | What it does | Permission |
+|---|---|---|
+| GET, POST `/products/{id}/parts/`; PATCH `/parts/{id}/` | A product's parts: `name`, `qty_per_product`, `weight_g`, `active`. No delete: a part used on a run is deactivated. 400 `parts_not_allowed` for a unit-tracked product; 400 for a duplicate name (any case) | `catalog.view_productpart`; create `add_productpart`; edit `change_productpart` |
+| GET, POST `/parts/{id}/aliases/`; DELETE `/aliases/{id}/` | Remembered object names for a part | as above (DELETE `change_productpart`) |
+| POST `/batches/` | Plan a batch: `product`, `qty_planned` (the target). Number `MSM-YYYYMMDD-NN` (the day's highest + 1; older `-P<id>-NN` numbers are counted apart). Batch answers carry `assignments` and `runs` (each with its `lines` (with `part_name`) and `usages`; cost fields and `tariff` only with `core.view_costs`) | `production.add_printbatch` |
+| POST `/batches/{id}/assign-printer/` | Body `printer`, `spools: [{"slot": "1", "spool": <id>}]`. Moves the printer from any other batch. 409 `printer_busy` (printing a run of another batch), `printer_unavailable` (inactive or in maintenance), `wrong_status` (batch closed or cancelled) | `production.run_printbatch` |
+| POST `/printers/{id}/unassign/` | The printer works for no batch. Batch answers list `assignments` (`printer`, `printer_code`, `slot_spools`, `assigned_at`); printer answers carry `assignment` (`batch`, `batch_no`) or null | `production.run_printbatch` |
+| GET `/runs/?batch=&printer=&status=`; GET `/runs/{id}/` | Print runs with their lines; cost fields only with `core.view_costs` | `production.view_printbatch` |
+| POST `/batches/{id}/runs/` | Start a run by hand: `printer`, which must be assigned to this batch, and optional `started_at` (not in the future, not before the printer's last run ended). The batch becomes `in_progress`. Errors: 400 `bad_start_time`; 409 `printer_not_assigned`, `printer_busy` (a run printing), `printer_unavailable` (inactive or in maintenance), `wrong_status`, `no_tariff`, `lithophane_not_approved`, `order_not_active` | `production.run_printbatch` |
+| POST `/runs/{id}/finish/` | End a printing run by hand, or confirm one in `needs_review` (the figures the printer could not give): `ended_at` (not in the future, not before the start), `outcome` (`finished`, `failed`), `spools: [{"spool_id", "grams_used"}]` (at least one unless failed; none for a waiting run whose filament the printer already gave: 400 `figures_already_taken`, its grams and end time are kept), `lines: [{"part": <id>, "qty_printed": n}]` for a product with parts, or `qty` for one without (a lithophane batch defaults to its units). The run is priced, its cost shared onto the lines, and the printer is free again. Errors: 400 `unknown_part`, `duplicate_part`, `lines_required`, `lines_not_allowed`, `qty_required`, `no_active_parts`, a spool listed twice; 409 `wrong_status`, `bad_end_time`, `no_spools`, `spool_too_low` | `production.run_printbatch` |
+| POST `/runs/{id}/resolve/` | Pick the part for unknown object names: `{"parts": {"<object name>": <part id>}, "remember": true}`; `remember` (default) saves the names as aliases, so the next plates match by themselves. Lines of the same part are merged. The run becomes `printed`, and its cost is shared onto the lines, once every line has a part and no figure is missing (`pending_reason`); otherwise it stays `needs_review` for the finish form. Errors: 400 `unknown_object` (not waiting on this run), `unknown_part`, `duplicate_alias` (the name still means another part: resolve with `remember: false`); 409 `wrong_status`, `waiting_for_estimate` (the plate is read again with the estimate) | `production.run_printbatch` |
+| POST `/runs/{id}/cancel/` | Cancel a run that is printing; the printer is free again, and a batch left with no other run goes back to `planned` | `production.run_printbatch` |
+| POST `/runs/{id}/qc/` | `lines: [{"line": <id>, "qty_good": n, "qty_rejected": n}]`, every line of the run once; each must add up to printed minus skipped (409 `qty_mismatch`). A failed or stopped run is all rejected (its whole cost is waste): it may send no lines, and a good count on it is refused (409 `failed_run_all_rejected`). The run becomes `qc_done`; no stock moves (the batch close does that). Errors: 400 `lines_required`, `unknown_line`, `duplicate_line`; 409 `wrong_status` (unless `printed`), `unit_qc_required` (lithophane runs are checked per unit when the batch closes) | `production.qc_printbatch` |
+| GET `/batches/{id}/summary/` | Per part (`part`, `name`, `qty_per_product`): `needed` (qty per product × target), `printed` (pieces less skipped), `good`, `rejected`, `awaiting_qc`, `in_part_stock`, `to_print` (needed − good − awaiting QC − parts stock, at least 0); `complete_products` (the lowest good ÷ qty per product) and `complete_with_part_stock`. A product without parts is one row (`part` null); lithophane units count per unit. No money | `production.view_printbatch` |
+| GET `/batches/{id}/cost/` | `filament_cost`, `electricity_cost`, `wear_cost` and `batch_cost` (the sum of the runs), `runs` (each run's costs), `parts` (`good`, `piece_cost`: the average over good pieces of runs that did not fail), `waste` (failed and stopped runs whole, rejected and skipped pieces at their cost), `product_cost`, `waste_per_product`, `complete_products` and `cost_per_good_unit` (product cost + waste per product; `null` without a complete product). Lithophane: a unit's cost is the finished runs' cost ÷ units they printed; a failed or stopped run is waste as a whole, and rejected units are waste at the unit cost. This is a preview from this batch's own good pieces; the close may complete more products from parts stock (#111) | `production.view_printbatch` + `core.view_costs` |
+| POST `/batches/{id}/close/` | Body `use_part_stock` (default true), `location`. Complete products (the lowest (good + parts stock) ÷ qty per product) become one lot at the product cost (this batch's pieces first, then parts stock at its lot cost); leftover good parts go to parts stock at their own cost; the batch keeps `cost_per_good_unit` (product cost + waste per product) for the price suggestion, is `closed` and its printers unassigned. Answers `batch`, `lot` (or null), `part_lots`. Errors: 409 `runs_open` (a run printing, waiting for review or for QC), `nothing_printed` (cancel it instead), `wrong_status` (not `in_progress`), `unit_qc_required` (lithophane: `/qc/` with `rejected_units` closes it), `not_enough_parts` | `production.qc_printbatch` |
+| GET `/part-stock/?product=&part=&in_stock=true` | Parts stock lots (`part`, `part_name`, `product`, `batch`, `batch_no`, `on_hand`); `unit_cost` only with `core.view_costs`. Parts are never sellable stock: stock and order figures leave them out | `inventory.view_partstocklot` |
+| POST `/part-stock/{id}/scrap/` | Remove damaged parts: `qty`, `reason` (required). Counts as waste on the day. Errors: 400 `reason_required`, `qty_required`; 409 `not_enough_parts` | `inventory.adjust_partstocklot` |
+| POST `/part-stock/{id}/adjust/` | Count correction: signed `qty`, `reason` (required) | `inventory.adjust_partstocklot` |
+| GET `/reports/waste/?from=&to=&product=` | Waste for runs that ended in the period (IST days, both included; default this month) and parts scrapped in it. `parts`: per product and part (`part` null = the whole product) `rejected`, `rejected_cost`, `skipped`, `skipped_cost`, `scrapped`, `scrapped_cost`, `total`; `failed_runs`: per product the failed, stopped or empty runs and their whole cost; `total`, `print_cost` (the runs' cost) and `share_pct`. 400 for a bad date or product | `core.view_costs` |
+| GET, POST `/settings/tariffs/`; GET `/settings/tariffs/{id}/` | Electricity tariffs: `effective_from`, `note`, `slots: [{"start": "06:00", "end": "18:00", "rate_per_kwh": "6.50"}]` covering 24 hours (400 `invalid_tariff` for a gap, overlap or bad rate). Newest first; `in_force` marks today's. A new tariff starts tomorrow or later (400 `tariff_in_past`), one per day (400 `tariff_exists`), and a tariff is never changed: there is no PATCH or DELETE. Each run copies the tariff in force at its start and is charged by its hours in each slot | read `core.view_setting`; write `core.change_setting` |
 
 **Inventory**
 
-| Method and path | What it does | Roles |
+| Method and path | What it does | Permission |
 |---|---|---|
-| GET `/stock/` | Available stock per product (on hand minus reserved) | all |
-| GET `/lots/`, `/lots/{id}/movements/` | Lots and their ledger | O, Pr, Pk |
-| POST `/lots/{id}/adjust/` | Correction with a required reason | O |
+| GET `/stock/` | Available stock per product (on hand minus reserved) | `inventory.view_stocklot` |
+| GET `/lots/`, `/lots/{id}/movements/` | Lots and their ledger; `unit_cost` is returned only with `core.view_costs` (also in the QC answer's `lot`) | `inventory.view_stocklot` |
+| POST `/lots/{id}/adjust/` | Correction with a required reason | `inventory.adjust_stocklot` |
 
 **Orders and channels**
 
-| Method and path | What it does | Roles |
+| Method and path | What it does | Permission |
 |---|---|---|
-| GET, POST `/orders/`; GET `/orders/{id}/` | Orders list; POST is for manual entry (WhatsApp, marketplace by hand). Errors: 400 `channel_order_ref_required`, `amount_too_large`; 409 `duplicate_order`, `product_inactive`, `channel_inactive`, `customer_inactive`, `order_no_unavailable` (retry) | read: all; create: O, S |
-| POST `/orders/{id}/confirm/` | Confirms and reserves stock; takes `Idempotency-Key`. Errors: 409 `insufficient_stock`, `wrong_status` | O, S |
-| POST `/orders/{id}/cancel/` | Cancels and releases reservations; takes `Idempotency-Key`. Errors: 409 `wrong_status` | O, S |
-| GET, POST `/customers/`; GET, PATCH `/customers/{id}/` | Customers | O, S |
-| GET, POST `/channels/`; GET, PATCH `/channels/{id}/` | Channels and commission | O |
-| GET, POST `/listings/`; GET, PATCH `/listings/{id}/` | Channel listings (ASIN/FSN as `external_id`) and prices; `?channel=`, `?product=`, `?search=` on SKU, name and external id. `qty_pushed`, `last_synced_at` are read-only; product and channel are fixed once created. Each listing shows `qty_to_push` (available stock minus the `channel_stock_buffer` setting, default 1, never below 0; `null` for made-to-order products) beside `qty_pushed`, and `needs_push`; `?needs_push=true` lists the ones that differ (only for active products on active channels). Errors: 409 `duplicate_listing`, `product_inactive`, `channel_inactive`, `invalid_setting` (bad `channel_stock_buffer`, refused before anything is saved) | O |
-| POST `/listings/{id}/mark-pushed/` | After the Owner updated Amazon or Flipkart by hand: records `qty_pushed` (body `qty`, required: exactly the figure entered there) and `last_synced_at`. Errors: 409 `no_stock_figure` (made-to-order product), `invalid_setting` (nothing is written) | O |
-| GET `/listings/price-suggestion/?product=&channel=` | Suggested price from the cost formula (`docs/05`), with every step as a two-decimal string; nothing is stored. Errors: 400 missing or unknown id; 409 `no_cost_data`, `fees_too_high`, `invalid_setting` | O |
+| GET, POST `/orders/`; GET `/orders/{id}/` | Orders list; POST is for manual entry (WhatsApp, marketplace by hand). Errors: 400 `channel_order_ref_required`, `amount_too_large`; 409 `duplicate_order`, `product_inactive`, `channel_inactive`, `customer_inactive`, `order_no_unavailable` (retry) | `sales.view_salesorder`; create `add_salesorder` |
+| POST `/orders/{id}/confirm/` | Confirms and reserves stock; takes `Idempotency-Key`. Errors: 409 `insufficient_stock`, `wrong_status` | `sales.confirm_salesorder` |
+| POST `/orders/{id}/cancel/` | Cancels and releases reservations; takes `Idempotency-Key`. Errors: 409 `wrong_status` | `sales.cancel_salesorder` |
+| GET, POST `/customers/`; GET, PATCH `/customers/{id}/` | Customers | `sales.view_customer` / `add_customer` / `change_customer` |
+| GET, POST `/channels/`; GET, PATCH `/channels/{id}/` | Channels and commission | `sales.view_channel` / `add_channel` / `change_channel` |
+| GET, POST `/listings/`; GET, PATCH `/listings/{id}/` | Channel listings (ASIN/FSN as `external_id`) and prices; `?channel=`, `?product=`, `?search=` on SKU, name and external id. `qty_pushed`, `last_synced_at` are read-only; product and channel are fixed once created. Each listing shows `qty_to_push` (available stock minus the `channel_stock_buffer` setting, default 1, never below 0; `null` for made-to-order products) beside `qty_pushed`, and `needs_push`; `?needs_push=true` lists the ones that differ (only for active products on active channels). Errors: 409 `duplicate_listing`, `product_inactive`, `channel_inactive`, `invalid_setting` (bad `channel_stock_buffer`, refused before anything is saved) | `sales.view_channellisting` / `add_channellisting` / `change_channellisting` |
+| POST `/listings/{id}/mark-pushed/` | After the Owner updated Amazon or Flipkart by hand: records `qty_pushed` (body `qty`, required: exactly the figure entered there) and `last_synced_at`. Errors: 409 `no_stock_figure` (made-to-order product), `invalid_setting` (nothing is written) | `sales.change_channellisting` |
+| GET `/listings/price-suggestion/?product=&channel=` | Suggested price from the cost formula (`docs/05`), with every step as a two-decimal string; nothing is stored. Errors: 400 missing or unknown id; 409 `no_cost_data`, `fees_too_high`, `invalid_setting` | `sales.view_channellisting` + `core.view_costs` |
 
 **Shipping**
 
-| Method and path | What it does | Roles |
+| Method and path | What it does | Permission |
 |---|---|---|
-| POST `/orders/{id}/ship/` | Creates the shipment through the aggregator and deducts stock; takes `Idempotency-Key`. Answers with the shipment (no label link, since a replayed answer could hold an expired one: fetch the shipment detail). Errors: 400 bad weight or dimensions; 409 `wrong_status`; 502 `carrier_unavailable` | O, Pk |
-| GET `/shipments/`, `/shipments/{id}/` | Shipments; `?status=`, `?order=`, `?search=` on AWB and order number. The detail adds tracking events (newest first) and `label_url`, a short-lived download link; the label's storage key is never returned. Order detail lists its shipments | all |
-| POST `/shipments/{id}/return/` | Marks return or RTO: a shipment not yet delivered becomes `rto`, a delivered one is a customer return; the order becomes `returned`. Errors: 409 `wrong_status` (lost shipment, or order not shipped/delivered) | O, Pk, S |
-| POST `/shipments/{id}/restock/` | After inspection, return unit goes back to stock. Body `{"items": [{"order_item": 7, "qty": 1, "reason": "inspected OK"}]}`; units go back with `return_in` into the lots they shipped from; damaged units are left out. Units go back into the lowest lot id first, each lot capped at what shipped from it minus what already came back to it. Errors: 400 validation (qty, reason required), `duplicate_item`; 409 `wrong_status` (order not returned), `not_in_order`, `restock_exceeds_shipped` (more than shipped minus already returned) | O, Pk |
+| POST `/orders/{id}/ship/` | Creates the shipment through the aggregator and deducts stock; takes `Idempotency-Key`. Answers with the shipment (no label link, since a replayed answer could hold an expired one: fetch the shipment detail). Errors: 400 bad weight or dimensions; 409 `wrong_status`; 502 `carrier_unavailable` | `sales.ship_salesorder` |
+| GET `/shipments/`, `/shipments/{id}/` | Shipments; `?status=`, `?order=`, `?search=` on AWB and order number. The detail adds tracking events (newest first) and `label_url`, a short-lived download link; the label's storage key is never returned. Order detail lists its shipments | `fulfilment.view_shipment` |
+| POST `/shipments/{id}/return/` | Marks return or RTO: a shipment not yet delivered becomes `rto`, a delivered one is a customer return; the order becomes `returned`. Errors: 409 `wrong_status` (lost shipment, or order not shipped/delivered) | `fulfilment.mark_return_shipment` |
+| POST `/shipments/{id}/restock/` | After inspection, return unit goes back to stock. Body `{"items": [{"order_item": 7, "qty": 1, "reason": "inspected OK"}]}`; units go back with `return_in` into the lots they shipped from; damaged units are left out. Units go back into the lowest lot id first, each lot capped at what shipped from it minus what already came back to it. Errors: 400 validation (qty, reason required), `duplicate_item`; 409 `wrong_status` (order not returned), `not_in_order`, `restock_exceeds_shipped` (more than shipped minus already returned) | `fulfilment.restock_shipment` |
 
 **Lithophane**
 
-| Method and path | What it does | Roles |
+| Method and path | What it does | Permission |
 |---|---|---|
-| GET `/lithophane/`, `/lithophane/{id}/` | Units and their status; `?status=`, `?order=`, `?search=` on unit code and order number. The detail adds short-lived `photo_url` and `preview_url` links; storage keys are never returned | O, Pr, S |
-| POST `/lithophane/{id}/photo/` | Upload the customer's photo. Body `consent_at` (required, not in the future), `content_type` (`image/jpeg`, `image/png`, `image/webp`, `image/heic`), optional `size`. Answers the unit plus `upload_url` to PUT the image to. A new photo after a preview resets the unit to `awaiting_photo` | O, S |
-| POST `/lithophane/{id}/preview/` | Attach the preview image: body `content_type`; needs the photo file to be uploaded (409 `photo_missing`); sets `preview_sent` and answers an `upload_url`. A replaced photo or preview file is deleted | O, S |
-| POST `/lithophane/{id}/approve/` | Customer said OK; unlocks printing. Needs the preview file to be uploaded (409 `preview_missing`). It does not check payment (docs/04 says the customer pays after saying OK; whether unpaid units may print is an open decision). All three actions: 409 `wrong_status`, and 409 `order_not_active` when the order is not `confirmed` or `in_production` (for example cancelled) | O, S |
-| POST `/lithophane/{id}/reject/` | Redo after QC failure: body `reason`; a `qc_done` unit becomes `rejected` (it can go onto a new plate) and a `ready` order goes back to `in_production`. Errors: 409 `wrong_status`, `order_not_active` (order shipped or cancelled) | O, Pr |
+| GET `/lithophane/`, `/lithophane/{id}/` | Units and their status (each row has `order`, `order_no` and `product`); `?status=`, `?order=`, `?batch=` (the units on one plate, e.g. for QC), `?search=` on unit code and order number, and `?plannable_for=<product id>` for the units a new batch of that product may take (`approved` or `rejected`, of an active product and an active order, not on another open batch: the same rules as planning). The detail adds short-lived `photo_url` and `preview_url` links; storage keys are never returned | `fulfilment.view_lithophaneunit` |
+| POST `/lithophane/{id}/photo/` | Upload the customer's photo. Body `consent_at` (required, not in the future), `content_type` (`image/jpeg`, `image/png`, `image/webp`, `image/heic`), optional `size`. Answers the unit plus `upload_url` to PUT the image to, with the same `Content-Type` and no `Authorization` header (the admin panel PUTs straight from the browser, so the S3 bucket needs CORS allowing `PUT` from the panel's origin; in development the panel's dev server proxies `/media` to the local storage links). A new photo after a preview resets the unit to `awaiting_photo` | `fulfilment.upload_lithophane` |
+| POST `/lithophane/{id}/preview/` | Attach the preview image: body `content_type`; needs the photo file to be uploaded (409 `photo_missing`); sets `preview_sent` and answers an `upload_url`. A replaced photo or preview file is deleted | `fulfilment.upload_lithophane` |
+| POST `/lithophane/{id}/approve/` | Customer said OK; unlocks printing. Needs the preview file to be uploaded (409 `preview_missing`). It does not check payment (docs/04 says the customer pays after saying OK; whether unpaid units may print is an open decision). All three actions: 409 `wrong_status`, and 409 `order_not_active` when the order is not `confirmed` or `in_production` (for example cancelled) | `fulfilment.approve_lithophane` |
+| POST `/lithophane/{id}/reject/` | Redo after QC failure: body `reason`; a `qc_done` unit becomes `rejected` (it can go onto a new plate) and a `ready` order goes back to `in_production`. Errors: 409 `wrong_status`, `order_not_active` (order shipped or cancelled) | `fulfilment.reject_lithophane` |
 
 **System and reports**
 
-| Method and path | What it does | Roles |
+| Method and path | What it does | Permission |
 |---|---|---|
-| GET, PATCH `/settings/` | Electricity rate, profit %, packing cost and the other Owner settings. GET returns every key with `value`, `default`, `kind`, `min`, `max`, `updated_at`, `updated_by`. PATCH takes `{key: value, ...}`: decimals are stored to 2 places, days, the stock buffer, the spool low threshold and the price ending are whole numbers; an unknown key or bad value is a 400 listing each key, and nothing is saved. Each change keeps `updated_by` and an audit row; old batches keep their snapshots | read: O; write: O |
-| GET `/audit/?table=&row=` | History of one record, newest first and paginated; also `?action=` and `?actor=` (username). Each row: `occurred_at`, `actor` (username, `null` for system jobs), `action`, `table`, `row`, `before`, `after`. Read only: the log is append-only, so writes get 405 | O |
-| GET `/dashboard/` | Printing now, orders by status, low stock, rejects per printer. Sections per role: Owner all of them plus cost figures (`stock_value`, `unit_cost` on low-stock rows); Production `printing_now`, `printers`, `low_stock` (with `print_more`), `low_spools` (filament left but below the `spool_low_grams` setting; empty spools are left out), `reject_rate` (QC'd batches that finished printing in the last 30 days), `ledger` (last nightly ledger check: `at`, `count`, `mismatch`; `null` before the first run); Packing `orders_by_status`, `ready_to_pack`; Support `orders_by_status`. Only the Owner sees costs | all (fields trimmed by role) |
+| GET `/users/`, `/users/{id}/` | Staff logins: `id`, `username`, `first_name`, `last_name`, `email`, `role` ("Owner" for a superuser), `is_active`, `is_superuser`, `last_login`, `date_joined`. Never the password | `auth.view_user` |
+| POST `/users/` | Add a login: `username`, `password`, `role` (a group name), optional `first_name`, `last_name`, `email`. 400 for a taken username (any case), unknown role or weak password (Django's validators). Not `is_staff` | `auth.add_user` |
+| PATCH `/users/{id}/` | Change `first_name`, `last_name`, `email`, `role`. 409 `self_change` for your own role, 409 `superuser_role` for a superuser's role (changed in Django admin); 403 `superuser_protected` when a non-superuser changes a superuser. Setting a role removes every other group | `auth.change_user` |
+| POST `/users/{id}/set-password/` | Body `password`. Someone else's tokens are deleted, so they sign in again | `auth.change_user` |
+| POST `/users/{id}/deactivate/`, `/users/{id}/reactivate/` | Switch a login off (its tokens are deleted) or on. 409 `self_change` for yourself, 409 `last_superuser` | `auth.change_user` |
+| GET `/roles/` | Every role (group) with its active `users` count and `permissions` (`app_label.codename`), for the role picker | `auth.view_user` |
+| GET, PATCH `/settings/` | Profit %, packing cost and the other Owner settings (the electricity rate moves to `/settings/tariffs/` in P1.8). GET returns every key with `value`, `default`, `kind`, `min`, `max`, `updated_at`, `updated_by`. PATCH takes `{key: value, ...}`: decimals are stored to 2 places, days, the stock buffer, the spool low threshold and the price ending are whole numbers; an unknown key or bad value is a 400 listing each key, and nothing is saved. Each change keeps `updated_by` and an audit row; old batches keep their snapshots | read `core.view_setting`; write `core.change_setting` |
+| GET `/audit/?table=&row=` | History of one record, newest first and paginated; also `?action=` and `?actor=` (username). Each row: `occurred_at`, `actor` (username, `null` for system jobs), `action`, `table`, `row`, `before`, `after`. Read only: the log is append-only, so writes get 405 | `core.view_auditlog` |
+| GET `/dashboard/` | Printing now, orders by status, low stock, rejects per printer. `printing_now` rows carry the batch `id` and `batch` number, printer code, product SKU, qty and `started_at`. Sections by permission: `production.view_printbatch` gives `printing_now`, `printers`, `low_stock` (with `print_more`), `low_spools` (filament left but below the `spool_low_grams` setting; empty spools are left out), `reject_rate` (QC'd batches that finished printing in the last 30 days; from P1.8 in pieces, rejected / (good + rejected) over the run lines, per the run's printer), `ledger` (last nightly ledger check: `at`, `count`, `mismatch`; `null` before the first run); `sales.view_salesorder` gives `orders_by_status`, `sales.ship_salesorder` gives `ready_to_pack`; `core.view_costs` gives `stock_value`, `waste` (this month: `from`, `total`, `print_cost`, `share_pct`) and `unit_cost` on low-stock rows. A user with no permission at all gets 403 `no_role` | signed in (each section needs its permission) |
 
 File uploads (photos, previews, labels) go to S3 with a short-lived signed link; the API only stores and returns the key and a download link that expires.
 
@@ -112,24 +141,21 @@ File uploads (photos, previews, labels) go to S3 with a short-lived signed link;
 
 Each action runs in one database transaction, writes the stock movement and an audit row, and refuses with 409 if the current status does not allow it.
 
-**Finish the print and QC a batch**
+**Finish a run and close a batch**
 
-`POST /batches/{id}/finish/` (status `printing` to `printed`)
-
-```
-{ "ended_at": "2026-11-10T09:40:00Z",
-  "spools": [ { "spool_id": 4, "grams_used": "92.5" } ] }
-```
-
-The server sets the electricity and filament cost snapshots and reduces `grams_left` on each spool.
-
-`POST /batches/{id}/qc/` (status `printed` to `qc_done`)
+`POST /runs/{id}/finish/` (run `printing` or `needs_review` to `printed`)
 
 ```
-{ "qty_good": 8, "qty_rejected": 1, "location": "Shelf A2" }
+{ "ended_at": "2026-11-10T09:40:00Z", "outcome": "finished",
+  "spools": [ { "spool_id": 4, "grams_used": "92.5" } ],
+  "lines": [ { "part": 21, "qty_printed": 4 } ] }
 ```
 
-Response: the batch plus the new lot, for example `{ "lot": { "id": 31, "on_hand": 8, "unit_cost": "9.18" } }`. Refused if `qty_good + qty_rejected` is not what the plate held, or if a lithophane unit in the batch is not approved.
+The server prices the run (filament, electricity from the tariff snapshot, wear), shares the cost onto its lines and reduces `grams_left` on each spool. `POST /runs/{id}/qc/` then records good and rejected per line, and `POST /batches/{id}/close/` puts the complete products in stock.
+
+**Runs follow the printer**
+
+The reports of an assigned printer create and end print runs (`follow_runs`): a new job starts a run, the end report prices it from the slicer grams × the share printed and the run's spools, and when that cannot be done `printer_report.pending_reason` says why and the run moves to `needs_review` (the printer is free for its next print) until the finish form confirms it; a late estimate for that job still finishes it at the recorded end. The end is never after the server's time. Matching the plate's objects to parts and sending unknown names to review follow (`04-user-flows.md`). A printer that is not assigned starts no new run; a run already printing on it is still followed to its end.
 
 **Confirm an order**
 
@@ -168,6 +194,15 @@ The server asks the aggregator for a courier and label, stores the AWB and label
 
 Empty body; the server stamps `approved_at`. Until then, a batch containing this unit cannot start.
 
+## Printer bridge
+
+The shop's printer bridge (docs/02) calls these with `Authorization: Bridge <token>` (from `manage.py create_bridge <name>`). A bridge token works only here, and staff tokens do not work here (401 both ways).
+
+| Method and path | What it does |
+|---|---|
+| GET `/bridge/printers/` | Active printers with `connection=bambu_lan`: `id`, `code`, `model`, `host`, `serial_no`, `access_code` (decrypted; `null` when it can no longer be read because the key changed) |
+| POST `/bridge/status/` | Body `{"reports": [...]}`, 1 to 50 reports, each `printer` (id), `state`, `reported_at`, and optional `job_name`, `job_file`, `progress_pct`, `layer`, `total_layers`, `remaining_min`, `nozzle_temp`, `bed_temp`, `error_code`, `estimate_minutes`, `estimate_grams` (`{slot: grams}`), and from P1.8 `objects` (the plate's objects, `[{"id", "name"}]`, at most 500; `null` until the bridge has read the sliced file for this job, `[]` when it was read and lists none or the plate is unknown) and `skipped_objects` (ids skipped on the printer or in the file, each once). The objects are sent with every report. Django reads the JSON body as a stream, so no Django size limit applies; a reverse proxy in front (for example nginx's `client_max_body_size`) may refuse a very large batch, and the bridge then falls back to one report at a time. All or nothing: a printer that is not an active LAN printer is a 400 and nothing is stored. A report older than the stored one is skipped (the printer still counts as heard from); one dated more than 2 minutes ahead of the server is a 400. Answers `{"applied": n}`. Changes to a printer's connection, host, serial or access code are audited (the code only as set, not set or replaced) |
+
 ## Webhooks and integrations
 
 Outside systems never write to the tables directly. Each one has an inbound endpoint that stores the raw message as a `sync_event` first, then applies it.
@@ -197,7 +232,7 @@ backend/
   apps/
     core/              setting, audit_log, sync_event, permissions, error format
     catalog/           product, printer, filament_spool
-    production/        print_batch, batch_spool_usage, cost snapshot
+    production/        print_batch, printer_assignment, print_run, print_run_line, cost snapshot
     inventory/         stock_lot, stock_movement, stock_reservation
     sales/             channel, channel_listing, customer, sales_order, order_item
     fulfilment/        shipment, shipment_event, lithophane_unit
@@ -222,7 +257,7 @@ The first skeleton (models, migrations, the inventory and production services, a
 
 - **Aggregator choice** decides the shipping call and the `/hooks/shipping/` payload; the code keeps it behind one small interface until two are tested.
 - **Marketplace connector:** a rented multichannel tool or manual entry first (see the plan). The `/hooks/marketplace/` shape is a guess until one is chosen.
-- **Admin screens:** React admin on these endpoints, or Django admin for phase 1 with the same services behind it. Not decided.
+- **Admin screens (decided):** a React admin panel in `admin/` on these endpoints (see `02-tech-stack.md`); Django admin stays as a superuser back office.
 - **Token lifetime:** one token per login that never expires is simplest; expiry after some days is safer. Decide with the roles document.
 - **Real-time printer status** (Bambu MQTT) is future scope and would add a worker, not new public endpoints.
 - **Public store API** (phase 2) is a separate, smaller set of endpoints for customers; it is not designed here.

@@ -69,7 +69,8 @@ class ChannelApiTests(ApiTestCase):
         amazon = Channel.objects.get(code="amazon")
         for role in ("Production", "Packing", "Support"):
             self.login(role)
-            self.assertEqual(self.client.get("/api/v1/channels/").status_code, 403, role)
+            # Support lists channels for the order form (docs/03), but may not change them
+            self.assertEqual(self.client.get("/api/v1/channels/").status_code, 200 if role == "Support" else 403, role)
             self.assertEqual(
                 self.client.post("/api/v1/channels/", {"code": "x", "kind": "store"}, format="json").status_code,
                 403, role,
@@ -167,13 +168,26 @@ class OrderApiTests(ApiTestCase):
                 [("DSK-001", 2, "150.00"), ("BRN-002", 1, "299.00")],
             )
 
-    def test_production_and_packing_cannot_create_but_can_read(self):
-        for role in ("Production", "Packing"):
+    def test_item_cost_needs_view_costs(self):
+        self.login("Owner")
+        res = self.client.post("/api/v1/orders/", self.payload(), format="json")
+        self.assertIn("unit_cost", res.data["items"][0])
+        self.assertIn("unit_cost", self.client.get(f"/api/v1/orders/{res.data['id']}/").data["items"][0])
+        for role in ("Support", "Packing"):
+            self.login(role)
+            detail = self.client.get(f"/api/v1/orders/{res.data['id']}/").data
+            self.assertNotIn("unit_cost", detail["items"][0], role)
+            cancelled = self.client.post(f"/api/v1/orders/{res.data['id']}/cancel/") if role == "Support" else None
+            if cancelled is not None:
+                self.assertNotIn("unit_cost", cancelled.data["items"][0])
+
+    def test_production_and_packing_cannot_create(self):
+        for role, can_read in (("Production", False), ("Packing", True)):
             self.login(role)
             res = self.client.post("/api/v1/orders/", self.payload(), format="json")
             self.assertEqual(res.status_code, 403, role)
             self.assertEqual(res.data["error"]["code"], "permission_denied")
-            self.assertEqual(self.client.get("/api/v1/orders/").status_code, 200, role)
+            self.assertEqual(self.client.get("/api/v1/orders/").status_code, 200 if can_read else 403, role)
 
     def test_duplicate_ref_returns_409(self):
         self.login("Owner")
@@ -559,6 +573,7 @@ class QtyToPushTests(ApiTestCase):
 
         from apps.sales.models import ChannelListing
 
+        self.row()  # warm-up: the user's permissions are cached on it after the first request
         with CaptureQueriesContext(connection) as first:
             self.row()
         with CaptureQueriesContext(connection) as first_filtered:

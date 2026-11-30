@@ -1,4 +1,4 @@
-name: backend tests
+name: ci
 
 on:
   push:
@@ -36,4 +36,9 @@ jobs:
           python-version: "3.13"
           cache: pip
           cache-dependency-path: backend/requirements.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: admin/package-lock.json
       - run: ./scripts/ci.sh

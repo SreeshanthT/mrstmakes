@@ -3,6 +3,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
 from django.db import models
+from django.db.models.functions import Lower
 
 from apps.core.models import TimeStamped
 
@@ -46,11 +47,51 @@ class Product(TimeStamped):
         return f"{self.sku} {self.name}"
 
 
+class ProductPart(TimeStamped):
+    """One part of a product made of several printed pieces, e.g. Dino: Leg x 4 (docs/05). A product
+    without parts is printed as a whole. Parts are deactivated, never deleted."""
+
+    product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="parts")
+    name = models.CharField(max_length=80)
+    qty_per_product = models.PositiveIntegerField(validators=[MinValueValidator(1)])
+    weight_g = models.DecimalField(max_digits=8, decimal_places=2, default=0, validators=[MinValueValidator(0)])
+    active = models.BooleanField(default=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(Lower("name"), "product", name="part_name_unique_per_product"),
+            models.CheckConstraint(condition=models.Q(qty_per_product__gt=0), name="part_qty_positive"),
+            models.CheckConstraint(condition=models.Q(weight_g__gte=0), name="part_weight_not_negative"),
+        ]
+
+    def __str__(self):
+        return f"{self.product.sku} {self.name} x{self.qty_per_product}"
+
+
+class PartAlias(TimeStamped):
+    """An object name from a sliced file that means this part, remembered once a person picked it.
+    `product` is copied from the part so the database keeps an alias unique per product."""
+
+    part = models.ForeignKey(ProductPart, on_delete=models.CASCADE, related_name="aliases")
+    product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="+")
+    alias = models.CharField(max_length=255)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(Lower("alias"), "product", name="alias_unique_per_product")]
+
+    def __str__(self):
+        return f"{self.alias} -> {self.part}"
+
+
 class Printer(TimeStamped):
     class Status(models.TextChoices):
         FREE = "free"
         BUSY = "busy"
         MAINTENANCE = "maintenance"
+
+    class Connection(models.TextChoices):
+        NONE = "none"
+        BAMBU_LAN = "bambu_lan"  # Bambu Lab printer on the shop LAN, read by the printer bridge
 
     code = models.CharField(max_length=20, unique=True)
     name = models.CharField(max_length=80)
@@ -64,6 +105,10 @@ class Printer(TimeStamped):
     parts_budget = models.DecimalField(max_digits=12, decimal_places=2, default=0, validators=[MinValueValidator(0)])
     life_hours = models.PositiveIntegerField(default=5000, validators=[MinValueValidator(1)])
     active = models.BooleanField(default=True)
+    # live connection through the shop's printer bridge (docs/02 "Printer bridge")
+    connection = models.CharField(max_length=12, choices=Connection.choices, default=Connection.NONE)
+    host = models.CharField(max_length=255, blank=True)  # LAN IP or host name
+    access_code_enc = models.TextField(blank=True)  # Fernet token (catalog/secrets.py), never sent to staff
 
     COST_FIELDS = ("purchase_cost", "resale_value", "parts_budget", "life_hours")
 
@@ -80,6 +125,13 @@ class Printer(TimeStamped):
             models.CheckConstraint(
                 condition=models.Q(resale_value__lte=models.F("purchase_cost") + models.F("parts_budget")),
                 name="printer_resale_within_cost",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(connection__in=["none", "bambu_lan"]), name="printer_connection_valid"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(connection="none") | (~models.Q(host="") & ~models.Q(serial_no="")),
+                name="printer_lan_needs_host_and_serial",
             ),
         ]
 

@@ -1,12 +1,11 @@
 from datetime import timedelta
-from decimal import Decimal
 
 from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from apps.core.exceptions import DomainError
-from apps.core.tests.factories import make_printer, make_product, make_spool, make_user
+from apps.core.tests.factories import make_printer, make_product, make_spool, make_user, print_run
 from apps.fulfilment.models import LithophaneUnit
 from apps.production import services
 from apps.production.models import PrintBatch
@@ -40,8 +39,14 @@ class LithophaneBatchFixture:
         return order, units
 
     def plan(self, units, product=None, **kw):
-        return services.plan_batch(actor=self.owner, printer=self.printer, product=product or self.litho,
+        return services.plan_batch(actor=self.owner, product=product or self.litho,
                                    lithophane_units=[u.pk for u in units], **kw)
+
+    def printed(self, units, printer=None):
+        """A batch of these units with one printed run on it: ready for its unit QC."""
+        batch = self.plan(units)
+        print_run(self.owner, batch, printer or self.printer, self.spool, hours=1, grams="20")
+        return batch
 
     def codes(self, status):
         return sorted(LithophaneUnit.objects.filter(status=status).values_list("unit_code", flat=True))
@@ -87,7 +92,7 @@ class PlanLithophaneBatchTests(LithophaneBatchFixture, TestCase):
 
     def test_units_required_for_unit_product_and_refused_for_batch_product(self):
         with self.assertRaises(DomainError) as ctx:
-            services.plan_batch(actor=self.owner, printer=self.printer, product=self.litho, qty_planned=2)
+            services.plan_batch(actor=self.owner, product=self.litho, qty_planned=2)
         self.assertEqual(ctx.exception.code, "units_required")
         _, units = self.units(1)
         dino = make_product("DSK-001")
@@ -96,7 +101,7 @@ class PlanLithophaneBatchTests(LithophaneBatchFixture, TestCase):
     def test_rejected_unit_can_be_reprinted_after_its_batch_is_done(self):
         _, units = self.units(1)
         old = self.plan(units)
-        PrintBatch.objects.filter(pk=old.pk).update(status="qc_done")
+        PrintBatch.objects.filter(pk=old.pk).update(status="closed")
         LithophaneUnit.objects.filter(pk=units[0].pk).update(status="rejected")
         again = self.plan(units)
         units[0].refresh_from_db()
@@ -104,11 +109,16 @@ class PlanLithophaneBatchTests(LithophaneBatchFixture, TestCase):
 
 
 class StartCancelLithophaneBatchTests(LithophaneBatchFixture, TestCase):
+    def start(self, batch):
+        services.assign_printer(actor=self.owner, printer_id=self.printer.pk, batch_id=batch.pk)
+        return services.start_run(actor=self.owner, batch_id=batch.pk, printer_id=self.printer.pk)
+
     def test_start_moves_units_to_printing_and_cancel_restores_them(self):
         _, units = self.units(2)
         batch = self.plan(units)
-        services.start_batch(actor=self.owner, batch_id=batch.pk)
+        run = self.start(batch)
         self.assertEqual(self.codes("printing"), ["LP-0001", "LP-0002"])
+        services.cancel_run(actor=self.owner, run_id=run.pk)  # nothing printed: the batch can be cancelled
         services.cancel_batch(actor=self.owner, batch_id=batch.pk)
         self.assertEqual(self.codes("approved"), ["LP-0001", "LP-0002"])
         self.assertFalse(LithophaneUnit.objects.filter(batch__isnull=False).exists())
@@ -124,7 +134,7 @@ class StartCancelLithophaneBatchTests(LithophaneBatchFixture, TestCase):
         # if the order is cancelled some other way, start still refuses to print it
         order.__class__.objects.filter(pk=order.pk).update(status="cancelled")
         with self.assertRaises(DomainError) as ctx:
-            services.start_batch(actor=self.owner, batch_id=batch.pk)
+            self.start(batch)
         self.assertEqual(ctx.exception.code, "order_not_active")
         self.assertEqual(self.codes("approved"), ["LP-0001"])
         # cancelling the batch frees the order to be cancelled
@@ -132,13 +142,11 @@ class StartCancelLithophaneBatchTests(LithophaneBatchFixture, TestCase):
         order.__class__.objects.filter(pk=order.pk).update(status="in_production")
         self.assertEqual(sales.cancel_order(actor=self.owner, order_id=order.pk).status, "cancelled")
 
-    def test_counted_qc_refused_for_lithophane_batch(self):
+    def test_close_refused_for_lithophane_batch(self):
         _, units = self.units(1)
-        batch = services.start_batch(actor=self.owner, batch_id=self.plan(units).pk)
-        services.finish_batch(actor=self.owner, batch_id=batch.pk, ended_at=batch.started_at + timedelta(hours=1),
-                              spools=[{"spool": self.spool, "grams_used": Decimal("20")}])
+        batch = self.printed(units)
         with self.assertRaises(DomainError) as ctx:
-            services.qc_batch(actor=self.owner, batch_id=batch.pk, qty_good=1, qty_rejected=0)
+            services.close_batch(actor=self.owner, batch_id=batch.pk)
         self.assertEqual(ctx.exception.code, "unit_qc_required")
         from apps.inventory.models import StockLot
 
@@ -153,9 +161,7 @@ class StartCancelLithophaneBatchTests(LithophaneBatchFixture, TestCase):
 
     def test_finish_keeps_units_printing(self):
         _, units = self.units(1)
-        batch = services.start_batch(actor=self.owner, batch_id=self.plan(units).pk)
-        services.finish_batch(actor=self.owner, batch_id=batch.pk, ended_at=batch.started_at + timedelta(hours=1),
-                              spools=[{"spool": self.spool, "grams_used": Decimal("20")}])
+        self.printed(units)
         self.assertEqual(self.codes("printing"), ["LP-0001"])
 
 
@@ -167,6 +173,7 @@ class LithophaneBatchApiTests(LithophaneBatchFixture, APITestCase):
         from django.db import connection
         from django.test.utils import CaptureQueriesContext
 
+        self.client.get("/api/v1/batches/")  # warm-up: the user's permissions are cached on it after the first request
         with CaptureQueriesContext(connection) as first:
             self.client.get("/api/v1/batches/")
         for _ in range(3):
@@ -179,26 +186,21 @@ class LithophaneBatchApiTests(LithophaneBatchFixture, APITestCase):
         _, units = self.units(2)
         self.client.force_authenticate(self.owner)
         res = self.client.post("/api/v1/batches/", {
-            "printer": self.printer.pk, "product": self.litho.pk, "lithophane_units": [u.pk for u in units],
+            "product": self.litho.pk, "lithophane_units": [u.pk for u in units],
         }, format="json")
         self.assertEqual(res.status_code, 201, res.data)
         self.assertEqual((res.data["qty_planned"], res.data["lithophane_units"]), (2, ["LP-0001", "LP-0002"]))
         res = self.client.post("/api/v1/batches/", {
-            "printer": self.printer.pk, "product": self.litho.pk, "lithophane_units": [units[0].pk],
+            "product": self.litho.pk, "lithophane_units": [units[0].pk],
         }, format="json")
         self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "unit_in_other_batch"))
         res = self.client.post("/api/v1/batches/", {
-            "printer": self.printer.pk, "product": self.litho.pk, "lithophane_units": [999999],
+            "product": self.litho.pk, "lithophane_units": [999999],
         }, format="json")
         self.assertEqual((res.status_code, res.data["error"]["code"]), (400, "unit_not_found"))
 
 
 class LithophaneQcTests(LithophaneBatchFixture, APITestCase):
-    def printed(self, units):
-        batch = services.start_batch(actor=self.owner, batch_id=self.plan(units).pk)
-        return services.finish_batch(actor=self.owner, batch_id=batch.pk, ended_at=batch.started_at + timedelta(hours=1),
-                                     spools=[{"spool": self.spool, "grams_used": Decimal("20")}])
-
     def status_of(self, order):
         order.refresh_from_db()
         return order.status
@@ -207,10 +209,11 @@ class LithophaneQcTests(LithophaneBatchFixture, APITestCase):
         from apps.inventory.models import StockLot
 
         order, units = self.units(2)
-        batch, lot = services.qc_batch(actor=self.owner, batch_id=self.printed(units).pk, rejected_units=[units[1].pk])
-        self.assertIsNone(lot)
+        batch = services.qc_batch(actor=self.owner, batch_id=self.printed(units).pk, rejected_units=[units[1].pk])
         self.assertFalse(StockLot.objects.exists())
-        self.assertEqual((batch.qty_good, batch.qty_rejected, batch.status), (1, 1, "qc_done"))
+        self.assertEqual((batch.qty_good, batch.qty_rejected, batch.status), (1, 1, "closed"))
+        self.assertFalse(batch.assignments.exists())
+        self.assertEqual(set(batch.runs.values_list("status", flat=True)), {"qc_done"})
         self.assertEqual((self.codes("qc_done"), self.codes("rejected")), (["LP-0001"], ["LP-0002"]))
         self.assertEqual(self.status_of(order), "in_production")
 
@@ -221,7 +224,7 @@ class LithophaneQcTests(LithophaneBatchFixture, APITestCase):
 
     def test_late_reject_moves_the_count_on_its_batch(self):
         order, units = self.units(2)
-        batch, _ = services.qc_batch(actor=self.owner, batch_id=self.printed(units).pk, rejected_units=[])
+        batch = services.qc_batch(actor=self.owner, batch_id=self.printed(units).pk, rejected_units=[])
         self.assertEqual(self.reject("Production", units[0]).status_code, 200)
         batch.refresh_from_db()
         self.assertEqual((batch.qty_good, batch.qty_rejected), (1, 1))
@@ -237,16 +240,13 @@ class LithophaneQcTests(LithophaneBatchFixture, APITestCase):
         _, units = self.units(1)
         litho_batch = self.printed(units)
         self.client.force_authenticate(self.owner)
-        res = self.client.post(f"/api/v1/batches/{litho_batch.pk}/qc/", {"qty_good": 1, "qty_rejected": 0}, format="json")
-        self.assertEqual((res.status_code, res.data["error"]["code"]), (400, "unit_qc_required"))
+        res = self.client.post(f"/api/v1/batches/{litho_batch.pk}/qc/", {"rejected_units": "x"}, format="json")
+        self.assertEqual(res.status_code, 400)
         dino = make_product("DSK-005")
-        plain = services.plan_batch(actor=self.owner, printer=make_printer("A1-05"), product=dino, qty_planned=1)
-        plain = services.start_batch(actor=self.owner, batch_id=plain.pk)
-        services.finish_batch(actor=self.owner, batch_id=plain.pk, ended_at=plain.started_at + timedelta(hours=1),
-                              spools=[{"spool": self.spool, "grams_used": Decimal("5")}])
-        res = self.client.post(f"/api/v1/batches/{plain.pk}/qc/", {"location": "A2"}, format="json")
-        self.assertEqual((res.status_code, res.data["error"]["code"]), (400, "qty_required"))
-        self.assertIn("qty_good", res.data["error"]["fields"])
+        plain = services.plan_batch(actor=self.owner, product=dino, qty_planned=1)
+        print_run(self.owner, plain, make_printer("A1-05"), self.spool, hours=1, grams="5", qty=1)
+        res = self.client.post(f"/api/v1/batches/{plain.pk}/qc/", {"rejected_units": []}, format="json")
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "close_required"))
 
     def test_all_good_makes_mixed_order_ready_only_with_batch_stock(self):
         from apps.core.tests.factories import finished_batch_lot
@@ -269,20 +269,37 @@ class LithophaneQcTests(LithophaneBatchFixture, APITestCase):
     def test_bad_qc_bodies(self):
         _, units = self.units(1)
         batch = self.printed(units)
-        for kwargs, code in (({"rejected_units": [999]}, "unit_not_in_batch"),
-                             ({"qty_good": 1, "qty_rejected": 0}, "unit_qc_required")):
-            with self.assertRaises(DomainError) as ctx:
-                services.qc_batch(actor=self.owner, batch_id=batch.pk, **kwargs)
-            self.assertEqual((ctx.exception.code, ctx.exception.status_code), (code, 400))
-        dino = make_product("DSK-002")
-        plain = services.plan_batch(actor=self.owner, printer=make_printer("A1-03"), product=dino, qty_planned=2)
-        plain = services.start_batch(actor=self.owner, batch_id=plain.pk)
-        services.finish_batch(actor=self.owner, batch_id=plain.pk, ended_at=plain.started_at + timedelta(hours=1),
-                              spools=[{"spool": self.spool, "grams_used": Decimal("20")}])
-        for kwargs, code in (({}, "qty_required"), ({"rejected_units": [units[0].pk]}, "units_not_allowed")):
-            with self.assertRaises(DomainError) as ctx:
-                services.qc_batch(actor=self.owner, batch_id=plain.pk, **kwargs)
-            self.assertEqual(ctx.exception.code, code)
+        with self.assertRaises(DomainError) as ctx:
+            services.qc_batch(actor=self.owner, batch_id=batch.pk, rejected_units=[999])
+        self.assertEqual((ctx.exception.code, ctx.exception.status_code), ("unit_not_in_batch", 400))
+        planned = self.plan(self.units(1)[1])
+        with self.assertRaises(DomainError) as ctx:
+            services.qc_batch(actor=self.owner, batch_id=planned.pk, rejected_units=[])
+        self.assertEqual(ctx.exception.code, "wrong_status")
+
+    def test_a_failed_run_is_all_rejected_and_the_units_go_on_the_finished_run(self):
+        _, units = self.units(2)
+        batch = self.plan(units)
+        failed = print_run(self.owner, batch, self.printer, self.spool, hours=1, grams="10", outcome="failed")
+        good = print_run(self.owner, batch, self.printer, self.spool, hours=1, grams="20")
+        services.qc_batch(actor=self.owner, batch_id=batch.pk, rejected_units=[units[1].pk])
+        self.assertEqual(list(failed.lines.values_list("qty_good", "qty_rejected")), [(0, 2)])
+        self.assertEqual(list(good.lines.values_list("qty_good", "qty_rejected")), [(1, 1)])
+        costing = services.batch_costing(batch)
+        today = timezone.localdate()
+        report = services.waste_report(today - timedelta(days=1), today, product=self.litho)
+        self.assertEqual(report["total"], costing["waste"])  # the failed run whole + the reject on the good run
+        self.assertEqual(report["failed_runs"][0]["failed_runs"], 1)
+        self.assertEqual(report["parts"][0]["rejected"], 1)
+
+    def test_counts_sent_to_the_unit_qc_are_refused(self):
+        order, units = self.units(1)
+        batch = self.printed(units)
+        self.client.force_authenticate(self.owner)
+        res = self.client.post(f"/api/v1/batches/{batch.pk}/qc/", {"qty_good": 1, "qty_rejected": 0}, format="json")
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (400, "unit_qc_required"))
+        batch.refresh_from_db()
+        self.assertEqual(batch.status, "in_progress")
 
     def test_qc_over_http(self):
         order, units = self.units(2)
@@ -321,3 +338,73 @@ class LithophaneQcTests(LithophaneBatchFixture, APITestCase):
         self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "order_not_active"))
         res = self.client.post(f"/api/v1/lithophane/{units[0].pk}/reject/", {}, format="json")
         self.assertEqual(res.status_code, 400)
+
+
+class PlannableUnitsApiTests(LithophaneBatchFixture, APITestCase):
+    def ids(self, product_id, user=None):
+        self.client.force_authenticate(user or self.owner)
+        res = self.client.get("/api/v1/lithophane/", {"plannable_for": product_id})
+        self.assertEqual(res.status_code, 200)
+        return sorted(row["id"] for row in res.data["results"]), res.data["results"]
+
+    def test_only_units_plan_batch_would_accept(self):
+        _, ready = self.units(2)
+        _, waiting = self.units(1, approved=False)  # awaiting photo
+        _, other = self.units(1, product=self.other_litho)
+        _, on_plate = self.units(1)
+        self.plan(on_plate)  # in an open batch now
+        cancelled_order, cancelled = self.units(1)
+        sales.cancel_order(actor=self.owner, order_id=cancelled_order.pk)
+
+        ids, rows = self.ids(self.litho.pk)
+        self.assertEqual(ids, sorted(u.pk for u in ready))
+        self.assertEqual({r["product"] for r in rows}, {self.litho.pk})
+        for unit in (*waiting, *other, *on_plate, *cancelled):
+            self.assertNotIn(unit.pk, ids)
+        self.assertEqual(self.ids(self.other_litho.pk)[0], [other[0].pk])
+
+    def test_rejected_unit_from_a_finished_batch_can_be_replanned(self):
+        _, (unit,) = self.units(1)
+        batch = self.plan([unit])
+        LithophaneUnit.objects.filter(pk=unit.pk).update(status="rejected")
+        PrintBatch.objects.filter(pk=batch.pk).update(status="closed")
+        self.assertEqual(self.ids(self.litho.pk)[0], [unit.pk])
+
+    def test_production_can_list_and_order_status_counts(self):
+        from apps.sales.models import SalesOrder
+
+        in_production, (a,) = self.units(1)
+        SalesOrder.objects.filter(pk=in_production.pk).update(status="in_production")
+        new_order, (b,) = self.units(1)
+        SalesOrder.objects.filter(pk=new_order.pk).update(status="new")  # not confirmed yet
+        maker = make_user("maker", "Production")
+        self.assertEqual(self.ids(self.litho.pk, maker)[0], [a.pk])
+
+    def test_inactive_product_lists_nothing(self):
+        self.units(1)
+        type(self.litho).objects.filter(pk=self.litho.pk).update(active=False)
+        self.assertEqual(self.ids(self.litho.pk)[0], [])
+
+    def test_bad_id_gives_an_empty_list(self):
+        self.units(1)
+        self.assertEqual(self.ids("abc")[0], [])
+
+    def test_the_list_matches_what_plan_batch_accepts(self):
+        self.units(2)
+        _, rows = self.ids(self.litho.pk)
+        batch = services.plan_batch(actor=self.owner, product=self.litho, lithophane_units=[r["id"] for r in rows])
+        self.assertEqual(batch.qty_planned, 2)
+        self.assertEqual(self.ids(self.litho.pk)[0], [])
+
+
+class BatchUnitsFilterTests(LithophaneBatchFixture, APITestCase):
+    def test_lists_the_units_of_one_batch(self):
+        _, first = self.units(2)
+        _, second = self.units(1)
+        batch = self.plan(first)
+        self.plan(second)
+        self.client.force_authenticate(make_user("maker", "Production"))
+        res = self.client.get("/api/v1/lithophane/", {"batch": batch.pk})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(sorted(r["id"] for r in res.data["results"]), sorted(u.pk for u in first))
+        self.assertEqual(self.client.get("/api/v1/lithophane/", {"batch": "x"}).data["count"], 0)

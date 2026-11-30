@@ -32,28 +32,34 @@ class BatchApiTests(APITestCase):
         self.assertEqual(res.status_code, 403)
 
     def test_full_batch_flow_over_http(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
         self.login("owner")
-        res = self.client.post(
-            "/api/v1/batches/", {"printer": self.printer.pk, "product": self.product.pk, "qty_planned": 9}, format="json"
-        )
+        res = self.client.post("/api/v1/batches/", {"product": self.product.pk, "qty_planned": 9}, format="json")
         self.assertEqual(res.status_code, 201)
         bid = res.data["id"]
-        self.assertEqual(self.client.post(f"/api/v1/batches/{bid}/start/").status_code, 200)
-        started = self.client.get(f"/api/v1/batches/{bid}/").data["started_at"]
-        # a second start is refused with the shared error shape
-        again = self.client.post(f"/api/v1/batches/{bid}/start/")
-        self.assertEqual(again.status_code, 409)
-        self.assertEqual(again.data["error"]["code"], "wrong_status")
-        from datetime import timedelta
-        from django.utils.dateparse import parse_datetime
-        ended = (parse_datetime(started) + timedelta(hours=2)).isoformat()
-        res = self.client.post(
-            f"/api/v1/batches/{bid}/finish/",
-            {"ended_at": ended, "spools": [{"spool_id": self.spool.pk, "grams_used": "90.00"}]},
-            format="json",
-        )
+        res = self.client.post(f"/api/v1/batches/{bid}/assign-printer/", {"printer": self.printer.pk}, format="json")
         self.assertEqual(res.status_code, 200, res.data)
-        res = self.client.post(f"/api/v1/batches/{bid}/qc/", {"qty_good": 8, "qty_rejected": 1, "location": "A2"}, format="json")
+        started = timezone.now() - timedelta(hours=3)
+        res = self.client.post(f"/api/v1/batches/{bid}/runs/", {"printer": self.printer.pk, "started_at": started.isoformat()},
+                               format="json")
+        self.assertEqual(res.status_code, 201, res.data)
+        run = res.data["id"]
+        # a second run on the same printer is refused with the shared error shape
+        again = self.client.post(f"/api/v1/batches/{bid}/runs/", {"printer": self.printer.pk}, format="json")
+        self.assertEqual((again.status_code, again.data["error"]["code"]), (409, "printer_busy"))
+        res = self.client.post(f"/api/v1/runs/{run}/finish/", {
+            "ended_at": (started + timedelta(hours=2)).isoformat(), "qty": 9,
+            "spools": [{"spool_id": self.spool.pk, "grams_used": "90.00"}],
+        }, format="json")
+        self.assertEqual(res.status_code, 200, res.data)
+        line = res.data["lines"][0]["id"]
+        res = self.client.post(f"/api/v1/runs/{run}/qc/", {"lines": [{"line": line, "qty_good": 8, "qty_rejected": 1}]},
+                               format="json")
+        self.assertEqual(res.status_code, 200, res.data)
+        res = self.client.post(f"/api/v1/batches/{bid}/close/", {"location": "A2"}, format="json")
         self.assertEqual(res.status_code, 200, res.data)
         self.assertEqual(res.data["lot"]["on_hand"], 8)
         stock = self.client.get("/api/v1/stock/").data
@@ -61,6 +67,8 @@ class BatchApiTests(APITestCase):
         cost = self.client.get(f"/api/v1/batches/{bid}/cost/").data
         self.assertEqual(cost["cost_per_good_unit"], "10.33")
         self.assertEqual((cost["wear_cost"], cost["batch_cost"]), ("0.00", "82.60"))  # zero-cost test printer
+        # the batch-level path is gone
+        self.assertEqual(self.client.post(f"/api/v1/batches/{bid}/start/").status_code, 404)
 
     def test_cost_includes_wear(self):
         from apps.core.tests.factories import finished_batch_lot
@@ -73,28 +81,30 @@ class BatchApiTests(APITestCase):
         cost = self.client.get(f"/api/v1/batches/{batch.pk}/cost/").data
         self.assertEqual((cost["wear_cost"], cost["batch_cost"], cost["cost_per_good_unit"]),
                          ("12.00", "94.60", "10.51"))
-        row = self.client.get(f"/api/v1/batches/{batch.pk}/").data
-        self.assertEqual((row["wear_rate"], row["wear_cost"]), ("6.0000", "12.00"))
+        run = self.client.get(f"/api/v1/batches/{batch.pk}/").data["runs"][0]
+        self.assertEqual((run["wear_rate"], run["wear_cost"]), ("6.0000", "12.00"))
 
     def test_production_sees_no_batch_costs(self):
-        make_user("maker", "Production")
+        maker = make_user("maker", "Production")
         self.login("maker")
-        costs = {"electricity_rate", "filament_cost", "electricity_cost", "wear_rate", "wear_cost"}
-        res = self.client.post(
-            "/api/v1/batches/", {"printer": self.printer.pk, "product": self.product.pk, "qty_planned": 2}, format="json"
-        )
+        costs = {"tariff", "filament_cost", "electricity_cost", "wear_rate", "wear_cost"}
+        res = self.client.post("/api/v1/batches/", {"product": self.product.pk, "qty_planned": 2}, format="json")
         self.assertEqual(res.status_code, 201, res.data)
         self.assertFalse(costs & set(res.data))
-        started = self.client.post(f"/api/v1/batches/{res.data['id']}/start/").data
-        self.assertEqual(started["status"], "printing")
-        self.assertFalse(costs & set(started))
+        from apps.production import services
+
+        services.assign_printer(actor=maker, printer_id=self.printer.pk, batch_id=res.data["id"])
+        run = self.client.post(f"/api/v1/batches/{res.data['id']}/runs/", {"printer": self.printer.pk}, format="json").data
+        self.assertEqual(run["status"], "printing")
+        self.assertFalse(costs & set(run))
         listed = self.client.get("/api/v1/batches/").data["results"][0]
         self.assertFalse(costs & set(listed))
+        self.assertFalse(costs & set(listed["runs"][0]))
         self.assertEqual(self.client.get(f"/api/v1/batches/{res.data['id']}/cost/").status_code, 403)
 
     def test_validation_error_shape(self):
         self.login("owner")
-        res = self.client.post("/api/v1/batches/", {"printer": self.printer.pk}, format="json")
+        res = self.client.post("/api/v1/batches/", {"qty_planned": 2}, format="json")
         self.assertEqual(res.status_code, 400)
         self.assertEqual(res.data["error"]["code"], "validation_error")
         self.assertIn("product", res.data["error"]["fields"])
@@ -109,3 +119,30 @@ class BatchApiTests(APITestCase):
         res = self.client.post(f"/api/v1/lots/{lot.pk}/adjust/", {"qty": -1, "reason": "damaged"}, format="json")
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.data["on_hand"], 8)
+
+
+class LotCostVisibilityTests(APITestCase):
+    def setUp(self):
+        self.owner = make_user("owner", "Owner")
+        self.maker = make_user("maker", "Production")
+        self.packer = make_user("packer", "Packing")
+        self.product, self.printer, self.spool = make_product(), make_printer(), make_spool()
+
+    def test_qc_answer_and_lots_hide_unit_cost_from_other_roles(self):
+        from apps.core.tests.factories import print_run
+        from apps.production import services
+
+        batch = services.plan_batch(actor=self.owner, product=self.product, qty_planned=9)
+        run = print_run(self.owner, batch, self.printer, self.spool, qty=9)
+        services.qc_run(actor=self.owner, run_id=run.pk,
+                        lines=[{"line": run.lines.get().pk, "qty_good": 9, "qty_rejected": 0}])
+        self.client.force_authenticate(self.maker)
+        res = self.client.post(f"/api/v1/batches/{batch.pk}/close/", {}, format="json")
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(res.data["lot"]["on_hand"], 9)
+        self.assertNotIn("unit_cost", res.data["lot"])
+        for user in (self.maker, self.packer):
+            self.client.force_authenticate(user)
+            self.assertNotIn("unit_cost", self.client.get("/api/v1/lots/").data["results"][0])
+        self.client.force_authenticate(self.owner)
+        self.assertEqual(self.client.get("/api/v1/lots/").data["results"][0]["unit_cost"], "9.18")

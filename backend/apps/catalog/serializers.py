@@ -1,8 +1,11 @@
+from django.core.exceptions import ObjectDoesNotExist
 from rest_framework import serializers
 
-from apps.core.permissions import context_is_owner
+from apps.core.exceptions import DomainError
+from apps.core.permissions import can_see_costs
 
-from .models import FilamentSpool, Printer, Product
+from .models import FilamentSpool, PartAlias, Printer, Product, ProductPart
+from .secrets import encrypt_code
 
 
 class ProductSerializer(serializers.ModelSerializer):
@@ -11,12 +14,43 @@ class ProductSerializer(serializers.ModelSerializer):
         exclude = ["deleted_at"]
         read_only_fields = ["created_at", "updated_at"]
 
+    def validate(self, attrs):
+        # a product with parts stays batch-tracked: unit-tracked products (lithophane) have no parts
+        if (self.instance is not None and attrs.get("tracking_level") == Product.Tracking.UNIT
+                and self.instance.parts.exists()):
+            raise DomainError("parts_not_allowed", "A product with parts cannot be unit-tracked.",
+                              {"tracking_level": ["Remove the parts first, or keep it batch-tracked."]},
+                              status_code=400)
+        return attrs
+
 
 class PrinterSerializer(serializers.ModelSerializer):
+    # the LAN access code is write-only: "" clears it; the answer only says whether one is stored
+    access_code = serializers.RegexField(r"^[A-Za-z0-9]{8}$", write_only=True, required=False, allow_blank=True,
+                                         error_messages={"invalid": "The access code is 8 letters or digits."})
+    access_code_set = serializers.SerializerMethodField()
+    live = serializers.SerializerMethodField()
+    assignment = serializers.SerializerMethodField()  # the batch it prints for (P1.8)
+
     class Meta:
         model = Printer
-        fields = "__all__"
+        exclude = ["access_code_enc"]
         read_only_fields = ["status", "created_at", "updated_at"]  # status changes only through batches
+
+    def get_assignment(self, printer):
+        try:
+            row = printer.assignment
+        except ObjectDoesNotExist:  # works for no batch
+            return None
+        return {"batch": row.batch_id, "batch_no": row.batch.batch_no}
+
+    def get_access_code_set(self, printer):
+        return bool(printer.access_code_enc)
+
+    def get_live(self, printer):
+        from apps.production.services import live_block
+
+        return live_block(getattr(printer, "live_status", None))
 
     def validate(self, attrs):
         def value(name):
@@ -27,13 +61,19 @@ class PrinterSerializer(serializers.ModelSerializer):
             return Printer._meta.get_field(name).get_default()
 
         errors = Printer.cost_errors(value("purchase_cost"), value("resale_value"), value("parts_budget"))
+        if value("connection") == Printer.Connection.BAMBU_LAN:
+            for name, label in (("host", "IP address"), ("serial_no", "serial number")):
+                if not (value(name) or "").strip():
+                    errors[name] = [f"A LAN printer needs its {label}."]
         if errors:
             raise serializers.ValidationError(errors)
+        if "access_code" in attrs:
+            attrs["access_code_enc"] = encrypt_code(attrs.pop("access_code"))
         return attrs
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        if not context_is_owner(self.context):  # printer costs are owner-only, like every other cost figure
+        if not can_see_costs(self.context):  # printer costs need core.view_costs, like every other cost figure
             for name in Printer.COST_FIELDS:
                 data.pop(name, None)
         return data
@@ -48,3 +88,27 @@ class FilamentSpoolSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         validated_data["grams_left"] = validated_data["grams_initial"]
         return super().create(validated_data)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if not can_see_costs(self.context):  # entered when a spool is added, read back only with core.view_costs
+            data.pop("cost_per_kg", None)
+        return data
+
+
+class PartAliasSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = PartAlias
+        fields = ["id", "part", "alias", "created_at"]
+        read_only_fields = ["part", "created_at"]
+
+
+class ProductPartSerializer(serializers.ModelSerializer):
+    aliases = PartAliasSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = ProductPart
+        fields = ["id", "product", "name", "qty_per_product", "weight_g", "active", "aliases", "created_at",
+                  "updated_at"]
+        read_only_fields = ["product", "created_at", "updated_at"]
+        extra_kwargs = {"qty_per_product": {"min_value": 1}, "weight_g": {"min_value": 0}}

@@ -14,7 +14,7 @@ Start with one Django app split into clean modules, not microservices. For a one
 | --- | --- | --- |
 | Backend | Django and Django REST Framework | Your daily stack; groups and permissions are built in |
 | Database | PostgreSQL | Relational data fits batches, lots and orders |
-| Admin panel | React | Dashboard, batch screens, order list |
+| Admin panel | React (Vite, TypeScript) in `admin/` | Dashboard, batch screens, order list |
 | Background jobs | Celery with Redis | Marketplace sync, tracking updates, notifications |
 | Files | S3 | Lithophane photos, STL files, labels |
 | Hosting | AWS | You already know it; a simple VPS is the cheaper alternative |
@@ -22,7 +22,7 @@ Start with one Django app split into clean modules, not microservices. For a one
 ## Modules inside the one Django project
 
 - **Production:** batch planning, print start and end, QC counts.
-- **Printers:** one record per printer; each batch links to the printer that made it.
+- **Printers:** one record per printer; each print run links to the printer that made it.
 - **Inventory:** filament spools, stock lots, reserved and available stock.
 - **Orders:** one list across website, Amazon and Flipkart.
 - **Shipments:** labels, tracking events, returns.
@@ -44,6 +44,20 @@ Running parts: the Django backend, the React admin panel, the customer store fro
 - **Recommendation:** one monorepo with a folder each for backend, admin, store and landing page. One change can touch backend and frontend together, with one CI pipeline and one history. It can be split later if the team grows.
 - **Alternative:** two repositories, one for the backend and one for the frontends.
 
+## Printer bridge
+
+The Bambu Lab printers report their state only on the shop's local network. A small program of our own, the **printer bridge** (`printer-bridge/`, Python), runs on a PC or Raspberry Pi on that network and connects them to the Ops core:
+
+```
+printers (LAN, MQTT over TLS)  <--  printer bridge (shop PC)  -->  Ops core API (HTTPS, outbound only)
+```
+
+- The bridge reads its printer list (IP, serial, access code) from `GET /bridge/printers/` and posts each printer's state to `POST /bridge/status/` (docs/06 "Printer bridge").
+- All connections start from the shop, so no port is opened on the shop router, and it works the same when the Ops core moves to hosting.
+- The bridge signs in with its own token (`manage.py create_bridge`), which works on the bridge endpoints only. Only its hash is stored.
+- Printer access codes are stored encrypted (`PRINTER_CODE_KEY`) and are sent only to the bridge.
+- It reads only: state, job, progress, temperatures and errors over MQTT, and the slicer's time and filament estimate from the job's `.3mf` over FTPS. It never controls a printer. Setup, printer settings (LAN mode, Developer mode) and running it as a service: [printer-bridge/README.md](../printer-bridge/README.md).
+
 ## CI and source hosting (decided)
 
 Use GitHub with GitHub Actions for now. Moving to GitLab later is possible: code and commit history move as they are, and only the CI files need rewriting.
@@ -61,4 +75,4 @@ Use GitHub with GitHub Actions for now. Moving to GitLab later is possible: code
 ## Open questions
 
 - [ ] AWS or a simple VPS for hosting?
-- [ ] Do we build the admin panel in React from the start, or use Django admin for the first version?
+- [x] Admin panel: React from the start (decided Nov 24, 2026), in `admin/` with Vite and TypeScript, starting with the production screens. Django admin stays as a back office for superusers. In development Vite forwards `/api` to Django; how the built panel is served in production is decided with hosting.

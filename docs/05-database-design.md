@@ -6,7 +6,7 @@ Live copy: https://claude.ai/artifact/UJbCKpN27NQJTJkHHTA1be
 
 ## Conventions and main decisions
 
-- **Keys:** every table has a numeric auto id. Things people read aloud also get a unique code: batch number (e.g. MSM-20261108-P1-01), order number, lithophane unit code.
+- **Keys:** every table has a numeric auto id. Things people read aloud also get a unique code: batch number (e.g. MSM-20261128-01), order number, lithophane unit code.
 - **Money:** stored as numeric(12,2) rupees, never floating point. Each row that depends on a price or cost stores the amount it used at the time (a snapshot), so later changes to a rate do not rewrite old orders or batches.
 - **Time:** all timestamps are stored in UTC and shown in IST.
 - **Status fields:** a short fixed list of values per table (listed below), enforced in the database with a check constraint.
@@ -21,10 +21,12 @@ Live copy: https://claude.ai/artifact/UJbCKpN27NQJTJkHHTA1be
 ```mermaid
 flowchart TB
   subgraph CP[Catalog and production]
-    product; printer; print_batch; batch_spool_usage; filament_spool
+    product; product_part; part_alias; printer; printer_assignment
+    print_batch; print_run; print_run_line; print_run_spool_usage; filament_spool
   end
   subgraph INV[Inventory]
     stock_lot; stock_movement; stock_reservation
+    part_stock_lot; part_stock_movement
   end
   subgraph SAL[Sales]
     channel; channel_listing; customer; sales_order; order_item
@@ -33,9 +35,9 @@ flowchart TB
     shipment; shipment_event; lithophane_unit
   end
   subgraph SYS[System]
-    setting; audit_log; sync_event
+    setting; electricity_tariff; tariff_slot; audit_log; sync_event
   end
-  CP -->|QC-passed units become a stock lot| INV
+  CP -->|a closed batch's complete products become a stock lot; leftover parts become parts stock| INV
   INV -->|orders reserve units from lots| SAL
   SAL -->|orders ship; custom items get units| FUL
 ```
@@ -62,6 +64,26 @@ Every table also has `id`, `created_at` and `updated_at` (see conventions). Only
 | active | boolean | Hidden from new listings when false |
 | deleted_at | timestamptz | Soft delete |
 
+**product_part** (P1.8)
+
+| Column | Type | Notes |
+|---|---|---|
+| product_id | FK | Unique together with the name, ignoring case |
+| name | text | For example `Leg` |
+| qty_per_product | integer | Pieces of this part in one product; more than 0 |
+| weight_g | numeric(8,2), default 0 | One piece; shares a run's cost between its parts (0 = share by piece count) |
+| active | boolean | A part used on a run is deactivated, never deleted |
+
+A product without parts is printed as a whole and counts as one part, qty 1, with no row here. Unit-tracked products (lithophane) cannot have parts.
+
+**part_alias** (P1.8)
+
+| Column | Type | Notes |
+|---|---|---|
+| part_id | FK | |
+| product_id | FK | Copied from the part, so the database can keep an alias unique per product |
+| alias | text | An object name from the sliced file that means this part, saved when a person resolves a run; unique per product, ignoring case |
+
 **printer**
 
 | Column | Type | Notes |
@@ -73,6 +95,9 @@ Every table also has `id`, `created_at` and `updated_at` (see conventions). Only
 | purchase_cost, parts_budget, resale_value | numeric(12,2), default 0 | For the wear cost: what the printer cost, the expected spend on spare parts (nozzles, plates, belts, fans) over its life, and what it can be sold for at the end. Checks: each 0 or more, and `resale_value <= purchase_cost + parts_budget`. Owner-only in API responses |
 | life_hours | integer, default 5000 | Expected print hours over the printer's life (placeholder; set the real figure). Check: more than 0 |
 | active | boolean | |
+| connection | text, default `none` | `none` or `bambu_lan` (read live by the printer bridge). Check: `bambu_lan` needs `host` and `serial_no` |
+| host | text | LAN IP or host name of the printer |
+| access_code_enc | text | The printer's LAN access code, encrypted (Fernet, key `PRINTER_CODE_KEY`). Never returned to staff; sent only to the bridge |
 
 **filament_spool**
 
@@ -85,25 +110,97 @@ Every table also has `id`, `created_at` and `updated_at` (see conventions). Only
 
 **print_batch**
 
-| Column | Type | Notes |
-|---|---|---|
-| batch_no | text, unique | For example `MSM-20261108-P1-01`: date, `P` + the printer's id, then the day's number on that printer (highest so far + 1, retried if two batches are planned at once). The id is used rather than the printer code because it is short, never changes and has no dashes, so labels stay valid if a printer is renamed |
-| printer_id, product_id | FK | One product per batch to start |
-| qty_planned, qty_good, qty_rejected | integer | Good and rejected are set at QC |
-| status | text | `planned`, `printing`, `printed`, `qc_done`, `cancelled` |
-| started_at, ended_at | timestamptz | Set by the Start and End buttons |
-| electricity_rate | numeric(8,2) | Rate per kWh copied from settings at start |
-| wear_rate | numeric(16,4) | Printer wear per print hour, copied from the printer at start; empty on batches started before wear was tracked (they get no wear) |
-| filament_cost, electricity_cost, wear_cost | numeric(12,2) | Snapshots, filled when the batch ends |
-
-**batch_spool_usage**
+A batch is one product's run toward a target quantity, printed in any number of print runs on the printers assigned to it (docs/04). Times, spools, the printer's report and the costs live on each run. Batches planned on one printer before #119 were moved onto runs by migration `production/0011`: planned ones lost their printer, printing ones kept their open run (still followed; the printer is not assigned), printed ones became `in_progress` (a run of a product with parts went to `needs_review` for its pieces), and QC'd ones became `closed` at the cost per good unit their lot was received at.
 
 | Column | Type | Notes |
 |---|---|---|
-| batch_id, spool_id | FK | Unique together |
-| grams_used | numeric(8,2) | Entered by Production at the end of the print |
+| batch_no | text, unique | `MSM-20261128-01`, the date then the day's number (highest so far + 1, retried if two batches are planned at once). Older batches keep `MSM-20261108-P1-01`, which also carried `P` + the printer's id |
+| product_id | FK | One product per batch |
+| qty_planned | integer | The target: how many complete products |
+| qty_good, qty_rejected | integer | Set at close: complete products, and rejected pieces over all runs |
+| status | text | `planned` → `in_progress` (first run started) → `closed`, or `cancelled` (checked) |
+| cost_per_good_unit | numeric(12,2), nullable | Set at close: product cost + waste per product. The price suggestion takes it. Empty on lithophane batches (batch cost ÷ good units, so a late reject moves it) |
+| started_at, ended_at | timestamptz | Set at close from the first run's start and the last run's end |
 
-A batch moves to `qc_done` only when `qty_good + qty_rejected` equals the number of units that came off the plate. That step creates the stock lot (next section). A lithophane batch is checked unit by unit instead: each unit on the plate becomes `qc_done` or `rejected`, the two counts are taken from them, and **no stock lot is created** (made-to-order units are never stock).
+**printer_assignment** (P1.8)
+
+| Column | Type | Notes |
+|---|---|---|
+| printer_id | FK, unique | A printer works for one batch at a time; assigning it again moves it |
+| batch_id | FK | A batch can have several printers. Removed when the batch is closed or cancelled |
+| slot_spools | jsonb, default `{}` | Which spool feeds each slicer filament number: `{"1": 12}`; copied onto each run |
+| assigned_at | timestamptz | |
+| assigned_by | FK | Staff user |
+
+A printer cannot be assigned while it is inactive, in maintenance, or printing a run of another batch.
+
+**print_run** (P1.8)
+
+One print on one printer for one batch: started by the bridge's report or by hand. A printer has at most one run `printing` at a time. A job the bridge reports while a manual run is printing on that printer is linked to that run (its start time moves to the report), never a second run.
+
+| Column | Type | Notes |
+|---|---|---|
+| batch_id, printer_id | FK | |
+| status | text | `printing` → `needs_review` (a person must resolve names or figures) → `printed` → `qc_done`, or `cancelled`. A `printing` run has no outcome yet (checked) |
+| outcome | text | `finished`, `failed` or `stopped`; empty while printing |
+| started_at, ended_at | timestamptz | From the printer's reports, or the manual forms |
+| job_name, job_file, plate | text, text, integer | The printer job and plate number |
+| slot_spools | jsonb | The spools in use, copied from the assignment at start |
+| objects | jsonb, default `[]` | The plate's objects from the sliced file: `[{"id": "17", "name": "DINO-01_Leg", "skipped": false}]` (the Django field is `objects_on_plate`, since `objects` is the model manager) |
+| printer_report | jsonb, default `{}` | As on the batch above |
+| wear_rate | numeric(16,4) | Copied from the printer at start |
+| tariff | jsonb | The electricity tariff in force at start (its slots and rates), so a later tariff never changes the run |
+| filament_cost, electricity_cost, wear_cost | numeric(12,2) | Snapshots, filled when the run ends |
+| finished_by | text | `manual` or `printer` |
+
+**print_run_line** (P1.8)
+
+| Column | Type | Notes |
+|---|---|---|
+| run_id | FK | |
+| part_id | FK, nullable | Empty until the object name is matched or resolved; always empty on an implicit line |
+| implicit | boolean | True for a product without parts (the whole product): such a line never needs a part. A run is complete when every line has a part or is implicit |
+| object_name | text | The name on the plate, kept for review |
+| qty_printed, qty_skipped | integer | Pieces on the plate, and pieces skipped on the printer |
+| qty_good, qty_rejected | integer | Set at QC of the run |
+| cost | numeric(12,2) | The run's cost shared to this line when the run reaches `printed` ("Cost snapshot" below) |
+| unit_cost | numeric(12,2) | `cost / qty_printed`: the cost of one piece |
+
+**print_run_spool_usage** (P1.8)
+
+| Column | Type | Notes |
+|---|---|---|
+| run_id, spool_id | FK | Unique together |
+| grams_used | numeric(8,2) | From the printer's figures or the finish form |
+
+**bridge**
+
+| Column | Type | Notes |
+|---|---|---|
+| name | text, unique | For example `shop-pc` |
+| token_hash | text, unique | SHA-256 of the bridge token; the token itself is shown once by `create_bridge` |
+| active | boolean | An inactive bridge is refused |
+| last_seen_at | timestamptz | Last call from the bridge |
+
+**printer_live_status**
+
+| Column | Type | Notes |
+|---|---|---|
+| printer_id | FK, unique | One row per printer: only the latest report is kept |
+| bridge_id | FK, nullable | Which bridge sent it |
+| state | text | `idle`, `preparing`, `printing`, `paused`, `finished`, `failed`, `unknown` |
+| job_name, job_file | text | The print job on the printer |
+| progress_pct | smallint, nullable | 0 to 100 |
+| layer, total_layers, remaining_min | integer, nullable | |
+| nozzle_temp, bed_temp | numeric(5,1), nullable | °C |
+| error_code | text | The printer's error, if any |
+| objects, skipped_objects | jsonb, nullable; jsonb default `[]` | (P1.8) The plate's objects from the sliced file (`[{"id", "name"}]`; null until the bridge has read the file for the job, so an unknown plate is never taken for an empty one; the Django field is `objects_on_plate`) and the ids skipped on the printer or in the file. Shown in the printer's `live` block |
+| estimate_minutes | integer, nullable | Print time from the sliced file |
+| estimate_grams | jsonb | Grams per filament slot from the sliced file, e.g. `{"1": "88.50"}` |
+| reported_at | timestamptz | The bridge's time of the report; an older report than the stored one is ignored |
+| received_at | timestamptz | When the Ops core stored it; the printer is shown offline when this is more than `PRINTER_ONLINE_SECONDS` (60) old |
+
+A run moves to `qc_done` only when, for every line, `qty_good + qty_rejected` equals the pieces printed minus the pieces skipped; QC moves no stock. A batch is closed only when none of its runs is printing, waiting for review or waiting for QC. Closing creates the product's stock lot from the complete products and puts the good leftover parts into parts stock (next section). A batch can be cancelled only while none of its runs is printing, printed or QC'd (409 `has_runs`); after that it is closed, and what was printed is counted there. The dashboard's reject rate per printer counts pieces: rejected / (good + rejected) over `print_run_line`, grouped by the run's printer. A lithophane batch is checked unit by unit instead: its runs are not QC'd one by one (they stay `printed`), its units move to `printing` when its first run starts, and unit QC (`/batches/{id}/qc/` with `rejected_units`) marks each unit `qc_done` or `rejected`, takes the two counts from them, moves the batch's runs to `qc_done` and closes the batch. **No stock lot is created** (made-to-order units are never stock).
 
 ## Inventory and stock ledger
 
@@ -118,7 +215,7 @@ Stock is never edited directly. Every change is a row in `stock_movement`, and t
 | on_hand | integer | Cached; physical units in the lot |
 | reserved | integer | Cached; units promised to open orders |
 | location | text | Shelf or box label |
-| unit_cost | numeric(12,2) | Cost per good unit from the batch, used for margin reports |
+| unit_cost | numeric(12,2) | Product cost of one unit, used for margin reports. From P1.8 without waste (reported on its own, "Cost snapshot"); lots made before P1.8 hold the cost per good unit, rejects included |
 
 Available stock for a product is the sum of `on_hand - reserved` across its lots.
 
@@ -153,7 +250,30 @@ Available stock for a product is the sum of `on_hand - reserved` across its lots
 | return_in | + qty | no change |
 | adjust | + or - qty | no change |
 
-A nightly check recomputes each lot from its movements and raises an alert if the cached numbers differ (`check_stock_ledger`, 01:30 IST in Celery beat; also a management command that exits 1 on a mismatch). The last result is kept in the system setting row `ledger_check_last` (time, count, lot ids; not Owner-editable) and shown on the dashboard.
+**part_stock_lot** (P1.8)
+
+Good parts left over when a batch closes, kept for the next batch of the same product. Separate from `stock_lot`, so parts never count as sellable stock or get reserved by orders.
+
+| Column | Type | Notes |
+|---|---|---|
+| part_id | FK | |
+| batch_id | FK, nullable | The batch that printed them |
+| on_hand | integer | Cached; `>= 0` |
+| unit_cost | numeric(12,2) | The part's average piece cost over the batch's good pieces ("Cost snapshot") |
+
+**part_stock_movement** (append-only)
+
+| Column | Type | Notes |
+|---|---|---|
+| lot_id | FK | |
+| movement_type | text | `parts_in` (batch close), `parts_used` (another batch's close, oldest lot first), `scrap` (damaged; counts as waste), `adjust` |
+| qty | integer | Signed for adjust; positive for the others |
+| batch_id | FK, nullable | The batch that put the parts in or used them |
+| reason | text | Required for scrap and adjust |
+| actor_id | FK | |
+| occurred_at | timestamptz | |
+
+A nightly check recomputes each lot (product and part lots) from its movements and raises an alert if the cached numbers differ (`check_stock_ledger`, 01:30 IST in Celery beat; also a management command that exits 1 on a mismatch). The last result is kept in the system setting row `ledger_check_last` (time, count, lot ids, part lot ids; not Owner-editable) and shown on the dashboard.
 
 ## Orders, customers and channels
 
@@ -182,7 +302,7 @@ A nightly check recomputes each lot from its movements and raises an alert if th
 |---|---|---|
 | name | text | |
 | phone, email | text | Optional; marketplaces may give neither |
-| address_json | jsonb | Shipping address as received |
+| address_json | jsonb | Shipping address as received. The admin panel writes `line1`, `line2`, `city`, `state`, `pincode` (only the lines filled in) |
 | source_channel_id | FK | Where we first saw them |
 
 Customers are separate from staff logins. A store account, if added in phase 2, links to this table.
@@ -265,11 +385,30 @@ Printing is blocked until `approved_at` is set. A rejected unit goes back to `pr
 
 | Column | Type | Notes |
 |---|---|---|
-| key | text, unique | For example `electricity_rate_per_kwh`, `profit_pct`, `packing_cost`, `own_time_per_unit` |
+| key | text, unique | For example `profit_pct`, `packing_cost`, `own_time_per_unit` (the electricity rate moves to `electricity_tariff` in P1.8) |
 | value | text | Parsed by the app; typed per key |
 | updated_by | FK | Staff user |
 
 Changing a setting never rewrites old batches, because batches keep their own snapshots. Besides the Owner's keys the table also holds system rows written by jobs (for example `ledger_check_last`); those are not listed or editable through `/settings/`.
+
+**electricity_tariff** (P1.8)
+
+| Column | Type | Notes |
+|---|---|---|
+| effective_from | date, unique | The tariff applies to runs that start on or after this day (IST) until the next tariff's day |
+| note | text | For example `KSEB ToD 2026` |
+
+A tariff that has started is never edited; a rate change is a new tariff, from tomorrow or a later day (400 `tariff_in_past` otherwise), so prints already costed keep their rates. Rates are 0 to 100000 with at most 2 decimals. The first tariff is seeded from the old `electricity_rate_per_kwh` setting as one whole-day slot, effective from 2000-01-01 so it covers every older batch, and old costs do not move.
+
+**tariff_slot** (P1.8)
+
+| Column | Type | Notes |
+|---|---|---|
+| tariff_id | FK | |
+| start_time, end_time | time | IST. A slot may cross midnight (22:00 to 06:00). A single slot with `start_time = end_time` is the whole day. A tariff's slots cover all 24 hours with no gap and no overlap |
+| rate_per_kwh | numeric(8,2) | Rupees |
+
+Example (KSEB time of day): 06:00–18:00 normal, 18:00–22:00 peak, 22:00–06:00 off-peak, each with its own rate.
 
 **audit_log** (append-only)
 
@@ -307,16 +446,27 @@ Before any import is applied, the app looks up (source, external_id). If it exis
 
 ## Cost snapshot and suggested price
 
-The cost of a batch is fixed when the batch ends, using the rate and prices at that moment.
+The cost of a print run is fixed when the run ends, using the spools, the tariff and the wear rate copied at its start.
 
 | Step | Formula |
 |---|---|
 | Filament cost | sum over spools of `grams_used / 1000 x cost_per_kg` |
-| Electricity cost | `(ended_at - started_at) in hours x avg_watts / 1000 x electricity_rate` |
+| Electricity cost | `avg_watts / 1000 x` the sum over the run's hours of each hour's slot rate: the run's time is split by the tariff's slots in IST. Example: 17:00 to 19:30 on a 06–18 normal, 18–22 peak tariff is 1 h at the normal rate plus 1.5 h at the peak rate |
 | Wear rate | `(purchase_cost + parts_budget - resale_value) / life_hours` of the printer, copied at start |
 | Wear cost | `(ended_at - started_at) in hours x wear_rate` |
-| Batch cost | filament cost + electricity cost + wear cost |
-| Cost per good unit | batch cost / `qty_good`, so rejects are paid for by the good units (wear included) |
+| Run cost | filament cost + electricity cost + wear cost |
+| Line cost | when the run reaches `printed` (every line has a part), the run cost is shared between its lines by `part weight_g x qty_printed` (by `qty_printed` when the weights are 0); rounding goes to the last line, so the lines add up to the run cost. A run without lines, or with no pieces, keeps its cost on the run |
+| Piece cost | line cost / `qty_printed` (`print_run_line.unit_cost`), skipped pieces included |
+| Part cost in a batch | the average piece cost of a part over the batch's good pieces: `sum(unit_cost x qty_good) / sum(qty_good)` over its lines on runs that did not fail. Pieces of one part are alike, so the products and the leftovers get the same average |
+| Run waste | a `failed` or `stopped` run: its whole cost (its lines are not counted again). Any other run: its rejected and skipped pieces at their piece cost |
+| Batch waste | the sum of its runs' waste. Scrapped parts stock is not charged to a batch; it appears only in the waste report, on the day it is scrapped (at its lot cost) |
+| Product cost | the sum, over the parts, of `qty_per_product x` the part cost: this batch's good pieces first, then parts from parts stock at their lot cost. Stored as the lot's `unit_cost` |
+| Waste per product | batch waste / complete products |
+| Cost per good unit | product cost + waste per product, so rejects and failed runs are still paid for by what is sold. A batch with no complete product has no cost per good unit: the price lookup skips it and its waste is only reported |
+| Lithophane | a unit's cost is the batch's run cost / units printed; rejected units at that cost are waste |
+
+Batches printed before P1.8 get one backfilled run each: their start, end, spools and costs, the batch's `electricity_rate` as a whole-day tariff, and one implicit line with `qty_printed` = the planned quantity (good + rejected once QC'd) and the batch's QC counts (none for a product with parts: the old path did not say which parts were printed). The formulas above then give the same cost per good unit as before (run cost / good).
+
 | Full unit cost | cost per good unit + extra flat wear (`wear_per_unit`) + packing + own time |
 | Cost to cover | full unit cost + `shipping_cost_per_unit` |
 | Profit | cost to cover x `profit_pct` / 100 |
@@ -326,11 +476,13 @@ The cost of a batch is fixed when the batch ends, using the rate and prices at t
 | Suggested price | raw price rounded **up** to the next whole number ending in `price_ending` (for example 103.44 to 109) |
 | Rounding | suggested price - (full unit cost + shipping + profit + commission + GST on commission): the real extra kept after fees, so the shown steps add up exactly |
 
-Cost per good unit comes from the product's latest `qc_done` batch with good units; without one the answer is `409 no_cost_data`. If c x (1 + g) is 1 or more the answer is `409 fees_too_high`; a setting that is not a valid non-negative number (or a `price_ending` that is not one digit) gives `409 invalid_setting`. Printer wear is charged per print hour inside the batch cost; `wear_per_unit` is an optional flat extra per unit (default 0, so wear is not counted twice). Extra wear, packing, own time and shipping are settings: `wear_per_unit`, `packing_cost`, `own_time_per_unit`, `shipping_cost_per_unit`. Prices are GST-exclusive like order prices: output GST on the sale is added on the order (`order_item.gst_rate`), not here.
+Cost per good unit comes from the product's latest `closed` (before P1.8: `qc_done`) batch with complete products; without one the answer is `409 no_cost_data`. If c x (1 + g) is 1 or more the answer is `409 fees_too_high`; a setting that is not a valid non-negative number (or a `price_ending` that is not one digit) gives `409 invalid_setting`. Printer wear is charged per print hour inside the batch cost; `wear_per_unit` is an optional flat extra per unit (default 0, so wear is not counted twice). Extra wear, packing, own time and shipping are settings: `wear_per_unit`, `packing_cost`, `own_time_per_unit`, `shipping_cost_per_unit`. Prices are GST-exclusive like order prices: output GST on the sale is added on the order (`order_item.gst_rate`), not here.
 
-`unit_cost` on the stock lot stores the cost per good unit. The suggested price is computed on screen and when a listing is edited; it is not stored, so the number the owner sets in `channel_listing.price` is always the real one.
+`unit_cost` on the stock lot stores the product cost (without waste, which is reported on its own). The suggested price is computed on screen and when a listing is edited; it is not stored, so the number the owner sets in `channel_listing.price` is always the real one.
 
 Example with made-up numbers: a 2-hour batch on a 100 W average printer at 8 per kWh costs 1.60 in electricity. With 90 g of PLA at 900 per kg (81.00) and 9 good units, the cost per good unit is about 9.18 before packing, wear, shipping, commission and profit. If the printer cost 30,000, has a 6,000 parts budget, can be sold for 6,000 and lasts 5,000 hours, wear is 6.00 per hour: 12.00 for the batch, and the cost per good unit becomes (81.00 + 1.60 + 12.00) / 9 = 10.51.
+
+Example with parts: a run printing 4 Heads of 20 g and 8 Legs of 5 g costs 60.00. The weights are 80 g and 40 g, so the Head line gets 40.00 (10.00 a piece) and the Leg line 20.00 (2.50 a piece). If one Head is rejected, 10.00 is waste.
 
 ## Constraints and indexes
 
@@ -345,13 +497,22 @@ Example with made-up numbers: a 2-hour batch on a 100 W average printer at 8 per
 | shipment | awb |
 | lithophane_unit | unit_code |
 | sync_event | (source, external_id) |
-| batch_spool_usage | (batch_id, spool_id) |
+| product_part | (product_id, lower(name)) |
+| part_alias | (product_id, lower(alias)) |
+| printer_assignment | printer_id |
+| print_run_spool_usage | (run_id, spool_id) |
+| electricity_tariff | effective_from |
 
 **Check constraints**
 
 - `stock_lot`: `on_hand >= 0` and `reserved >= 0` and `reserved <= on_hand`.
 - `print_batch`: `qty_good >= 0`, `qty_rejected >= 0`; `ended_at >= started_at` when both are set.
 - `filament_spool`: `grams_left >= 0`.
+- `product_part`: `qty_per_product > 0`, `weight_g >= 0`.
+- `print_run`: `ended_at >= started_at` when both are set.
+- `print_run_line`: every quantity `>= 0`; `qty_skipped <= qty_printed`; `qty_good + qty_rejected <= qty_printed - qty_skipped`; an implicit line has no part.
+- `part_stock_lot`: `on_hand >= 0`.
+- `tariff_slot`: `rate_per_kwh >= 0`; the 24-hour cover is checked in code.
 - `printer`: `life_hours > 0`; `purchase_cost`, `parts_budget`, `resale_value` each `>= 0`; `resale_value <= purchase_cost + parts_budget`.
 - Every status column has a check listing its allowed values.
 - `lithophane_unit`: status `printing` or later requires `approved_at` to be set.
@@ -364,20 +525,23 @@ Example with made-up numbers: a 2-hour batch on a 100 W average printer at 8 per
 | stock_movement | (lot_id, occurred_at) | Ledger per lot, nightly recompute |
 | sales_order | (status, placed_at) | Order queues on the admin screens |
 | sales_order | customer_id | Customer history |
-| print_batch | (status, printer_id) | What is printing now |
+| print_batch | (status, printer_id) | What is printing now (older batches) |
+| print_run | (status, printer_id) | What is printing now; runs waiting for review |
+| print_run | printer_id, unique where status is `printing` | One running print per printer |
+| print_run | (batch_id, started_at) | A batch's runs |
 | shipment | status, partial: not delivered | Tracking refresh job |
 | audit_log | (table_name, row_id) | History of one record |
 
 **Rules enforced in code, not only in the database**
 
-- Stock changes go through one service function that writes the movement and updates the lot in one transaction, with the lot row locked.
+- Stock changes, for products and parts alike, go through one service function that writes the movement and updates the lot in one transaction, with the lot row locked.
 - Only users with the Owner role can post an `adjust` movement or change a setting.
 - Photos and generated files are never stored in the database, only S3 keys.
 
 ## Open questions
 
-- **Mixed batches.** The design has one product per batch. If a plate often holds several products, `print_batch` needs a child table of batch items. Decide after the first weeks of real printing.
-- **Bundles and variants.** Colour or size variants and multi-piece sets are not modelled yet. Simplest start: each variant is its own product with its own SKU.
+- **Mixed plates.** Decided in P1.8: a batch is one product, printed in many runs, and a run's lines are that product's parts. A plate holding parts of another product is not covered: its names do not match and the run needs review.
+- **Bundles and variants.** Colour or size variants are not modelled yet (multi-piece products are, as parts). Simplest start: each variant is its own product with its own SKU.
 - **Returns and RTO.** A returned unit comes back as `return_in` only after a check; whether damaged returns become scrap or rework is not decided.
 - **GST detail.** Invoice numbering, HSN codes and the tax split (CGST, SGST, IGST) wait for the GSTIN decision in the plan.
 - **Customer data on marketplaces.** Amazon and Flipkart limit what buyer data may be stored and for how long; check their rules before building the import.

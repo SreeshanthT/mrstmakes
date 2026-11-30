@@ -25,23 +25,24 @@ class SettingsApiTests(APITestCase):
         res = self.client.get(URL)
         self.assertEqual(res.status_code, 200)
         self.assertEqual(set(res.data), set(DEFAULTS))
-        self.assertEqual(res.data["electricity_rate_per_kwh"]["value"], "8.00")
+        self.assertEqual(res.data["packing_cost"]["value"], "10.00")
+        self.assertNotIn("electricity_rate_per_kwh", res.data)  # the time-of-day tariff replaced it (P1.8)
         self.assertEqual((res.data["price_ending"]["kind"], res.data["price_ending"]["max"]), ("integer", "9"))
         self.assertIsNone(res.data["packing_cost"]["updated_by"])
 
     def test_owner_updates_several_keys(self):
-        res = self.patch({"electricity_rate_per_kwh": "8.5", "profit_pct": 35, "lithophane_return_window_days": "10"})
+        res = self.patch({"packing_cost": "8.5", "profit_pct": 35, "lithophane_return_window_days": "10"})
         self.assertEqual(res.status_code, 200, res.data)
-        self.assertEqual(res.data["electricity_rate_per_kwh"]["value"], "8.50")
+        self.assertEqual(res.data["packing_cost"]["value"], "8.50")
         self.assertEqual(res.data["profit_pct"]["value"], "35.00")
         self.assertEqual(res.data["lithophane_return_window_days"]["value"], "10")
         self.assertEqual(res.data["profit_pct"]["updated_by"], "owner")
-        row = AuditLog.objects.get(table_name="core_setting", row_id="electricity_rate_per_kwh")
-        self.assertEqual((row.before_json, row.after_json), ({"value": "8.00"}, {"value": "8.50"}))
+        row = AuditLog.objects.get(table_name="core_setting", row_id="packing_cost")
+        self.assertEqual((row.before_json, row.after_json), ({"value": "10.00"}, {"value": "8.50"}))
         self.assertEqual(row.actor, self.users["Owner"])
         # the same value again writes nothing
-        self.patch({"electricity_rate_per_kwh": "8.50"})
-        self.assertEqual(AuditLog.objects.filter(row_id="electricity_rate_per_kwh").count(), 1)
+        self.patch({"packing_cost": "8.50"})
+        self.assertEqual(AuditLog.objects.filter(row_id="packing_cost").count(), 1)
         # a value equal to the default is not stored when nothing was stored before
         self.patch({"gst_on_fees_pct": "18"})
         self.assertFalse(Setting.objects.filter(key="gst_on_fees_pct").exists())
@@ -49,12 +50,13 @@ class SettingsApiTests(APITestCase):
 
     def test_bad_values_are_400_and_nothing_is_saved(self):
         res = self.patch({
-            "packing_cost": "12", "colour_of_sky": "blue", "electricity_rate_per_kwh": "cheap",
+            "packing_cost": "12", "colour_of_sky": "blue", "electricity_rate_per_kwh": "8", "profit_pct": "cheap",
             "channel_stock_buffer": "1.5", "gst_on_fees_pct": "101", "price_ending": True,
         })
         self.assertEqual((res.status_code, res.data["error"]["code"]), (400, "validation_error"))
         self.assertEqual(set(res.data["error"]["fields"]), {
-            "colour_of_sky", "electricity_rate_per_kwh", "channel_stock_buffer", "gst_on_fees_pct", "price_ending",
+            "colour_of_sky", "electricity_rate_per_kwh", "profit_pct", "channel_stock_buffer", "gst_on_fees_pct",
+            "price_ending",
         })
         self.assertFalse(Setting.objects.exists())
         for big in ("1e999999999", "9" * 40):
@@ -73,19 +75,3 @@ class SettingsApiTests(APITestCase):
             self.assertEqual(self.patch({"packing_cost": "1"}).status_code, 403, role)
         self.client.force_authenticate(None)
         self.assertEqual(self.client.get(URL).status_code, 401)
-
-    def test_new_rate_used_by_next_start_not_by_started_batch(self):
-        from apps.production import services as production
-
-        owner, printer, product = self.users["Owner"], make_printer(), make_product()
-        started = production.start_batch(
-            actor=owner, batch_id=production.plan_batch(actor=owner, printer=printer, product=product, qty_planned=2).pk
-        )
-        self.assertEqual(started.electricity_rate, Decimal("8.00"))
-        self.assertEqual(self.patch({"electricity_rate_per_kwh": "10"}).status_code, 200)
-        production.finish_batch(actor=owner, batch_id=started.pk, ended_at=started.started_at + timedelta(hours=2),
-                                spools=[{"spool": make_spool(), "grams_used": Decimal("10")}])
-        started.refresh_from_db()
-        self.assertEqual(started.electricity_rate, Decimal("8.00"))  # its own snapshot
-        nxt = production.plan_batch(actor=owner, printer=make_printer("A1-02"), product=product, qty_planned=1)
-        self.assertEqual(production.start_batch(actor=owner, batch_id=nxt.pk).electricity_rate, Decimal("10.00"))

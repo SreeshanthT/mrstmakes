@@ -84,13 +84,14 @@ class LithophaneUnitSerializer(serializers.ModelSerializer):
 
     order = serializers.IntegerField(source="order_item.order_id", read_only=True)
     order_no = serializers.CharField(source="order_item.order.order_no", read_only=True)
+    product = serializers.IntegerField(source="order_item.product_id", read_only=True)
     has_photo = serializers.SerializerMethodField()
     has_preview = serializers.SerializerMethodField()
 
     class Meta:
         model = LithophaneUnit
         fields = [
-            "id", "unit_code", "order", "order_no", "order_item", "status", "size", "consent_at", "approved_at",
+            "id", "unit_code", "order", "order_no", "order_item", "product", "status", "size", "consent_at", "approved_at",
             "batch", "has_photo", "has_preview", "photo_deleted_at", "created_at", "updated_at",
         ]
         read_only_fields = fields

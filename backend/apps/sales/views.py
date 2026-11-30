@@ -4,7 +4,7 @@ from rest_framework.response import Response
 
 from apps.core.idempotency import idempotent
 
-from apps.core.permissions import ANY, OWNER, PACKING, SUPPORT
+from apps.core.permissions import VIEW_COSTS, crud_perms
 from apps.core.viewsets import NoDeleteViewSet
 
 from . import services
@@ -24,7 +24,7 @@ class ChannelViewSet(NoDeleteViewSet):
     queryset = Channel.objects.order_by("code")
     serializer_class = ChannelSerializer
     search_fields = ["code"]
-    roles_by_action = {"*": {OWNER}}
+    perms_by_action = crud_perms("sales", "channel")
 
     def perform_create(self, serializer):
         serializer.instance = services.create_channel(actor=self.request.user, **serializer.validated_data)
@@ -39,7 +39,10 @@ class ListingViewSet(NoDeleteViewSet):
     queryset = ChannelListing.objects.select_related("product", "channel").order_by("product__sku", "channel__code")
     serializer_class = ListingSerializer
     search_fields = ["product__sku", "product__name", "external_id"]
-    roles_by_action = {"*": {OWNER}}
+    perms_by_action = {
+        **crud_perms("sales", "channellisting"), "mark_pushed": "sales.change_channellisting",
+        "price_suggestion": ("sales.view_channellisting", VIEW_COSTS),
+    }
 
     def get_queryset(self):
         qs = super().get_queryset()
@@ -122,7 +125,7 @@ class CustomerViewSet(NoDeleteViewSet):
     queryset = Customer.objects.order_by("name", "id")
     serializer_class = CustomerSerializer
     search_fields = ["name", "phone", "email"]
-    roles_by_action = {"*": {OWNER, SUPPORT}}
+    perms_by_action = crud_perms("sales", "customer")
 
     def perform_create(self, serializer):
         serializer.instance = services.create_customer(actor=self.request.user, **serializer.validated_data)
@@ -139,9 +142,9 @@ class OrderViewSet(
     # No update or delete: order status changes only through actions (confirm, cancel, ship).
     queryset = SalesOrder.objects.select_related("channel", "customer").order_by("-placed_at", "-id")
     search_fields = ["order_no", "channel_order_ref", "customer__name"]
-    roles_by_action = {
-        "list": ANY, "retrieve": ANY, "create": {OWNER, SUPPORT}, "confirm": {OWNER, SUPPORT}, "cancel": {OWNER, SUPPORT},
-        "ship": {OWNER, PACKING},
+    perms_by_action = {
+        **crud_perms("sales", "salesorder", read_only=True), "create": "sales.add_salesorder",
+        "confirm": "sales.confirm_salesorder", "cancel": "sales.cancel_salesorder", "ship": "sales.ship_salesorder",
     }
 
     def get_serializer_class(self):
@@ -163,13 +166,13 @@ class OrderViewSet(
         data = OrderCreateSerializer(data=request.data)
         data.is_valid(raise_exception=True)
         order = services.create_order(actor=request.user, **data.validated_data)
-        return Response(OrderDetailSerializer(order).data, status=201)
+        return Response(OrderDetailSerializer(order, context=self.get_serializer_context()).data, status=201)
 
     def _detail(self, order):
         order = SalesOrder.objects.select_related("channel", "customer").prefetch_related("items__product").get(
             pk=order.pk
         )
-        return Response(OrderDetailSerializer(order).data)
+        return Response(OrderDetailSerializer(order, context=self.get_serializer_context()).data)
 
     @action(detail=True, methods=["post"])
     @idempotent

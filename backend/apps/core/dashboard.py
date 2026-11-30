@@ -1,6 +1,7 @@
 """Read-only figures for GET /dashboard/: what to print, pack and reorder (docs/01 "Reorder signal").
 
-Each role gets only the sections it works with; cost figures are for the Owner only (docs/03).
+Each section needs a permission, so a role sees only what it works with; cost figures need
+core.view_costs (docs/03).
 """
 from datetime import timedelta
 from decimal import Decimal
@@ -8,26 +9,33 @@ from decimal import Decimal
 from django.db.models import Count, DecimalField, F, OuterRef, Subquery, Sum
 from django.utils import timezone
 
-from .permissions import OWNER, PACKING, PRODUCTION, SUPPORT
+from .permissions import VIEW_COSTS
 
 REJECT_WINDOW = timedelta(days=30)
 
-SECTIONS_BY_ROLE = {
-    OWNER: ("printing_now", "printers", "orders_by_status", "ready_to_pack", "low_stock", "low_spools",
-            "reject_rate", "stock_value", "ledger"),
-    PRODUCTION: ("printing_now", "printers", "low_stock", "low_spools", "reject_rate", "ledger"),
-    PACKING: ("orders_by_status", "ready_to_pack"),
-    SUPPORT: ("orders_by_status",),
+# the permission each section needs, in answer order
+SECTION_PERMS = {
+    "printing_now": "production.view_printbatch",
+    "printers": "production.view_printbatch",
+    "orders_by_status": "sales.view_salesorder",
+    "ready_to_pack": "sales.ship_salesorder",  # the packing queue
+    "low_stock": "production.view_printbatch",
+    "low_spools": "production.view_printbatch",
+    "reject_rate": "production.view_printbatch",
+    "stock_value": VIEW_COSTS,
+    "waste": VIEW_COSTS,
+    "ledger": "production.view_printbatch",
 }
 
 
 def printing_now():
-    from apps.production.models import PrintBatch
+    """One row per print running now (a run that is printing), with its batch."""
+    from apps.production.models import PrintRun
 
-    batches = (PrintBatch.objects.filter(status=PrintBatch.Status.PRINTING)
-               .select_related("printer", "product").order_by("started_at", "id"))
-    return [{"batch": b.batch_no, "printer": b.printer.code, "product": b.product.sku, "qty": b.qty_planned,
-             "started_at": b.started_at} for b in batches]
+    runs = (PrintRun.objects.filter(status=PrintRun.Status.PRINTING)
+            .select_related("printer", "batch__product").order_by("started_at", "id"))
+    return [{"id": r.batch_id, "batch": r.batch.batch_no, "printer": r.printer.code, "product": r.batch.product.sku,
+             "qty": r.batch.qty_planned, "started_at": r.started_at} for r in runs]
 
 
 def printers():
@@ -100,12 +108,17 @@ def low_spools():
 
 
 def reject_rate(now=None):
-    from apps.production.models import PrintBatch
+    """Rejected pieces per printer, over the QC'd runs that ended in the window (in pieces, by the run's
+    printer)."""
+    from apps.production.models import PrintRunLine
 
     since = (now or timezone.now()) - REJECT_WINDOW
-    rows = (PrintBatch.objects.filter(status=PrintBatch.Status.QC_DONE, ended_at__gte=since)
-            .values("printer__code").annotate(batches=Count("id"), good=Sum("qty_good"), rejected=Sum("qty_rejected"))
-            .order_by("printer__code"))
+    totals: dict = {}
+    for r in (PrintRunLine.objects.filter(run__status="qc_done", run__ended_at__gte=since)
+              .values(printer__code=F("run__printer__code"))
+              .annotate(batches=Count("run__batch", distinct=True), good=Sum("qty_good"), rejected=Sum("qty_rejected"))):
+        totals[r["printer__code"]] = r
+    rows = [totals[k] for k in sorted(totals)]
     result = []
     for r in rows:
         total = (r["good"] or 0) + (r["rejected"] or 0)
@@ -129,11 +142,21 @@ def stock_value():
     return str(Decimal(total).quantize(Decimal("0.01")))
 
 
-def dashboard_for(role) -> dict:
-    sections = SECTIONS_BY_ROLE.get(role, ())
+def waste():
+    """This month's waste: its total, the print cost and the share (docs/06)."""
+    from apps.production.services import waste_report
+
+    today = timezone.localdate()
+    report = waste_report(today.replace(day=1), today)
+    return {"from": report["from"], "total": report["total"], "print_cost": report["print_cost"],
+            "share_pct": report["share_pct"]}
+
+
+def dashboard_for(user) -> dict:
+    with_cost = user.has_perm(VIEW_COSTS)
     builders = {
         "printing_now": printing_now, "printers": printers, "orders_by_status": orders_by_status,
-        "ready_to_pack": ready_to_pack, "low_stock": lambda: low_stock(with_cost=role == OWNER),
-        "low_spools": low_spools, "reject_rate": reject_rate, "stock_value": stock_value, "ledger": ledger,
+        "ready_to_pack": ready_to_pack, "low_stock": lambda: low_stock(with_cost=with_cost),
+        "low_spools": low_spools, "reject_rate": reject_rate, "stock_value": stock_value, "ledger": ledger, "waste": waste,
     }
-    return {"role": role, **{name: builders[name]() for name in sections}}
+    return {name: builders[name]() for name, perm in SECTION_PERMS.items() if user.has_perm(perm)}
