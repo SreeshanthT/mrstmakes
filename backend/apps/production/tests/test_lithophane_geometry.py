@@ -17,7 +17,8 @@ FIXTURES = Path(__file__).parent / "fixtures" / "lithophane"
 
 def png(array, mode="L", exif=None) -> bytes:
     out = io.BytesIO()
-    img = Image.fromarray(np.asarray(array, dtype=np.uint8), mode)
+    img = Image.fromarray(np.asarray(array, dtype=np.uint8))  # uint8: 2-D is L, 3 channels RGB, 4 RGBA
+    assert img.mode == mode, img.mode
     if exif is not None:
         img.save(out, "JPEG", exif=exif)
     else:
@@ -149,7 +150,7 @@ class SelfReviewEdgeCaseTests(SimpleTestCase):
     def test_sixteen_bit_photos_are_scaled_not_clipped(self):
         ramp = np.tile(np.linspace(0, 65535, 100), (100, 1)).astype(np.uint16)
         out = io.BytesIO()
-        Image.fromarray(ramp, "I;16").save(out, "PNG")
+        Image.fromarray(ramp).save(out, "PNG")  # uint16 -> mode I;16 (passing the mode is rejected by some Pillow versions)
         p = LithophaneParams(width_mm=50, height_mm=50, border_mm=0)
         hm = geo.heightmap(out.getvalue(), p, mm_per_px=1)
         self.assertAlmostEqual(float(hm[25, 0]), 3.0, delta=0.05)  # black end

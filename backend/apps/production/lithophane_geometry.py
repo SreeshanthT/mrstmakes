@@ -158,7 +158,7 @@ def _to_gray(img: Image.Image) -> Image.Image:
     photos are scaled down, not clipped, as a browser canvas does."""
     if img.mode in ("I;16", "I;16L", "I;16B", "I;16N", "I"):
         a = np.asarray(img, dtype=np.float64) / 257.0
-        return Image.fromarray(np.clip(np.rint(a), 0, 255).astype(np.uint8), "L")
+        return Image.fromarray(np.clip(np.rint(a), 0, 255).astype(np.uint8))  # 2-D uint8 is mode L
     if img.mode == "F":
         raise GeometryError("Floating-point images are not supported.")
     if img.mode in ("RGBA", "LA", "PA", "RGBa", "La") or "transparency" in img.info:
