@@ -414,7 +414,7 @@ Customer photos are personal data (DPDP Act 2023): they are kept only as long as
 
 Check constraints: a valid status; amounts and prices not negative; `ready` and `ordered` need the three final figures; `ordered` needs `price_accepted_at` and `consent_at`; `failed` needs a `failure_reason`.
 
-Privacy (DPDP Act 2023): a quote that never becomes an order is deleted with its photo, preview, model and sliced file when it **expires** (7 days), by a nightly job. When a quote is ordered, its photo belongs to the lithophane unit and follows the unit's retention rule above. Django admin shows quotes read-only and never shows the storage keys.
+Privacy (DPDP Act 2023): a quote that never becomes an order is deleted with its photo, preview, model and sliced file when it **expires** (7 days), by the nightly `purge_store_quotes` (04:15 IST), once an upload link handed out before expiry can no longer be live (`STORAGE_LINK_SECONDS` later): every stored key and every key an upload link could have written is deleted, the keys are blanked, the quote is `expired`, and an audit row is written. Each quote has its own transaction; a file that cannot be deleted keeps its keys, raises an Owner alert and is retried the next night. When a quote is ordered, its photo belongs to the lithophane unit and follows the unit's retention rule above. Django admin shows quotes read-only and never shows the storage keys.
 
 ### Lithophane geometry
 

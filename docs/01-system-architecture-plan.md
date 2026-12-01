@@ -171,7 +171,7 @@ Other items to confirm with a CA or advisor (this is not legal advice):
 - GST registration and invoicing, which marketplaces normally require.
 - Packaged-goods labelling (Legal Metrology): name, quantity, price, maker address.
 - Trademark filing in the classes already identified (28, 20, 9).
-- Customer photos for lithophanes are personal data: keep them private, ask for consent, delete after the order, and check duties under India's Digital Personal Data Protection Act, 2023.
+- Customer photos for lithophanes are personal data: keep them private, ask for consent, delete after the order, and check duties under India's Digital Personal Data Protection Act, 2023. Web quotes that are never paid are deleted with every file made from the photo when they expire (7 days), by a nightly job; paid ones follow the order's photo rule (docs/05).
 
 ## Roadmap
 
