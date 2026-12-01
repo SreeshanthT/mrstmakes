@@ -31,3 +31,18 @@ elif [ -n "${CI:-}" ]; then
 else
   echo "npm not found: skipping the admin panel checks"
 fi
+
+# Store (React, the customer-facing lithophane store): typecheck, lint, tests, build
+cd "$root/store"
+if command -v npm >/dev/null 2>&1; then
+  npm ci --no-audit --no-fund
+  npm run typecheck
+  npm run lint
+  npm test
+  npm run build
+elif [ -n "${CI:-}" ]; then
+  echo "npm is required in CI to check the store" >&2
+  exit 1
+else
+  echo "npm not found: skipping the store checks"
+fi
