@@ -466,3 +466,91 @@ def _fail(quote_id, reason: str) -> str:
     logging.getLogger("apps.core.alerts").error("Owner alert: store quote %s could not be sliced: %s",
                                                 quote.token, reason)
     return "failed"
+
+
+# ---- polling and accepting (docs/06 "GET /store/lithophane/quotes/{token}/") -------------------------------
+
+STUCK_MINUTES = 30  # a slice that has not finished by now never will: the worker died or never got the task
+FAILED_MESSAGE = "We could not prepare this photo. Please try another photo, or contact us."
+
+
+def _locked_quote(token):
+    from rest_framework.exceptions import NotFound
+
+    from .models import LithophaneQuote
+
+    quote = LithophaneQuote.objects.select_for_update().select_related("size").filter(token=token).first()
+    if quote is None:
+        raise NotFound("Quote not found.")
+    return quote
+
+
+def _refresh_state(quote) -> None:
+    """Lazy state changes on read (the nightly purge does the same): past its expiry a quote that was never
+    ordered is `expired`; a slice running far too long is `failed` and the Owner is told."""
+    import datetime
+
+    from django.utils import timezone
+
+    from .models import LithophaneQuote
+
+    S = LithophaneQuote.Status
+    now = timezone.now()
+    if quote.status == S.SLICING and quote.updated_at <= now - datetime.timedelta(minutes=STUCK_MINUTES):
+        quote.status, quote.failure_reason = S.FAILED, "The slice did not finish."
+        quote.save(update_fields=["status", "failure_reason", "updated_at"])
+        logging.getLogger("apps.core.alerts").error(
+            "Owner alert: store quote %s was slicing for over %s minutes; is the slicer worker running?",
+            quote.token, STUCK_MINUTES)
+    if quote.status in (S.AWAITING_UPLOAD, S.SLICING, S.READY, S.FAILED) and quote.expires_at <= now:
+        quote.status = S.EXPIRED
+        quote.save(update_fields=["status", "updated_at"])
+
+
+def quote_view(quote) -> dict:
+    """What a customer may see of a quote: no storage keys, costs or failure reasons."""
+    from apps.core import storage
+
+    from .models import LithophaneQuote
+
+    S = LithophaneQuote.Status
+    live = quote.status not in (S.EXPIRED, S.FAILED)
+    return {
+        "token": quote.token, "status": quote.status,
+        "size": {"id": quote.size_id, "name": quote.size.name},
+        "est_price": quote.est_price, "final_price": quote.final_price if quote.status in (S.READY, S.ORDERED) else None,
+        "needs_acceptance": quote.status == S.READY and quote.price_accepted_at is None,
+        "expires_at": quote.expires_at,
+        "preview_url": storage.download_url(quote.preview_key, 300) if live and quote.preview_key else None,
+        "message": FAILED_MESSAGE if quote.status == S.FAILED else "",
+    }
+
+
+def read_quote(token) -> dict:
+    from django.db import transaction
+
+    with transaction.atomic():
+        quote = _locked_quote(token)
+        _refresh_state(quote)
+    return quote_view(quote)
+
+
+def accept_quote(token) -> dict:
+    """The customer accepts the final price (needed when it is more than 10 % above the estimate)."""
+    from django.db import transaction
+    from django.utils import timezone
+
+    from .models import LithophaneQuote
+
+    with transaction.atomic():
+        quote = _locked_quote(token)
+        _refresh_state(quote)
+        if quote.status == LithophaneQuote.Status.EXPIRED:
+            raise DomainError("quote_expired", "This quote has expired; start a new one", {"status": quote.status})
+        if quote.status != LithophaneQuote.Status.READY:
+            raise DomainError("wrong_status", f"This quote is {quote.status}; there is no price to accept yet",
+                              {"status": quote.status})
+        if quote.price_accepted_at is None:
+            quote.price_accepted_at = timezone.now()
+            quote.save(update_fields=["price_accepted_at", "updated_at"])
+    return quote_view(quote)
