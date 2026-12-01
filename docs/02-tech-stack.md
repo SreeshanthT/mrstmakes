@@ -39,7 +39,7 @@ The phase-2 store is our own build and starts with lithophanes (docs/01, "Store:
 | Store backend | A `store` Django app with public endpoints | A thin public layer; rules stay in the other apps' services |
 | Model maths | numpy, Pillow, numpy-stl | Builds the lithophane heightmap and STL on the server, matching the preview |
 | Slicer | OrcaSlicer CLI in a Docker image, with our A1, PLA and lithophane profiles | Gives the real print time and grams for the quote; the sliced `.3mf` can go straight to the printer |
-| Payments | Razorpay (UPI, cards, netbanking), signed webhook | Card details never touch our system |
+| Payments | Razorpay (UPI, cards, netbanking), signed webhook | Card details never touch our system. Client in `backend/apps/sales/payments/` (Orders API over HTTPS, HMAC-SHA256 webhook and checkout signatures); a fake gateway for development. Env: `PAYMENT_GATEWAY`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` (backend/README.md) |
 | Bot check | Cloudflare Turnstile on quote and order creation | Slicing costs CPU, so anonymous callers are rate-limited and checked |
 
 - **Pricing:** the browser shows an instant estimate (the server prices the model's volume with a fitted formula), then the worker slices the real model and fixes the final price before payment.

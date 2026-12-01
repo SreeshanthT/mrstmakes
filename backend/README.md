@@ -61,6 +61,8 @@ The store's browser uploads quote photos straight to the bucket, so the bucket n
 
 Without a bucket, upload and download links point at `MEDIA_URL/<key>?token=...` on this server. The token is signed, names the key, the method (GET or PUT) and the upload Content-Type, and expires like a presigned URL.
 
+Online payments go through `apps/sales/payments/`: `PAYMENT_GATEWAY` picks the client (default `fake`, which takes no money; `razorpay` in production), with `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` (API keys, Razorpay dashboard → Settings → API keys) and `RAZORPAY_WEBHOOK_SECRET` (the secret typed in when adding the webhook). `PAYMENT_FAKE_FAIL=1` makes the fake gateway fail so the 502 `payment_unavailable` path can be tried. The fake gateway is refused when `DJANGO_DEBUG=0` unless `PAYMENT_ALLOW_FAKE=1`. Only gateway ids are stored, never card or UPI details.
+
 Shipping goes through `apps/fulfilment/carriers/`: `SHIPPING_CARRIER` picks the aggregator client (default `fake`, which needs no account), `SHIPPING_WEBHOOK_SECRET` verifies tracking webhooks, and `SHIPPING_FAKE_FAIL=1` makes the fake carrier fail so the 502 path can be tried. The fake carrier is refused when `DJANGO_DEBUG=0` unless `SHIPPING_ALLOW_FAKE=1`, so production cannot silently book fake labels or accept webhooks signed with the development secret.
 
 Background jobs use Celery with Redis. Without `CELERY_BROKER_URL` every task runs inline (tests, CI, plain `runserver`). With Redis:
