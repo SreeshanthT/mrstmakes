@@ -16,10 +16,12 @@ class ApiTestCase(APITestCase):
 
 
 class SeedChannelsTests(APITestCase):
-    def test_migration_creates_phase_1_channels(self):
+    def test_migrations_create_the_channels(self):
         kinds = dict(Channel.objects.values_list("code", "kind"))
-        self.assertEqual(kinds, {"amazon": "marketplace", "flipkart": "marketplace", "whatsapp": "whatsapp"})
-        self.assertFalse(Channel.objects.exclude(commission_pct=0).exists())
+        self.assertEqual(kinds, {"amazon": "marketplace", "flipkart": "marketplace", "whatsapp": "whatsapp",
+                                 "website": "store"})
+        # the marketplaces start at 0 % (set in Channels); the website starts at Razorpay's fee
+        self.assertEqual(list(Channel.objects.exclude(commission_pct=0).values_list("code", flat=True)), ["website"])
 
 
 class ChannelApiTests(ApiTestCase):

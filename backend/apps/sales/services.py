@@ -431,7 +431,7 @@ def price_from_estimate(*, grams, minutes, printer, cost_per_kg, channel, extras
 
 
 def quote_price(*, grams, minutes, extras=Decimal(0)) -> dict:
-    """The price of a store quote (a made-to-order lithophane) priced now, on the active store channel and
+    """The price of a store quote (a made-to-order lithophane) priced now, on the active Website channel and
     the printer set in `store_pricing_printer`, with filament at `lithophane_cost_per_kg`. 409
     store_not_configured when either is missing."""
     from apps.catalog.models import Printer
@@ -442,9 +442,9 @@ def quote_price(*, grams, minutes, extras=Decimal(0)) -> dict:
     if printer is None:
         raise DomainError("store_not_configured", "Choose the printer that prices store quotes in Settings",
                           {"key": "store_pricing_printer"})
-    channel = Channel.objects.filter(kind=Channel.Kind.STORE, active=True).order_by("pk").first()
+    channel = Channel.objects.filter(code="website", active=True).first()
     if channel is None:
-        raise DomainError("store_not_configured", "No active store channel exists", {"channel": None})
+        raise DomainError("store_not_configured", "The Website channel is missing or inactive", {"channel": "website"})
     return price_from_estimate(grams=grams, minutes=minutes, printer=printer,
                                cost_per_kg=_setting("lithophane_cost_per_kg"), channel=channel, extras=extras)
 

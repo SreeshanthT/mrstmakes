@@ -1,3 +1,5 @@
+import uuid
+
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
@@ -83,6 +85,12 @@ class SalesOrder(TimeStamped):
     total = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     payment_status = models.CharField(max_length=10, choices=Payment.choices, default=Payment.PENDING)
     placed_at = models.DateTimeField()
+    # online payment (the own store, Razorpay): the gateway's order id, its payment id, and when it was paid
+    payment_ref = models.CharField(max_length=64, blank=True)
+    payment_id = models.CharField(max_length=64, blank=True)
+    paid_at = models.DateTimeField(null=True, blank=True)
+    # the customer's link to the order status page; never the order number, which is guessable
+    public_token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
 
     class Meta:
         permissions = [("confirm_salesorder", "Can confirm sales orders"), ("cancel_salesorder", "Can cancel sales orders"),
@@ -103,6 +111,8 @@ class SalesOrder(TimeStamped):
                 condition=models.Q(payment_status__in=["pending", "paid", "refunded", "cod"]),
                 name="order_payment_valid",
             ),
+            models.UniqueConstraint(fields=["payment_ref"], condition=~models.Q(payment_ref=""),
+                                    name="order_payment_ref_unique"),
         ]
 
     def __str__(self):
@@ -116,6 +126,9 @@ class OrderItem(TimeStamped):
     unit_price = models.DecimalField(max_digits=12, decimal_places=2)  # snapshot
     gst_rate = models.DecimalField(max_digits=5, decimal_places=2, default=0)  # snapshot
     unit_cost = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)  # set at ship time
+    # an item bought from a web quote (the own store): its photo, model and sliced file
+    store_quote = models.ForeignKey("store.LithophaneQuote", null=True, blank=True, on_delete=models.PROTECT,
+                                    related_name="order_items")
 
     class Meta:
         constraints = [models.CheckConstraint(condition=models.Q(qty__gt=0), name="order_item_qty_positive")]

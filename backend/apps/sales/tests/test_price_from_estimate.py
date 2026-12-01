@@ -23,7 +23,7 @@ class PriceFromEstimateTests(TestCase):
         # docs/05 printer: (30,000 + 6,000 - 6,000) / 5,000 h = 6.00 per hour
         self.printer = make_printer("A1-09", watts=100, purchase_cost=Decimal("30000"),
                                     parts_budget=Decimal("6000"), resale_value=Decimal("6000"), life_hours=5000)
-        self.website = Channel.objects.create(code="website", kind=Channel.Kind.STORE, commission_pct=Decimal("2"))
+        self.website = Channel.objects.update_or_create(code="website", defaults={"kind": Channel.Kind.STORE, "commission_pct": Decimal("2")})[0]
         # a fixed moment on the seeded 8/kWh whole-day tariff
         self.at = timezone.make_aware(datetime.datetime(2026, 12, 1, 10, 0))
 

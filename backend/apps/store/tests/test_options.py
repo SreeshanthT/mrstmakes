@@ -31,7 +31,7 @@ class OptionsTests(APITestCase):
                                               tracking_level="unit")
         self.printer = make_printer("A1-05", purchase_cost=Decimal("30000"), parts_budget=Decimal("6000"),
                                     resale_value=Decimal("6000"), life_hours=5000)
-        Channel.objects.create(code="website", kind=Channel.Kind.STORE, commission_pct=Decimal("2"))
+        Channel.objects.update_or_create(code="website", defaults={"kind": Channel.Kind.STORE, "commission_pct": Decimal("2")})[0]
         set_settings({"store_pricing_printer": str(self.printer.pk), "lithophane_turnaround_days": "5"})
         self.a5 = catalog.create_size(actor=None, name="15 x 20 cm", width_mm=Decimal("150"),
                                       height_mm=Decimal("200"), product=self.product, addon_name="Wooden stand",

@@ -298,10 +298,12 @@ A nightly check recomputes each lot (product and part lots) from its movements a
 
 | Column | Type | Notes |
 |---|---|---|
-| code | text, unique | `amazon`, `flipkart`, `whatsapp`, `store` |
+| code | text, unique | `amazon`, `flipkart`, `whatsapp`, `website` (the own store) |
 | kind | text | `marketplace`, `store`, `whatsapp` |
 | commission_pct | numeric(5,2) | 0 to 100 (validated on the model, so the API and the admin share the rule); used in the cost and price calculation |
 | active | boolean | |
+
+The migrations seed `amazon`, `flipkart` and `whatsapp` at 0 %, and `website` (kind `store`) at 2 %, Razorpay's standard fee; all are editable in Channels.
 
 **channel_listing**
 
@@ -336,6 +338,10 @@ Customers are separate from staff logins. A store account, if added in phase 2, 
 | subtotal, shipping_fee, gst_amount, total | numeric(12,2) | |
 | payment_status | text | `pending`, `paid`, `refunded`, `cod` |
 | placed_at | timestamptz | |
+| payment_ref | text | Online payments (website): the Razorpay order id. Unique when set; blank for other orders |
+| payment_id | text | The Razorpay payment id, once paid |
+| paid_at | timestamptz, nullable | When the online payment was captured |
+| public_token | uuid, unique | The customer's link to the order status page; never the guessable order number |
 
 **order_item**
 
@@ -346,6 +352,7 @@ Customers are separate from staff logins. A store account, if added in phase 2, 
 | unit_price | numeric(12,2) | Snapshot at order time |
 | gst_rate | numeric(5,2) | Snapshot |
 | unit_cost | numeric(12,2) | Snapshot at ship time, for margin reports: from the lot for stock items; for made-to-order (lithophane) items, the average cost per good unit of the batches that printed their units. A failed print that was reprinted stays a cost of its own batch, not of the shipped unit |
+| store_quote_id | FK, nullable | The `lithophane_quote` the item was bought from (website); kept while the order exists |
 
 Order numbers are `MST-<n>`, sequential from `MST-10001`. A WhatsApp order entered without a reference uses its order number as `channel_order_ref`.
 
@@ -391,6 +398,8 @@ On confirm, a custom (unit-tracked) item gets one `lithophane_unit` per qty, sta
 | status | text | `awaiting_photo`, `preview_sent`, `approved`, `printing`, `qc_done`, `rejected` |
 | batch_id | FK, nullable | Batch that printed it |
 | photo_deleted_at | timestamptz | Photo is deleted after delivery and the return window |
+| quote_id | FK, nullable | The `lithophane_quote` of a website order: its model and sliced file |
+| params | jsonb | A copy of the quote's params (crop, brightness, contrast) as the customer set them on the website; empty for WhatsApp orders |
 
 Customer photos are personal data (DPDP Act 2023): they are kept only as long as the order needs them. A nightly job (`purge_lithophane_photos`, 04:00 IST; also a management command) deletes the photo **and the preview made from it** and stamps `photo_deleted_at`: for a cancelled order right away; for a delivered order (even one returned later) `lithophane_return_window_days` (setting, default 7) after the delivery; for an order that was never delivered because every parcel came back or was lost (RTO or lost, whether recorded by staff or only by the carrier webhook), one window after the last parcel reached that state. A setting that is not a whole number of days raises an Owner alert and the default is used, so photos are never kept by mistake. A file that cannot be deleted raises an Owner alert and is retried the next night.
 
@@ -564,7 +573,7 @@ Other store settings: `lithophane_cost_per_kg` (filament price for quotes), `sto
 
 A quote is priced with `sales.services.quote_price(grams, minutes, extras)`:
 - **Inputs:** `price_from_estimate` (next section) on the active `store` channel, with the printer in `store_pricing_printer` (its watts and wear) and filament at `lithophane_cost_per_kg`, priced as if printing started now.
-- **Not configured:** a missing or inactive printer, or no active store channel, gives `409 store_not_configured`. One store channel is expected (the Website channel, #173); if several are active, the oldest prices quotes.
+- **Not configured:** a missing or inactive printer, or a missing or inactive `website` channel, gives `409 store_not_configured`. Quotes are priced on that channel's commission, whatever other store channels exist.
 - **Final quote:** the same function prices it from the real slice's grams and minutes.
 
 ### Price from an estimate (store quotes)
@@ -605,7 +614,7 @@ Example with parts: a run printing 4 Heads of 20 g and 8 Legs of 5 g costs 60.00
 |---|---|
 | product | sku |
 | print_batch | batch_no |
-| sales_order | order_no; and (channel_id, channel_order_ref) |
+| sales_order | order_no; (channel_id, channel_order_ref); public_token; payment_ref when not blank |
 | channel_listing | (product_id, channel_id) |
 | shipment | awb |
 | lithophane_unit | unit_code |

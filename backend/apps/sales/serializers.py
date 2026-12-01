@@ -109,7 +109,8 @@ class OrderItemSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = OrderItem
-        fields = ["id", "product", "sku", "qty", "unit_price", "gst_rate", "unit_cost"]
+        fields = ["id", "product", "sku", "qty", "unit_price", "gst_rate", "unit_cost", "store_quote"]
+        read_only_fields = ["store_quote"]  # set only by the website checkout
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
@@ -126,7 +127,7 @@ class OrderSerializer(serializers.ModelSerializer):
         model = SalesOrder
         fields = [
             "id", "order_no", "channel", "channel_code", "channel_order_ref", "customer", "customer_name",
-            "status", "subtotal", "shipping_fee", "gst_amount", "total", "payment_status", "placed_at",
+            "status", "subtotal", "shipping_fee", "gst_amount", "total", "payment_status", "placed_at", "paid_at",
             "created_at", "updated_at",
         ]
         read_only_fields = fields
@@ -137,7 +138,7 @@ class OrderDetailSerializer(OrderSerializer):
     shipments = serializers.SerializerMethodField()
 
     class Meta(OrderSerializer.Meta):
-        fields = OrderSerializer.Meta.fields + ["items", "shipments"]
+        fields = OrderSerializer.Meta.fields + ["payment_ref", "payment_id", "public_token", "items", "shipments"]
         read_only_fields = fields
 
     def get_shipments(self, order):
