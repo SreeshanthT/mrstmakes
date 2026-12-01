@@ -632,6 +632,11 @@ def apply_payment_event(payload: dict) -> str:
     audit.log(None, "update", "sales_salesorder", order.pk, before,
               {"payment_status": order.payment_status, "payment_id": payment_id})
 
+    if order.status != SalesOrder.Status.CANCELLED and order.channel.code == "website":
+        from apps.store.tasks import send_order_confirmation  # store imports sales: import late
+
+        order_pk = order.pk
+        transaction.on_commit(lambda: send_order_confirmation.delay(order_pk))
     if order.status == SalesOrder.Status.CANCELLED:
         photo = _keep_quote_photo(order)
         alerts.error("Owner alert: order %s was paid (%s) after it was cancelled; refund it in Razorpay or "
