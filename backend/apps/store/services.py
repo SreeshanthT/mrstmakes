@@ -363,10 +363,14 @@ def run_quote_slice(quote_id) -> str:
 
     from .models import LithophaneQuote
 
+    from django.utils import timezone
+
     with transaction.atomic():
         quote = LithophaneQuote.objects.select_for_update().select_related("size").filter(pk=quote_id).first()
         if quote is None or quote.status != LithophaneQuote.Status.SLICING:
             return "skipped"
+        quote.slice_started_at = timezone.now()  # time waiting in the queue does not count as stuck
+        quote.save(update_fields=["slice_started_at", "updated_at"])
     from apps.production.lithophane_geometry import GeometryError
     from apps.production.slicer import SliceFailed
 
@@ -466,3 +470,120 @@ def _fail(quote_id, reason: str) -> str:
     logging.getLogger("apps.core.alerts").error("Owner alert: store quote %s could not be sliced: %s",
                                                 quote.token, reason)
     return "failed"
+
+
+# ---- polling and accepting (docs/06 "GET /store/lithophane/quotes/{token}/") -------------------------------
+
+STUCK_MINUTES = 30  # a slice that has not finished by now never will: the worker died or never got the task
+FAILED_MESSAGE = "We could not prepare this photo. Please try another photo, or contact us."
+
+
+def _locked_quote(token):
+    from rest_framework.exceptions import NotFound
+
+    from .models import LithophaneQuote
+
+    quote = LithophaneQuote.objects.select_for_update().select_related("size").filter(token=token).first()
+    if quote is None:
+        raise NotFound("Quote not found.")
+    return quote
+
+
+QUEUE_HOURS = 6  # a quote queued this long without the worker starting it: the queue is not being served
+
+
+def _state_change(quote) -> tuple | None:
+    """What a read should change, or None: past its expiry a quote never ordered is `expired` (checked first:
+    an expired quote needs no alert); a slice the worker began over STUCK_MINUTES ago, or one never started
+    after QUEUE_HOURS, is `failed`, and the Owner is told. Time in the queue alone is not "stuck"."""
+    import datetime
+
+    from django.utils import timezone
+
+    from .models import LithophaneQuote
+
+    S = LithophaneQuote.Status
+    now = timezone.now()
+    if quote.status in (S.AWAITING_UPLOAD, S.SLICING, S.READY, S.FAILED) and quote.expires_at <= now:
+        return S.EXPIRED, ""
+    if quote.status == S.SLICING:
+        if quote.slice_started_at and quote.slice_started_at <= now - datetime.timedelta(minutes=STUCK_MINUTES):
+            return S.FAILED, "The slice did not finish."
+        if not quote.slice_started_at and quote.updated_at <= now - datetime.timedelta(hours=QUEUE_HOURS):
+            return S.FAILED, "The slicer never started this quote."
+    return None
+
+
+def _refresh_state(token):
+    """Read the quote; when its state must change, change it under a lock in its own committed transaction
+    (so a later refusal cannot roll it back), with the Owner alert sent once it is saved."""
+    from django.db import transaction
+    from rest_framework.exceptions import NotFound
+
+    from .models import LithophaneQuote
+
+    quote = LithophaneQuote.objects.select_related("size").filter(token=token).first()
+    if quote is None:
+        raise NotFound("Quote not found.")
+    if _state_change(quote) is None:
+        return quote
+    with transaction.atomic():
+        quote = _locked_quote(token)
+        change = _state_change(quote)  # again, under the lock
+        if change:
+            quote.status, reason = change
+            fields = ["status", "updated_at"]
+            if reason:
+                quote.failure_reason = reason
+                fields.append("failure_reason")
+                token_, why = quote.token, reason
+                transaction.on_commit(lambda: logging.getLogger("apps.core.alerts").error(
+                    "Owner alert: store quote %s failed: %s Is the slicer worker running?", token_, why))
+            quote.save(update_fields=fields)
+    return quote
+
+
+def quote_view(quote) -> dict:
+    """What a customer may see of a quote: no storage keys, costs or failure reasons."""
+    from apps.core import storage
+
+    from .models import LithophaneQuote
+
+    S = LithophaneQuote.Status
+    live = quote.status not in (S.EXPIRED, S.FAILED)
+    return {
+        "token": quote.token, "status": quote.status,
+        "size": {"id": quote.size_id, "name": quote.size.name},
+        "est_price": quote.est_price, "final_price": quote.final_price if quote.status in (S.READY, S.ORDERED) else None,
+        "needs_acceptance": quote.status == S.READY and quote.price_accepted_at is None,
+        "expires_at": quote.expires_at,
+        # before submit the preview may not be there yet; after it, it is sealed under checked/
+        "preview_url": (storage.download_url(quote.preview_key, 300)
+                        if live and quote.preview_key and quote.status != S.AWAITING_UPLOAD else None),
+        "message": FAILED_MESSAGE if quote.status == S.FAILED else "",
+    }
+
+
+def read_quote(token) -> dict:
+    return quote_view(_refresh_state(token))
+
+
+def accept_quote(token) -> dict:
+    """The customer accepts the final price (needed when it is more than 10 % above the estimate)."""
+    from django.db import transaction
+    from django.utils import timezone
+
+    from .models import LithophaneQuote
+
+    _refresh_state(token)  # committed on its own, so the refusal below cannot undo it
+    with transaction.atomic():
+        quote = _locked_quote(token)
+        if quote.status == LithophaneQuote.Status.EXPIRED:
+            raise DomainError("quote_expired", "This quote has expired; start a new one", {"status": quote.status})
+        if quote.status != LithophaneQuote.Status.READY:
+            raise DomainError("wrong_status", f"This quote is {quote.status}; there is no price to accept yet",
+                              {"status": quote.status})
+        if quote.price_accepted_at is None:
+            quote.price_accepted_at = timezone.now()
+            quote.save(update_fields=["price_accepted_at", "updated_at"])
+    return quote_view(quote)

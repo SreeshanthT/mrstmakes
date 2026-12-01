@@ -96,3 +96,20 @@ class QuoteCreatedSerializer(serializers.Serializer):
     preview_upload_url = serializers.CharField()
     est_price = serializers.DecimalField(max_digits=12, decimal_places=2)
     expires_at = serializers.DateTimeField()
+
+
+class QuoteSizeSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    name = serializers.CharField()
+
+
+class QuoteSerializer(serializers.Serializer):
+    token = serializers.UUIDField()
+    status = serializers.CharField()
+    size = QuoteSizeSerializer()
+    est_price = serializers.DecimalField(max_digits=12, decimal_places=2, allow_null=True)
+    final_price = serializers.DecimalField(max_digits=12, decimal_places=2, allow_null=True)
+    needs_acceptance = serializers.BooleanField()
+    expires_at = serializers.DateTimeField()
+    preview_url = serializers.CharField(allow_null=True)
+    message = serializers.CharField(allow_blank=True)

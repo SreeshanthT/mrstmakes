@@ -8,7 +8,7 @@ from apps.core.permissions import PublicStorePermission
 from . import services
 from .serializers import (
     EstimateRequestSerializer, EstimateSerializer, LithophaneOptionsSerializer, QuoteCreatedSerializer,
-    QuoteCreateSerializer,
+    QuoteCreateSerializer, QuoteSerializer,
 )
 
 
@@ -91,3 +91,19 @@ class QuoteUploadLinksView(PublicStoreView):
 
     def post(self, request, token):
         return Response(services.new_upload_links(token))
+
+
+class QuoteView(PublicStoreView):
+    """GET /store/lithophane/quotes/<token>/: the quote's state and price, as a customer may see it."""
+
+    def get(self, request, token):
+        return Response(QuoteSerializer(services.read_quote(token)).data)
+
+
+class QuoteAcceptView(PublicStoreView):
+    """POST /store/lithophane/quotes/<token>/accept/: the customer accepts the final price."""
+
+    throttle_scope = "store_quote_submit"
+
+    def post(self, request, token):
+        return Response(QuoteSerializer(services.accept_quote(token)).data)

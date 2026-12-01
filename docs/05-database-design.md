@@ -408,7 +408,8 @@ Customer photos are personal data (DPDP Act 2023): they are kept only as long as
 | status | text | `awaiting_upload`, `slicing`, `ready`, `failed`, `expired`, `ordered` |
 | failure_reason | text | Why slicing failed; for staff and logs only, never shown to the customer |
 | consent_at | timestamptz | The customer agreed to us using the photo for this order |
-| price_accepted_at | timestamptz | The customer accepted the final price (needed when it differs a lot from the estimate) |
+| price_accepted_at | timestamptz | The customer accepted the final price (needed when it is more than 10 % above the estimate) |
+| slice_started_at | timestamptz | When the slicer worker began, so time in the queue is not taken for a stuck slice |
 | expires_at | timestamptz | 7 days after the quote; index with `status` for the purge job |
 
 Check constraints: a valid status; amounts and prices not negative; `ready` and `ordered` need the three final figures; `ordered` needs `price_accepted_at` and `consent_at`; `failed` needs a `failure_reason`.
