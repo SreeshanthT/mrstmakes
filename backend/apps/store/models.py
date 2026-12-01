@@ -41,6 +41,7 @@ class LithophaneQuote(TimeStamped):
     failure_reason = models.CharField(max_length=500, blank=True)  # for staff and logs only
     consent_at = models.DateTimeField(null=True, blank=True)  # the customer agreed to us using the photo
     price_accepted_at = models.DateTimeField(null=True, blank=True)
+    slice_started_at = models.DateTimeField(null=True, blank=True)  # the slicer worker began (not just queued)
     expires_at = models.DateTimeField()
 
     class Meta:

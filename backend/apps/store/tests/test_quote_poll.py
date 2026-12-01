@@ -81,8 +81,8 @@ class PollTests(QuoteFixture):
 
     def test_a_slice_stuck_too_long_fails_with_an_alert_and_a_plain_message(self):
         LithophaneQuote.objects.filter(pk=self.quote.pk).update(
-            updated_at=timezone.now() - datetime.timedelta(minutes=31))
-        with self.assertLogs("apps.core.alerts", "ERROR") as alerts:
+            slice_started_at=timezone.now() - datetime.timedelta(minutes=31))
+        with self.assertLogs("apps.core.alerts", "ERROR") as alerts, self.captureOnCommitCallbacks(execute=True):
             data = self.client.get(self.url).data
         self.assertEqual((data["status"], data["message"]), ("failed", services.FAILED_MESSAGE))
         self.assertIn(str(self.quote.token), alerts.output[0])
@@ -103,3 +103,59 @@ class PollTests(QuoteFixture):
     def test_est_price_is_shown(self):
         self.assertEqual(Decimal(self.client.get(self.url).data["est_price"]),
                          LithophaneQuote.objects.get(pk=self.quote.pk).est_price)
+
+
+class PollSelfReviewTests(PollTests):
+    def test_waiting_in_the_queue_is_not_stuck(self):
+        # submitted 2 hours ago, the worker has not reached it yet: still slicing, no alert
+        LithophaneQuote.objects.filter(pk=self.quote.pk).update(updated_at=timezone.now() - datetime.timedelta(hours=2))
+        self.assertEqual(self.client.get(self.url).data["status"], "slicing")
+
+    def test_a_queue_never_served_fails_after_6_hours(self):
+        LithophaneQuote.objects.filter(pk=self.quote.pk).update(updated_at=timezone.now() - datetime.timedelta(hours=7))
+        with self.assertLogs("apps.core.alerts", "ERROR"), self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(self.client.get(self.url).data["status"], "failed")
+        self.assertEqual(LithophaneQuote.objects.get(pk=self.quote.pk).failure_reason,
+                         "The slicer never started this quote.")
+
+    def test_the_worker_marks_the_start(self):
+        self.slice()
+        self.assertIsNotNone(LithophaneQuote.objects.get(pk=self.quote.pk).slice_started_at)
+
+    def test_accept_on_a_stuck_quote_saves_failed_and_alerts_once(self):
+        LithophaneQuote.objects.filter(pk=self.quote.pk).update(
+            slice_started_at=timezone.now() - datetime.timedelta(minutes=45))
+        with self.assertLogs("apps.core.alerts", "ERROR") as alerts, self.captureOnCommitCallbacks(execute=True):
+            res = self.client.post(f"{self.url}accept/")
+        self.assertEqual((res.status_code, res.data["error"]["fields"]), (409, {"status": "failed"}))
+        self.assertEqual(LithophaneQuote.objects.get(pk=self.quote.pk).status, "failed")  # kept despite the 409
+        self.assertEqual(len(alerts.output), 1)
+        with self.assertNoLogs("apps.core.alerts", "ERROR"), self.captureOnCommitCallbacks(execute=True):
+            self.client.post(f"{self.url}accept/")  # already failed: no second alert
+
+    def test_accept_past_expiry_saves_expired(self):
+        LithophaneQuote.objects.filter(pk=self.quote.pk).update(expires_at=timezone.now())
+        res = self.client.post(f"{self.url}accept/")
+        self.assertEqual(res.data["error"]["code"], "quote_expired")
+        self.assertEqual(LithophaneQuote.objects.get(pk=self.quote.pk).status, "expired")
+
+    def test_expired_and_stuck_gives_no_alert(self):
+        LithophaneQuote.objects.filter(pk=self.quote.pk).update(
+            expires_at=timezone.now(), slice_started_at=timezone.now() - datetime.timedelta(hours=1))
+        with self.assertNoLogs("apps.core.alerts", "ERROR"), self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(self.client.get(self.url).data["status"], "expired")
+
+    def test_no_preview_link_before_submit(self):
+        res = self.create()
+        self.assertIsNone(self.client.get(f"{URL}{res.data['token']}/").data["preview_url"])
+
+    def test_needs_acceptance_at_the_10_percent_line(self):
+        from apps.store.services import _finish
+
+        q = LithophaneQuote.objects.get(pk=self.quote.pk)
+        base = {"stl_key": "", "sliced_3mf_key": "", "final_grams": Decimal("1"), "final_minutes": 1}
+        for final, needs in ((q.est_price * Decimal("1.10"), False), (q.est_price * Decimal("1.10") + 1, True)):
+            with self.subTest(final=final):
+                LithophaneQuote.objects.filter(pk=q.pk).update(status="slicing", price_accepted_at=None)
+                _finish(q.pk, {**base, "final_price": final.quantize(Decimal("0.01"))})
+                self.assertEqual(self.client.get(self.url).data["needs_acceptance"], needs)
