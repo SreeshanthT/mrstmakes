@@ -24,5 +24,7 @@ Colours, fonts and spacing come from `branding/colors.css`.
 | Path | What is in it |
 |---|---|
 | `src/api/` | `client.ts` (fetch, the shared error shape as `ApiError`), `types.ts` |
-| `src/App.tsx` | The shell; the photo builder screens grow from here |
+| `src/App.tsx` | The shell: sizes, then the builder for the chosen size |
+| `src/pages/Create/` | The builder: `PhotoStep` (photo, crop locked to the size, brightness and contrast) |
+| `src/heightmap/` | `geometry.ts` (docs/05 "Lithophane geometry" in TypeScript, with a port of Pillow's Lanczos resize so the browser matches the server), `heightmap.worker.ts` (builds the model off the main thread from the cropped JPEG it exports, at most 2400 px, decoded again: the same pixels the server will slice), `useHeightmap.ts`, and `parity.test.ts`, which runs the backend's fixtures (`backend/apps/production/tests/fixtures/lithophane/`) and requires their volumes within 1 % (today they match exactly) |
 | `src/test/` | Vitest setup and a `fetch` stub (`mockApi`) |

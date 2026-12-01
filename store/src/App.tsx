@@ -1,6 +1,8 @@
+import { useState } from 'react'
 import { api, errorMessage } from './api/client'
-import type { LithophaneOptions } from './api/types'
+import type { LithophaneOptions, SizeOption } from './api/types'
 import { cm, formatPrice } from './format'
+import CreatePage from './pages/Create/CreatePage'
 import { useApi } from './useApi'
 
 /** The store shell: brand header, the sizes from the API (the photo builder comes next), footer. */
@@ -8,6 +10,7 @@ export default function App() {
   const { data, error, loading, reload } = useApi((signal) =>
     api.get<LithophaneOptions>('/store/lithophane/options/', { signal }),
   )
+  const [chosen, setChosen] = useState<SizeOption | null>(null)
 
   return (
     <div className="shell">
@@ -18,6 +21,10 @@ export default function App() {
         <span className="tagline">Lithophane photo gifts</span>
       </header>
       <main className="shell-main">
+        {chosen ? (
+          <CreatePage size={chosen} onBack={() => setChosen(null)} />
+        ) : (
+          <>
         <h1>Your photo, glowing in 3D</h1>
         <p className="lead">Pick a size, add a photo, see it lit up, and get the price before you order.</p>
         {error ? (
@@ -35,7 +42,9 @@ export default function App() {
           <ul className="sizes" aria-label="Sizes">
             {data?.sizes.map((size) => (
               <li key={size.id} className="size-card">
-                <span className="size-name">{size.name}</span>
+                <button type="button" className="size-pick" onClick={() => setChosen(size)}>
+                  <span className="visually-hidden">Choose </span>
+                  <span className="size-name">{size.name}</span>
                 <span className="size-dims">
                   {cm(size.width_mm)} × {cm(size.height_mm)} cm
                 </span>
@@ -43,11 +52,14 @@ export default function App() {
                 <span className="size-price">
                   {size.from_price ? `from ${formatPrice(size.from_price)}` : 'Price not available right now'}
                 </span>
+                </button>
               </li>
             ))}
           </ul>
         )}
         {data && <p className="muted">Ready to ship in about {data.turnaround_days} days after payment.</p>}
+          </>
+        )}
       </main>
       <footer className="shell-footer">© Mr. ST Makes, Kerala</footer>
     </div>
