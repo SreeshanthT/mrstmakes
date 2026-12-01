@@ -5,6 +5,9 @@ from rest_framework.views import APIView
 
 from apps.core.permissions import PublicStorePermission
 
+from . import services
+from .serializers import LithophaneOptionsSerializer
+
 
 def client_ip(request) -> str | None:
     """The caller's address by the same rule as the throttle: REMOTE_ADDR, or the address the trusted
@@ -27,3 +30,10 @@ class HealthView(PublicStoreView):
 
     def get(self, request):
         return Response({"status": "ok"})
+
+
+class LithophaneOptionsView(PublicStoreView):
+    """GET /store/lithophane/options/: the sizes the store offers, with a "from" price each (docs/06)."""
+
+    def get(self, request):
+        return Response(LithophaneOptionsSerializer(services.lithophane_options()).data)

@@ -7,7 +7,11 @@ import logging
 import urllib.parse
 import urllib.request
 
+from decimal import Decimal
+
 from django.conf import settings
+from django.core.cache import cache
+from django.db.models import Count, Max
 
 from apps.core.exceptions import DomainError
 
@@ -50,3 +54,101 @@ def _store_hosts() -> set[str]:
 def _failed() -> DomainError:
     return DomainError("captcha_failed", "The anti-bot check failed; reload the page and try again",
                        status_code=400)
+
+
+# ---- lithophane options (docs/06 "GET /store/lithophane/options/") ----------------------------------------
+
+OPTIONS_CACHE_SECONDS = 600
+WHITE = 255  # an all-white photo: thinnest everywhere and no detail, so no real photo can cost less
+
+
+def lithophane_options() -> dict:
+    """The active sizes in store order with a "from" price each, the turnaround and the currency.
+    Cached; the key holds a fingerprint of sizes, settings and tariffs, so any change shows at once."""
+    key = f"store:lithophane-options:{_fingerprint()}"
+    answer = cache.get(key)
+    if answer is None:
+        answer = _build_options()
+        cache.set(key, answer, OPTIONS_CACHE_SECONDS)
+    return answer
+
+
+def _fingerprint() -> str:
+    from apps.catalog.models import LithophaneSize, Printer
+    from apps.core.models import ElectricityTariff, Setting
+    from apps.sales.models import Channel
+
+    parts = []
+    for model in (LithophaneSize, Setting, ElectricityTariff, Printer, Channel):
+        agg = model.objects.aggregate(n=Count("pk"), at=Max("updated_at"))
+        parts.append(f"{agg['n']}@{agg['at'].timestamp() if agg['at'] else 0}")
+    # a tariff that came into force, or a new time-of-day slot, changes prices without any row changing:
+    # the tariff in force and the half hour (slots start on the hour or half hour) are part of the key
+    from django.utils import timezone
+
+    from apps.core.tariff import tariff_at
+
+    now = timezone.localtime()
+    in_force = tariff_at(now)
+    parts.append(f"t{in_force.pk if in_force else 0}-{now:%Y%m%d%H}{now.minute // 30}")
+    return "-".join(parts)
+
+
+def _build_options() -> dict:
+    from apps.catalog.models import LithophaneSize
+    sizes = []
+    for size in LithophaneSize.objects.filter(active=True).order_by("sort_order", "id"):
+        sizes.append({
+            "id": size.pk, "name": size.name, "width_mm": size.width_mm, "height_mm": size.height_mm,
+            "orientation": size.orientation, "min_thickness_mm": size.min_thickness_mm,
+            "max_thickness_mm": size.max_thickness_mm, "border_mm": size.border_mm,
+            "addon_name": size.addon_name, "addon_price": size.addon_price, "from_price": _from_price(size),
+        })
+    return {"sizes": sizes, "turnaround_days": _turnaround_days(), "currency": "INR"}
+
+
+def _turnaround_days() -> int:
+    """The setting, or its default (with a warning) when a stored value breaks its rule: the public
+    list never fails over it."""
+    from apps.core.services import DEFAULTS, get_setting, parse_setting
+
+    raw = get_setting("lithophane_turnaround_days")
+    try:
+        return int(parse_setting("lithophane_turnaround_days", raw))
+    except (ValueError, TypeError):
+        log.warning("Setting lithophane_turnaround_days %r is not valid; showing the default", raw)
+        return int(DEFAULTS["lithophane_turnaround_days"])
+
+
+def geometry_params(size):
+    from apps.production.lithophane_geometry import LithophaneParams
+
+    return LithophaneParams(width_mm=float(size.width_mm), height_mm=float(size.height_mm),
+                            min_mm=float(size.min_thickness_mm), max_mm=float(size.max_thickness_mm),
+                            border_mm=float(size.border_mm))
+
+
+def _from_price(size) -> Decimal | None:
+    """The lowest quote for this size: an all-white panel (thinnest everywhere, no detail), add-on included.
+    None while the store cannot quote (no pricing printer or store channel, or a bad setting) or anything
+    else goes wrong for this one size: the list still shows."""
+    import io
+
+    from PIL import Image
+
+    from apps.production import lithophane_geometry as geo
+    from apps.production.services import estimate_lithophane
+    from apps.sales.services import quote_price
+
+    try:
+        params = geometry_params(size)
+        buf = io.BytesIO()
+        Image.new("L", (64, 64), WHITE).save(buf, "PNG")
+        stats = geo.stats(geo.heightmap(buf.getvalue(), params), params)
+        estimate = estimate_lithophane(volume_mm3=stats["volume_mm3"], height_mm=size.height_mm,
+                                       detail_mm=stats["detail_mm"])
+        return quote_price(grams=estimate["grams"], minutes=estimate["minutes"],
+                           extras=size.addon_price)["suggested_price"]
+    except Exception:  # noqa: BLE001 - one size without a price must not take the whole list down
+        log.warning("No store price for size %s", size.pk, exc_info=True)
+        return None

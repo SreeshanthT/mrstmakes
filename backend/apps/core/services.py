@@ -28,6 +28,7 @@ DEFAULTS = {
     "lithophane_layer_mm": "0.12",  # layer height of the lithophane profile
     "lithophane_cost_per_kg": "900.00",  # filament price used for store quotes
     "store_pricing_printer": "0",  # printer id whose watts and wear price store quotes; 0 = not set
+    "lithophane_turnaround_days": "7",  # days from payment to dispatch, shown in the store
 }
 
 
@@ -64,6 +65,7 @@ SETTING_RULES = {
     "lithophane_layer_mm": ("precise", Decimal("0.04"), Decimal("0.4")),
     "lithophane_cost_per_kg": ("decimal", Decimal("0"), Decimal("100000")),
     "store_pricing_printer": ("integer", 0, 1_000_000_000),
+    "lithophane_turnaround_days": ("integer", 1, 90),
 }
 PRECISE_PLACES = Decimal("0.000001")  # "precise" settings (fitted coefficients) keep 6 decimal places
 

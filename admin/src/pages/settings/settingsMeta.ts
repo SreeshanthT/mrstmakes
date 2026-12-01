@@ -73,6 +73,12 @@ export const SETTING_META: Record<string, SettingMeta> = {
     group: 'Lithophane',
     hint: 'Minutes = a + b × grams + c × layers + d × detail. Refit with slicer/calibrate.py after a profile change.',
   },
+  lithophane_turnaround_days: {
+    label: 'Lithophane turnaround',
+    group: 'Lithophane',
+    unit: 'days',
+    hint: 'Days from payment to dispatch, shown to store customers.',
+  },
   lithophane_layer_mm: { label: 'Lithophane layer height', group: 'Lithophane', unit: 'mm' },
   lithophane_return_window_days: {
     label: 'Photo keeping time',
