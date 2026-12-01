@@ -175,17 +175,30 @@ def _from_price(size) -> Decimal | None:
 ESTIMATE_SLACK = Decimal("0.01")  # the browser resamples the photo its own way (docs/05 parity: within 1 %)
 
 
-def estimate_price(*, size_id, volume_mm3: Decimal, detail_mm: Decimal) -> dict:
-    """The instant price of a photo on this size from the browser's geometry stats. The stats must be
-    possible for the size (400 bad_estimate), so nobody gets a price below the size's floor."""
+def offered_size(size_id):
     from rest_framework.exceptions import NotFound
 
     from apps.catalog.models import LithophaneSize
-    from apps.production.lithophane_geometry import DEFAULT_MM_PER_PX, grid_size
 
     size = LithophaneSize.objects.filter(pk=size_id, active=True).first()
     if size is None:
         raise NotFound("This size is not offered.")
+    return size
+
+
+def estimate_price(*, size_id, volume_mm3: Decimal, detail_mm: Decimal) -> dict:
+    """The instant price of a photo on this size from the browser's geometry stats."""
+    size = offered_size(size_id)
+    return {"price": checked_estimate(size, volume_mm3=volume_mm3, detail_mm=detail_mm)["price"],
+            "eta_days": _turnaround_days(), "currency": "INR"}
+
+
+def checked_estimate(size, *, volume_mm3: Decimal, detail_mm: Decimal) -> dict:
+    """Grams, minutes and price from the browser's geometry stats. The stats must be possible for the
+    size (400 bad_estimate), and the price is never below the size's floor."""
+    from apps.production.lithophane_geometry import DEFAULT_MM_PER_PX, grid_size
+    from apps.production.services import estimate_lithophane
+
     floor = floor_stats(size)
     low = Decimal(str(floor["volume_mm3"])) * (1 - ESTIMATE_SLACK)
     high = size.width_mm * size.height_mm * size.max_thickness_mm * (1 + ESTIMATE_SLACK)
@@ -204,4 +217,88 @@ def estimate_price(*, size_id, volume_mm3: Decimal, detail_mm: Decimal) -> dict:
     # The size's floor price is therefore a hard minimum.
     price = max(price_for(size, volume_mm3=volume_mm3, detail_mm=detail_mm),
                 price_for(size, volume_mm3=floor["volume_mm3"], detail_mm=floor["detail_mm"]))
-    return {"price": price, "eta_days": _turnaround_days(), "currency": "INR"}
+    estimate = estimate_lithophane(volume_mm3=volume_mm3, height_mm=size.height_mm, detail_mm=detail_mm)
+    return {"grams": estimate["grams"], "minutes": estimate["minutes"], "price": price}
+
+
+# ---- quotes (docs/06 "POST /store/lithophane/quotes/") --------------------------------------------------
+
+QUOTE_DAYS = 7  # a quote holds, and an unpaid one is deleted with its files, after this (docs/05)
+UPLOAD_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}  # what a browser canvas makes
+MAX_PHOTO_BYTES = 10 * 1024 * 1024
+MAX_PREVIEW_BYTES = 3 * 1024 * 1024
+
+
+def _quote_key(quote, kind, content_type) -> str:
+    return f"store/quotes/{quote.token}/{kind}.{UPLOAD_TYPES[content_type]}"
+
+
+def create_quote(*, size_id, params: dict, volume_mm3: Decimal, detail_mm: Decimal, photo_content_type: str,
+                 preview_content_type: str) -> tuple:
+    """A new quote with its instant estimate, and links to PUT the cropped photo and the preview to.
+    The caller has checked Turnstile and consent. Returns (quote, photo link, preview link)."""
+    import datetime
+
+    from django.db import transaction
+    from django.utils import timezone
+
+    from apps.core import storage
+
+    from .models import LithophaneQuote
+
+    size = offered_size(size_id)
+    estimate = checked_estimate(size, volume_mm3=volume_mm3, detail_mm=detail_mm)
+    now = timezone.now()
+    with transaction.atomic():
+        quote = LithophaneQuote.objects.create(
+            size=size, params=params, est_volume_mm3=volume_mm3, est_detail_mm=detail_mm,
+            est_grams=estimate["grams"], est_minutes=estimate["minutes"], est_price=estimate["price"],
+            consent_at=now, expires_at=now + datetime.timedelta(days=QUOTE_DAYS))
+        quote.photo_key = _quote_key(quote, "photo", photo_content_type)
+        quote.preview_key = _quote_key(quote, "preview", preview_content_type)
+        quote.save(update_fields=["photo_key", "preview_key", "updated_at"])
+    return (quote, storage.upload_url(quote.photo_key, photo_content_type),
+            storage.upload_url(quote.preview_key, preview_content_type))
+
+
+def submit_quote(token):
+    """The photo is uploaded: check it and start the exact slice. 409 wrong_status unless the quote waits
+    for its upload and has not expired; 409 photo_missing; 400 file_too_large / file_empty."""
+    from django.db import transaction
+    from django.utils import timezone
+    from rest_framework.exceptions import NotFound
+
+    from apps.core import storage
+
+    from . import tasks
+    from .models import LithophaneQuote
+
+    with transaction.atomic():
+        quote = LithophaneQuote.objects.select_for_update().filter(token=token).first()
+        if quote is None:
+            raise NotFound("Quote not found.")
+        if quote.status != LithophaneQuote.Status.AWAITING_UPLOAD or quote.expires_at <= timezone.now():
+            state = "expired" if quote.status == LithophaneQuote.Status.AWAITING_UPLOAD else quote.status
+            raise DomainError("wrong_status", f"This quote is {state}; start a new one if needed",
+                              {"status": state})
+        if not storage.exists(quote.photo_key):
+            raise DomainError("photo_missing", "The photo has not arrived; upload it again", {})
+        _check_size(quote.photo_key, MAX_PHOTO_BYTES, "photo")
+        if storage.exists(quote.preview_key):
+            _check_size(quote.preview_key, MAX_PREVIEW_BYTES, "preview")
+        quote.status = LithophaneQuote.Status.SLICING
+        quote.save(update_fields=["status", "updated_at"])
+        transaction.on_commit(lambda: tasks.slice_quote.delay(quote.pk))
+    return quote
+
+
+def _check_size(key, limit, field) -> None:
+    from apps.core import storage
+
+    stored = storage.size(key)
+    if stored == 0:
+        raise DomainError("file_empty", f"The {field} is empty; upload it again", {field: ["Empty file."]},
+                          status_code=400)
+    if stored > limit:
+        raise DomainError("file_too_large", f"The {field} is larger than {limit // (1024 * 1024)} MB",
+                          {field: [f"At most {limit // (1024 * 1024)} MB."]}, status_code=400)

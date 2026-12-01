@@ -95,6 +95,15 @@ class LocalStorage:
     def exists(self, key) -> bool:
         return self._path(key).is_file()
 
+    def size(self, key) -> int:
+        try:
+            path = self._path(key)
+            if not path.is_file():
+                raise FileNotFoundError(key)
+            return path.stat().st_size
+        except FileNotFoundError:
+            raise _not_found(key)
+
     def delete(self, key):
         self._path(key).unlink(missing_ok=True)
 
@@ -158,6 +167,16 @@ class S3Storage:
                 return False
             raise
 
+    def size(self, key) -> int:
+        from botocore.exceptions import ClientError
+
+        try:
+            return int(self.client.head_object(Bucket=self.bucket, Key=validate_key(key))["ContentLength"])
+        except ClientError as exc:
+            if self._missing(exc):
+                raise _not_found(key)
+            raise
+
     def delete(self, key):
         self.client.delete_object(Bucket=self.bucket, Key=validate_key(key))
 
@@ -196,6 +215,11 @@ def read_bytes(key) -> bytes:
 
 def exists(key) -> bool:
     return get_storage().exists(key)
+
+
+def size(key) -> int:
+    """Bytes stored under the key; DomainError file_not_found (404) when there is nothing."""
+    return get_storage().size(key)
 
 
 def delete(key) -> None:

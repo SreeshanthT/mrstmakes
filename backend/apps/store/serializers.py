@@ -44,3 +44,36 @@ class EstimateSerializer(serializers.Serializer):
     price = serializers.DecimalField(max_digits=12, decimal_places=2)
     eta_days = serializers.IntegerField()
     currency = serializers.CharField()
+
+
+class QuoteCreateSerializer(serializers.Serializer):
+    size = serializers.IntegerField(min_value=1)
+    params = serializers.JSONField(required=False, default=dict)
+    volume_mm3 = serializers.DecimalField(max_digits=None, decimal_places=None, min_value=0)
+    detail_mm = serializers.DecimalField(max_digits=None, decimal_places=None, min_value=0)
+    photo_content_type = serializers.ChoiceField(choices=["image/jpeg", "image/png", "image/webp"])
+    preview_content_type = serializers.ChoiceField(choices=["image/jpeg", "image/png", "image/webp"])
+    consent = serializers.BooleanField()
+    turnstile_token = serializers.CharField(max_length=2048, allow_blank=True)
+
+    def validate_params(self, value):
+        import json
+
+        if not isinstance(value, dict) or len(json.dumps(value)) > 2000:
+            raise serializers.ValidationError("A small object: crop, brightness and contrast.")
+        return value
+
+    def validate_consent(self, value):
+        if value is not True:
+            raise serializers.ValidationError("We need your consent to use the photo for this order.")
+        return value
+
+    validate = EstimateRequestSerializer.validate  # rounds volume and detail like the estimate
+
+
+class QuoteCreatedSerializer(serializers.Serializer):
+    token = serializers.UUIDField()
+    photo_upload_url = serializers.CharField()
+    preview_upload_url = serializers.CharField()
+    est_price = serializers.DecimalField(max_digits=12, decimal_places=2)
+    expires_at = serializers.DateTimeField()
