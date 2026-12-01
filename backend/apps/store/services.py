@@ -199,5 +199,9 @@ def estimate_price(*, size_id, volume_mm3: Decimal, detail_mm: Decimal) -> dict:
     if errors:
         raise DomainError("bad_estimate", "These figures do not fit this size; reload the page and try again",
                           errors, status_code=400)
-    return {"price": price_for(size, volume_mm3=volume_mm3, detail_mm=detail_mm),
-            "eta_days": _turnaround_days(), "currency": "INR"}
+    # volume and detail are checked one by one, so a pair no real panel has (the floor's volume with no
+    # detail at all) could still price lower; and the time coefficients are settings that may be negative.
+    # The size's floor price is therefore a hard minimum.
+    price = max(price_for(size, volume_mm3=volume_mm3, detail_mm=detail_mm),
+                price_for(size, volume_mm3=floor["volume_mm3"], detail_mm=floor["detail_mm"]))
+    return {"price": price, "eta_days": _turnaround_days(), "currency": "INR"}

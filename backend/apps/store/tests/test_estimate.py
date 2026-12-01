@@ -74,6 +74,28 @@ class EstimateTests(APITestCase):
             res = self.client.post(URL, self.body(volume_mm3=str(round(volume, 3))), format="json")
             self.assertEqual(res.status_code, 200, res.data)
 
+    def test_never_below_the_floor_price(self):
+        floor = services.floor_stats(self.size)
+        from_price = Decimal(self.client.get("/api/v1/store/lithophane/options/").data["sizes"][0]["from_price"])
+        for volume, detail in ((floor["volume_mm3"], 0), (round(floor["volume_mm3"] * 0.995, 3), 0),
+                               (floor["volume_mm3"], floor["detail_mm"])):
+            with self.subTest(volume=volume, detail=detail):
+                res = self.client.post(URL, self.body(volume_mm3=str(volume), detail_mm=str(detail)), format="json")
+                self.assertEqual(res.status_code, 200, res.data)
+                self.assertGreaterEqual(Decimal(res.data["price"]), from_price)
+        # even with a time setting that makes detail lower the price
+        Setting.objects.update_or_create(key="lithophane_minutes_d", defaults={"value": "-5"})
+        res = self.client.post(URL, self.body(), format="json")
+        self.assertGreaterEqual(Decimal(res.data["price"]), Decimal(services.price_for(
+            self.size, volume_mm3=floor["volume_mm3"], detail_mm=floor["detail_mm"])))
+
+    def test_raw_doubles_from_the_browser_are_accepted(self):
+        res = self.client.post(URL, {"size": self.size.pk, "volume_mm3": self.stats["volume_mm3"] + 0.000000001,
+                                     "detail_mm": 1234.567891234}, format="json")
+        self.assertEqual(res.status_code, 200, res.data)
+        res = self.client.post(URL, self.body(volume_mm3="1e40"), format="json")
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (400, "validation_error"))
+
     def test_malformed_input_is_a_validation_error(self):
         for body in ({"size": self.size.pk}, self.body(volume_mm3="abc"), self.body(detail_mm="-1"),
                      self.body(size="x")):
