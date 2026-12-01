@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+from pathlib import Path
 import urllib.parse
 import urllib.request
 
@@ -655,3 +656,73 @@ def purge_store_quotes(now=None) -> dict:
         logging.getLogger("apps.core.alerts").error(
             "Owner alert: %d expired store quote(s) could not be deleted: %s", len(failed), "; ".join(failed))
     return {"purged": purged, "failed": len(failed)}
+
+
+# ---- staff test slice of a size (docs/06 "POST /lithophane-sizes/{id}/test-slice/") ---------------------------
+
+SAMPLE_PHOTO = Path(__file__).resolve().parent / "fixtures" / "sample.jpg"  # NASA portrait, public domain
+
+
+def start_test_slice(size):
+    """A staff-only quote for this size from the bundled sample photo, run through the customer pipeline, so
+    the price can be checked before the size goes on sale. No customer data is involved."""
+    import datetime
+
+    from django.db import transaction
+    from django.utils import timezone
+
+    from apps.core import storage
+    from apps.production import lithophane_geometry as geo
+
+    from . import tasks
+    from .models import LithophaneQuote
+
+    photo = SAMPLE_PHOTO.read_bytes()
+    params = geometry_params(size)
+    stats = geo.stats(geo.heightmap(photo, params), params)
+    estimate = checked_estimate(size, volume_mm3=Decimal(str(stats["volume_mm3"])),
+                                detail_mm=Decimal(str(stats["detail_mm"])))
+    now = timezone.now()
+    with transaction.atomic():
+        quote = LithophaneQuote.objects.create(
+            size=size, params={"test": True}, est_volume_mm3=Decimal(str(stats["volume_mm3"])),
+            est_detail_mm=Decimal(str(stats["detail_mm"])), est_grams=estimate["grams"],
+            est_minutes=estimate["minutes"], est_price=estimate["price"], consent_at=now,
+            status=LithophaneQuote.Status.SLICING, expires_at=now + datetime.timedelta(days=QUOTE_DAYS))
+        quote.photo_key = storage.put_bytes(f"store/quotes/{quote.token}/checked/photo.jpg", photo, "image/jpeg")
+        quote.save(update_fields=["photo_key", "updated_at"])
+        transaction.on_commit(lambda: tasks.slice_quote.delay(quote.pk))
+    return quote
+
+
+def last_test(size, *, with_costs: bool) -> dict | None:
+    """The size's latest test slice, for staff: its state and figures, a 5-minute link to the sliced file,
+    and with `core.view_costs` the price steps."""
+    from apps.core import storage
+    from apps.sales.services import quote_price
+
+    from .models import LithophaneQuote
+
+    quote = LithophaneQuote.objects.filter(size=size, params__test=True).order_by("-id").first()
+    if quote is None:
+        return None
+    ready = quote.status in (LithophaneQuote.Status.READY, LithophaneQuote.Status.EXPIRED) and quote.final_price
+    def text(value):  # money and grams as strings, like every other answer
+        return None if value is None else str(value)
+
+    answer = {
+        "token": str(quote.token), "status": quote.status, "est_price": text(quote.est_price),
+        "final_grams": text(quote.final_grams), "final_minutes": quote.final_minutes,
+        "final_price": text(quote.final_price),
+        "sliced_3mf_url": storage.download_url(quote.sliced_3mf_key, 300) if quote.sliced_3mf_key else None,
+        "failure_reason": quote.failure_reason, "created_at": quote.created_at,
+    }
+    if with_costs:
+        answer["price_steps"] = None
+        if ready:
+            try:
+                answer["price_steps"] = {k: str(v) for k, v in quote_price(
+                    grams=quote.final_grams, minutes=quote.final_minutes, extras=size.addon_price).items()}
+            except DomainError:
+                pass  # settings changed since: the stored price still shows
+    return answer

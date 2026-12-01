@@ -263,6 +263,22 @@ export interface Product {
   active: boolean
 }
 
+/** The latest staff test slice of a size (the bundled sample photo through the quote pipeline). */
+export interface SizeTest {
+  token: string
+  status: 'slicing' | 'ready' | 'failed' | 'expired'
+  est_price: string | null
+  final_grams: string | null
+  final_minutes: number | null
+  final_price: string | null
+  /** a 5-minute link to the sliced .3mf */
+  sliced_3mf_url: string | null
+  failure_reason: string
+  created_at: string
+  /** only with core.view_costs */
+  price_steps?: Record<string, string> | null
+}
+
 /** A flat lithophane size the store offers (GET /lithophane-sizes/). Decimals come as strings. */
 export interface LithophaneSize {
   id: number
@@ -280,6 +296,7 @@ export interface LithophaneSize {
   product_sku: string
   active: boolean
   sort_order: number
+  last_test?: SizeTest | null
 }
 
 export interface TariffSlot {
