@@ -390,6 +390,27 @@ On confirm, a custom (unit-tracked) item gets one `lithophane_unit` per qty, sta
 
 Customer photos are personal data (DPDP Act 2023): they are kept only as long as the order needs them. A nightly job (`purge_lithophane_photos`, 04:00 IST; also a management command) deletes the photo **and the preview made from it** and stamps `photo_deleted_at`: for a cancelled order right away; for a delivered order (even one returned later) `lithophane_return_window_days` (setting, default 7) after the delivery; for an order that was never delivered because every parcel came back or was lost (RTO or lost, whether recorded by staff or only by the carrier webhook), one window after the last parcel reached that state. A setting that is not a whole number of days raises an Owner alert and the default is used, so photos are never kept by mistake. A file that cannot be deleted raises an Owner alert and is retried the next night.
 
+**lithophane_quote** (P2.3, `store` app): one customer's web quote, from the photo upload to the order.
+
+| Column | Type | Notes |
+|---|---|---|
+| token | uuid, unique | Random (UUID4); the only id a customer ever sees or sends |
+| size_id | FK | The `lithophane_size` quoted |
+| params | jsonb | Crop, brightness and contrast as the customer set them |
+| photo_key, preview_key, stl_key, sliced_3mf_key | text | Storage keys of the cropped photo, the preview render, the model and the sliced file |
+| est_volume_mm3, est_detail_mm | numeric | What the browser measured (the instant estimate's input) |
+| est_grams, est_minutes, est_price | numeric, int, numeric | The instant estimate |
+| final_grams, final_minutes, final_price | numeric, int, numeric | From the real slice |
+| status | text | `awaiting_upload`, `slicing`, `ready`, `failed`, `expired`, `ordered` |
+| failure_reason | text | Why slicing failed; for staff and logs only, never shown to the customer |
+| consent_at | timestamptz | The customer agreed to us using the photo for this order |
+| price_accepted_at | timestamptz | The customer accepted the final price (needed when it differs a lot from the estimate) |
+| expires_at | timestamptz | 7 days after the quote; index with `status` for the purge job |
+
+Check constraints: a valid status; amounts and prices not negative; `ready` and `ordered` need the three final figures; `ordered` needs `price_accepted_at` and `consent_at`; `failed` needs a `failure_reason`.
+
+Privacy (DPDP Act 2023): a quote that never becomes an order is deleted with its photo, preview, model and sliced file when it **expires** (7 days), by a nightly job. When a quote is ordered, its photo belongs to the lithophane unit and follows the unit's retention rule above. Django admin shows quotes read-only and never shows the storage keys.
+
 ### Lithophane geometry
 
 How a photo becomes a flat lithophane panel (phase 2). The browser preview (TypeScript) and the server (`production/lithophane_geometry.py`, used for the slice) both follow this spec. The parity fixtures in `backend/apps/production/tests/fixtures/lithophane/` (`expected.json`) keep them within 1 % on volume.
