@@ -531,8 +531,9 @@ Inputs above a real panel's size (volume over 655,360 mm³, height over 256 mm, 
 
 The defaults were fitted on 23 real slices (`slicer/README.md`, "Production fit"): grams within 0.5 % and minutes within 8.5 % on average. The image-detail term matters: a busy photo prints much slower than a smooth one of the same weight. These are "precise" settings, stored to 6 decimal places. The coefficients may be negative, and each has a range in `SETTING_RULES`; a stored value outside it gives `409 invalid_setting`. After a profile change, rerun `slicer/calibrate.py` and enter the new values in Settings.
 
+Other store settings: `lithophane_cost_per_kg` (filament price for quotes), `store_pricing_printer` (below), and `lithophane_turnaround_days` (default 7, 1–90: days from payment to dispatch, shown in the store; it does not change the price).
+
 A quote is priced with `sales.services.quote_price(grams, minutes, extras)`:
-- **Turnaround:** `lithophane_turnaround_days` (default 7, 1–90) is the days from payment to dispatch shown in the store.
 - **Inputs:** `price_from_estimate` (next section) on the active `store` channel, with the printer in `store_pricing_printer` (its watts and wear) and filament at `lithophane_cost_per_kg`, priced as if printing started now.
 - **Not configured:** a missing or inactive printer, or no active store channel, gives `409 store_not_configured`. One store channel is expected (the Website channel, #173); if several are active, the oldest prices quotes.
 - **Final quote:** the same function prices it from the real slice's grams and minutes.

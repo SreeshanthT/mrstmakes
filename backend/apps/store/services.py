@@ -59,7 +59,7 @@ def _failed() -> DomainError:
 # ---- lithophane options (docs/06 "GET /store/lithophane/options/") ----------------------------------------
 
 OPTIONS_CACHE_SECONDS = 600
-MID_GREY = 128  # a uniform mid-grey photo: the "from" price, since a real photo has more detail and prints longer
+WHITE = 255  # an all-white photo: thinnest everywhere and no detail, so no real photo can cost less
 
 
 def lithophane_options() -> dict:
@@ -82,13 +82,20 @@ def _fingerprint() -> str:
     for model in (LithophaneSize, Setting, ElectricityTariff, Printer, Channel):
         agg = model.objects.aggregate(n=Count("pk"), at=Max("updated_at"))
         parts.append(f"{agg['n']}@{agg['at'].timestamp() if agg['at'] else 0}")
+    # a tariff that came into force, or a new time-of-day slot, changes prices without any row changing:
+    # the tariff in force and the half hour (slots start on the hour or half hour) are part of the key
+    from django.utils import timezone
+
+    from apps.core.tariff import tariff_at
+
+    now = timezone.localtime()
+    in_force = tariff_at(now)
+    parts.append(f"t{in_force.pk if in_force else 0}-{now:%Y%m%d%H}{now.minute // 30}")
     return "-".join(parts)
 
 
 def _build_options() -> dict:
     from apps.catalog.models import LithophaneSize
-    from apps.core.services import get_setting
-
     sizes = []
     for size in LithophaneSize.objects.filter(active=True).order_by("sort_order", "id"):
         sizes.append({
@@ -97,8 +104,20 @@ def _build_options() -> dict:
             "max_thickness_mm": size.max_thickness_mm, "border_mm": size.border_mm,
             "addon_name": size.addon_name, "addon_price": size.addon_price, "from_price": _from_price(size),
         })
-    return {"sizes": sizes, "turnaround_days": int(get_setting("lithophane_turnaround_days", "7")),
-            "currency": "INR"}
+    return {"sizes": sizes, "turnaround_days": _turnaround_days(), "currency": "INR"}
+
+
+def _turnaround_days() -> int:
+    """The setting, or its default (with a warning) when a stored value breaks its rule: the public
+    list never fails over it."""
+    from apps.core.services import DEFAULTS, get_setting, parse_setting
+
+    raw = get_setting("lithophane_turnaround_days")
+    try:
+        return int(parse_setting("lithophane_turnaround_days", raw))
+    except (ValueError, TypeError):
+        log.warning("Setting lithophane_turnaround_days %r is not valid; showing the default", raw)
+        return int(DEFAULTS["lithophane_turnaround_days"])
 
 
 def geometry_params(size):
@@ -110,8 +129,9 @@ def geometry_params(size):
 
 
 def _from_price(size) -> Decimal | None:
-    """The quote for a mid-grey panel of this size, add-on included; None while the store cannot quote
-    (no pricing printer or store channel, or a bad setting): the list still shows."""
+    """The lowest quote for this size: an all-white panel (thinnest everywhere, no detail), add-on included.
+    None while the store cannot quote (no pricing printer or store channel, or a bad setting) or anything
+    else goes wrong for this one size: the list still shows."""
     import io
 
     from PIL import Image
@@ -120,15 +140,15 @@ def _from_price(size) -> Decimal | None:
     from apps.production.services import estimate_lithophane
     from apps.sales.services import quote_price
 
-    params = geometry_params(size)
-    buf = io.BytesIO()
-    Image.new("L", (64, 64), MID_GREY).save(buf, "PNG")
-    stats = geo.stats(geo.heightmap(buf.getvalue(), params), params)
     try:
+        params = geometry_params(size)
+        buf = io.BytesIO()
+        Image.new("L", (64, 64), WHITE).save(buf, "PNG")
+        stats = geo.stats(geo.heightmap(buf.getvalue(), params), params)
         estimate = estimate_lithophane(volume_mm3=stats["volume_mm3"], height_mm=size.height_mm,
                                        detail_mm=stats["detail_mm"])
         return quote_price(grams=estimate["grams"], minutes=estimate["minutes"],
                            extras=size.addon_price)["suggested_price"]
-    except DomainError:
+    except Exception:  # noqa: BLE001 - one size without a price must not take the whole list down
         log.warning("No store price for size %s", size.pk, exc_info=True)
         return None
