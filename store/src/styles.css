@@ -302,3 +302,40 @@ h2 {
   letter-spacing: 0.06em;
 }
 
+.quote {
+  display: grid;
+  gap: var(--space-2);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line);
+}
+
+.consent {
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+}
+
+.problem-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.problem-box p {
+  flex-basis: 100%;
+  color: var(--error);
+  margin: 0;
+}
+
+.accept {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+}
+
+a.btn {
+  text-decoration: none;
+  display: inline-block;
+}
+

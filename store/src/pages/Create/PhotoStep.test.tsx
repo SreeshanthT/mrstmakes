@@ -6,6 +6,7 @@ import type { LithophaneOptions } from '../../api/types'
 import type { WorkerRequest, WorkerResponse } from '../../heightmap/protocol'
 import { setWorkerFactory } from '../../heightmap/useHeightmap'
 import { mockApi } from '../../test/api'
+import { readSavedQuote, saveQuote } from './quoteSession'
 
 const OPTIONS: LithophaneOptions = {
   currency: 'INR',
@@ -174,6 +175,17 @@ describe('photo step', () => {
     expect(await screen.findByText('₹299')).toBeInTheDocument()
     expect(screen.getByText(/about 1 day after/)).toBeInTheDocument()
     expect(calls.filter((c) => c.method === 'POST').map((c) => (c.body as { size: number }).size)).toEqual([3])
+  })
+
+  it('a new model drops a quote made for the old one', async () => {
+    const user = await openSize()
+    await user.upload(screen.getByLabelText(/Choose a photo/), photo())
+    await vi.waitFor(() => expect(worker.sent).toHaveLength(1))
+    worker.answer()
+    saveQuote({ token: 'old-token', sizeId: 2 }) // a quote was made for that model
+    fireEvent.change(screen.getByLabelText('Brightness'), { target: { value: '0.2' } })
+    worker.answer()
+    expect(readSavedQuote()).toBeNull()
   })
 })
 
