@@ -172,7 +172,7 @@ All items are checked before anything is reserved. The 409 lists every short ite
   "fields": { "items": [ { "order_item_id": 7, "product_id": 3, "sku": "BRN-002", "requested": 4, "available": 2, "shortfall": 2 } ] } } }
 ```
 
-Custom (unit-tracked) items get one `lithophane_unit` per qty (`LP-0001` and up, status `awaiting_photo`) and the order is `in_production` until every unit has passed QC. When every batch-tracked item is fully reserved and every unit is `qc_done`, the order moves on to `ready`. Confirm and cancel accept an `Idempotency-Key`, so a retry after a lost response gets the first answer.
+Custom (unit-tracked) items get one `lithophane_unit` per qty (`LP-0001` and up, status `awaiting_photo`; a website item, which has a `store_quote`, gets `approved` units with the quote's photo, preview, size and settings, `approved_at` = `paid_at`) and the order is `in_production` until every unit has passed QC. When every batch-tracked item is fully reserved and every unit is `qc_done`, the order moves on to `ready`. Confirm and cancel accept an `Idempotency-Key`, so a retry after a lost response gets the first answer.
 
 **Cancel an order**
 

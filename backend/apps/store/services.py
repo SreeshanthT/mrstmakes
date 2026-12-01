@@ -612,6 +612,21 @@ def _all_quote_keys(quote) -> list[str]:
     return list(dict.fromkeys(keys))
 
 
+def delete_quote_files(quote) -> None:
+    """Delete every file a quote may have (photo, preview, model, sliced file, late uploads) and blank its keys.
+    Used when its lithophane unit's photo reaches the end of its retention. Raises on a storage failure, so
+    the caller's transaction keeps the keys and retries."""
+    from apps.core import audit, storage
+
+    for key in _all_quote_keys(quote):
+        storage.delete(key)
+    before = {f: getattr(quote, f) for f in QUOTE_KEY_FIELDS}
+    for field in QUOTE_KEY_FIELDS:
+        setattr(quote, field, "")
+    quote.save(update_fields=[*QUOTE_KEY_FIELDS, "updated_at"])
+    audit.log(None, "update", "store_lithophanequote", quote.pk, before, {"files": "deleted", "reason": "retention"})
+
+
 def purge_store_quotes(now=None) -> dict:
     """Nightly: a quote that was never ordered is deleted with every file made from the customer's photo once
     it has expired (7 days), and set `expired`. Ordered quotes are left alone: their photo belongs to the

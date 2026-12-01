@@ -1,11 +1,13 @@
 """Razorpay payment webhook (docs/06 "POST /hooks/razorpay/"; #176). Signed with the fake gateway's secret."""
 import datetime
 import json
+import tempfile
 from unittest import mock
 
 from django.test import override_settings
 from django.utils import timezone
 
+from apps.core import storage
 from apps.core.models import SyncEvent
 from apps.core.tasks import retry_failed_sync_events
 from apps.sales.models import SalesOrder
@@ -31,7 +33,13 @@ def event(name, order_id, amount=34900, payment_id="pay_1", currency="INR", crea
 @override_settings(RAZORPAY_WEBHOOK_SECRET="", RAZORPAY_KEY_SECRET="")
 class HookFixture(OrderFixture):
     def setUp(self):
+        tmp = tempfile.TemporaryDirectory()  # confirming copies the quote's photo to the unit (#177)
+        self.addCleanup(tmp.cleanup)
+        override = override_settings(MEDIA_ROOT=tmp.name, AWS_STORAGE_BUCKET="")
+        override.enable()
+        self.addCleanup(override.disable)
         super().setUp()
+        storage.put_bytes(self.quote.photo_key, b"photo")
         self.placed = self.order().data
         self.ref = self.placed["razorpay_order_id"]
 
