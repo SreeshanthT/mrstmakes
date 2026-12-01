@@ -304,18 +304,33 @@ def _copy_image(unit, kind, key) -> str:
     return storage.put_bytes(f"lithophane/{unit.unit_code}/{kind}.{ext}", storage.read_bytes(key), content_type)
 
 
+def _photo_missing(quote) -> DomainError:
+    return DomainError("quote_photo_missing", f"The photo of quote {quote.token} is gone; ask the customer again",
+                       {"quote": str(quote.token)})
+
+
 def _from_quote(unit, quote, order) -> None:
     if not quote.photo_key:
-        raise DomainError("quote_photo_missing", f"The photo of quote {quote.token} is gone; ask the customer again",
-                          {"quote": str(quote.token)})
+        raise _photo_missing(quote)
+    written = []
+    try:
+        written.append(_copy_image(unit, "photo", quote.photo_key))
+        if quote.preview_key:
+            written.append(_copy_image(unit, "preview", quote.preview_key))
+    except Exception as exc:
+        for key in written:  # no row will point at them: never leave a customer's photo behind
+            storage.delete(key)
+        if isinstance(exc, DomainError) and exc.code == "file_not_found":
+            raise _photo_missing(quote) from exc
+        raise
     unit.quote = quote
     unit.params = dict(quote.params or {})
     unit.size = quote.size.name
     unit.consent_at = quote.consent_at or timezone.now()
     unit.approved_at = order.paid_at or timezone.now()
     unit.status = LithophaneUnit.Status.APPROVED
-    unit.photo_key = _copy_image(unit, "photo", quote.photo_key)
-    unit.preview_key = _copy_image(unit, "preview", quote.preview_key) if quote.preview_key else ""
+    unit.photo_key = written[0]
+    unit.preview_key = written[1] if len(written) > 1 else ""
     unit.save(update_fields=["quote", "params", "size", "consent_at", "approved_at", "status", "photo_key",
                              "preview_key", "updated_at"])
 
@@ -331,8 +346,9 @@ def _hand_over_quote_images(quote) -> None:
         for key in keys:
             try:
                 storage.delete(key)
-            except Exception:  # noqa: BLE001 - the quote purge never sees these keys again: tell the Owner
-                alerts.exception("Owner alert: could not delete the quote image %s; delete it by hand", key)
+            except Exception:  # noqa: BLE001 - tried again when the unit's photo is purged (delete_quote_files)
+                alerts.exception("Owner alert: could not delete the quote image %s; it is tried again when the "
+                                 "lithophane photo is deleted", key)
     transaction.on_commit(delete)
 
 
@@ -561,14 +577,23 @@ def purge_lithophane_photos(now=None) -> dict:
                 storage.delete(locked.photo_key)
                 if locked.preview_key:
                     storage.delete(locked.preview_key)
+                if locked.quote_id:  # also any copy a rolled-back confirm left under this unit code
+                    for kind in ("photo", "preview"):
+                        for ext in IMAGE_TYPES.values():
+                            storage.delete(f"lithophane/{locked.unit_code}/{kind}.{ext}")
                 before = {"photo_key": locked.photo_key, "preview_key": locked.preview_key}
                 locked.photo_deleted_at = now
                 locked.preview_key = ""
                 locked.save(update_fields=["photo_deleted_at", "preview_key", "updated_at"])
-                if locked.quote_id and not LithophaneUnit.objects.filter(
-                        quote_id=locked.quote_id, photo_deleted_at__isnull=True).exclude(photo_key="").exists():
+                if locked.quote_id:
+                    from apps.store.models import LithophaneQuote
                     from apps.store.services import delete_quote_files
-                    delete_quote_files(locked.quote)  # the model is the photo in relief: it goes too
+
+                    # the quote row is the lock two purges of its units meet on, so the last one sees the others
+                    quote = LithophaneQuote.objects.select_for_update().get(pk=locked.quote_id)
+                    if not LithophaneUnit.objects.filter(quote_id=quote.pk, photo_deleted_at__isnull=True) \
+                            .exclude(photo_key="").exists():
+                        delete_quote_files(quote)  # the model is the photo in relief: it goes too
                 audit.log(None, "update", "fulfilment_lithophaneunit", locked.pk, before,
                           {"photo_deleted_at": now.isoformat(), "reason": "retention"})
             purged.append(unit.unit_code)

@@ -1,5 +1,6 @@
 """A paid web order's lithophane units come from its quote, already approved (docs/04; #177)."""
 import datetime
+from unittest import mock
 
 from django.utils import timezone
 
@@ -89,3 +90,78 @@ class WebUnitTests(HookFixture):
         order = SalesOrder.objects.get(order_no=self.placed["order_no"])
         self.assertEqual((order.payment_status, order.status), ("paid", "new"))
         self.assertFalse(LithophaneUnit.objects.exists())
+
+    def test_consent_is_the_quotes(self):
+        self.pay()
+        self.quote.refresh_from_db()
+        self.assertEqual(LithophaneUnit.objects.get().consent_at, self.quote.consent_at)
+
+    def test_a_failed_copy_leaves_no_photo_behind(self):
+        real = storage.read_bytes
+
+        def broken(key):
+            if key == PREVIEW:
+                raise OSError("storage hiccup")
+            return real(key)
+        with mock.patch("apps.core.storage.read_bytes", side_effect=broken), \
+                self.assertLogs("apps.core.alerts", "ERROR"):
+            self.pay()
+        self.assertFalse(LithophaneUnit.objects.exists())
+        from pathlib import Path
+
+        from django.conf import settings
+        left = list((Path(settings.MEDIA_ROOT) / "lithophane").rglob("*.*"))
+        self.assertEqual(left, [])  # the copy made before the failure is gone
+        self.assertTrue(storage.exists(PHOTO))  # the quote keeps its own, for a later confirm
+
+    def test_a_missing_photo_file_is_quote_photo_missing(self):
+        from apps.core.exceptions import DomainError
+        from apps.sales import services as sales
+        storage.delete(PHOTO)
+        order = SalesOrder.objects.get(order_no=self.placed["order_no"])
+        with self.assertRaises(DomainError) as ctx:
+            sales.confirm_order(actor=None, order_id=order.pk)
+        self.assertEqual((ctx.exception.code, ctx.exception.status_code), ("quote_photo_missing", 409))
+
+    def test_the_quote_files_go_with_the_last_units_photo(self):
+        from apps.sales.models import OrderItem
+        OrderItem.objects.filter(order__order_no=self.placed["order_no"]).update(qty=2)
+        self.pay()
+        first, second = LithophaneUnit.objects.order_by("id")
+        self.assertNotEqual(first.photo_key, second.photo_key)
+        LithophaneUnit.objects.filter(pk=first.pk).update(photo_deleted_at=timezone.now())  # purged already
+        SalesOrder.objects.filter(order_no=self.placed["order_no"]).update(status="cancelled")
+        self.assertTrue(storage.exists(MODEL))
+        fulfilment.purge_lithophane_photos(now=timezone.now() + datetime.timedelta(days=1))
+        self.assertFalse(storage.exists(MODEL) or storage.exists(SLICED))
+
+    def test_a_storage_failure_keeps_every_key_for_the_next_night(self):
+        self.pay()
+        unit = LithophaneUnit.objects.get()
+        SalesOrder.objects.filter(pk=unit.order_item.order_id).update(status="cancelled")
+        real = storage.delete
+
+        def broken(key):
+            if key == SLICED:
+                raise OSError("storage down")
+            return real(key)
+        with mock.patch("apps.core.storage.delete", side_effect=broken), \
+                self.assertLogs("apps.core.alerts", "ERROR"):
+            result = fulfilment.purge_lithophane_photos(now=timezone.now() + datetime.timedelta(days=1))
+        self.assertEqual(result, {"purged": 0, "failed": 1})
+        unit.refresh_from_db()
+        self.quote.refresh_from_db()
+        self.assertIsNone(unit.photo_deleted_at)
+        self.assertEqual(self.quote.sliced_3mf_key, SLICED)
+        fulfilment.purge_lithophane_photos(now=timezone.now() + datetime.timedelta(days=1))  # next night
+        self.quote.refresh_from_db()
+        self.assertEqual(self.quote.sliced_3mf_key, "")
+
+    def test_a_late_payment_on_a_cancelled_order_with_units_says_where_the_photo_is(self):
+        from apps.sales import services as sales
+        order = SalesOrder.objects.get(order_no=self.placed["order_no"])
+        sales.confirm_order(actor=None, order_id=order.pk)  # staff confirmed it by hand, unpaid
+        sales.cancel_order(actor=None, order_id=order.pk)
+        with self.assertLogs("apps.core.alerts", "ERROR") as logs:
+            self.pay()
+        self.assertIn("held by LP-", logs.output[0])
