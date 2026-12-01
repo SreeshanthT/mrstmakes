@@ -352,6 +352,7 @@ def _check_size(key, limit, field) -> None:
 # ---- the exact slice (docs/04 "Web lithophane order") ------------------------------------------------------
 
 THREE_MF = "application/vnd.ms-package.3dmanufacturing-3dmodel+xml"
+MODEL_FILE, SLICED_FILE = "model.stl", "sliced.gcode.3mf"  # under store/quotes/<token>/checked/
 AUTO_ACCEPT = Decimal("0.10")  # a final price at most 10 % above the estimate needs no second yes
 SLICE_ATTEMPTS = 2  # one retry covers a passing storage or worker hiccup; a model that cannot slice fails twice
 
@@ -415,8 +416,8 @@ def _slice_and_price(quote) -> dict:
     price = quote_price(grams=sliced.grams, minutes=sliced.minutes, extras=quote.size.addon_price)["suggested_price"]
     # the files are written last, so a failure before this leaves nothing made from the photo behind
     folder = f"store/quotes/{quote.token}/checked"
-    stl_key = storage.put_bytes(f"{folder}/model.stl", stl, "model/stl")
-    sliced_key = storage.put_bytes(f"{folder}/sliced.gcode.3mf", sliced.gcode_3mf, THREE_MF)
+    stl_key = storage.put_bytes(f"{folder}/{MODEL_FILE}", stl, "model/stl")
+    sliced_key = storage.put_bytes(f"{folder}/{SLICED_FILE}", sliced.gcode_3mf, THREE_MF)
     return {"stl_key": stl_key, "sliced_3mf_key": sliced_key, "final_grams": Decimal(str(sliced.grams)),
             "final_minutes": sliced.minutes, "final_price": price}
 
@@ -602,7 +603,7 @@ def _all_quote_keys(quote) -> list[str]:
     for folder in (base, f"{base}/checked"):
         for kind in ("photo", "preview"):
             keys += [f"{folder}/{kind}.{ext}" for ext in UPLOAD_TYPES.values()]
-    keys += [f"{base}/checked/model.stl", f"{base}/checked/sliced.gcode.3mf"]
+    keys += [f"{base}/checked/{MODEL_FILE}", f"{base}/checked/{SLICED_FILE}"]
     return list(dict.fromkeys(keys))
 
 
@@ -611,6 +612,8 @@ def purge_store_quotes(now=None) -> dict:
     it has expired (7 days), and set `expired`. Ordered quotes are left alone: their photo belongs to the
     lithophane unit and follows its retention. Each quote has its own transaction; a storage failure keeps
     the quote's keys, is alerted, and is retried the next night. Safe to run again."""
+    import datetime
+
     from django.db import transaction
     from django.db.models import Q
     from django.utils import timezone
@@ -621,17 +624,20 @@ def purge_store_quotes(now=None) -> dict:
 
     S = LithophaneQuote.Status
     now = now or timezone.now()
+    # an upload link handed out just before expiry still works for its lifetime: wait that long, so no
+    # file can be written after the purge (it would never be looked at again)
+    cutoff = now - datetime.timedelta(seconds=storage.link_lifetime())
     has_files = Q()
     for field in QUOTE_KEY_FIELDS:
         has_files |= ~Q(**{field: ""})
-    candidates = (LithophaneQuote.objects.exclude(status=S.ORDERED).filter(expires_at__lte=now)
+    candidates = (LithophaneQuote.objects.exclude(status=S.ORDERED).filter(expires_at__lte=cutoff)
                   .filter(has_files | ~Q(status=S.EXPIRED)).order_by("id"))
     purged, failed = 0, []
     for quote in candidates:
         try:
             with transaction.atomic():
                 locked = LithophaneQuote.objects.select_for_update().get(pk=quote.pk)
-                if locked.status == S.ORDERED or locked.expires_at > now:
+                if locked.status == S.ORDERED or locked.expires_at > cutoff:
                     continue  # ordered or extended meanwhile
                 for key in _all_quote_keys(locked):
                     storage.delete(key)

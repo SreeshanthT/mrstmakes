@@ -77,10 +77,26 @@ class PurgeTests(QuoteFixture):
         res = self.create()
         q = LithophaneQuote.objects.get(token=res.data["token"])
         storage.put_bytes(q.photo_key, PNG)
-        LithophaneQuote.objects.filter(pk=q.pk).update(expires_at=self.now - datetime.timedelta(minutes=5))
+        LithophaneQuote.objects.filter(pk=q.pk).update(expires_at=self.now - datetime.timedelta(hours=1))
         services.purge_store_quotes(now=self.now)
         self.assertFalse(storage.exists(f"store/quotes/{q.token}/photo.jpg"))
         self.assertEqual(LithophaneQuote.objects.get(pk=q.pk).status, "expired")
+
+    def test_waits_until_no_upload_link_can_still_be_live(self):
+        quote, files = self.quote_with_files(expires_in=-datetime.timedelta(seconds=60))  # links last 600 s
+        self.assertEqual(services.purge_store_quotes(now=self.now)["purged"], 0)
+        self.assertTrue(storage.exists(files[0]))
+        later = self.now + datetime.timedelta(minutes=10)
+        self.assertEqual(services.purge_store_quotes(now=later)["purged"], 1)
+
+    def test_a_quote_already_read_as_expired_still_loses_its_files(self):
+        quote, files = self.quote_with_files(expires_in=-datetime.timedelta(hours=1))
+        LithophaneQuote.objects.filter(pk=quote.pk).update(status="expired")  # a customer's read did this
+        self.assertEqual(services.purge_store_quotes(now=self.now)["purged"], 1)
+        quote.refresh_from_db()
+        self.assertEqual(quote.photo_key, "")
+        for key in files:
+            self.assertFalse(storage.exists(key), key)
 
     def test_it_is_scheduled_nightly(self):
         entry = settings.CELERY_BEAT_SCHEDULE["purge-store-quotes"]
