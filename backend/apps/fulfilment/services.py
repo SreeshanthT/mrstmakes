@@ -269,7 +269,10 @@ def next_unit_code() -> str:
 
 @transaction.atomic
 def create_lithophane_units(*, actor, order_item, retries=5) -> list[LithophaneUnit]:
-    """One unit per qty, `awaiting_photo`, each with a unique code (retried on a clash)."""
+    """One unit per qty, each with a unique code (retried on a clash). A WhatsApp item's units wait for
+    their photo (`awaiting_photo`); a website item's (`store_quote` set) come from its quote, already
+    `approved`: the customer approved the 3D preview and paid (docs/04 "Web lithophane order")."""
+    quote = order_item.store_quote
     units = []
     for _ in range(order_item.qty):
         for _attempt in range(retries):
@@ -281,11 +284,72 @@ def create_lithophane_units(*, actor, order_item, retries=5) -> list[LithophaneU
                 continue  # another order took this code meanwhile
         else:
             raise DomainError("unit_code_unavailable", "Could not issue a lithophane unit code, please retry")
+        if quote is not None:
+            _from_quote(unit, quote, order_item.order)
         units.append(unit)
+    if quote is not None:
+        _hand_over_quote_images(quote)
     for unit in units:
-        audit.log(actor, "create", "fulfilment_lithophaneunit", unit.pk,
-                  after={"unit_code": unit.unit_code, "order_item": order_item.pk, "status": unit.status})
+        after = {"unit_code": unit.unit_code, "order_item": order_item.pk, "status": unit.status}
+        if quote is not None:
+            after |= {"via": "store", "quote": str(quote.token)}
+        audit.log(actor, "create", "fulfilment_lithophaneunit", unit.pk, after=after)
     return units
+
+
+def _copy_image(unit, kind, key) -> str:
+    """The unit's own copy of a quote image, under lithophane/<unit_code>/, so each follows one retention rule."""
+    ext = key.rsplit(".", 1)[-1].lower()
+    content_type = next((t for t, e in IMAGE_TYPES.items() if e == ext), "application/octet-stream")
+    return storage.put_bytes(f"lithophane/{unit.unit_code}/{kind}.{ext}", storage.read_bytes(key), content_type)
+
+
+def _photo_missing(quote) -> DomainError:
+    return DomainError("quote_photo_missing", f"The photo of quote {quote.token} is gone; ask the customer again",
+                       {"quote": str(quote.token)})
+
+
+def _from_quote(unit, quote, order) -> None:
+    if not quote.photo_key:
+        raise _photo_missing(quote)
+    written = []
+    try:
+        written.append(_copy_image(unit, "photo", quote.photo_key))
+        if quote.preview_key:
+            written.append(_copy_image(unit, "preview", quote.preview_key))
+    except Exception as exc:
+        for key in written:  # no row will point at them: never leave a customer's photo behind
+            storage.delete(key)
+        if isinstance(exc, DomainError) and exc.code == "file_not_found":
+            raise _photo_missing(quote) from exc
+        raise
+    unit.quote = quote
+    unit.params = dict(quote.params or {})
+    unit.size = quote.size.name
+    unit.consent_at = quote.consent_at or timezone.now()
+    unit.approved_at = order.paid_at or timezone.now()
+    unit.status = LithophaneUnit.Status.APPROVED
+    unit.photo_key = written[0]
+    unit.preview_key = written[1] if len(written) > 1 else ""
+    unit.save(update_fields=["quote", "params", "size", "consent_at", "approved_at", "status", "photo_key",
+                             "preview_key", "updated_at"])
+
+
+def _hand_over_quote_images(quote) -> None:
+    """The units hold the photo and preview now: the quote lets go of its own (files deleted once this commits,
+    so a rollback never loses them). It keeps the model and the sliced file, which the printer needs."""
+    keys = [k for k in (quote.photo_key, quote.preview_key) if k]
+    quote.photo_key = quote.preview_key = ""
+    quote.save(update_fields=["photo_key", "preview_key", "updated_at"])
+
+    def delete():
+        for key in keys:
+            try:
+                storage.delete(key)
+            except Exception:  # noqa: BLE001 - tried again when the unit's photo is purged (delete_quote_files)
+                alerts.exception("Owner alert: could not delete the quote image %s; it is tried again when the "
+                                 "lithophane photo is deleted", key)
+    transaction.on_commit(delete)
 
 
 # ---- lithophane photo, preview and approval (docs/06 "Approve a lithophane") ----------------
@@ -513,10 +577,23 @@ def purge_lithophane_photos(now=None) -> dict:
                 storage.delete(locked.photo_key)
                 if locked.preview_key:
                     storage.delete(locked.preview_key)
+                if locked.quote_id:  # also any copy a rolled-back confirm left under this unit code
+                    for kind in ("photo", "preview"):
+                        for ext in IMAGE_TYPES.values():
+                            storage.delete(f"lithophane/{locked.unit_code}/{kind}.{ext}")
                 before = {"photo_key": locked.photo_key, "preview_key": locked.preview_key}
                 locked.photo_deleted_at = now
                 locked.preview_key = ""
                 locked.save(update_fields=["photo_deleted_at", "preview_key", "updated_at"])
+                if locked.quote_id:
+                    from apps.store.models import LithophaneQuote
+                    from apps.store.services import delete_quote_files
+
+                    # the quote row is the lock two purges of its units meet on, so the last one sees the others
+                    quote = LithophaneQuote.objects.select_for_update().get(pk=locked.quote_id)
+                    if not LithophaneUnit.objects.filter(quote_id=quote.pk, photo_deleted_at__isnull=True) \
+                            .exclude(photo_key="").exists():
+                        delete_quote_files(quote)  # the model is the photo in relief: it goes too
                 audit.log(None, "update", "fulfilment_lithophaneunit", locked.pk, before,
                           {"photo_deleted_at": now.isoformat(), "reason": "retention"})
             purged.append(unit.unit_code)

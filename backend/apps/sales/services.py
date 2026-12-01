@@ -565,11 +565,17 @@ def _paid_at(payment: dict, payload: dict):
     return timezone.now()
 
 
-def _keep_quote_photo(order) -> bool:
+def _keep_quote_photo(order) -> str:
     """A cancelled website order was paid after all: take its quote back from the purge (it was let go when the
-    order was cancelled), so the Owner can still remake the order. False when the photo is already gone."""
+    order was cancelled), so the Owner can still remake the order. Says where the photo stands, for the alert."""
+    from apps.fulfilment.models import LithophaneUnit
     from apps.store.models import LithophaneQuote
 
+    held = list(LithophaneUnit.objects.filter(order_item__order=order, photo_deleted_at__isnull=True)
+                .exclude(photo_key="").values_list("unit_code", flat=True))
+    if held:  # units were made (a hand confirm): their photos follow the cancelled order's retention
+        return (f"its photo is held by {', '.join(held)} and is deleted at the next photo purge, as for any "
+                "cancelled order; download it now if you will remake the order")
     kept = True
     # ids first: PostgreSQL refuses FOR UPDATE together with DISTINCT
     ids = set(OrderItem.objects.filter(order=order, store_quote__isnull=False).values_list("store_quote_id", flat=True))
@@ -583,7 +589,7 @@ def _keep_quote_photo(order) -> bool:
             quote.save(update_fields=["status", "updated_at"])
             audit.log(None, "update", "store_lithophanequote", quote.pk, {"status": before},
                       {"status": quote.status, "reason": "order paid after cancel"})
-    return kept
+    return "its photo is kept until you decide" if kept else "its photo was already deleted"
 
 
 @transaction.atomic
@@ -627,8 +633,7 @@ def apply_payment_event(payload: dict) -> str:
               {"payment_status": order.payment_status, "payment_id": payment_id})
 
     if order.status == SalesOrder.Status.CANCELLED:
-        photo = ("its photo is kept until you decide" if _keep_quote_photo(order)
-                 else "its photo was already deleted")
+        photo = _keep_quote_photo(order)
         alerts.error("Owner alert: order %s was paid (%s) after it was cancelled; refund it in Razorpay or "
                      "remake the order (%s)", order.order_no, payment_id, photo)
         return "paid_after_cancel"

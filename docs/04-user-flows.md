@@ -60,7 +60,7 @@ flowchart LR
 - **Checkout:** the customer gives name, mobile, email and address and agrees to the photo use; the order is created with the quote's price (GST and add-on included, no shipping fee) and Razorpay Checkout opens. The customer's link to the order is its random `public_token`, never the order number.
 - **Payment:** Razorpay's signed webhook marks the order paid and confirms it; a payment that does not fit (wrong amount, paid twice, paid after the unpaid cancel, confirm refused) is kept on record and the Owner is alerted.
 - **Unpaid orders:** a website order still unpaid 24 hours after it was placed is cancelled at 04:00 IST. Its photo and sliced file are kept 3 more days (a late payment can still be made into an order by staff), then the quote purge deletes them. The same happens to a website order staff cancel by hand before any unit exists, unpaid or refunded.
-- The customer approved the 3D preview at checkout, so the unit skips the preview step and is ready to print once paid. The sliced file is kept for the printer.
+- The customer approved the 3D preview at checkout, so once paid the unit is created `approved`, with its own copy of the photo and preview, the size and the customer's settings: it skips the WhatsApp preview step and can go straight onto a plate. The sliced file is kept for the printer, and is deleted with the photo when the return window ends.
 - A ready-made design works the same way, without the photo upload.
 - A quote that never becomes a paid order is deleted with its photo and sliced file when it expires (7 days). Photos of paid orders follow the lithophane retention rule (deleted after the return window, docs/05).
 
