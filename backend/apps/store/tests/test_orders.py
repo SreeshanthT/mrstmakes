@@ -93,11 +93,44 @@ class PlaceOrderTests(OrderFixture):
 
     def test_placing_it_again_returns_the_same_order(self):
         first = self.order()
-        again = self.order(name="Someone Else")
+        again = self.order(phone="09847012345", email="anu@example.com")  # the same details, written differently
         self.assertEqual((first.status_code, again.status_code), (201, 200))
         self.assertEqual(again.data["order_no"], first.data["order_no"])
         self.assertEqual(again.data["razorpay_order_id"], first.data["razorpay_order_id"])
         self.assertEqual(SalesOrder.objects.count(), 1)
+
+    def test_other_details_on_an_ordered_quote_are_refused(self):
+        self.order()
+        for over in ({"name": "Someone Else"},
+                     {"address": {"line1": "New street 4", "city": "Kochi", "state": "Kerala", "pin": "682011"}}):
+            with self.subTest(over):
+                res = self.order(**over)
+                self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "order_exists"))
+                self.assertNotIn("Anu", str(res.data))  # a quote token alone never shows whose order it is
+        self.assertEqual(Customer.objects.get().address_json["line1"], "12 MG Road")
+
+    def test_a_paid_order_is_not_offered_for_payment_again(self):
+        first = self.order()
+        SalesOrder.objects.filter(order_no=first.data["order_no"]).update(payment_status="paid")
+        res = self.order()
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "already_paid"))
+        self.assertEqual(res.data["error"]["fields"]["public_token"], first.data["public_token"])
+
+    def test_a_quote_whose_order_is_gone_is_refused(self):
+        LithophaneQuote.objects.filter(pk=self.quote.pk).update(status=S.ORDERED)
+        res = self.order()
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "order_cancelled"))
+
+    def test_a_price_below_one_rupee_is_refused(self):
+        self.quote = make_quote(self.size, final_price=Decimal("0.50"))
+        res = self.order()
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "store_not_configured"))
+        self.assertFalse(SalesOrder.objects.exists())
+
+    def test_an_inactive_product_is_refused(self):
+        Product.objects.filter(pk=self.size.product_id).update(active=False)
+        res = self.order()
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "product_inactive"))
 
     def test_a_cancelled_order_is_not_handed_out_again(self):
         first = self.order()
@@ -151,14 +184,17 @@ class PlaceOrderTests(OrderFixture):
         self.assertEqual(res.status_code, 400)
         self.assertFalse(SalesOrder.objects.exists())
 
-    @override_settings(PAYMENT_FAKE_FAIL=True)
-    def test_a_gateway_failure_keeps_nothing(self):
-        res = self.order()
+    def test_a_gateway_failure_is_502_and_trying_again_opens_the_payment(self):
+        with override_settings(PAYMENT_FAKE_FAIL=True):
+            res = self.order()
         self.assertEqual((res.status_code, res.data["error"]["code"]), (502, "payment_unavailable"))
-        self.assertFalse(SalesOrder.objects.exists())
-        self.assertFalse(Customer.objects.exists())
-        self.quote.refresh_from_db()
-        self.assertEqual(self.quote.status, S.READY)
+        order = SalesOrder.objects.get()  # kept, so the order number sequence never waits on the gateway
+        self.assertEqual((order.payment_ref, order.status), ("", "new"))
+        again = self.order()
+        self.assertEqual((again.status_code, again.data["order_no"]), (200, order.order_no))
+        order.refresh_from_db()
+        self.assertTrue(order.payment_ref.startswith("order_FAKE"))
+        self.assertEqual(again.data["razorpay_order_id"], order.payment_ref)
 
     def test_inactive_website_channel(self):
         Channel.objects.filter(code="website").update(active=False)
@@ -225,9 +261,47 @@ class UnpaidOrderTests(OrderFixture):
         statuses = dict(SalesOrder.objects.values_list("pk", "status"))
         self.assertEqual((statuses[stale.pk], statuses[fresh.pk], statuses[paid.pk]), ("cancelled", "new", "new"))
         stale_quote.refresh_from_db()
-        self.assertEqual(stale_quote.status, S.EXPIRED)  # the quote purge deletes its photo next
-        self.assertLessEqual(stale_quote.expires_at, timezone.now())
+        self.assertEqual(stale_quote.status, S.EXPIRED)
+        self.assertAlmostEqual(stale_quote.expires_at, timezone.now() + datetime.timedelta(days=3),
+                               delta=datetime.timedelta(minutes=1))  # grace for a late payment
         self.assertEqual(services.cancel_unpaid_store_orders(), {"cancelled": 0, "released": 0, "failed": 0})
+
+    def test_a_released_quote_is_purged_after_the_grace(self):
+        import tempfile
+
+        from apps.core import storage
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        with override_settings(MEDIA_ROOT=tmp.name, AWS_STORAGE_BUCKET=""):
+            storage.put_bytes(self.quote.photo_key, b"photo", "image/jpeg")
+            order = SalesOrder.objects.get(order_no=self.order().data["order_no"])
+            SalesOrder.objects.filter(pk=order.pk).update(placed_at=timezone.now() - datetime.timedelta(hours=25))
+            services.cancel_unpaid_store_orders()
+            self.assertEqual(services.purge_store_quotes()["purged"], 0)  # not during the grace
+            later = timezone.now() + datetime.timedelta(days=3, seconds=storage.link_lifetime() + 60)
+            self.assertEqual(services.purge_store_quotes(now=later)["purged"], 1)
+            self.quote.refresh_from_db()
+            self.assertEqual(self.quote.photo_key, "")
+            self.assertFalse(storage.exists("store/quotes/x/checked/photo.jpg"))
+
+    def test_a_refunded_cancelled_order_without_units_lets_the_photo_go(self):
+        order = SalesOrder.objects.get(order_no=self.order().data["order_no"])
+        SalesOrder.objects.filter(pk=order.pk).update(status="cancelled", payment_status="refunded")
+        self.assertEqual(services.cancel_unpaid_store_orders()["released"], 1)
+
+    def test_an_order_paid_before_the_lock_is_not_cancelled(self):
+        order = SalesOrder.objects.get(order_no=self.order().data["order_no"])
+        SalesOrder.objects.filter(pk=order.pk).update(placed_at=timezone.now() - datetime.timedelta(hours=25))
+        real_get = SalesOrder.objects.select_for_update
+
+        def paid_meanwhile():
+            SalesOrder.objects.filter(pk=order.pk).update(payment_status="paid")
+            return real_get()
+        with mock.patch.object(SalesOrder.objects, "select_for_update", side_effect=paid_meanwhile):
+            result = services.cancel_unpaid_store_orders()
+        self.assertEqual(result["cancelled"], 0)
+        order.refresh_from_db()
+        self.assertEqual(order.status, "new")
 
     def test_a_staff_cancel_of_an_unpaid_order_also_lets_the_photo_go(self):
         order = SalesOrder.objects.get(order_no=self.order().data["order_no"])

@@ -740,7 +740,8 @@ def last_test(size, *, with_costs: bool) -> dict | None:
 # ---- checkout (docs/06 "POST /store/orders/") ------------------------------------------------------------------
 
 WEBSITE = "website"
-UNPAID_HOURS = 24  # a website order not paid by then is cancelled and its photo let go (docs/04)
+UNPAID_HOURS = 24  # a website order not paid by then is cancelled (docs/04)
+RELEASE_GRACE_DAYS = 3  # ... and its photo kept this much longer, for a payment that arrives late
 
 
 def gst_split(gross: Decimal, gst_pct: Decimal) -> tuple[Decimal, Decimal]:
@@ -763,6 +764,11 @@ def gst_split(gross: Decimal, gst_pct: Decimal) -> tuple[Decimal, Decimal]:
     return best, money(best * rate)
 
 
+def _same_customer(customer, *, name, phone, email, address) -> bool:
+    return (customer.name == name and customer.phone == phone and customer.email.lower() == email.lower()
+            and customer.address_json == address)
+
+
 def _website_customer(*, name, phone, email, address):
     """An active customer with exactly these details, else a new one. A public endpoint never edits an
     existing customer: typing someone's phone number must not move their parcel."""
@@ -770,15 +776,14 @@ def _website_customer(*, name, phone, email, address):
     from apps.sales.models import Channel, Customer
 
     for customer in Customer.objects.filter(phone=phone, active=True).order_by("-id")[:20]:
-        if (customer.name == name and customer.email.lower() == email.lower()
-                and customer.address_json == address):
+        if _same_customer(customer, name=name, phone=phone, email=email, address=address):
             return customer
     return sales.create_customer(actor=None, name=name, phone=phone, email=email, address_json=address,
                                  source_channel=Channel.objects.get(code=WEBSITE))
 
 
-def _checkout_view(order, customer=None) -> dict:
-    customer = customer or order.customer
+def _checkout_view(order) -> dict:
+    customer = order.customer
     gateway_key = settings.RAZORPAY_KEY_ID if settings.PAYMENT_GATEWAY == "razorpay" else ""
     return {
         "order_no": order.order_no, "public_token": order.public_token, "status": order.status,
@@ -789,59 +794,96 @@ def _checkout_view(order, customer=None) -> dict:
     }
 
 
+def _open_payment(order_id):
+    """Give the order its Razorpay order, once. Runs after the order is committed, so the gateway call (up
+    to 10 s) holds only this order's row, never the order-number sequence; the lock keeps two calls for
+    the same order from opening two Razorpay orders. A failure is 502 payment_unavailable and leaves the
+    order without a `payment_ref`; placing it again opens it then."""
+    from django.db import transaction
+
+    from apps.sales import payments
+    from apps.sales.models import SalesOrder
+
+    with transaction.atomic():
+        order = SalesOrder.objects.select_for_update().select_related("customer").get(pk=order_id)
+        if not order.payment_ref:
+            gateway_order = payments.create_payment_order(
+                int(order.total * 100), order.order_no,
+                {"order_no": order.order_no, "quote": order.channel_order_ref})
+            order.payment_ref = gateway_order.id
+            order.save(update_fields=["payment_ref", "updated_at"])
+    return order
+
+
+def _existing_order(quote, details: dict):
+    """The order a quote already became, for placing it again: only with the same details (so a quote token
+    alone never shows whose order it is, and a changed address is not silently dropped) and only while it
+    still waits for payment."""
+    from apps.sales.models import SalesOrder
+
+    order = (SalesOrder.objects.select_related("customer")
+             .filter(channel__code=WEBSITE, channel_order_ref=str(quote.token)).first())
+    if order is None or order.status == SalesOrder.Status.CANCELLED:
+        raise DomainError("order_cancelled", "This quote's order was cancelled; start a new quote",
+                          {"status": order.status if order else None})
+    if not _same_customer(order.customer, **details):
+        raise DomainError("order_exists", "This quote is already ordered with other details. Please contact us "
+                          "to change them.", {})
+    if order.payment_status != SalesOrder.Payment.PENDING:
+        raise DomainError("already_paid", "This order is already paid", {"public_token": str(order.public_token)})
+    return order
+
+
 def place_store_order(*, quote_token, name, phone, email, address: dict) -> tuple[dict, bool]:
-    """Turn a ready, accepted quote into a website order and open its Razorpay order, all or nothing.
-    The caller has checked Turnstile and photo consent. Returns (checkout details, created). Placing it
-    again with the same quote returns the same order (idempotent through channel_order_ref = quote token)."""
+    """Turn a ready, accepted quote into a website order and open its Razorpay order. The caller has
+    checked Turnstile and photo consent. Returns (checkout details, created). Placing it again with the same
+    quote and details returns the same order (channel_order_ref = quote token)."""
     from django.db import transaction
     from django.utils import timezone
 
     from apps.core.services import get_decimal
-    from apps.sales import payments
     from apps.sales import services as sales
-    from apps.sales.models import Channel, SalesOrder
+    from apps.sales.models import Channel
 
     from .models import LithophaneQuote
 
     S = LithophaneQuote.Status
+    details = {"name": name, "phone": phone, "email": email, "address": address}
     _refresh_state(quote_token)  # an expiry is committed on its own, so the refusal below cannot undo it
+    created = False
     with transaction.atomic():
         quote = _locked_quote(quote_token)
         if quote.status == S.ORDERED:
-            order = (SalesOrder.objects.select_related("customer")
-                     .filter(channel__code=WEBSITE, channel_order_ref=str(quote.token)).first())
-            if order is None or order.status == SalesOrder.Status.CANCELLED:
-                raise DomainError("order_cancelled", "This quote's order was cancelled; start a new quote",
-                                  {"status": order.status if order else None})
-            return _checkout_view(order), False
-        if quote.status == S.EXPIRED:
-            raise DomainError("quote_expired", "This quote has expired; start a new one", {"status": quote.status})
-        if quote.status != S.READY:
-            raise DomainError("quote_not_ready", f"This quote is {quote.status}; it has no final price yet",
-                              {"status": quote.status})
-        if quote.price_accepted_at is None:
-            raise DomainError("price_not_accepted", "Accept the final price before ordering",
-                              {"final_price": str(quote.final_price)})
-        channel = Channel.objects.filter(code=WEBSITE).first()
-        if channel is None or not channel.active:
-            raise DomainError("store_not_configured", "The Website channel is missing or inactive",
-                              {"channel": WEBSITE})
-        customer = _website_customer(name=name, phone=phone, email=email, address=address)
-        gst_pct = get_decimal("store_gst_pct")
-        net, _gst = gst_split(quote.final_price, gst_pct)
-        order = sales.create_order(
-            actor=None, channel=channel, customer=customer, channel_order_ref=str(quote.token), shipping_fee=0,
-            items=[{"product": quote.size.product, "qty": 1, "unit_price": net, "gst_rate": gst_pct,
-                    "store_quote": quote}])
-        quote.status = S.ORDERED
-        quote.consent_at = quote.consent_at or timezone.now()
-        quote.save(update_fields=["status", "consent_at", "updated_at"])
-        # last: a gateway failure (502) rolls back the order, the customer and the quote change
-        gateway_order = payments.create_payment_order(
-            int(order.total * 100), order.order_no, {"order_no": order.order_no, "quote": str(quote.token)})
-        order.payment_ref = gateway_order.id
-        order.save(update_fields=["payment_ref", "updated_at"])
-    return _checkout_view(order, customer), True
+            order = _existing_order(quote, details)
+        else:
+            if quote.status == S.EXPIRED:
+                raise DomainError("quote_expired", "This quote has expired; start a new one",
+                                  {"status": quote.status})
+            if quote.status != S.READY:
+                raise DomainError("quote_not_ready", f"This quote is {quote.status}; it has no final price yet",
+                                  {"status": quote.status})
+            if quote.price_accepted_at is None:
+                raise DomainError("price_not_accepted", "Accept the final price before ordering",
+                                  {"final_price": str(quote.final_price)})
+            if quote.final_price < 1:  # below Rs 1 no gateway takes it: the size is priced wrong
+                raise DomainError("store_not_configured", "This quote cannot be paid online; please contact us",
+                                  {"final_price": str(quote.final_price)})
+            channel = Channel.objects.filter(code=WEBSITE).first()
+            if channel is None or not channel.active:
+                raise DomainError("store_not_configured", "The Website channel is missing or inactive",
+                                  {"channel": WEBSITE})
+            customer = _website_customer(**details)
+            gst_pct = get_decimal("store_gst_pct")
+            net, _gst = gst_split(quote.final_price, gst_pct)
+            order = sales.create_order(
+                actor=None, channel=channel, customer=customer, channel_order_ref=str(quote.token),
+                shipping_fee=0, items=[{"product": quote.size.product, "qty": 1, "unit_price": net,
+                                        "gst_rate": gst_pct, "store_quote": quote}])
+            quote.status = S.ORDERED
+            quote.consent_at = quote.consent_at or timezone.now()
+            quote.save(update_fields=["status", "consent_at", "updated_at"])
+            created = True
+    return _checkout_view(_open_payment(order.pk)), created
 
 
 def store_order_status(public_token) -> dict:
@@ -857,9 +899,10 @@ def store_order_status(public_token) -> dict:
 
 
 def cancel_unpaid_store_orders(now=None) -> dict:
-    """Nightly: a website order still new and unpaid UNPAID_HOURS after it was placed is cancelled, and the
-    quotes of cancelled unpaid website orders are let go (`expired` now), so the quote purge deletes the photo
-    and the files made from it. Each order has its own transaction; safe to run again."""
+    """Nightly: a website order still new and unpaid UNPAID_HOURS after it was placed is cancelled. The quote
+    of a cancelled website order that never got lithophane units (unpaid, or refunded before production) is
+    let go: `expired`, with RELEASE_GRACE_DAYS more before the quote purge deletes its photo and files, so
+    staff can still make a late-paid order. Each order has its own transaction; safe to run again."""
     import datetime
 
     from django.db import transaction
@@ -890,17 +933,19 @@ def cancel_unpaid_store_orders(now=None) -> dict:
     released = 0
     quotes = list(LithophaneQuote.objects.filter(
         status=LithophaneQuote.Status.ORDERED, order_items__order__channel__code=WEBSITE,
-        order_items__order__status=St.CANCELLED, order_items__order__payment_status=P.PENDING,
+        order_items__order__status=St.CANCELLED, order_items__order__payment_status__in=[P.PENDING, P.REFUNDED],
+        order_items__lithophane_units__isnull=True,
     ).distinct().values_list("pk", flat=True))
     for quote_id in quotes:
         with transaction.atomic():
             locked = LithophaneQuote.objects.select_for_update().get(pk=quote_id)
             if locked.status != LithophaneQuote.Status.ORDERED:
                 continue
-            locked.status, locked.expires_at = LithophaneQuote.Status.EXPIRED, now
+            locked.status = LithophaneQuote.Status.EXPIRED
+            locked.expires_at = now + datetime.timedelta(days=RELEASE_GRACE_DAYS)
             locked.save(update_fields=["status", "expires_at", "updated_at"])
             audit.log(None, "update", "store_lithophanequote", locked.pk, {"status": "ordered"},
-                      {"status": "expired", "reason": "order cancelled unpaid"})
+                      {"status": "expired", "reason": "order cancelled before production"})
         released += 1
     if failed:
         logging.getLogger("apps.core.alerts").error(
