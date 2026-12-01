@@ -96,12 +96,12 @@ class SliceQuoteTests(QuoteFixture):
         self.assertEqual((seen["params"].brightness, seen["params"].contrast, seen["params"].width_mm),
                          (0.1, 1.3, 100.0))
 
-    def test_failure_twice_marks_failed_with_the_reason_and_alerts(self):
+    def test_a_slicer_failure_fails_at_once_with_the_reason_and_alerts(self):
         boom = SliceFailed("The slicer took longer than 600 s.")
         with mock.patch("apps.production.slicer.slice_stl", side_effect=boom) as slicer, \
                 self.assertLogs("apps.core.alerts", "ERROR") as alerts:
             self.assertEqual(services.run_quote_slice(self.quote.pk), "failed")
-        self.assertEqual(slicer.call_count, 2)
+        self.assertEqual(slicer.call_count, 1)  # it would fail the same way again; the one worker stays free
         self.quote.refresh_from_db()
         self.assertEqual((self.quote.status, self.quote.failure_reason),
                          ("failed", "The slicer took longer than 600 s."))
@@ -126,13 +126,40 @@ class SliceQuoteTests(QuoteFixture):
             self.assertEqual(services.run_quote_slice(self.quote.pk), "failed")
         slicer.assert_not_called()
 
-    def test_store_no_longer_configured_fails_the_quote(self):
+    def test_store_no_longer_configured_fails_before_slicing_and_leaves_no_files(self):
         Setting.objects.filter(key="store_pricing_printer").update(value="0")
-        with mock.patch("apps.production.slicer.slice_stl", return_value=self.sliced(30.0, 200)), \
+        with mock.patch("apps.production.slicer.slice_stl") as slicer, \
                 self.assertLogs("apps.core.alerts", "ERROR"):
             self.assertEqual(services.run_quote_slice(self.quote.pk), "failed")
+        slicer.assert_not_called()
         self.quote.refresh_from_db()
         self.assertIn("printer", self.quote.failure_reason)
+        self.assertFalse(storage.exists(f"store/quotes/{self.quote.token}/checked/model.stl"))
+
+    def test_a_passing_failure_twice_fails(self):
+        with mock.patch("apps.production.slicer.slice_stl", side_effect=OSError("down")) as slicer, \
+                self.assertLogs("apps.core.alerts", "ERROR"):
+            self.assertEqual(services.run_quote_slice(self.quote.pk), "failed")
+        self.assertEqual(slicer.call_count, 2)
+
+    def test_a_cheaper_final_price_is_accepted_without_asking(self):
+        with mock.patch("apps.production.slicer.slice_stl",
+                        return_value=self.sliced(float(self.quote.est_grams) / 3, self.quote.est_minutes // 3)):
+            services.run_quote_slice(self.quote.pk)
+        self.quote.refresh_from_db()
+        self.assertLess(self.quote.final_price, self.quote.est_price * Decimal("0.9"))
+        self.assertIsNotNone(self.quote.price_accepted_at)
+
+    def test_no_files_are_left_when_the_quote_moved_on_meanwhile(self):
+        def slice_then_expire(stl):
+            LithophaneQuote.objects.filter(pk=self.quote.pk).update(status="expired")
+            return self.sliced(30.0, 200)
+
+        with mock.patch("apps.production.slicer.slice_stl", side_effect=slice_then_expire):
+            self.assertEqual(services.run_quote_slice(self.quote.pk), "skipped")
+        folder = f"store/quotes/{self.quote.token}/checked"
+        self.assertFalse(storage.exists(f"{folder}/model.stl"))
+        self.assertFalse(storage.exists(f"{folder}/sliced.gcode.3mf"))
 
 
 class SubmitRunsTheChainTests(QuoteFixture):

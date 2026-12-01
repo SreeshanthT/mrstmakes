@@ -351,7 +351,8 @@ def _check_size(key, limit, field) -> None:
 
 # ---- the exact slice (docs/04 "Web lithophane order") ------------------------------------------------------
 
-AUTO_ACCEPT = Decimal("0.10")  # a final price within 10 % of the estimate needs no second yes from the customer
+THREE_MF = "application/vnd.ms-package.3dmanufacturing-3dmodel+xml"
+AUTO_ACCEPT = Decimal("0.10")  # a final price at most 10 % above the estimate needs no second yes
 SLICE_ATTEMPTS = 2  # one retry covers a passing storage or worker hiccup; a model that cannot slice fails twice
 
 
@@ -366,7 +367,10 @@ def run_quote_slice(quote_id) -> str:
         quote = LithophaneQuote.objects.select_for_update().select_related("size").filter(pk=quote_id).first()
         if quote is None or quote.status != LithophaneQuote.Status.SLICING:
             return "skipped"
-    reason = ""
+    from apps.production.lithophane_geometry import GeometryError
+    from apps.production.slicer import SliceFailed
+
+    result, reason = None, ""
     for attempt in range(1, SLICE_ATTEMPTS + 1):
         try:
             result = _slice_and_price(quote)
@@ -374,9 +378,16 @@ def run_quote_slice(quote_id) -> str:
         except Exception as exc:  # noqa: BLE001 - any failure is recorded on the quote, never lost
             reason = getattr(exc, "reason", "") or f"{type(exc).__name__}: {exc}"
             log.warning("Quote %s slice attempt %s failed: %s", quote.token, attempt, reason)
-    else:
+            # a bad photo, a model the slicer refuses or times out on, or a missing setting fails the same
+            # way again: retry only what may pass (storage or worker hiccups), and keep the one worker free
+            if isinstance(exc, (DomainError, GeometryError, SliceFailed, ValueError)):
+                break
+    if result is None:
         return _fail(quote_id, reason)
-    return _finish(quote_id, result)
+    outcome = _finish(quote_id, result)
+    if outcome != "ready":  # the quote moved on meanwhile: keep no files made from the customer's photo
+        _delete_quiet(result["stl_key"], result["sliced_3mf_key"])
+    return outcome
 
 
 def _slice_and_price(quote) -> dict:
@@ -387,6 +398,8 @@ def _slice_and_price(quote) -> dict:
 
     if storage.size(quote.photo_key) > MAX_PHOTO_BYTES:  # second line of defence after submit
         raise ValueError("The photo is larger than allowed.")
+    # can the store price at all? (fails fast, before minutes of slicing)
+    quote_price(grams=quote.est_grams or 1, minutes=quote.est_minutes or 1, extras=quote.size.addon_price)
     base = geometry_params(quote.size)
     params = geo.LithophaneParams(
         width_mm=base.width_mm, height_mm=base.height_mm, min_mm=base.min_mm, max_mm=base.max_mm,
@@ -395,10 +408,11 @@ def _slice_and_price(quote) -> dict:
     hm = geo.heightmap(storage.read_bytes(quote.photo_key), params, geo.DEFAULT_MM_PER_PX)
     stl = geo.to_stl(hm, params, standing=True)
     sliced = slice_stl(stl)
+    price = quote_price(grams=sliced.grams, minutes=sliced.minutes, extras=quote.size.addon_price)["suggested_price"]
+    # the files are written last, so a failure before this leaves nothing made from the photo behind
     folder = f"store/quotes/{quote.token}/checked"
     stl_key = storage.put_bytes(f"{folder}/model.stl", stl, "model/stl")
-    sliced_key = storage.put_bytes(f"{folder}/sliced.gcode.3mf", sliced.gcode_3mf, "application/vnd.ms-package.3dmanufacturing-3dmodel+xml")
-    price = quote_price(grams=sliced.grams, minutes=sliced.minutes, extras=quote.size.addon_price)["suggested_price"]
+    sliced_key = storage.put_bytes(f"{folder}/sliced.gcode.3mf", sliced.gcode_3mf, THREE_MF)
     return {"stl_key": stl_key, "sliced_3mf_key": sliced_key, "final_grams": Decimal(str(sliced.grams)),
             "final_minutes": sliced.minutes, "final_price": price}
 
@@ -420,10 +434,21 @@ def _finish(quote_id, result: dict) -> str:
         now = timezone.now()
         quote.status = LithophaneQuote.Status.READY
         quote.expires_at = now + datetime.timedelta(days=QUOTE_DAYS)
-        if quote.est_price and abs(quote.final_price - quote.est_price) <= quote.est_price * AUTO_ACCEPT:
+        # cheaper than the estimate, or at most 10 % dearer: no second yes is needed from the customer
+        if quote.est_price and quote.final_price <= quote.est_price * (1 + AUTO_ACCEPT):
             quote.price_accepted_at = now
         quote.save()
     return "ready"
+
+
+def _delete_quiet(*keys) -> None:
+    from apps.core import storage
+
+    for key in keys:
+        try:
+            storage.delete(key)
+        except Exception:  # noqa: BLE001 - the purge job takes whatever is left
+            log.warning("Could not delete %s", key, exc_info=True)
 
 
 def _fail(quote_id, reason: str) -> str:
