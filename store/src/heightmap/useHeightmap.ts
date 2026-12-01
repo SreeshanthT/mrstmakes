@@ -7,6 +7,9 @@ export interface Model {
   nx: number
   ny: number
   stats: Stats
+  /** the JPEG to upload and the crop this model was built from: they always travel together */
+  photo: Blob
+  crop: CropBox
 }
 
 /** Made by a function so tests can swap the worker for a fake (jsdom has no workers). */
@@ -30,7 +33,6 @@ export function useHeightmap() {
   const worker = useRef<Worker | null>(null)
   const latest = useRef(0)
   const [model, setModel] = useState<Model | null>(null)
-  const [photo, setPhoto] = useState<Blob | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -46,8 +48,10 @@ export function useHeightmap() {
         return
       }
       setError(null)
-      setModel({ heightmap: answer.heightmap, nx: answer.nx, ny: answer.ny, stats: answer.stats })
-      if (answer.photo) setPhoto(answer.photo)
+      setModel({
+        heightmap: answer.heightmap, nx: answer.nx, ny: answer.ny, stats: answer.stats,
+        photo: answer.photo, crop: answer.crop,
+      })
     }
     return () => {
       w.terminate()
@@ -68,5 +72,5 @@ export function useHeightmap() {
   )
   const adjust = useCallback((params: LithophaneParams) => send({ type: 'adjust', params }), [send])
 
-  return { model, photo, busy, error, load, adjust }
+  return { model, busy, error, load, adjust }
 }

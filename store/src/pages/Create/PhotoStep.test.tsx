@@ -32,7 +32,7 @@ class FakeWorker {
     const reply = {
       id: last.id, type: 'built', heightmap: new Float64Array(4), nx: 250, ny: 375,
       stats: { volume_mm3: 30000, max_thickness: 3, footprint: [100, 150], detail_mm: 7000 },
-      photo: last.type === 'load' ? new Blob(['jpeg']) : undefined, ...extra,
+      photo: new Blob(['jpeg']), crop: { x: 200, y: 0, width: 800, height: 1200 }, ...extra,
     } as WorkerResponse
     act(() => this.onmessage?.({ data: reply } as MessageEvent<WorkerResponse>))
   }
@@ -73,7 +73,7 @@ describe('photo step', () => {
     expect(load.type === 'load' && load.params).toMatchObject({ widthMm: 100, heightMm: 150, minMm: 0.8, maxMm: 3 })
     expect(screen.getByRole('status')).toHaveTextContent('Preparing your lithophane')
     worker.answer()
-    expect(screen.getByRole('status')).toHaveTextContent('Model ready: 251 × 376 points, 0.8–3 mm thick.')
+    expect(screen.getByRole('status')).toHaveTextContent('Model ready: 251 × 376 points, 0.8–3 mm thick, 30.0 cm³ of plastic.')
   })
 
   it('brightness and contrast rebuild in the worker without reloading the photo', async () => {
@@ -109,5 +109,21 @@ describe('photo step', () => {
     const last = worker.sent[0]
     act(() => worker.onmessage?.({ data: { id: last.id, type: 'error', message: 'The photo could not be prepared.' } } as MessageEvent<WorkerResponse>))
     expect(screen.getByRole('alert')).toHaveTextContent('could not be prepared')
+  })
+
+  it('a load uses the sliders as they are when it is sent', async () => {
+    const user = await openSize()
+    await user.upload(screen.getByLabelText(/Choose a photo/), photo())
+    await vi.waitFor(() => expect(worker.sent).toHaveLength(1))
+    fireEvent.change(screen.getByLabelText('Contrast'), { target: { value: '1.5' } })
+    expect(worker.sent[0].params.contrast).toBe(1)
+    expect(worker.sent[1]).toMatchObject({ type: 'adjust', params: { contrast: 1.5 } })
+  })
+
+  it('decodes the photo once when it is chosen', async () => {
+    const user = await openSize()
+    await user.upload(screen.getByLabelText(/Choose a photo/), photo())
+    await vi.waitFor(() => expect(worker.sent).toHaveLength(1))
+    expect(createImageBitmap).toHaveBeenCalledTimes(1)
   })
 })

@@ -34,7 +34,8 @@ export type WorkerResponse =
       nx: number
       ny: number
       stats: Stats
-      /** the cropped photo to upload; only after a load */
-      photo?: Blob
+      /** the cropped photo to upload, and its crop: the ones this model was built from */
+      photo: Blob
+      crop: CropBox
     }
   | { id: number; type: 'error'; message: string }

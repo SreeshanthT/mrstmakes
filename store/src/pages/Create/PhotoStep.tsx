@@ -10,11 +10,9 @@ const ACCEPTED = ['image/jpeg', 'image/png', 'image/webp']
 const MAX_PIXELS = 40_000_000 // the server refuses bigger photos (docs/05)
 
 export interface PhotoResult {
+  /** the model with the JPEG to upload and the crop it was built from */
   model: Model
-  /** the cropped photo to upload (JPEG) */
-  photo: Blob
   params: LithophaneParams
-  crop: CropBox
 }
 
 /**
@@ -22,7 +20,7 @@ export interface PhotoResult {
  * from a centred crop as soon as the photo is chosen, then again whenever the crop settles.
  */
 export default function PhotoStep({ size, onModel }: { size: SizeOption; onModel?: (r: PhotoResult) => void }) {
-  const { model, photo, busy, error: workerError, load, adjust } = useHeightmap()
+  const { model, busy, error: workerError, load, adjust } = useHeightmap()
   const [file, setFile] = useState<File | null>(null)
   const [url, setUrl] = useState<string | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
@@ -30,8 +28,10 @@ export default function PhotoStep({ size, onModel }: { size: SizeOption; onModel
   const [zoom, setZoom] = useState(1)
   const [brightness, setBrightness] = useState(0)
   const [contrast, setContrast] = useState(1)
-  const crop = useRef<CropBox | null>(null)
+  const lastCrop = useRef<CropBox | null>(null)
   const settle = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // a load reads brightness and contrast when it is sent, not when the crop settled
+  const tone = useRef({ brightness: 0, contrast: 1 })
 
   const aspect = Number(size.width_mm) / Number(size.height_mm)
   const params = paramsFor(size, brightness, contrast)
@@ -41,18 +41,23 @@ export default function PhotoStep({ size, onModel }: { size: SizeOption; onModel
   }, [url])
 
   useEffect(() => {
-    if (model && photo && crop.current) onModel?.({ model, photo, params, crop: crop.current })
-    // params are read at the time the model arrives; the model changes whenever they do
+    if (model) onModel?.({ model, params: paramsFor(size, tone.current.brightness, tone.current.contrast) })
+    // the model changes whenever its inputs do
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [model, photo])
+  }, [model])
 
   const send = useCallback(
-    async (source: File, box: CropBox, p: LithophaneParams) => {
-      crop.current = box
-      const bitmap = await createImageBitmap(source, { imageOrientation: 'from-image' })
-      load(bitmap, box, p)
+    async (source: File | ImageBitmap, box: CropBox) => {
+      lastCrop.current = box
+      try {
+        const bitmap =
+          source instanceof File ? await createImageBitmap(source, { imageOrientation: 'from-image' }) : source
+        load(bitmap, box, paramsFor(size, tone.current.brightness, tone.current.contrast))
+      } catch {
+        setProblem('This photo cannot be opened. Please try another one.')
+      }
     },
-    [load],
+    [load, size],
   )
 
   async function choose(event: ChangeEvent<HTMLInputElement>) {
@@ -75,8 +80,8 @@ export default function PhotoStep({ size, onModel }: { size: SizeOption; onModel
       return
     }
     const { width, height } = bitmap
-    bitmap.close()
     if (width * height > MAX_PIXELS) {
+      bitmap.close()
       setProblem('This photo is very large. Please choose one under 40 megapixels.')
       return
     }
@@ -85,20 +90,25 @@ export default function PhotoStep({ size, onModel }: { size: SizeOption; onModel
     setUrl(URL.createObjectURL(chosen))
     setZoom(1)
     setCropPos({ x: 0, y: 0 })
-    void send(chosen, cropToAspect(width, height, aspect), params)
+    void send(bitmap, cropToAspect(width, height, aspect)) // the decoded photo is reused, not decoded again
   }
 
   function onCropComplete(_area: Area, pixels: Area) {
     if (!file) return
     if (settle.current) clearTimeout(settle.current)
     const box = { x: Math.round(pixels.x), y: Math.round(pixels.y), width: Math.round(pixels.width), height: Math.round(pixels.height) }
-    settle.current = setTimeout(() => void send(file, box, params), 250)
+    if (!(box.width >= 1 && box.height >= 1 && box.x >= 0 && box.y >= 0)) return // no real crop yet
+    const last = lastCrop.current
+    // the cropper reports its first crop as soon as the photo shows: the centred one already sent
+    if (last && (['x', 'y', 'width', 'height'] as const).every((k) => Math.abs(last[k] - box[k]) <= 1)) return
+    settle.current = setTimeout(() => void send(file, box), 250)
   }
 
   function change(which: 'brightness' | 'contrast', value: number) {
     const next = which === 'brightness' ? { brightness: value, contrast } : { brightness, contrast: value }
     if (which === 'brightness') setBrightness(value)
     else setContrast(value)
+    tone.current = next
     if (file) adjust(paramsFor(size, next.brightness, next.contrast))
   }
 
@@ -151,7 +161,8 @@ export default function PhotoStep({ size, onModel }: { size: SizeOption; onModel
         {busy
           ? 'Preparing your lithophane…'
           : model
-            ? `Model ready: ${nx + 1} × ${ny + 1} points, ${params.minMm}–${params.maxMm} mm thick.`
+            ? `Model ready: ${nx + 1} × ${ny + 1} points, ${params.minMm}–${model.stats.max_thickness} mm thick, ` +
+              `${(model.stats.volume_mm3 / 1000).toFixed(1)} cm³ of plastic.`
             : file
               ? ''
               : 'Choose a photo to see it as a lithophane.'}

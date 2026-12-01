@@ -171,9 +171,9 @@ def _to_gray(img: Image.Image) -> Image.Image:
 def _crop_to_aspect(img: Image.Image, aspect: float) -> Image.Image:
     w, h = img.size
     if w / h > aspect:
-        nw = max(1, round(h * aspect))
+        nw = max(1, round_half_up(h * aspect))
         left = (w - nw) // 2
         return img.crop((left, 0, left + nw, h))
-    nh = max(1, round(w / aspect))
+    nh = max(1, round_half_up(w / aspect))
     top = (h - nh) // 2
     return img.crop((0, top, w, top + nh))
