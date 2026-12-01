@@ -238,7 +238,7 @@ Planned endpoints (detail added by each issue):
 | Method and path | What it does |
 |---|---|
 | GET `/store/health/` | `{"status": "ok"}`: the store frontend checks that the API answers (`store_read`) |
-| GET `/store/lithophane/options/` | Active sizes with their limits and a "from" price |
+| GET `/store/lithophane/options/` | `store_read`. The active sizes in store order: `{"sizes": [{"id", "name", "width_mm", "height_mm", "orientation", "min_thickness_mm", "max_thickness_mm", "border_mm", "addon_name", "addon_price", "from_price"}], "turnaround_days", "currency": "INR"}`. `from_price` is the quote of a mid-grey panel of that size, add-on included (a real photo has more detail, so it costs the same or more); `null` while the store cannot quote (no pricing printer or store channel). No costs or product ids. Cached for up to 10 minutes, but any change to a size, setting, tariff, printer or channel shows at once |
 | POST `/store/lithophane/estimate/` | Instant price from the model's volume and size |
 | POST `/store/lithophane/quotes/` | Create a quote and get a signed upload URL for the cropped photo |
 | GET `/store/lithophane/quotes/{id}/` | Poll the quote: slicing, then the final price |
