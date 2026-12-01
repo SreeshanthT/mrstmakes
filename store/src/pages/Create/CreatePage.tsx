@@ -1,6 +1,7 @@
 import { lazy, Suspense, useState } from 'react'
 import type { SizeOption } from '../../api/types'
 import { cm, formatPrice } from '../../format'
+import PreviewBoundary from '../../preview/PreviewBoundary'
 import PhotoStep, { type PhotoResult } from './PhotoStep'
 
 // three.js is large: it loads only once there is a model to show, so the size list stays quick
@@ -21,6 +22,7 @@ export default function CreatePage({ size, onBack }: { size: SizeOption; onBack:
       <div className="create-grid">
         <PhotoStep size={size} onModel={setResult} />
         {result && (
+          <PreviewBoundary>
           <Suspense fallback={<p role="status">Loading the 3D preview…</p>}>
             <PreviewCanvas
               grid={result.model}
@@ -29,6 +31,7 @@ export default function CreatePage({ size, onBack }: { size: SizeOption; onBack:
               minMm={result.params.minMm}
             />
           </Suspense>
+          </PreviewBoundary>
         )}
       </div>
     </section>

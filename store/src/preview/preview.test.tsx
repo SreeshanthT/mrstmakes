@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import { MeshStandardMaterial, ShaderMaterial } from 'three'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { backlitPixels, transmitted } from './backlit'
+import { backlitPixels, renderPreviewPng, transmitted } from './backlit'
 import { buildPanelGeometry, thin, type Grid } from './LithophaneMesh'
 import { materialFor } from './materials'
 import PreviewCanvas from './PreviewCanvas'
@@ -16,7 +16,7 @@ function grid10(): Grid {
 describe('panel mesh', () => {
   it('has front and back vertices, both surfaces and the walls, and the panel size', () => {
     const g = buildPanelGeometry(grid10(), 100, 150)
-    expect(g.getAttribute('position').count).toBe(2 * 11 * 11)
+    expect(g.getAttribute('position').count).toBe(2 * 11 * 11 + 40 * 4) // front, back, and 4 per wall piece
     const triangles = (g.getIndex()?.count ?? 0) / 3
     expect(triangles).toBe(2 * (10 * 10 * 2) + 2 * 40) // front + back, and 40 outline edges x 2
     const box = g.boundingBox!
@@ -34,6 +34,12 @@ describe('panel mesh', () => {
     const small = thin(big, 300)
     expect(small.nx + 1).toBeLessThanOrEqual(300)
     expect(small.heightmap[small.nx]).toBe(2)
+    expect([small.xAt![0], small.xAt![small.nx]]).toEqual([0, 1]) // the true positions, ends included
+    const odd = thin({ heightmap: new Float64Array(600 * 2), nx: 599, ny: 1 }, 300)
+    expect(odd.nx + 1).toBeLessThanOrEqual(300) // the cap holds when the last column is extra
+    // a thinned panel keeps its size, with the last (narrower) column where it really is
+    const g = buildPanelGeometry(odd, 100, 10)
+    expect(g.boundingBox!.max.x).toBeCloseTo(100)
     expect(thin(grid10(), 300)).toEqual(grid10()) // small enough already
   })
 })
@@ -80,3 +86,41 @@ describe('preview without WebGL', () => {
     expect(screen.queryByRole('button', { name: /Light/ })).not.toBeInTheDocument()
   })
 })
+
+describe('the preview picture that is uploaded', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('is a PNG of the backlit panel, one pixel per point', async () => {
+    const sizes: number[][] = []
+    class FakeOffscreen {
+      width: number
+      height: number
+      constructor(w: number, h: number) {
+        this.width = w
+        this.height = h
+        sizes.push([w, h])
+      }
+      getContext() {
+        return { putImageData: () => {} }
+      }
+      convertToBlob(opts: { type: string }) {
+        return Promise.resolve(new Blob(['png'], { type: opts.type }))
+      }
+    }
+    vi.stubGlobal('OffscreenCanvas', FakeOffscreen)
+    vi.stubGlobal('ImageData', class {
+      data: Uint8ClampedArray
+      width: number
+      height: number
+      constructor(d: Uint8ClampedArray, w: number, h: number) {
+        this.data = d
+        this.width = w
+        this.height = h
+      }
+    })
+    const blob = await renderPreviewPng(grid10(), 0.8)
+    expect(blob.type).toBe('image/png')
+    expect(sizes[0]).toEqual([11, 11])
+  })
+})
+

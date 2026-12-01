@@ -11,11 +11,15 @@ export interface Grid {
   heightmap: Float64Array
   nx: number
   ny: number
+  /** where each kept column and row sits, 0..1 across the panel (a thinned grid is not evenly spaced) */
+  xAt?: Float64Array
+  yAt?: Float64Array
 }
 
-/** Every `step`-th vertex in each direction (always keeping the last row and column, so the size holds). */
+/** Every `step`-th vertex in each direction, always keeping the last row and column, at most maxPoints. */
 export function thin(grid: Grid, maxPoints = DISPLAY_MAX_POINTS): Grid {
-  const step = Math.max(1, Math.ceil(Math.max(grid.nx + 1, grid.ny + 1) / maxPoints))
+  const longest = Math.max(grid.nx, grid.ny)
+  const step = Math.max(1, Math.ceil(longest / (maxPoints - 1)))
   if (step === 1) return grid
   const pick = (n: number) => {
     const idx: number[] = []
@@ -28,7 +32,13 @@ export function thin(grid: Grid, maxPoints = DISPLAY_MAX_POINTS): Grid {
   const w = grid.nx + 1
   const out = new Float64Array(xs.length * ys.length)
   ys.forEach((y, j) => xs.forEach((x, i) => (out[j * xs.length + i] = grid.heightmap[y * w + x])))
-  return { heightmap: out, nx: xs.length - 1, ny: ys.length - 1 }
+  return {
+    heightmap: out,
+    nx: xs.length - 1,
+    ny: ys.length - 1,
+    xAt: Float64Array.from(xs, (x) => x / grid.nx),
+    yAt: Float64Array.from(ys, (y) => y / grid.ny),
+  }
 }
 
 /** The panel's geometry; `thickness` is a vertex attribute the backlit shader reads. Not centred. */
@@ -36,18 +46,31 @@ export function buildPanelGeometry(grid: Grid, widthMm: number, heightMm: number
   const { heightmap, nx, ny } = grid
   const w = nx + 1
   const count = w * (ny + 1)
-  const positions = new Float32Array(count * 2 * 3)
-  const thickness = new Float32Array(count * 2)
+  const xOf = (i: number) => (grid.xAt ? grid.xAt[i] : i / nx) * widthMm
+  const yOf = (j: number) => (1 - (grid.yAt ? grid.yAt[j] : j / ny)) * heightMm // row 0 is the top
+  // the outline, walked so each wall faces outwards
+  const ring: number[] = []
+  for (let i = 0; i <= nx; i++) ring.push(i)
+  for (let j = 1; j <= ny; j++) ring.push(j * w + nx)
+  for (let i = nx - 1; i >= 0; i--) ring.push(ny * w + i)
+  for (let j = ny - 1; j >= 0; j--) ring.push(j * w)
+  const segments = ring.length - 1
+  // front and back share nothing with the walls: the walls get their own vertices, so the edges stay crisp
+  const total = count * 2 + segments * 4
+  const positions = new Float32Array(total * 3)
+  const thickness = new Float32Array(total)
+  const put = (v: number, x: number, y: number, z: number, t: number) => {
+    positions[v * 3] = x
+    positions[v * 3 + 1] = y
+    positions[v * 3 + 2] = z
+    thickness[v] = t // the light passes the whole thickness, front, back or edge
+  }
   for (let j = 0; j <= ny; j++) {
     for (let i = 0; i <= nx; i++) {
       const v = j * w + i
-      const x = (i * widthMm) / nx
-      const y = ((ny - j) * heightMm) / ny // row 0 is the top of the picture
       const t = heightmap[v]
-      positions.set([x, y, t], v * 3) // front
-      positions.set([x, y, 0], (count + v) * 3) // back
-      thickness[v] = t
-      thickness[count + v] = t // the light passes the whole thickness, front or back
+      put(v, xOf(i), yOf(j), t, t)
+      put(count + v, xOf(i), yOf(j), 0, t)
     }
   }
   const index: number[] = []
@@ -61,16 +84,18 @@ export function buildPanelGeometry(grid: Grid, widthMm: number, heightMm: number
       index.push(count + a, count + b, count + c, count + b, count + d, count + c) // back, facing -Z
     }
   }
-  // walls: walk the outline so each faces outwards
-  const ring: number[] = []
-  for (let i = 0; i <= nx; i++) ring.push(i)
-  for (let j = 1; j <= ny; j++) ring.push(j * w + nx)
-  for (let i = nx - 1; i >= 0; i--) ring.push(ny * w + i)
-  for (let j = ny - 1; j >= 0; j--) ring.push(j * w)
-  for (let k = 0; k < ring.length - 1; k++) {
+  const xyOf = (v: number): [number, number] => [xOf(v % w), yOf(Math.floor(v / w))]
+  for (let k = 0; k < segments; k++) {
     const p0 = ring[k]
     const p1 = ring[k + 1]
-    index.push(count + p0, p1, count + p1, count + p0, p0, p1)
+    const base = count * 2 + k * 4 // p0 top, p1 top, p0 bottom, p1 bottom
+    const [x0, y0] = xyOf(p0)
+    const [x1, y1] = xyOf(p1)
+    put(base, x0, y0, heightmap[p0], heightmap[p0])
+    put(base + 1, x1, y1, heightmap[p1], heightmap[p1])
+    put(base + 2, x0, y0, 0, heightmap[p0])
+    put(base + 3, x1, y1, 0, heightmap[p1])
+    index.push(base + 2, base + 1, base + 3, base + 2, base, base + 1)
   }
   const geometry = new BufferGeometry()
   geometry.setAttribute('position', new BufferAttribute(positions, 3))

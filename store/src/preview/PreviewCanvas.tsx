@@ -24,25 +24,33 @@ interface Stage {
   controls: OrbitControls
   mesh: Mesh<BufferGeometry, Material>
   render: () => void
+  /** the size the camera was framed for: a new model of the same size keeps the customer's view */
+  framedFor: string
 }
 
 /**
  * The 3D preview: the panel in white PLA, or lit from behind ("Light on"). Drag to turn it, pinch or scroll
- * to zoom. It draws only when something changes, which keeps phones cool. Without WebGL it shows the
- * backlit picture on a 2D canvas instead.
+ * to zoom. It draws only when something changes, which keeps phones cool. Without WebGL, or when the browser
+ * will not open a WebGL context, it shows the backlit picture on a 2D canvas instead.
  */
 export default function PreviewCanvas({ grid, widthMm, heightMm, minMm }: PreviewProps) {
   const host = useRef<HTMLDivElement>(null)
   const flat = useRef<HTMLCanvasElement>(null)
   const stage = useRef<Stage | null>(null)
   const [mode, setMode] = useState<Mode>('lit')
-  const [webgl] = useState(hasWebGL)
+  const [webgl, setWebgl] = useState(hasWebGL)
 
   // the scene, made once
   useEffect(() => {
     if (!webgl || !host.current) return
     const el = host.current
-    const renderer = new WebGLRenderer({ antialias: true })
+    let renderer: WebGLRenderer
+    try {
+      renderer = new WebGLRenderer({ antialias: true })
+    } catch {
+      setWebgl(false) // GPU blocked, too many contexts...: show the flat backlit picture
+      return
+    }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
     el.appendChild(renderer.domElement)
     const scene = new Scene()
@@ -67,13 +75,14 @@ export default function PreviewCanvas({ grid, widthMm, heightMm, minMm }: Previe
     }
     const observer = new ResizeObserver(resize)
     observer.observe(el)
-    stage.current = { renderer, scene, camera, controls, mesh, render }
+    stage.current = { renderer, scene, camera, controls, mesh, render, framedFor: '' }
     resize()
     return () => {
       observer.disconnect()
       controls.dispose()
       mesh.geometry.dispose()
       mesh.material.dispose()
+      renderer.forceContextLoss() // give the context back now, not when the browser gets round to it
       renderer.dispose()
       renderer.domElement.remove()
       stage.current = null
@@ -82,7 +91,7 @@ export default function PreviewCanvas({ grid, widthMm, heightMm, minMm }: Previe
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [webgl])
 
-  // the model
+  // the model: swap the geometry; frame the camera only for a new size
   useEffect(() => {
     if (!webgl) {
       if (flat.current) drawBacklit(flat.current, thin(grid), minMm)
@@ -94,10 +103,13 @@ export default function PreviewCanvas({ grid, widthMm, heightMm, minMm }: Previe
     geometry.translate(-widthMm / 2, -heightMm / 2, 0) // turn around the middle
     s.mesh.geometry.dispose()
     s.mesh.geometry = geometry
-    const distance = Math.max(widthMm, heightMm) * 1.9
-    s.camera.position.set(0, 0, distance)
-    s.controls.target.set(0, 0, 0)
-    s.controls.update()
+    const size = `${widthMm}x${heightMm}`
+    if (s.framedFor !== size) {
+      s.camera.position.set(0, 0, Math.max(widthMm, heightMm) * 1.9)
+      s.controls.target.set(0, 0, 0)
+      s.controls.update()
+      s.framedFor = size
+    }
     s.render()
   }, [grid, widthMm, heightMm, minMm, webgl])
 
@@ -109,7 +121,7 @@ export default function PreviewCanvas({ grid, widthMm, heightMm, minMm }: Previe
     s.mesh.material = materialFor(mode, minMm)
     s.scene.background = new Color(BACKGROUND[mode])
     s.render()
-  }, [mode, minMm])
+  }, [mode, minMm, webgl])
 
   return (
     <section className="preview" aria-label="3D preview">
