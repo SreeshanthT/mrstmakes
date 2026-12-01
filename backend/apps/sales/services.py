@@ -1,5 +1,6 @@
 """All sales rules. Views call these; webhooks and tasks can too."""
 import datetime
+import logging
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import IntegrityError, transaction
@@ -548,3 +549,66 @@ def mark_pushed(*, actor, listing_id, qty) -> ChannelListing:
     audit.log(actor, "update", "sales_channellisting", listing.pk, before,
               {"qty_pushed": qty, "last_synced_at": listing.last_synced_at.isoformat()})
     return listing
+
+
+# ---- online payments (docs/06 "POST /hooks/razorpay/") ---------------------------------------------------------
+
+PAID_EVENTS = ("payment.captured", "order.paid")
+
+
+class PaymentEventError(Exception):
+    """A payment event that cannot be applied yet (unknown order) or at all (wrong amount): the sync event
+    is `failed` and retried nightly; the nightly job alerts the Owner about the ones that keep failing."""
+
+
+def apply_payment_event(payload: dict) -> str:
+    """Apply a verified Razorpay event. A captured payment marks its order paid and confirms it; anything
+    surprising (a payment for a cancelled order, a second payment, a confirm that fails) keeps the payment
+    recorded and tells the Owner, because a paid order must never look unpaid. Safe to run again."""
+    alerts = logging.getLogger("apps.core.alerts")
+    name = payload.get("event")
+    if name not in PAID_EVENTS:
+        return "ignored"  # payment.failed and the rest are only stored
+    payment = (((payload.get("payload") or {}).get("payment") or {}).get("entity")) or {}
+    payment_id, ref = str(payment.get("id") or ""), str(payment.get("order_id") or "")
+    if not payment_id or not ref:
+        raise PaymentEventError(f"{name} without a payment id or order id")
+    order = SalesOrder.objects.select_for_update().filter(payment_ref=ref).first()
+    if order is None:
+        raise PaymentEventError(f"No order has payment_ref {ref}")
+    expected = int(order.total * 100)
+    if payment.get("amount") != expected or str(payment.get("currency") or "INR") != "INR":
+        alerts.error("Owner alert: payment %s for order %s is %s %s, the order is %s paise; not applied",
+                     payment_id, order.order_no, payment.get("amount"), payment.get("currency"), expected)
+        raise PaymentEventError(f"Amount {payment.get('amount')} does not match the order total {expected}")
+
+    if order.payment_status == SalesOrder.Payment.PAID:
+        if order.payment_id and order.payment_id != payment_id:
+            alerts.error("Owner alert: order %s was paid twice (%s and %s); refund one in Razorpay",
+                         order.order_no, order.payment_id, payment_id)
+            return "second_payment"
+        return "already_paid"  # payment.captured and order.paid both arrive for one payment
+
+    captured = payment.get("captured_at") or payment.get("created_at")
+    before = {"payment_status": order.payment_status, "payment_id": order.payment_id}
+    order.payment_status = SalesOrder.Payment.PAID
+    order.payment_id = payment_id
+    order.paid_at = (datetime.datetime.fromtimestamp(captured, tz=datetime.UTC)
+                     if isinstance(captured, int) and not isinstance(captured, bool) else timezone.now())
+    order.save(update_fields=["payment_status", "payment_id", "paid_at", "updated_at"])
+    audit.log(None, "update", "sales_salesorder", order.pk, before,
+              {"payment_status": order.payment_status, "payment_id": payment_id})
+
+    if order.status == SalesOrder.Status.CANCELLED:
+        alerts.error("Owner alert: order %s was paid (%s) after it was cancelled as unpaid; refund it in Razorpay "
+                     "or remake the order (the photo is kept 3 days after the cancel)", order.order_no, payment_id)
+        return "paid_after_cancel"
+    if order.status != SalesOrder.Status.NEW:
+        return "paid"
+    try:
+        with transaction.atomic():  # savepoint: a failed confirm keeps the payment recorded
+            confirm_order(actor=None, order_id=order.pk)
+    except DomainError as exc:
+        alerts.error("Owner alert: order %s is paid but could not be confirmed: %s", order.order_no, exc)
+        return "paid_not_confirmed"
+    return "confirmed"
