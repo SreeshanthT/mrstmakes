@@ -565,12 +565,12 @@ a.btn {
 
 .order-items .form-grid {
   align-items: end;
-  margin-bottom: var(--space-3);
+  margin-bottom: var(--space-4);
 }
 
 .subform {
   display: grid;
-  gap: var(--space-3);
+  gap: var(--space-4);
 }
 
 .unit-picker.field-invalid,
@@ -844,7 +844,7 @@ fieldset.panel .link-button {
 /* Lithophane sizes: the staff test slice in the size form */
 .test-slice {
   margin-top: var(--space-4);
-  padding-top: var(--space-3);
+  padding-top: var(--space-4);
   border-top: 1px solid var(--surface-200);
 }
 
@@ -856,8 +856,8 @@ fieldset.panel .link-button {
 .test-result {
   display: grid;
   grid-template-columns: max-content 1fr;
-  gap: var(--space-1) var(--space-3);
-  margin: var(--space-3) 0 0;
+  gap: var(--space-1) var(--space-4);
+  margin: var(--space-4) 0 0;
 }
 
 .test-result dt {
