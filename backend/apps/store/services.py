@@ -347,3 +347,122 @@ def _check_size(key, limit, field) -> None:
     if stored > limit:
         raise DomainError("file_too_large", f"The {field} is larger than {limit // (1024 * 1024)} MB",
                           {field: [f"At most {limit // (1024 * 1024)} MB."]}, status_code=400)
+
+
+# ---- the exact slice (docs/04 "Web lithophane order") ------------------------------------------------------
+
+THREE_MF = "application/vnd.ms-package.3dmanufacturing-3dmodel+xml"
+AUTO_ACCEPT = Decimal("0.10")  # a final price at most 10 % above the estimate needs no second yes
+SLICE_ATTEMPTS = 2  # one retry covers a passing storage or worker hiccup; a model that cannot slice fails twice
+
+
+def run_quote_slice(quote_id) -> str:
+    """Build the quote's model from its sealed photo, slice it and fix the final price. Returns what happened:
+    "skipped" (not slicing: already done or gone), "ready" or "failed". Safe to run twice."""
+    from django.db import transaction
+
+    from .models import LithophaneQuote
+
+    with transaction.atomic():
+        quote = LithophaneQuote.objects.select_for_update().select_related("size").filter(pk=quote_id).first()
+        if quote is None or quote.status != LithophaneQuote.Status.SLICING:
+            return "skipped"
+    from apps.production.lithophane_geometry import GeometryError
+    from apps.production.slicer import SliceFailed
+
+    result, reason = None, ""
+    for attempt in range(1, SLICE_ATTEMPTS + 1):
+        try:
+            result = _slice_and_price(quote)
+            break
+        except Exception as exc:  # noqa: BLE001 - any failure is recorded on the quote, never lost
+            reason = getattr(exc, "reason", "") or f"{type(exc).__name__}: {exc}"
+            log.warning("Quote %s slice attempt %s failed: %s", quote.token, attempt, reason)
+            # a bad photo, a model the slicer refuses or times out on, or a missing setting fails the same
+            # way again: retry only what may pass (storage or worker hiccups), and keep the one worker free
+            if isinstance(exc, (DomainError, GeometryError, SliceFailed, ValueError)):
+                break
+    if result is None:
+        return _fail(quote_id, reason)
+    outcome = _finish(quote_id, result)
+    if outcome != "ready":  # the quote moved on meanwhile: keep no files made from the customer's photo
+        _delete_quiet(result["stl_key"], result["sliced_3mf_key"])
+    return outcome
+
+
+def _slice_and_price(quote) -> dict:
+    from apps.core import storage
+    from apps.production import lithophane_geometry as geo
+    from apps.production.slicer import slice_stl
+    from apps.sales.services import quote_price
+
+    if storage.size(quote.photo_key) > MAX_PHOTO_BYTES:  # second line of defence after submit
+        raise ValueError("The photo is larger than allowed.")
+    # can the store price at all? (fails fast, before minutes of slicing)
+    quote_price(grams=quote.est_grams or 1, minutes=quote.est_minutes or 1, extras=quote.size.addon_price)
+    base = geometry_params(quote.size)
+    params = geo.LithophaneParams(
+        width_mm=base.width_mm, height_mm=base.height_mm, min_mm=base.min_mm, max_mm=base.max_mm,
+        border_mm=base.border_mm, brightness=float(quote.params.get("brightness", 0)),
+        contrast=float(quote.params.get("contrast", 1)))
+    hm = geo.heightmap(storage.read_bytes(quote.photo_key), params, geo.DEFAULT_MM_PER_PX)
+    stl = geo.to_stl(hm, params, standing=True)
+    sliced = slice_stl(stl)
+    price = quote_price(grams=sliced.grams, minutes=sliced.minutes, extras=quote.size.addon_price)["suggested_price"]
+    # the files are written last, so a failure before this leaves nothing made from the photo behind
+    folder = f"store/quotes/{quote.token}/checked"
+    stl_key = storage.put_bytes(f"{folder}/model.stl", stl, "model/stl")
+    sliced_key = storage.put_bytes(f"{folder}/sliced.gcode.3mf", sliced.gcode_3mf, THREE_MF)
+    return {"stl_key": stl_key, "sliced_3mf_key": sliced_key, "final_grams": Decimal(str(sliced.grams)),
+            "final_minutes": sliced.minutes, "final_price": price}
+
+
+def _finish(quote_id, result: dict) -> str:
+    import datetime
+
+    from django.db import transaction
+    from django.utils import timezone
+
+    from .models import LithophaneQuote
+
+    with transaction.atomic():
+        quote = LithophaneQuote.objects.select_for_update().get(pk=quote_id)
+        if quote.status != LithophaneQuote.Status.SLICING:  # someone else finished or expired it meanwhile
+            return "skipped"
+        for field, value in result.items():
+            setattr(quote, field, value)
+        now = timezone.now()
+        quote.status = LithophaneQuote.Status.READY
+        quote.expires_at = now + datetime.timedelta(days=QUOTE_DAYS)
+        # cheaper than the estimate, or at most 10 % dearer: no second yes is needed from the customer
+        if quote.est_price and quote.final_price <= quote.est_price * (1 + AUTO_ACCEPT):
+            quote.price_accepted_at = now
+        quote.save()
+    return "ready"
+
+
+def _delete_quiet(*keys) -> None:
+    from apps.core import storage
+
+    for key in keys:
+        try:
+            storage.delete(key)
+        except Exception:  # noqa: BLE001 - the purge job takes whatever is left
+            log.warning("Could not delete %s", key, exc_info=True)
+
+
+def _fail(quote_id, reason: str) -> str:
+    from django.db import transaction
+
+    from .models import LithophaneQuote
+
+    reason = (reason or "Unknown error.")[:500]
+    with transaction.atomic():
+        quote = LithophaneQuote.objects.select_for_update().get(pk=quote_id)
+        if quote.status != LithophaneQuote.Status.SLICING:
+            return "skipped"
+        quote.status, quote.failure_reason = LithophaneQuote.Status.FAILED, reason
+        quote.save(update_fields=["status", "failure_reason", "updated_at"])
+    logging.getLogger("apps.core.alerts").error("Owner alert: store quote %s could not be sliced: %s",
+                                                quote.token, reason)
+    return "failed"

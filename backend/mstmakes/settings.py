@@ -100,6 +100,9 @@ CELERY_ALLOW_EAGER = os.environ.get("CELERY_ALLOW_EAGER", "1" if DEBUG else "0")
 CELERY_TASK_EAGER_PROPAGATES = True
 CELERY_TASK_IGNORE_RESULT = True  # no result backend; jobs record their outcome in our tables
 CELERY_TIMEZONE = TIME_ZONE
+# Slicing needs the slicer binary and up to 3 GB of RAM, so it runs on its own worker:
+# `celery -A mstmakes worker -Q slicer --concurrency 1` in the slicer image (backend/README.md).
+CELERY_TASK_ROUTES = {"apps.store.tasks.slice_quote": {"queue": "slicer"}}
 CELERY_BEAT_SCHEDULE = {
     # times are IST (CELERY_TIMEZONE); later issues add their nightly jobs here
     "check-stock-ledger": {
