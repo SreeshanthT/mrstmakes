@@ -27,12 +27,13 @@ class FakeWorker {
     this.sent.push(msg)
   }
   terminate() {}
-  answer(extra: Partial<WorkerResponse> = {}) {
-    const last = this.sent[this.sent.length - 1]
+  answer(extra: Partial<WorkerResponse> = {}, index = this.sent.length - 1) {
+    const last = this.sent[index]
     const reply = {
       id: last.id, type: 'built', heightmap: new Float64Array(4), nx: 250, ny: 375,
       stats: { volume_mm3: 30000, max_thickness: 3, footprint: [100, 150], detail_mm: 7000 },
-      photo: new Blob(['jpeg']), crop: { x: 200, y: 0, width: 800, height: 1200 }, ...extra,
+      photo: new Blob(['jpeg']), crop: { x: 200, y: 0, width: 800, height: 1200 },
+      params: last.params, sizeId: last.sizeId, ...extra,
     } as WorkerResponse
     act(() => this.onmessage?.({ data: reply } as MessageEvent<WorkerResponse>))
   }
@@ -126,4 +127,53 @@ describe('photo step', () => {
     await vi.waitFor(() => expect(worker.sent).toHaveLength(1))
     expect(createImageBitmap).toHaveBeenCalledTimes(1)
   })
+
+  it('another size keeps the photo and re-crops it to the new shape and thickness', async () => {
+    const square = {
+      ...OPTIONS.sizes[0], id: 3, name: '12 x 12 cm', width_mm: '120.0', height_mm: '120.0',
+      orientation: 'square' as const, max_thickness_mm: '3.20',
+    }
+    mockApi({ 'GET /store/lithophane/options/': { body: { ...OPTIONS, sizes: [...OPTIONS.sizes, square] } } })
+    const user = userEvent.setup({ applyAccept: false })
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: /Choose 10 x 15 cm/ }))
+    const picker = screen.getByRole('group', { name: 'Size' })
+    expect(within(picker).getAllByRole('radio').map((r) => (r as HTMLInputElement).value)).toEqual(['2', '3'])
+    await user.upload(screen.getByLabelText(/Choose a photo/), photo())
+    await vi.waitFor(() => expect(worker.sent).toHaveLength(1))
+    await user.click(within(picker).getByRole('radio', { name: /12 x 12 cm/ }))
+    await vi.waitFor(() => expect(worker.sent).toHaveLength(2))
+    const reload = worker.sent[1]
+    expect(reload.type).toBe('load')
+    // a 1200 x 1200 photo cropped to a square is the whole photo; the thickness is the new size's
+    expect(reload.type === 'load' && reload.crop).toEqual({ x: 0, y: 0, width: 1200, height: 1200 })
+    expect(reload.params).toMatchObject({ widthMm: 120, heightMm: 120, maxMm: 3.2 })
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('12 x 12 cm')
+  })
+
+  it('a late model for the old size is never priced against the new one', async () => {
+    const square = {
+      ...OPTIONS.sizes[0], id: 3, name: '12 x 12 cm', width_mm: '120.0', height_mm: '120.0',
+      orientation: 'square' as const,
+    }
+    const { calls } = mockApi({
+      'GET /store/lithophane/options/': { body: { ...OPTIONS, sizes: [...OPTIONS.sizes, square] } },
+      'POST /store/lithophane/estimate/': { body: { price: '299.00', eta_days: 1, currency: 'INR' } },
+    })
+    const user = userEvent.setup({ applyAccept: false })
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: /Choose 10 x 15 cm/ }))
+    await user.upload(screen.getByLabelText(/Choose a photo/), photo())
+    await vi.waitFor(() => expect(worker.sent).toHaveLength(1))
+    await user.click(screen.getByRole('radio', { name: /12 x 12 cm/ }))
+    await vi.waitFor(() => expect(worker.sent).toHaveLength(2))
+    worker.answer({}, 0) // the first size's model arrives late, after the switch
+    await new Promise((r) => setTimeout(r, 400)) // past the estimate's pause
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0)
+    worker.answer({}, 1) // the new size's model
+    expect(await screen.findByText('₹299')).toBeInTheDocument()
+    expect(screen.getByText(/about 1 day after/)).toBeInTheDocument()
+    expect(calls.filter((c) => c.method === 'POST').map((c) => (c.body as { size: number }).size)).toEqual([3])
+  })
 })
+

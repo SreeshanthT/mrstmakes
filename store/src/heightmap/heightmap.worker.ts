@@ -39,7 +39,7 @@ async function prepare(bitmap: ImageBitmap, crop: CropBox) {
   return { gray: grayFromRGBA(pixels.data, pixels.width, pixels.height), jpeg, crop }
 }
 
-function build(id: number, params: LithophaneParams): WorkerResponse {
+function build(id: number, params: LithophaneParams, sizeId: number): WorkerResponse {
   if (!photo) throw new Error('No photo yet.')
   // the grid depends on the photo and the size only; brightness and contrast come after it
   const key = [params.widthMm, params.heightMm].join('x')
@@ -49,6 +49,7 @@ function build(id: number, params: LithophaneParams): WorkerResponse {
   const ny = grid.luma.height - 1
   return {
     id, type: 'built', heightmap, nx, ny, stats: stats(heightmap, nx, ny, params), photo: photo.jpeg, crop: photo.crop,
+    params, sizeId,
   }
 }
 
@@ -59,7 +60,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
       photo = await prepare(msg.bitmap, msg.crop)
       grid = null
     }
-    const answer = build(msg.id, msg.params)
+    const answer = build(msg.id, msg.params, msg.sizeId)
     const transfer: Transferable[] = answer.type === 'built' ? [answer.heightmap.buffer] : []
     ;(self as DedicatedWorkerGlobalScope).postMessage(answer, transfer)
   } catch (err) {

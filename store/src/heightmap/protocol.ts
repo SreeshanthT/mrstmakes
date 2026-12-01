@@ -16,12 +16,15 @@ export interface LoadRequest {
   bitmap: ImageBitmap
   crop: CropBox
   params: LithophaneParams
+  /** the lithophane size this is for; echoed back so a model is never taken for another size's */
+  sizeId: number
 }
 
 /** brightness or contrast only: reuse the photo, rebuild */
 export interface AdjustRequest {
   type: 'adjust'
   params: LithophaneParams
+  sizeId: number
 }
 
 export type WorkerRequest = (LoadRequest | AdjustRequest) & { id: number }
@@ -37,5 +40,8 @@ export type WorkerResponse =
       /** the cropped photo to upload, and its crop: the ones this model was built from */
       photo: Blob
       crop: CropBox
+      /** what the model was built with */
+      params: LithophaneParams
+      sizeId: number
     }
   | { id: number; type: 'error'; message: string }
