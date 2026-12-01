@@ -401,6 +401,7 @@ Customer photos are personal data (DPDP Act 2023): they are kept only as long as
 | token | uuid, unique | Random (UUID4); the only id a customer ever sees or sends |
 | size_id | FK | The `lithophane_size` quoted |
 | params | jsonb | Crop, brightness and contrast as the customer set them |
+| is_test | bool | A staff test slice of a size (sample photo, no customer); never served on customer endpoints |
 | photo_key, preview_key, stl_key, sliced_3mf_key | text | Storage keys of the cropped photo, the preview render, the model and the sliced file. After submit, those that exist live under `store/quotes/<token>/checked/`, where no upload link points (the preview is optional; the model and sliced file exist once a slice succeeded) |
 | est_volume_mm3, est_detail_mm | numeric | What the browser measured (the instant estimate's input) |
 | est_grams, est_minutes, est_price | numeric, int, numeric | The instant estimate |
@@ -411,6 +412,8 @@ Customer photos are personal data (DPDP Act 2023): they are kept only as long as
 | price_accepted_at | timestamptz | The customer accepted the final price (needed when it is more than 10 % above the estimate) |
 | slice_started_at | timestamptz | When the slicer worker began, so time in the queue is not taken for a stuck slice |
 | expires_at | timestamptz | 7 days after the quote; index with `status` for the purge job |
+
+A quote with `is_test` is a **staff test slice** of a size (`POST /lithophane-sizes/{id}/test-slice/`): it uses the bundled sample photo, no customer, and `consent_at` is simply its creation time. Customer endpoints answer 404 for its token; it expires and is purged like any quote.
 
 Check constraints: a valid status; amounts and prices not negative; `ready` and `ordered` need the three final figures; `ordered` needs `price_accepted_at` and `consent_at`; `failed` needs a `failure_reason`.
 

@@ -185,4 +185,53 @@ describe('lithophane sizes page', () => {
     expect(within(screen.getByRole('navigation', { name: 'Main' })).queryByRole('link', { name: 'Lithophane sizes' }))
       .not.toBeInTheDocument()
   })
+
+  it('runs a test slice and shows the price when it is ready', async () => {
+    let size: LithophaneSize = { ...A5, last_test: null }
+    const { calls } = mockApi(
+      routes(OWNER, {
+        'GET /lithophane-sizes/': () => ({ body: page([SMALL, size]) }),
+        'POST /lithophane-sizes/1/test-slice/': () => {
+          size = {
+            ...A5,
+            last_test: {
+              token: 't-1', status: 'ready', est_price: '899.00', final_grams: '41.20', final_minutes: 275,
+              final_price: '949.00', sliced_3mf_url: '/media/store/quotes/t-1/checked/sliced.gcode.3mf?token=x',
+              failure_reason: '', created_at: '2026-12-01T10:00:00Z',
+              price_steps: { filament: '37.08', electricity: '3.67', suggested_price: '949.00' },
+            },
+          }
+          return { status: 202, body: { token: 't-1', status: 'slicing' } }
+        },
+        'GET /lithophane-sizes/1/': () => ({ body: size }),
+      }),
+    )
+    const { user } = renderApp('/lithophane-sizes', { token: 't' })
+    await user.click(await screen.findByRole('button', { name: 'Edit size 15 x 20 cm' }))
+    const panel = screen.getByRole('region', { name: 'Test slice' })
+    await user.click(within(panel).getByRole('button', { name: 'Test slice' }))
+    expect(within(panel).getByRole('button', { name: /Slicing/ })).toBeDisabled()
+    expect(await within(panel).findByText('₹949.00', {}, { timeout: 6000 })).toBeInTheDocument()
+    expect(within(panel).getByText('4 h 35 min')).toBeInTheDocument()
+    expect(within(panel).getByText('41.20 g')).toBeInTheDocument()
+    expect(within(panel).getByRole('link', { name: 'Download .3mf' })).toHaveAttribute('href', expect.stringContaining('sliced'))
+    expect(within(panel).getByText('Filament')).toBeInTheDocument()
+    expect(within(panel).getByText('₹37.08')).toBeInTheDocument()
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1)
+  }, 10000)
+
+  it('shows why a test slice failed', async () => {
+    const failed: LithophaneSize = {
+      ...A5,
+      last_test: {
+        token: 't-2', status: 'failed', est_price: '899.00', final_grams: null, final_minutes: null, final_price: null,
+        sliced_3mf_url: null, failure_reason: 'The slicer stopped with code 239', created_at: '2026-12-01T10:00:00Z',
+      },
+    }
+    mockApi(routes(OWNER, { 'GET /lithophane-sizes/': { body: page([SMALL, failed]) } }))
+    const { user } = renderApp('/lithophane-sizes', { token: 't' })
+    await user.click(await screen.findByRole('button', { name: 'Edit size 15 x 20 cm' }))
+    const panel = screen.getByRole('region', { name: 'Test slice' })
+    expect(within(panel).getByText(/The slicer stopped with code 239/)).toBeInTheDocument()
+  })
 })

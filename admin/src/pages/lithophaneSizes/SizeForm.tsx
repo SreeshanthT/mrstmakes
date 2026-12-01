@@ -5,6 +5,7 @@ import { Button } from '../../ui/Button'
 import { ErrorBanner } from '../../ui/ErrorBanner'
 import { Field } from '../../ui/Field'
 import { Panel } from '../../ui/Panel'
+import TestSlice from './TestSlice'
 
 const TEXT_FIELDS = [
   'name', 'width_mm', 'height_mm', 'min_thickness_mm', 'max_thickness_mm', 'border_mm', 'addon_name', 'addon_price',
@@ -163,6 +164,12 @@ export default function SizeForm({
           </Button>
         </div>
       </form>
+      {size && (
+        <TestSlice
+          size={size}
+          dirty={(Object.keys(values) as (keyof Values)[]).some((k) => values[k] !== initial(size)[k])}
+        />
+      )}
     </Panel>
   )
 }

@@ -126,7 +126,15 @@ class LithophaneSizeViewSet(NoDeleteViewSet):
 
     queryset = LithophaneSize.objects.select_related("product").order_by("sort_order", "id")
     serializer_class = LithophaneSizeSerializer
-    perms_by_action = crud_perms("catalog", "lithophanesize")
+    perms_by_action = {**crud_perms("catalog", "lithophanesize"), "test_slice": "catalog.change_lithophanesize"}
+
+    @action(detail=True, methods=["post"], url_path="test-slice")
+    def test_slice(self, request, pk=None):
+        """Slice the bundled sample photo at this size, like a customer quote, to check its price."""
+        from apps.store.services import start_test_slice
+
+        quote = start_test_slice(self.get_object())
+        return Response({"token": str(quote.token), "status": quote.status}, status=202)
 
     def create(self, request, *args, **kwargs):
         data = self.get_serializer(data=request.data)
