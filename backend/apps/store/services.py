@@ -128,27 +128,76 @@ def geometry_params(size):
                             border_mm=float(size.border_mm))
 
 
-def _from_price(size) -> Decimal | None:
-    """The lowest quote for this size: an all-white panel (thinnest everywhere, no detail), add-on included.
-    None while the store cannot quote (no pricing printer or store channel, or a bad setting) or anything
-    else goes wrong for this one size: the list still shows."""
+def floor_stats(size) -> dict:
+    """Geometry stats of the size's all-white panel (thinnest everywhere, no detail): the least plastic and
+    time any photo can need. Cached per version of the size."""
     import io
 
     from PIL import Image
 
     from apps.production import lithophane_geometry as geo
-    from apps.production.services import estimate_lithophane
-    from apps.sales.services import quote_price
 
-    try:
+    key = f"store:floor:{size.pk}:{size.updated_at.timestamp() if size.updated_at else 0}"
+    stats = cache.get(key)
+    if stats is None:
         params = geometry_params(size)
         buf = io.BytesIO()
         Image.new("L", (64, 64), WHITE).save(buf, "PNG")
         stats = geo.stats(geo.heightmap(buf.getvalue(), params), params)
-        estimate = estimate_lithophane(volume_mm3=stats["volume_mm3"], height_mm=size.height_mm,
-                                       detail_mm=stats["detail_mm"])
-        return quote_price(grams=estimate["grams"], minutes=estimate["minutes"],
-                           extras=size.addon_price)["suggested_price"]
+        cache.set(key, stats, 24 * 3600)
+    return stats
+
+
+def price_for(size, *, volume_mm3, detail_mm) -> Decimal:
+    """The quote for a panel of this size with these geometry stats, add-on included."""
+    from apps.production.services import estimate_lithophane
+    from apps.sales.services import quote_price
+
+    estimate = estimate_lithophane(volume_mm3=volume_mm3, height_mm=size.height_mm, detail_mm=detail_mm)
+    return quote_price(grams=estimate["grams"], minutes=estimate["minutes"],
+                       extras=size.addon_price)["suggested_price"]
+
+
+def _from_price(size) -> Decimal | None:
+    """The lowest quote for this size: its all-white panel, add-on included. None while the store cannot
+    quote (no pricing printer or store channel, or a bad setting) or anything else goes wrong for this one
+    size: the list still shows."""
+    try:
+        stats = floor_stats(size)
+        return price_for(size, volume_mm3=stats["volume_mm3"], detail_mm=stats["detail_mm"])
     except Exception:  # noqa: BLE001 - one size without a price must not take the whole list down
         log.warning("No store price for size %s", size.pk, exc_info=True)
         return None
+
+
+# ---- instant estimate (docs/06 "POST /store/lithophane/estimate/") ----------------------------------------
+
+ESTIMATE_SLACK = Decimal("0.01")  # the browser resamples the photo its own way (docs/05 parity: within 1 %)
+
+
+def estimate_price(*, size_id, volume_mm3: Decimal, detail_mm: Decimal) -> dict:
+    """The instant price of a photo on this size from the browser's geometry stats. The stats must be
+    possible for the size (400 bad_estimate), so nobody gets a price below the size's floor."""
+    from rest_framework.exceptions import NotFound
+
+    from apps.catalog.models import LithophaneSize
+    from apps.production.lithophane_geometry import DEFAULT_MM_PER_PX, grid_size
+
+    size = LithophaneSize.objects.filter(pk=size_id, active=True).first()
+    if size is None:
+        raise NotFound("This size is not offered.")
+    floor = floor_stats(size)
+    low = Decimal(str(floor["volume_mm3"])) * (1 - ESTIMATE_SLACK)
+    high = size.width_mm * size.height_mm * size.max_thickness_mm * (1 + ESTIMATE_SLACK)
+    nx, ny = grid_size(geometry_params(size), DEFAULT_MM_PER_PX)
+    most_detail = Decimal((ny + 1) * nx) * (size.max_thickness_mm - size.min_thickness_mm)
+    errors = {}
+    if not low <= volume_mm3 <= high:
+        errors["volume_mm3"] = [f"Not possible for {size.name}."]
+    if not 0 <= detail_mm <= most_detail:
+        errors["detail_mm"] = [f"Not possible for {size.name}."]
+    if errors:
+        raise DomainError("bad_estimate", "These figures do not fit this size; reload the page and try again",
+                          errors, status_code=400)
+    return {"price": price_for(size, volume_mm3=volume_mm3, detail_mm=detail_mm),
+            "eta_days": _turnaround_days(), "currency": "INR"}

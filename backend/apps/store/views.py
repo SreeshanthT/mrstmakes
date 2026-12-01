@@ -6,7 +6,7 @@ from rest_framework.views import APIView
 from apps.core.permissions import PublicStorePermission
 
 from . import services
-from .serializers import LithophaneOptionsSerializer
+from .serializers import EstimateRequestSerializer, EstimateSerializer, LithophaneOptionsSerializer
 
 
 def client_ip(request) -> str | None:
@@ -37,3 +37,17 @@ class LithophaneOptionsView(PublicStoreView):
 
     def get(self, request):
         return Response(LithophaneOptionsSerializer(services.lithophane_options()).data)
+
+
+class LithophaneEstimateView(PublicStoreView):
+    """POST /store/lithophane/estimate/: the instant price from the browser's preview stats (docs/06)."""
+
+    throttle_scope = "store_estimate"
+
+    def post(self, request):
+        data = EstimateRequestSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        answer = services.estimate_price(size_id=data.validated_data["size"],
+                                         volume_mm3=data.validated_data["volume_mm3"],
+                                         detail_mm=data.validated_data["detail_mm"])
+        return Response(EstimateSerializer(answer).data)

@@ -20,3 +20,17 @@ class LithophaneOptionsSerializer(serializers.Serializer):
     sizes = LithophaneSizeOptionSerializer(many=True)
     turnaround_days = serializers.IntegerField()
     currency = serializers.CharField()
+
+
+class EstimateRequestSerializer(serializers.Serializer):
+    """What the browser measured on its preview (docs/05 "Lithophane geometry", at 0.4 mm per pixel)."""
+
+    size = serializers.IntegerField(min_value=1)
+    volume_mm3 = serializers.DecimalField(max_digits=12, decimal_places=3, min_value=0)
+    detail_mm = serializers.DecimalField(max_digits=12, decimal_places=3, min_value=0)
+
+
+class EstimateSerializer(serializers.Serializer):
+    price = serializers.DecimalField(max_digits=12, decimal_places=2)
+    eta_days = serializers.IntegerField()
+    currency = serializers.CharField()
