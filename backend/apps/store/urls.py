@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import views
+from . import hooks, views
 
 urlpatterns = [
     path("store/health/", views.HealthView.as_view(), name="store-health"),
@@ -14,4 +14,5 @@ urlpatterns = [
          name="store-quote-upload-links"),
     path("store/orders/", views.StoreOrderCreateView.as_view(), name="store-order-create"),
     path("store/orders/<uuid:token>/", views.StoreOrderView.as_view(), name="store-order"),
+    path("hooks/razorpay/", hooks.RazorpayHookView.as_view(), name="hook-razorpay"),
 ]

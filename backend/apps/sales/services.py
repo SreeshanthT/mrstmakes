@@ -1,5 +1,6 @@
 """All sales rules. Views call these; webhooks and tasks can too."""
 import datetime
+import logging
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import IntegrityError, transaction
@@ -548,3 +549,96 @@ def mark_pushed(*, actor, listing_id, qty) -> ChannelListing:
     audit.log(actor, "update", "sales_channellisting", listing.pk, before,
               {"qty_pushed": qty, "last_synced_at": listing.last_synced_at.isoformat()})
     return listing
+
+
+# ---- online payments (docs/06 "POST /hooks/razorpay/") ---------------------------------------------------------
+
+PAID_EVENTS = ("payment.captured", "order.paid")
+
+
+def _paid_at(payment: dict, payload: dict):
+    """When the customer paid: the payment's created_at (Razorpay has no capture time on the entity), else
+    the event's, else now. Never the time a nightly retry happened to run, when Razorpay gave one."""
+    for value in (payment.get("created_at"), payload.get("created_at")):
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            return datetime.datetime.fromtimestamp(value, tz=datetime.UTC)
+    return timezone.now()
+
+
+def _keep_quote_photo(order) -> bool:
+    """A cancelled website order was paid after all: take its quote back from the purge (it was let go when the
+    order was cancelled), so the Owner can still remake the order. False when the photo is already gone."""
+    from apps.store.models import LithophaneQuote
+
+    kept = True
+    # ids first: PostgreSQL refuses FOR UPDATE together with DISTINCT
+    ids = set(OrderItem.objects.filter(order=order, store_quote__isnull=False).values_list("store_quote_id", flat=True))
+    for quote in LithophaneQuote.objects.select_for_update().filter(pk__in=ids).order_by("pk"):
+        if not quote.photo_key:
+            kept = False
+            continue
+        if quote.status != LithophaneQuote.Status.ORDERED:
+            before = quote.status
+            quote.status = LithophaneQuote.Status.ORDERED
+            quote.save(update_fields=["status", "updated_at"])
+            audit.log(None, "update", "store_lithophanequote", quote.pk, {"status": before},
+                      {"status": quote.status, "reason": "order paid after cancel"})
+    return kept
+
+
+@transaction.atomic
+def apply_payment_event(payload: dict) -> str:
+    """Apply a verified Razorpay event. A captured payment marks its order paid and confirms it; anything
+    surprising (a wrong amount, a payment for a cancelled or refunded order, a second payment, a confirm that
+    fails) keeps what we know and tells the Owner once, because a paid order must never look unpaid. Events
+    that are not ours (Payment Links, QR codes: no or an unknown order id) are ignored. Safe to run again."""
+    alerts = logging.getLogger("apps.core.alerts")
+    name = payload.get("event")
+    if name not in PAID_EVENTS:
+        return "ignored"  # payment.failed and the rest are only stored
+    payment = (((payload.get("payload") or {}).get("payment") or {}).get("entity")) or {}
+    payment_id, ref = str(payment.get("id") or ""), str(payment.get("order_id") or "")
+    order = SalesOrder.objects.select_for_update().filter(payment_ref=ref).first() if ref else None
+    if order is None or not payment_id:
+        # every payment on the account is sent; ours always have an order opened before Checkout
+        logging.getLogger(__name__).info("Razorpay %s %s (order %r) is not a store order; ignored",
+                                         name, payment_id, ref)
+        return "not_ours"
+    expected = int(order.total * 100)
+    if payment.get("amount") != expected or str(payment.get("currency") or "INR") != "INR":
+        alerts.error("Owner alert: payment %s for order %s is %s %s, the order is %s paise; it was not applied. "
+                     "Check it in Razorpay and refund it or settle the order by hand",
+                     payment_id, order.order_no, payment.get("amount"), payment.get("currency"), expected)
+        return "amount_mismatch"  # applied: a wrong amount never becomes right, so no nightly retries
+
+    if order.payment_status != SalesOrder.Payment.PENDING:  # paid, refunded or COD: settled already
+        if order.payment_id and order.payment_id != payment_id:
+            alerts.error("Owner alert: order %s (%s) got another payment %s besides %s; refund one in Razorpay",
+                         order.order_no, order.payment_status, payment_id, order.payment_id)
+            return "second_payment"
+        return "already_settled"  # payment.captured and order.paid both come for one payment
+
+    before = {"payment_status": order.payment_status, "payment_id": order.payment_id}
+    order.payment_status = SalesOrder.Payment.PAID
+    order.payment_id = payment_id
+    order.paid_at = _paid_at(payment, payload)
+    order.save(update_fields=["payment_status", "payment_id", "paid_at", "updated_at"])
+    audit.log(None, "update", "sales_salesorder", order.pk, before,
+              {"payment_status": order.payment_status, "payment_id": payment_id})
+
+    if order.status == SalesOrder.Status.CANCELLED:
+        photo = ("its photo is kept until you decide" if _keep_quote_photo(order)
+                 else "its photo was already deleted")
+        alerts.error("Owner alert: order %s was paid (%s) after it was cancelled; refund it in Razorpay or "
+                     "remake the order (%s)", order.order_no, payment_id, photo)
+        return "paid_after_cancel"
+    if order.status != SalesOrder.Status.NEW:
+        return "paid"
+    try:
+        with transaction.atomic():  # savepoint: a failed confirm keeps the payment recorded
+            confirm_order(actor=None, order_id=order.pk)
+    except Exception:  # noqa: BLE001 - whatever went wrong, the payment stays on record
+        alerts.exception("Owner alert: order %s is paid but could not be confirmed; confirm it by hand",
+                         order.order_no)
+        return "paid_not_confirmed"
+    return "confirmed"
