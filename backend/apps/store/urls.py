@@ -12,4 +12,6 @@ urlpatterns = [
     path("store/lithophane/quotes/<uuid:token>/submit/", views.QuoteSubmitView.as_view(), name="store-quote-submit"),
     path("store/lithophane/quotes/<uuid:token>/upload-links/", views.QuoteUploadLinksView.as_view(),
          name="store-quote-upload-links"),
+    path("store/orders/", views.StoreOrderCreateView.as_view(), name="store-order-create"),
+    path("store/orders/<uuid:token>/", views.StoreOrderView.as_view(), name="store-order"),
 ]

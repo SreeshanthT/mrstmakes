@@ -125,6 +125,11 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.store.tasks.purge_store_quotes",
         "schedule": crontab(hour=4, minute=15),
     },
+    # before the purge of the next night, which then deletes the photos of the orders cancelled here
+    "cancel-unpaid-store-orders": {
+        "task": "apps.store.tasks.cancel_unpaid_store_orders",
+        "schedule": crontab(hour=4, minute=0),
+    },
 }
 
 # Shipping aggregator (apps/fulfilment/carriers): "fake" until a real client is chosen.
