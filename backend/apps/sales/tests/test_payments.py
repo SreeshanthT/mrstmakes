@@ -45,12 +45,15 @@ class RazorpaySignatureTests(SimpleTestCase):
         self.assertFalse(gateway.verify_webhook(WEBHOOK_BODY, WEBHOOK_SIG[:-1] + "0"))
         self.assertFalse(gateway.verify_webhook(WEBHOOK_BODY, ""))
         self.assertFalse(gateway.verify_webhook(WEBHOOK_BODY, None))
+        self.assertFalse(gateway.verify_webhook(WEBHOOK_BODY, "é" + WEBHOOK_SIG[1:]))  # header text from anyone
+        self.assertFalse(gateway.verify_webhook(WEBHOOK_BODY.decode(), WEBHOOK_SIG))  # only the raw bytes count
 
     def test_checkout_signature(self):
         gateway = RazorpayGateway()
         self.assertTrue(gateway.verify_payment_signature("order_IluGWxBm9U8zJ8", "pay_IH4NVgf4Dreq1l", PAYMENT_SIG))
         self.assertFalse(gateway.verify_payment_signature("order_other", "pay_IH4NVgf4Dreq1l", PAYMENT_SIG))
         self.assertFalse(gateway.verify_payment_signature("order_IluGWxBm9U8zJ8", "", PAYMENT_SIG))
+        self.assertFalse(gateway.verify_payment_signature("order_IluGWxBm9U8zJ8", "pay_IH4NVgf4Dreq1l", "ü" * 64))
 
     @override_settings(RAZORPAY_WEBHOOK_SECRET="")
     def test_no_secret_never_passes(self):
@@ -74,8 +77,10 @@ class RazorpayOrderTests(SimpleTestCase):
         self.assertEqual(urlopen.call_args.kwargs["timeout"], 10)
 
     def test_gateway_failures_are_502_payment_unavailable(self):
+        refusal = json.dumps({"error": {"code": "BAD_REQUEST_ERROR", "description": "receipt is too long"}}).encode()
         failures = {
-            "http error": urllib.error.HTTPError(ORDERS_URL, 401, "Unauthorized", {}, None),
+            "http error": urllib.error.HTTPError(ORDERS_URL, 400, "Bad Request", {}, io.BytesIO(refusal)),
+            "http error, no body": urllib.error.HTTPError(ORDERS_URL, 401, "Unauthorized", {}, io.BytesIO(b"")),
             "timeout": TimeoutError("timed out"),
             "network": urllib.error.URLError("no route"),
             "bad json": Answer(b"<html>"),
@@ -85,14 +90,19 @@ class RazorpayOrderTests(SimpleTestCase):
         for what, outcome in failures.items():
             with self.subTest(what), override_settings(PAYMENT_GATEWAY="razorpay"):
                 effect = {"side_effect": outcome} if isinstance(outcome, Exception) else {"return_value": outcome}
-                with mock.patch("urllib.request.urlopen", **effect), self.assertRaises(DomainError) as ctx:
+                with mock.patch("urllib.request.urlopen", **effect), self.assertRaises(DomainError) as ctx,                         self.assertLogs("apps.sales.payments", "WARNING") as logs:
                     payments.create_payment_order(34900, "MST-10001")
                 self.assertEqual((ctx.exception.code, ctx.exception.status_code), ("payment_unavailable", 502))
+                said = " ".join(logs.output) + str(ctx.exception) + str(ctx.exception.__cause__)
+                self.assertNotIn("key_secret_456", said)  # never a key in a log or an error
+                self.assertNotIn(base64.b64encode(b"rzp_test_abc:key_secret_456").decode(), said)
+                if what == "http error":
+                    self.assertIn("BAD_REQUEST_ERROR: receipt is too long", said)  # Razorpay's reason is kept
 
     def test_bad_amount_and_missing_keys_are_refused_without_a_call(self):
         with mock.patch("urllib.request.urlopen") as urlopen:
             for amount in (0, 99, 349.0, True, "34900"):
-                with self.subTest(amount), self.assertRaises(payments.PaymentError):
+                with self.subTest(amount), self.assertRaises(ValueError):  # our bug, not a gateway outage
                     RazorpayGateway().create_order(amount, "MST-1")
             with override_settings(RAZORPAY_KEY_SECRET=""), self.assertRaises(payments.PaymentError):
                 RazorpayGateway().create_order(34900, "MST-1")

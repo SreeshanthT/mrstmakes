@@ -8,7 +8,7 @@ import secrets
 
 from django.conf import settings
 
-from .base import GatewayOrder, PaymentError, PaymentGateway, hmac_ok
+from .base import GatewayOrder, PaymentError, PaymentGateway, check_amount, hmac_ok
 
 # The fixed secrets are only reachable where the fake gateway is allowed (development and tests).
 DEV_SECRET = "dev-payment-secret"
@@ -36,8 +36,7 @@ class FakeGateway(PaymentGateway):
     def create_order(self, amount_paise, receipt, notes=None) -> GatewayOrder:
         if getattr(settings, "PAYMENT_FAKE_FAIL", False):
             raise PaymentError("Fake gateway set to fail (PAYMENT_FAKE_FAIL)")
-        if not isinstance(amount_paise, int) or isinstance(amount_paise, bool) or amount_paise < 100:
-            raise PaymentError(f"Amount must be whole paise, at least 100 (got {amount_paise!r})")
+        check_amount(amount_paise)
         return GatewayOrder(id=f"order_FAKE{secrets.token_hex(7)}", amount_paise=amount_paise)
 
     def verify_webhook(self, body, signature) -> bool:

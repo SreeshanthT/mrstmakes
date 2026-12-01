@@ -8,6 +8,12 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
 
+def check_amount(amount_paise) -> None:
+    """Whole paise, at least 100 (Rs 1). A wrong amount is a bug in our code, not a gateway outage: ValueError."""
+    if not isinstance(amount_paise, int) or isinstance(amount_paise, bool) or amount_paise < 100:
+        raise ValueError(f"Amount must be whole paise, at least 100 (got {amount_paise!r})")
+
+
 class PaymentError(Exception):
     """The gateway could not be reached or refused the call. Callers see 502 payment_unavailable."""
 
@@ -20,8 +26,11 @@ class GatewayOrder:
 
 
 def hmac_ok(secret: str, message: bytes, signature: str) -> bool:
-    """HMAC-SHA256 (hex) check in constant time. A missing secret or signature never passes."""
-    if not secret or not signature or not isinstance(signature, str):
+    """HMAC-SHA256 (hex) check in constant time. A missing secret, a missing or non-ASCII signature (headers come
+    from anyone) or a message that is not raw bytes never passes."""
+    if not secret or not isinstance(signature, str) or not signature or not signature.isascii():
+        return False
+    if not isinstance(message, (bytes, bytearray)):
         return False
     expected = hmac.new(secret.encode(), message, hashlib.sha256).hexdigest()
     return hmac.compare_digest(expected, signature.strip().lower())
@@ -36,7 +45,7 @@ class PaymentGateway(ABC):
 
     @abstractmethod
     def verify_webhook(self, body: bytes, signature: str) -> bool:
-        """True when the raw webhook body really comes from the gateway."""
+        """True when the raw webhook body (`request.body`, bytes, never re-serialised) comes from the gateway."""
 
     @abstractmethod
     def verify_payment_signature(self, order_id: str, payment_id: str, signature: str) -> bool:

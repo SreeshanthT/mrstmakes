@@ -7,11 +7,23 @@ import urllib.request
 
 from django.conf import settings
 
-from .base import GatewayOrder, PaymentError, PaymentGateway, hmac_ok
+from .base import GatewayOrder, PaymentError, PaymentGateway, check_amount, hmac_ok
 
 ORDERS_URL = "https://api.razorpay.com/v1/orders"
 TIMEOUT_SECONDS = 10
 MAX_ANSWER_BYTES = 64 * 1024
+
+
+def _reason(exc: urllib.error.HTTPError) -> str:
+    """Razorpay's own error text (code and description; never a key), and the response closed."""
+    try:
+        error = json.loads(exc.read(MAX_ANSWER_BYTES).decode("utf-8")).get("error") or {}
+        text = ": ".join(str(error[k])[:200] for k in ("code", "description") if error.get(k))
+    except Exception:  # noqa: BLE001 - the reason is a courtesy; the failure is reported either way
+        text = ""
+    finally:
+        exc.close()
+    return f": {text}" if text else ""
 
 
 class RazorpayGateway(PaymentGateway):
@@ -24,8 +36,7 @@ class RazorpayGateway(PaymentGateway):
         return key_id, key_secret
 
     def create_order(self, amount_paise, receipt, notes=None) -> GatewayOrder:
-        if not isinstance(amount_paise, int) or isinstance(amount_paise, bool) or amount_paise < 100:
-            raise PaymentError(f"Amount must be whole paise, at least 100 (got {amount_paise!r})")
+        check_amount(amount_paise)
         key_id, key_secret = self._keys()
         body = json.dumps({"amount": amount_paise, "currency": "INR", "receipt": str(receipt)[:40],
                            "notes": {str(k): str(v) for k, v in (notes or {}).items()}}).encode()
@@ -36,7 +47,7 @@ class RazorpayGateway(PaymentGateway):
             with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:  # noqa: S310 - fixed https URL
                 answer = json.loads(response.read(MAX_ANSWER_BYTES).decode("utf-8"))
         except urllib.error.HTTPError as exc:
-            raise PaymentError(f"Razorpay refused the order (HTTP {exc.code})") from exc
+            raise PaymentError(f"Razorpay refused the order (HTTP {exc.code}){_reason(exc)}") from exc
         except (OSError, ValueError) as exc:  # network, timeout, TLS, bad JSON
             raise PaymentError(f"Razorpay could not be reached: {exc.__class__.__name__}") from exc
         if not (isinstance(answer, dict) and isinstance(answer.get("id"), str) and answer["id"]
