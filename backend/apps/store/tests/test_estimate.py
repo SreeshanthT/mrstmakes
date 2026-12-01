@@ -39,7 +39,7 @@ class EstimateTests(APITestCase):
                                          tracking_level="unit")
         printer = make_printer("A1-04", purchase_cost=Decimal("30000"), parts_budget=Decimal("6000"),
                                resale_value=Decimal("6000"), life_hours=5000)
-        Channel.objects.create(code="website", kind=Channel.Kind.STORE, commission_pct=Decimal("2"))
+        Channel.objects.update_or_create(code="website", defaults={"kind": Channel.Kind.STORE, "commission_pct": Decimal("2")})[0]
         for key, value in {"store_pricing_printer": str(printer.pk), "lithophane_turnaround_days": "6"}.items():
             Setting.objects.update_or_create(key=key, defaults={"value": value})
         self.size = catalog.create_size(actor=None, name="10 x 15 cm", width_mm=Decimal("100"),

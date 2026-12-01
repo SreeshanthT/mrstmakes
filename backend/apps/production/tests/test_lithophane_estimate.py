@@ -75,7 +75,7 @@ class QuotePriceTests(TestCase):
                       "price_ending": "9", "lithophane_cost_per_kg": "900"})
         self.printer = make_printer("A1-07", purchase_cost=Decimal("30000"), parts_budget=Decimal("6000"),
                                     resale_value=Decimal("6000"), life_hours=5000)
-        self.channel = Channel.objects.create(code="website", kind=Channel.Kind.STORE, commission_pct=Decimal("2"))
+        self.channel = Channel.objects.update_or_create(code="website", defaults={"kind": Channel.Kind.STORE, "commission_pct": Decimal("2")})[0]
 
     def test_prices_with_the_store_channel_and_the_pricing_printer(self):
         set_settings({"store_pricing_printer": str(self.printer.pk)})

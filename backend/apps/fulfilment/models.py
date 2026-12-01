@@ -62,6 +62,10 @@ class LithophaneUnit(TimeStamped):
         "production.PrintBatch", null=True, blank=True, on_delete=models.SET_NULL, related_name="lithophane_units"
     )
     photo_deleted_at = models.DateTimeField(null=True, blank=True)
+    # a unit ordered on the website: its quote (model, sliced file) and how the customer set it up
+    quote = models.ForeignKey("store.LithophaneQuote", null=True, blank=True, on_delete=models.SET_NULL,
+                              related_name="units")
+    params = models.JSONField(default=dict, blank=True)
 
     class Meta:
         permissions = [("upload_lithophane", "Can upload lithophane photos and previews"),

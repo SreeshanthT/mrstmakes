@@ -126,7 +126,7 @@ class OrderSerializer(serializers.ModelSerializer):
         model = SalesOrder
         fields = [
             "id", "order_no", "channel", "channel_code", "channel_order_ref", "customer", "customer_name",
-            "status", "subtotal", "shipping_fee", "gst_amount", "total", "payment_status", "placed_at",
+            "status", "subtotal", "shipping_fee", "gst_amount", "total", "payment_status", "placed_at", "paid_at",
             "created_at", "updated_at",
         ]
         read_only_fields = fields
@@ -137,7 +137,7 @@ class OrderDetailSerializer(OrderSerializer):
     shipments = serializers.SerializerMethodField()
 
     class Meta(OrderSerializer.Meta):
-        fields = OrderSerializer.Meta.fields + ["items", "shipments"]
+        fields = OrderSerializer.Meta.fields + ["payment_ref", "payment_id", "public_token", "items", "shipments"]
         read_only_fields = fields
 
     def get_shipments(self, order):
