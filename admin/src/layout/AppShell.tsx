@@ -10,6 +10,7 @@ const MENU: { to: string; label: string; perm: Perm; also?: Perm; end?: boolean;
   { to: '/orders', label: 'Orders', perm: PERM.viewOrders },
   { to: '/lithophane', label: 'Lithophane', perm: PERM.viewLithophane },
   { to: '/products', label: 'Products', perm: PERM.viewParts, also: PERM.viewProducts },
+  { to: '/lithophane-sizes', label: 'Lithophane sizes', perm: PERM.viewSizes },
   { to: '/printers', label: 'Printers', perm: PERM.viewPrinters },
   { to: '/spools', label: 'Spools', perm: PERM.viewSpools },
   { to: '/reports/waste', label: 'Waste', perm: PERM.viewCosts },

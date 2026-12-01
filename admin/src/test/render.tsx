@@ -26,7 +26,8 @@ export function renderWithRouter(element: ReactElement, path = '/') {
 /** The panel's permissions as the API's default roles hand them out (backend apps/core/roles.py). */
 export const PRODUCTION_PERMS = [
   'catalog.add_filamentspool', 'catalog.add_product', 'catalog.add_productpart', 'catalog.change_filamentspool',
-  'catalog.change_product', 'catalog.change_productpart', 'catalog.view_filamentspool', 'catalog.view_printer',
+  'catalog.change_product', 'catalog.change_productpart', 'catalog.view_filamentspool', 'catalog.view_lithophanesize',
+  'catalog.view_printer',
   'catalog.view_product', 'catalog.view_productpart', 'fulfilment.reject_lithophane',
   'fulfilment.view_lithophaneunit', 'inventory.view_partstocklot', 'inventory.view_stocklot',
   'production.add_printbatch', 'production.qc_printbatch', 'production.run_printbatch', 'production.view_printbatch',
@@ -41,7 +42,8 @@ const SUPPORT_PERMS = [
 ]
 
 const OWNER_PERMS = [
-  ...PRODUCTION_PERMS, 'catalog.add_printer', 'catalog.change_printer', 'core.change_setting', 'core.view_costs',
+  ...PRODUCTION_PERMS, 'catalog.add_lithophanesize', 'catalog.add_printer', 'catalog.change_lithophanesize',
+  'catalog.change_printer', 'core.change_setting', 'core.view_costs',
   'inventory.adjust_partstocklot',
   'core.view_setting', 'auth.view_user', 'auth.add_user', 'auth.change_user',
   ...SUPPORT_PERMS.filter((p) => !PRODUCTION_PERMS.includes(p)),

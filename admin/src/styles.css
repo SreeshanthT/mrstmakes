@@ -469,6 +469,10 @@ a.btn {
   background: var(--surface-200);
 }
 
+.row-muted td {
+  color: var(--muted);
+}
+
 .badge-low {
   margin-left: var(--space-2);
   color: var(--error);

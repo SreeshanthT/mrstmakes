@@ -263,6 +263,25 @@ export interface Product {
   active: boolean
 }
 
+/** A flat lithophane size the store offers (GET /lithophane-sizes/). Decimals come as strings. */
+export interface LithophaneSize {
+  id: number
+  name: string
+  width_mm: string
+  height_mm: string
+  orientation: 'portrait' | 'landscape' | 'square'
+  min_thickness_mm: string
+  max_thickness_mm: string
+  border_mm: string
+  addon_name: string
+  addon_price: string
+  /** a unit-tracked lithophane product */
+  product: number
+  product_sku: string
+  active: boolean
+  sort_order: number
+}
+
 export interface TariffSlot {
   start: string
   end: string
