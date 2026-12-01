@@ -45,7 +45,7 @@ The public store API (`apps/store`, docs/06 "Public store API") needs:
 | `TURNSTILE_ALLOW_FAKE` | `1` accepts the token `test-pass` (default on with `DJANGO_DEBUG`), only while `TURNSTILE_SECRET` is empty |
 | `TRUSTED_PROXY_COUNT` | How many proxies in front (nginx, a load balancer) append to `X-Forwarded-For`; default 0 uses `REMOTE_ADDR`. The throttle and the Turnstile check identify the client by it, never by a header the client chose |
 | `CACHE_REDIS_URL` | Redis for Django's cache, e.g. `redis://localhost:6379/1`. **Needed in production**: throttle counters live in the cache, so without it each web worker counts on its own and a restart resets the limits |
-| `STORE_THROTTLE_READ`, `_ESTIMATE`, `_QUOTE`, `_ORDER` | Per-IP limits, default `120/min`, `60/min`, `20/hour`, `20/hour` |
+| `STORE_THROTTLE_READ`, `_ESTIMATE`, `_QUOTE`, `_QUOTE_SUBMIT`, `_ORDER` | Per-IP limits, default `120/min`, `60/min`, `20/hour`, `60/hour`, `20/hour` |
 
 Store quotes are sliced with a Bambu-family slicer CLI (`apps/production/slicer.py`; set-up and measurements in [slicer/README.md](../slicer/README.md)):
 
@@ -54,6 +54,8 @@ Store quotes are sliced with a Bambu-family slicer CLI (`apps/production/slicer.
 | `SLICER_BIN` | Path of the OrcaSlicer or Bambu Studio executable (in the slicer image `/opt/orca/AppRun`). Empty: slicing fails with a clear reason |
 | `SLICER_PROFILES_DIR` | Folder with the flattened profiles; default `slicer/profiles` in this repo |
 | `SLICER_TIMEOUT_SECONDS` | Longest a slice may run, default 600 (a 200×250 mm panel takes about 4–5 min) |
+
+The store's browser uploads quote photos straight to the bucket, so the bucket needs a CORS rule allowing `PUT` (with the `Content-Type` header) from the store's origins, the same ones as `STORE_ALLOWED_ORIGINS`. Without it the browser blocks the upload.
 
 Without a bucket, upload and download links point at `MEDIA_URL/<key>?token=...` on this server. The token is signed, names the key, the method (GET or PUT) and the upload Content-Type, and expires like a presigned URL.
 

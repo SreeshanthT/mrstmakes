@@ -6,7 +6,10 @@ from rest_framework.views import APIView
 from apps.core.permissions import PublicStorePermission
 
 from . import services
-from .serializers import EstimateRequestSerializer, EstimateSerializer, LithophaneOptionsSerializer
+from .serializers import (
+    EstimateRequestSerializer, EstimateSerializer, LithophaneOptionsSerializer, QuoteCreatedSerializer,
+    QuoteCreateSerializer,
+)
 
 
 def client_ip(request) -> str | None:
@@ -51,3 +54,40 @@ class LithophaneEstimateView(PublicStoreView):
                                          volume_mm3=data.validated_data["volume_mm3"],
                                          detail_mm=data.validated_data["detail_mm"])
         return Response(EstimateSerializer(answer).data)
+
+
+class QuoteCreateView(PublicStoreView):
+    """POST /store/lithophane/quotes/: a quote with its estimate and links to upload the photo (docs/06)."""
+
+    throttle_scope = "store_quote"
+
+    def post(self, request):
+        data = QuoteCreateSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        v = data.validated_data
+        services.verify_turnstile(v["turnstile_token"], client_ip(request))  # before any work is done
+        quote, photo_url, preview_url = services.create_quote(
+            size_id=v["size"], params=v["params"], volume_mm3=v["volume_mm3"], detail_mm=v["detail_mm"],
+            photo_content_type=v["photo_content_type"], preview_content_type=v["preview_content_type"])
+        return Response(QuoteCreatedSerializer({
+            "token": quote.token, "photo_upload_url": photo_url, "preview_upload_url": preview_url,
+            "est_price": quote.est_price, "expires_at": quote.expires_at}).data, status=201)
+
+
+class QuoteSubmitView(PublicStoreView):
+    """POST /store/lithophane/quotes/<token>/submit/: the photo is uploaded; start the exact slice."""
+
+    throttle_scope = "store_quote_submit"  # the token is unguessable; creating a quote is the costly part
+
+    def post(self, request, token):
+        quote = services.submit_quote(token)
+        return Response({"token": quote.token, "status": quote.status}, status=202)
+
+
+class QuoteUploadLinksView(PublicStoreView):
+    """POST /store/lithophane/quotes/<token>/upload-links/: fresh upload links while the quote waits."""
+
+    throttle_scope = "store_quote_submit"
+
+    def post(self, request, token):
+        return Response(services.new_upload_links(token))
