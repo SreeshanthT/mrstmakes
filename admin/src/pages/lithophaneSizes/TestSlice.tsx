@@ -14,7 +14,7 @@ const label = (key: string) => key.charAt(0).toUpperCase() + key.slice(1).replac
  * Slice the bundled sample photo at this size, the way a customer's photo is sliced, to check the price
  * before the size goes on sale. Polls the size until the test is ready or failed.
  */
-export default function TestSlice({ size }: { size: LithophaneSize }) {
+export default function TestSlice({ size, dirty = false }: { size: LithophaneSize; dirty?: boolean }) {
   const [test, setTest] = useState<SizeTest | null>(size.last_test ?? null)
   const [waitingFor, setWaitingFor] = useState<string | null>(
     size.last_test?.status === 'slicing' ? size.last_test.token : null,
@@ -32,7 +32,7 @@ export default function TestSlice({ size }: { size: LithophaneSize }) {
         if (stopped) return
         const latest = fresh.last_test ?? null
         setTest(latest)
-        if (latest && latest.token === waitingFor && latest.status !== 'slicing') setWaitingFor(null)
+        if (latest && latest.status !== 'slicing') setWaitingFor(null) // also when someone else's newer test finished
         else timer.current = setTimeout(poll, POLL_MS)
       } catch (err) {
         if (!stopped) {
@@ -71,9 +71,10 @@ export default function TestSlice({ size }: { size: LithophaneSize }) {
       <h3>Test slice</h3>
       <p className="muted">Slices a sample photo at this size, like a customer quote, to check the price before selling it.</p>
       <ErrorBanner message={error ? formErrorMessage(error) : null} />
-      <Button variant="secondary" onClick={() => void start()} busy={busy || slicing} disabled={busy || slicing}>
+      <Button variant="secondary" onClick={() => void start()} busy={busy || slicing} disabled={busy || slicing || dirty}>
         {slicing ? 'Slicing…' : 'Test slice'}
       </Button>
+      {dirty && <p className="muted">Save your changes first: the saved size is what gets sliced.</p>}
       {slicing && <p role="status">Slicing the sample photo; this can take a few minutes.</p>}
       {!slicing && test && test.status === 'ready' && (
         <dl className="test-result">

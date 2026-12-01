@@ -23,7 +23,7 @@ class TestSliceTests(QuoteFixture):
         res = self.run_test_slice()
         self.assertEqual(res.status_code, 202)
         quote = LithophaneQuote.objects.get(token=res.data["token"])
-        self.assertEqual((quote.params, quote.status), ({"test": True}, "ready"))
+        self.assertEqual((quote.is_test, quote.status), (True, "ready"))
         last = self.client.get(self.url()).data["last_test"]
         self.assertEqual((last["status"], last["final_minutes"], last["final_grams"]), ("ready", 260, "40.00"))
         self.assertEqual(last["final_price"], str(quote.final_price))
@@ -61,10 +61,36 @@ class TestSliceTests(QuoteFixture):
         last = self.client.get(self.url()).data["last_test"]
         self.assertEqual((last["status"], last["failure_reason"]), ("failed", "Slicer stopped with code 239"))
 
-    def test_a_test_quote_is_never_offered_to_customers(self):
+    def test_customer_endpoints_never_serve_a_test_quote(self):
         self.client.force_authenticate(make_user())
         token = self.run_test_slice().data["token"]
         self.client.force_authenticate(None)
-        # its token was never given to a customer; the photo is the bundled sample, not a person's
-        quote = LithophaneQuote.objects.get(token=token)
-        self.assertTrue(quote.photo_key.endswith("checked/photo.jpg"))
+        base = f"/api/v1/store/lithophane/quotes/{token}/"
+        self.assertEqual(self.client.get(base).status_code, 404)
+        for action in ("accept/", "submit/", "upload-links/"):
+            with self.subTest(action):
+                self.assertEqual(self.client.post(f"{base}{action}").status_code, 404)
+
+    def test_a_test_that_never_ran_ends_failed_not_slicing(self):
+        import datetime
+
+        from django.utils import timezone
+
+        self.client.force_authenticate(make_user())
+        with mock.patch("apps.store.tasks.slice_quote.delay"), self.captureOnCommitCallbacks(execute=True):
+            token = self.client.post(f"{self.url()}test-slice/").data["token"]  # the worker never runs it
+        LithophaneQuote.objects.filter(token=token).update(updated_at=timezone.now() - datetime.timedelta(hours=7))
+        with self.assertLogs("apps.core.alerts", "ERROR"), self.captureOnCommitCallbacks(execute=True):
+            last = self.client.get(self.url()).data["last_test"]
+        self.assertEqual((last["status"], last["failure_reason"]), ("failed", "The slicer never started this quote."))
+
+    def test_steps_are_hidden_once_settings_give_another_price(self):
+        from apps.core.models import Setting
+
+        self.client.force_authenticate(make_user())
+        self.run_test_slice()
+        self.assertIsNotNone(self.client.get(self.url()).data["last_test"]["price_steps"])
+        Setting.objects.update_or_create(key="profit_pct", defaults={"value": "90"})
+        last = self.client.get(self.url()).data["last_test"]
+        self.assertIsNone(last["price_steps"])
+        self.assertIsNotNone(last["final_price"])  # the stored price still shows

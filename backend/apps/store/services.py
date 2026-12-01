@@ -279,7 +279,7 @@ def submit_quote(token):
     from .models import LithophaneQuote
 
     with transaction.atomic():
-        quote = LithophaneQuote.objects.select_for_update().filter(token=token).first()
+        quote = LithophaneQuote.objects.select_for_update().filter(token=token).filter(is_test=False).first()
         if quote is None:
             raise NotFound("Quote not found.")
         if quote.status != LithophaneQuote.Status.AWAITING_UPLOAD or quote.expires_at <= timezone.now():
@@ -327,7 +327,7 @@ def new_upload_links(token) -> dict:
 
     from .models import LithophaneQuote
 
-    quote = LithophaneQuote.objects.filter(token=token).first()
+    quote = LithophaneQuote.objects.filter(token=token).filter(is_test=False).first()
     if quote is None:
         raise NotFound("Quote not found.")
     if quote.status != LithophaneQuote.Status.AWAITING_UPLOAD or quote.expires_at <= timezone.now():
@@ -480,12 +480,18 @@ STUCK_MINUTES = 30  # a slice that has not finished by now never will: the worke
 FAILED_MESSAGE = "We could not prepare this photo. Please try another photo, or contact us."
 
 
-def _locked_quote(token):
-    from rest_framework.exceptions import NotFound
-
+def _quotes(include_tests: bool):
+    """Customer paths never see a staff test quote (`is_test`): its token answers 404 there."""
     from .models import LithophaneQuote
 
-    quote = LithophaneQuote.objects.select_for_update().select_related("size").filter(token=token).first()
+    qs = LithophaneQuote.objects.select_related("size")
+    return qs if include_tests else qs.filter(is_test=False)
+
+
+def _locked_quote(token, include_tests=False):
+    from rest_framework.exceptions import NotFound
+
+    quote = _quotes(include_tests).select_for_update().filter(token=token).first()
     if quote is None:
         raise NotFound("Quote not found.")
     return quote
@@ -516,21 +522,19 @@ def _state_change(quote) -> tuple | None:
     return None
 
 
-def _refresh_state(token):
+def _refresh_state(token, include_tests=False):
     """Read the quote; when its state must change, change it under a lock in its own committed transaction
     (so a later refusal cannot roll it back), with the Owner alert sent once it is saved."""
     from django.db import transaction
     from rest_framework.exceptions import NotFound
 
-    from .models import LithophaneQuote
-
-    quote = LithophaneQuote.objects.select_related("size").filter(token=token).first()
+    quote = _quotes(include_tests).filter(token=token).first()
     if quote is None:
         raise NotFound("Quote not found.")
     if _state_change(quote) is None:
         return quote
     with transaction.atomic():
-        quote = _locked_quote(token)
+        quote = _locked_quote(token, include_tests)
         change = _state_change(quote)  # again, under the lock
         if change:
             quote.status, reason = change
@@ -685,7 +689,7 @@ def start_test_slice(size):
     now = timezone.now()
     with transaction.atomic():
         quote = LithophaneQuote.objects.create(
-            size=size, params={"test": True}, est_volume_mm3=Decimal(str(stats["volume_mm3"])),
+            size=size, is_test=True, est_volume_mm3=Decimal(str(stats["volume_mm3"])),
             est_detail_mm=Decimal(str(stats["detail_mm"])), est_grams=estimate["grams"],
             est_minutes=estimate["minutes"], est_price=estimate["price"], consent_at=now,
             status=LithophaneQuote.Status.SLICING, expires_at=now + datetime.timedelta(days=QUOTE_DAYS))
@@ -703,9 +707,10 @@ def last_test(size, *, with_costs: bool) -> dict | None:
 
     from .models import LithophaneQuote
 
-    quote = LithophaneQuote.objects.filter(size=size, params__test=True).order_by("-id").first()
+    quote = LithophaneQuote.objects.filter(size=size, is_test=True).order_by("-id").first()
     if quote is None:
         return None
+    quote = _refresh_state(quote.token, include_tests=True)  # a test that never ran ends failed, not slicing
     ready = quote.status in (LithophaneQuote.Status.READY, LithophaneQuote.Status.EXPIRED) and quote.final_price
     def text(value):  # money and grams as strings, like every other answer
         return None if value is None else str(value)
@@ -721,8 +726,12 @@ def last_test(size, *, with_costs: bool) -> dict | None:
         answer["price_steps"] = None
         if ready:
             try:
-                answer["price_steps"] = {k: str(v) for k, v in quote_price(
+                steps = {k: str(v) for k, v in quote_price(
                     grams=quote.final_grams, minutes=quote.final_minutes, extras=size.addon_price).items()}
+                # today's settings may give another price than the one stored at slice time: show steps only
+                # while they still add up to it, so the panel never shows two prices that disagree
+                if steps["suggested_price"] == str(quote.final_price):
+                    answer["price_steps"] = steps
             except DomainError:
-                pass  # settings changed since: the stored price still shows
+                pass
     return answer

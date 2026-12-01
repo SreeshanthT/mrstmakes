@@ -164,7 +164,12 @@ export default function SizeForm({
           </Button>
         </div>
       </form>
-      {size && <TestSlice size={size} />}
+      {size && (
+        <TestSlice
+          size={size}
+          dirty={(Object.keys(values) as (keyof Values)[]).some((k) => values[k] !== initial(size)[k])}
+        />
+      )}
     </Panel>
   )
 }
