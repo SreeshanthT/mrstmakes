@@ -571,7 +571,9 @@ def _keep_quote_photo(order) -> bool:
     from apps.store.models import LithophaneQuote
 
     kept = True
-    for quote in LithophaneQuote.objects.select_for_update().filter(order_items__order=order).distinct():
+    # ids first: PostgreSQL refuses FOR UPDATE together with DISTINCT
+    ids = set(OrderItem.objects.filter(order=order, store_quote__isnull=False).values_list("store_quote_id", flat=True))
+    for quote in LithophaneQuote.objects.select_for_update().filter(pk__in=ids).order_by("pk"):
         if not quote.photo_key:
             kept = False
             continue
