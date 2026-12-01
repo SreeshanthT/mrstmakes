@@ -160,3 +160,86 @@ class StorageSizeTests(QuoteFixture):
         client = mock.Mock()
         client.head_object.return_value = {"ContentLength": 1234}
         self.assertEqual(S3Storage(bucket="b", client=client).size("store/x/a.bin"), 1234)
+
+
+class QuoteSelfReviewTests(QuoteFixture):
+    def setUp(self):
+        super().setUp()
+        res = self.create()
+        self.token, self.photo_url, self.preview_url = (res.data["token"], res.data["photo_upload_url"],
+                                                        res.data["preview_upload_url"])
+        self.submit_url = f"{URL}{self.token}/submit/"
+
+    def submit(self):
+        with mock.patch("apps.store.tasks.slice_quote.delay"), self.captureOnCommitCallbacks(execute=True):
+            return self.client.post(self.submit_url)
+
+    def test_submit_seals_the_checked_files_so_a_late_upload_changes_nothing(self):
+        self.put(self.photo_url, PNG, "image/jpeg")
+        self.put(self.preview_url, PNG, "image/png")
+        self.assertEqual(self.submit().status_code, 202)
+        quote = LithophaneQuote.objects.get(token=self.token)
+        self.assertEqual((quote.photo_key, quote.preview_key),
+                         (f"store/quotes/{quote.token}/checked/photo.jpg",
+                          f"store/quotes/{quote.token}/checked/preview.png"))
+        self.assertEqual(storage.read_bytes(quote.photo_key), PNG)
+        self.assertFalse(storage.exists(f"store/quotes/{quote.token}/photo.jpg"))
+        self.put(self.photo_url, b"swapped" * 1000, "image/jpeg")  # the old link still works for a while
+        self.assertEqual(storage.read_bytes(quote.photo_key), PNG)
+
+    def test_no_preview_is_fine(self):
+        self.put(self.photo_url, PNG, "image/jpeg")
+        self.assertEqual(self.submit().status_code, 202)
+        self.assertEqual(LithophaneQuote.objects.get(token=self.token).preview_key, "")
+
+    def test_preview_limits(self):
+        self.put(self.photo_url, PNG, "image/jpeg")
+        quote = LithophaneQuote.objects.get(token=self.token)
+        for data, code in ((b"", "file_empty"), (b"x" * (services.MAX_PREVIEW_BYTES + 1), "file_too_large")):
+            with self.subTest(code):
+                storage.put_bytes(quote.preview_key, data, "image/png")
+                res = self.submit()
+                self.assertEqual((res.status_code, res.data["error"]["code"]), (400, code))
+                self.assertIn("preview", res.data["error"]["fields"])
+
+    def test_other_states_are_named(self):
+        LithophaneQuote.objects.filter(token=self.token).update(status="failed", failure_reason="x")
+        res = self.submit()
+        self.assertEqual((res.status_code, res.data["error"]["fields"]), (409, {"status": "failed"}))
+
+    def test_fresh_upload_links_while_waiting(self):
+        res = self.client.post(f"{URL}{self.token}/upload-links/")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(self.put(res.data["photo_upload_url"], PNG, "image/jpeg").status_code, 200)
+        self.assertEqual(self.submit().status_code, 202)
+        res = self.client.post(f"{URL}{self.token}/upload-links/")
+        self.assertEqual((res.status_code, res.data["error"]["fields"]), (409, {"status": "slicing"}))
+
+    def test_bad_detail_and_bad_params(self):
+        res = self.create(detail_mm="99999999")
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (400, "bad_estimate"))
+        for params in ({"crop": "abc"}, {"crop": [0, 0, 0, 10]}, {"brightness": 5}, {"contrast": "x"},
+                       {"foo": 1}, [1, 2], {"brightness": True}):
+            with self.subTest(params):
+                res = self.create(params=params)
+                self.assertEqual((res.status_code, res.data["error"]["code"]), (400, "validation_error"))
+                self.assertIn("params", res.data["error"]["fields"])
+
+    def test_floor_figures_are_stored_when_the_floor_price_wins(self):
+        floor = services.floor_stats(self.size)
+        res = self.create(volume_mm3=str(round(floor["volume_mm3"], 3)), detail_mm="0")
+        quote = LithophaneQuote.objects.get(token=res.data["token"])
+        from apps.production.services import estimate_lithophane
+
+        e = estimate_lithophane(volume_mm3=floor["volume_mm3"], height_mm=150, detail_mm=floor["detail_mm"])
+        self.assertEqual((quote.est_grams, quote.est_minutes), (e["grams"], e["minutes"]))
+
+    def test_submit_has_its_own_throttle(self):
+        from rest_framework.throttling import ScopedRateThrottle
+
+        rates = {"store_quote": "1/min", "store_quote_submit": "100/min"}
+        with mock.patch.object(ScopedRateThrottle, "THROTTLE_RATES", rates):
+            cache.clear()
+            self.assertEqual(self.create().status_code, 201)
+            self.assertEqual(self.create().status_code, 429)
+            self.assertEqual(self.client.post(self.submit_url).status_code, 409)  # photo missing, not throttled

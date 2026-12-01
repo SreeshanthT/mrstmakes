@@ -159,6 +159,7 @@ REST_FRAMEWORK = {
         "store_read": os.environ.get("STORE_THROTTLE_READ", "120/min"),
         "store_estimate": os.environ.get("STORE_THROTTLE_ESTIMATE", "60/min"),
         "store_quote": os.environ.get("STORE_THROTTLE_QUOTE", "20/hour"),
+        "store_quote_submit": os.environ.get("STORE_THROTTLE_QUOTE_SUBMIT", "60/hour"),
         "store_order": os.environ.get("STORE_THROTTLE_ORDER", "20/hour"),
     },
 }

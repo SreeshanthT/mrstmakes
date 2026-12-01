@@ -57,10 +57,29 @@ class QuoteCreateSerializer(serializers.Serializer):
     turnstile_token = serializers.CharField(max_length=2048, allow_blank=True)
 
     def validate_params(self, value):
-        import json
+        """The customer's adjustments: {"crop": [x, y, width, height] in photo pixels, "brightness": -1..1,
+        "contrast": 0..4}, every key optional and nothing else."""
+        import math
 
-        if not isinstance(value, dict) or len(json.dumps(value)) > 2000:
-            raise serializers.ValidationError("A small object: crop, brightness and contrast.")
+        def number(v):
+            return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+        problems = []
+        if not isinstance(value, dict):
+            raise serializers.ValidationError("An object with crop, brightness and contrast.")
+        extra = set(value) - {"crop", "brightness", "contrast"}
+        if extra:
+            problems.append(f"Unknown keys: {', '.join(sorted(extra))}.")
+        crop = value.get("crop")
+        if crop is not None and not (isinstance(crop, list) and len(crop) == 4 and all(number(c) and c >= 0 for c in crop)
+                                     and crop[2] > 0 and crop[3] > 0 and max(crop) <= 100_000):
+            problems.append("crop is [x, y, width, height] in photo pixels.")
+        if "brightness" in value and not (number(value["brightness"]) and -1 <= value["brightness"] <= 1):
+            problems.append("brightness is a number from -1 to 1.")
+        if "contrast" in value and not (number(value["contrast"]) and 0 < value["contrast"] <= 4):
+            problems.append("contrast is a number above 0, at most 4.")
+        if problems:
+            raise serializers.ValidationError(problems)
         return value
 
     def validate_consent(self, value):

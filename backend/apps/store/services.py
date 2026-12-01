@@ -215,10 +215,14 @@ def checked_estimate(size, *, volume_mm3: Decimal, detail_mm: Decimal) -> dict:
     # volume and detail are checked one by one, so a pair no real panel has (the floor's volume with no
     # detail at all) could still price lower; and the time coefficients are settings that may be negative.
     # The size's floor price is therefore a hard minimum.
-    price = max(price_for(size, volume_mm3=volume_mm3, detail_mm=detail_mm),
-                price_for(size, volume_mm3=floor["volume_mm3"], detail_mm=floor["detail_mm"]))
+    given = price_for(size, volume_mm3=volume_mm3, detail_mm=detail_mm)
+    floor_price = price_for(size, volume_mm3=floor["volume_mm3"], detail_mm=floor["detail_mm"])
+    # the stored grams and minutes are never below the floor's either, like the price
     estimate = estimate_lithophane(volume_mm3=volume_mm3, height_mm=size.height_mm, detail_mm=detail_mm)
-    return {"grams": estimate["grams"], "minutes": estimate["minutes"], "price": price}
+    least = estimate_lithophane(volume_mm3=floor["volume_mm3"], height_mm=size.height_mm,
+                                detail_mm=floor["detail_mm"])
+    return {"grams": max(estimate["grams"], least["grams"]), "minutes": max(estimate["minutes"], least["minutes"]),
+            "price": max(given, floor_price)}
 
 
 # ---- quotes (docs/06 "POST /store/lithophane/quotes/") --------------------------------------------------
@@ -282,14 +286,55 @@ def submit_quote(token):
             raise DomainError("wrong_status", f"This quote is {state}; start a new one if needed",
                               {"status": state})
         if not storage.exists(quote.photo_key):
-            raise DomainError("photo_missing", "The photo has not arrived; upload it again", {})
+            raise DomainError("photo_missing", "The photo has not arrived; upload it again (ask for new links)", {})
         _check_size(quote.photo_key, MAX_PHOTO_BYTES, "photo")
-        if storage.exists(quote.preview_key):
+        has_preview = storage.exists(quote.preview_key)
+        if has_preview:
             _check_size(quote.preview_key, MAX_PREVIEW_BYTES, "preview")
+        # The upload links still work for a while: copy what was checked to keys the customer cannot write
+        # to, so a later upload can never swap the photo the slicer reads.
+        quote.photo_key = _seal(quote.photo_key)
+        quote.preview_key = _seal(quote.preview_key) if has_preview else ""
         quote.status = LithophaneQuote.Status.SLICING
-        quote.save(update_fields=["status", "updated_at"])
+        quote.save(update_fields=["photo_key", "preview_key", "status", "updated_at"])
         transaction.on_commit(lambda: tasks.slice_quote.delay(quote.pk))
     return quote
+
+
+def _seal(key) -> str:
+    """Copy an uploaded file under `checked/` (no upload link ever points there) and delete the original."""
+    from apps.core import storage
+
+    folder, name = key.rsplit("/", 1)
+    sealed = f"{folder}/checked/{name}"
+    storage.put_bytes(sealed, storage.read_bytes(key), _content_type(name))
+    storage.delete(key)
+    return sealed
+
+
+def _content_type(name) -> str:
+    ext = name.rsplit(".", 1)[-1]
+    return next((t for t, e in UPLOAD_TYPES.items() if e == ext), "application/octet-stream")
+
+
+def new_upload_links(token) -> dict:
+    """Fresh upload links for a quote that still waits for its photo (the first ones last only minutes)."""
+    from django.utils import timezone
+    from rest_framework.exceptions import NotFound
+
+    from apps.core import storage
+
+    from .models import LithophaneQuote
+
+    quote = LithophaneQuote.objects.filter(token=token).first()
+    if quote is None:
+        raise NotFound("Quote not found.")
+    if quote.status != LithophaneQuote.Status.AWAITING_UPLOAD or quote.expires_at <= timezone.now():
+        state = "expired" if quote.status == LithophaneQuote.Status.AWAITING_UPLOAD else quote.status
+        raise DomainError("wrong_status", f"This quote is {state}; start a new one if needed", {"status": state})
+    return {"token": quote.token,
+            "photo_upload_url": storage.upload_url(quote.photo_key, _content_type(quote.photo_key)),
+            "preview_upload_url": storage.upload_url(quote.preview_key, _content_type(quote.preview_key))}
 
 
 def _check_size(key, limit, field) -> None:

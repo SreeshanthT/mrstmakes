@@ -8,4 +8,6 @@ urlpatterns = [
     path("store/lithophane/estimate/", views.LithophaneEstimateView.as_view(), name="store-lithophane-estimate"),
     path("store/lithophane/quotes/", views.QuoteCreateView.as_view(), name="store-quote-create"),
     path("store/lithophane/quotes/<uuid:token>/submit/", views.QuoteSubmitView.as_view(), name="store-quote-submit"),
+    path("store/lithophane/quotes/<uuid:token>/upload-links/", views.QuoteUploadLinksView.as_view(),
+         name="store-quote-upload-links"),
 ]

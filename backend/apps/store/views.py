@@ -77,8 +77,17 @@ class QuoteCreateView(PublicStoreView):
 class QuoteSubmitView(PublicStoreView):
     """POST /store/lithophane/quotes/<token>/submit/: the photo is uploaded; start the exact slice."""
 
-    throttle_scope = "store_quote"
+    throttle_scope = "store_quote_submit"  # the token is unguessable; creating a quote is the costly part
 
     def post(self, request, token):
         quote = services.submit_quote(token)
         return Response({"token": quote.token, "status": quote.status}, status=202)
+
+
+class QuoteUploadLinksView(PublicStoreView):
+    """POST /store/lithophane/quotes/<token>/upload-links/: fresh upload links while the quote waits."""
+
+    throttle_scope = "store_quote_submit"
+
+    def post(self, request, token):
+        return Response(services.new_upload_links(token))
