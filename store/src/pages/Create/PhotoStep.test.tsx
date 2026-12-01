@@ -126,4 +126,28 @@ describe('photo step', () => {
     await vi.waitFor(() => expect(worker.sent).toHaveLength(1))
     expect(createImageBitmap).toHaveBeenCalledTimes(1)
   })
+
+  it('another size keeps the photo and re-crops it to the new shape and thickness', async () => {
+    const square = {
+      ...OPTIONS.sizes[0], id: 3, name: '12 x 12 cm', width_mm: '120.0', height_mm: '120.0',
+      orientation: 'square' as const, max_thickness_mm: '3.20',
+    }
+    mockApi({ 'GET /store/lithophane/options/': { body: { ...OPTIONS, sizes: [...OPTIONS.sizes, square] } } })
+    const user = userEvent.setup({ applyAccept: false })
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: /Choose 10 x 15 cm/ }))
+    const picker = screen.getByRole('group', { name: 'Size' })
+    expect(within(picker).getAllByRole('radio').map((r) => (r as HTMLInputElement).value)).toEqual(['2', '3'])
+    await user.upload(screen.getByLabelText(/Choose a photo/), photo())
+    await vi.waitFor(() => expect(worker.sent).toHaveLength(1))
+    await user.click(within(picker).getByRole('radio', { name: /12 x 12 cm/ }))
+    await vi.waitFor(() => expect(worker.sent).toHaveLength(2))
+    const reload = worker.sent[1]
+    expect(reload.type).toBe('load')
+    // a 1200 x 1200 photo cropped to a square is the whole photo; the thickness is the new size's
+    expect(reload.type === 'load' && reload.crop).toEqual({ x: 0, y: 0, width: 1200, height: 1200 })
+    expect(reload.params).toMatchObject({ widthMm: 120, heightMm: 120, maxMm: 3.2 })
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('12 x 12 cm')
+  })
 })
+

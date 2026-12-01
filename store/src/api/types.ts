@@ -14,6 +14,13 @@ export interface SizeOption {
   from_price: string | null
 }
 
+/** POST /store/lithophane/estimate/ */
+export interface Estimate {
+  price: string
+  eta_days: number
+  currency: string
+}
+
 export interface LithophaneOptions {
   sizes: SizeOption[]
   turnaround_days: number

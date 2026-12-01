@@ -22,7 +22,7 @@ export default function App() {
       </header>
       <main className="shell-main">
         {chosen ? (
-          <CreatePage size={chosen} onBack={() => setChosen(null)} />
+          <CreatePage sizes={data?.sizes ?? [chosen]} initial={chosen} onBack={() => setChosen(null)} />
         ) : (
           <>
         <h1>Your photo, glowing in 3D</h1>

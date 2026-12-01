@@ -32,6 +32,9 @@ export default function PhotoStep({ size, onModel }: { size: SizeOption; onModel
   const settle = useRef<ReturnType<typeof setTimeout> | null>(null)
   // a load reads brightness and contrast when it is sent, not when the crop settled
   const tone = useRef({ brightness: 0, contrast: 1 })
+  // the photo's own size, to re-crop it when the customer picks another lithophane size
+  const photoSize = useRef<{ width: number; height: number } | null>(null)
+  const shownSize = useRef(size.id)
 
   const aspect = Number(size.width_mm) / Number(size.height_mm)
   const params = paramsFor(size, brightness, contrast)
@@ -90,8 +93,22 @@ export default function PhotoStep({ size, onModel }: { size: SizeOption; onModel
     setUrl(URL.createObjectURL(chosen))
     setZoom(1)
     setCropPos({ x: 0, y: 0 })
+    photoSize.current = { width, height }
     void send(bitmap, cropToAspect(width, height, aspect)) // the decoded photo is reused, not decoded again
   }
+
+  // another size: keep the photo, crop it from the centre to the new shape and rebuild with its thickness
+  useEffect(() => {
+    if (shownSize.current === size.id) return
+    shownSize.current = size.id
+    setZoom(1)
+    setCropPos({ x: 0, y: 0 })
+    if (file && photoSize.current) {
+      void send(file, cropToAspect(photoSize.current.width, photoSize.current.height, aspect))
+    }
+    // only the size matters here; the rest is read as it is now
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [size.id])
 
   function onCropComplete(_area: Area, pixels: Area) {
     if (!file) return
