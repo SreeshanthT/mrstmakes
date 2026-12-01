@@ -587,3 +587,65 @@ def accept_quote(token) -> dict:
             quote.price_accepted_at = timezone.now()
             quote.save(update_fields=["price_accepted_at", "updated_at"])
     return quote_view(quote)
+
+
+# ---- nightly purge (docs/05 "lithophane_quote", privacy) ----------------------------------------------------
+
+QUOTE_KEY_FIELDS = ("photo_key", "preview_key", "stl_key", "sliced_3mf_key")
+
+
+def _all_quote_keys(quote) -> list[str]:
+    """Every key a quote may have left: the stored ones, plus whatever an upload link could have written
+    (a late upload after submit), in the upload folder and under checked/."""
+    keys = [getattr(quote, f) for f in QUOTE_KEY_FIELDS if getattr(quote, f)]
+    base = f"store/quotes/{quote.token}"
+    for folder in (base, f"{base}/checked"):
+        for kind in ("photo", "preview"):
+            keys += [f"{folder}/{kind}.{ext}" for ext in UPLOAD_TYPES.values()]
+    keys += [f"{base}/checked/model.stl", f"{base}/checked/sliced.gcode.3mf"]
+    return list(dict.fromkeys(keys))
+
+
+def purge_store_quotes(now=None) -> dict:
+    """Nightly: a quote that was never ordered is deleted with every file made from the customer's photo once
+    it has expired (7 days), and set `expired`. Ordered quotes are left alone: their photo belongs to the
+    lithophane unit and follows its retention. Each quote has its own transaction; a storage failure keeps
+    the quote's keys, is alerted, and is retried the next night. Safe to run again."""
+    from django.db import transaction
+    from django.db.models import Q
+    from django.utils import timezone
+
+    from apps.core import audit, storage
+
+    from .models import LithophaneQuote
+
+    S = LithophaneQuote.Status
+    now = now or timezone.now()
+    has_files = Q()
+    for field in QUOTE_KEY_FIELDS:
+        has_files |= ~Q(**{field: ""})
+    candidates = (LithophaneQuote.objects.exclude(status=S.ORDERED).filter(expires_at__lte=now)
+                  .filter(has_files | ~Q(status=S.EXPIRED)).order_by("id"))
+    purged, failed = 0, []
+    for quote in candidates:
+        try:
+            with transaction.atomic():
+                locked = LithophaneQuote.objects.select_for_update().get(pk=quote.pk)
+                if locked.status == S.ORDERED or locked.expires_at > now:
+                    continue  # ordered or extended meanwhile
+                for key in _all_quote_keys(locked):
+                    storage.delete(key)
+                before = {"status": locked.status, **{f: getattr(locked, f) for f in QUOTE_KEY_FIELDS}}
+                for field in QUOTE_KEY_FIELDS:
+                    setattr(locked, field, "")
+                locked.status = S.EXPIRED
+                locked.save(update_fields=[*QUOTE_KEY_FIELDS, "status", "updated_at"])
+                audit.log(None, "update", "store_lithophanequote", locked.pk, before,
+                          {"status": S.EXPIRED, "files": "deleted", "reason": "retention"})
+            purged += 1
+        except Exception as exc:  # noqa: BLE001 - one bad file must not keep the other quotes
+            failed.append(f"{quote.token}: {exc}")
+    if failed:
+        logging.getLogger("apps.core.alerts").error(
+            "Owner alert: %d expired store quote(s) could not be deleted: %s", len(failed), "; ".join(failed))
+    return {"purged": purged, "failed": len(failed)}
