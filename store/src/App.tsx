@@ -3,6 +3,8 @@ import { api, errorMessage } from './api/client'
 import type { LithophaneOptions, SizeOption } from './api/types'
 import { cm, formatPrice } from './format'
 import CreatePage from './pages/Create/CreatePage'
+import QuoteStatus from './pages/Create/QuoteStatus'
+import { readSavedQuote, saveQuote } from './pages/Create/quoteSession'
 import { useApi } from './useApi'
 
 /** The store shell: brand header, the sizes from the API (the photo builder comes next), footer. */
@@ -11,6 +13,8 @@ export default function App() {
     api.get<LithophaneOptions>('/store/lithophane/options/', { signal }),
   )
   const [chosen, setChosen] = useState<SizeOption | null>(null)
+  // a quote from before a reload: show where it is first
+  const [resume, setResume] = useState(readSavedQuote)
 
   return (
     <div className="shell">
@@ -21,7 +25,21 @@ export default function App() {
         <span className="tagline">Lithophane photo gifts</span>
       </header>
       <main className="shell-main">
-        {chosen ? (
+        {resume ? (
+          <section aria-label="Your quote so far">
+            <h2>Your lithophane quote</h2>
+            <QuoteStatus token={resume.token} onStartAgain={() => {
+              saveQuote(null)
+              setResume(null)
+            }} />
+            <button type="button" className="link-button" onClick={() => {
+              saveQuote(null)
+              setResume(null)
+            }}>
+              Start a new one
+            </button>
+          </section>
+        ) : chosen ? (
           <CreatePage sizes={data?.sizes ?? [chosen]} initial={chosen} onBack={() => setChosen(null)} />
         ) : (
           <>

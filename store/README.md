@@ -11,6 +11,14 @@ cd store && npm install && npm run dev        # the store on http://localhost:51
 
 In development Vite forwards `/api` and `/media` to Django, so the browser sees one origin and needs no CORS. In production the store is static files. When the API is on another origin, set `VITE_API_BASE` (for example `https://api.mrstmakes.com/api/v1`) at build time and list the store's origin in the backend's `STORE_ALLOWED_ORIGINS`.
 
+Settings, read at build time:
+
+| Variable | Meaning |
+|---|---|
+| `VITE_API_BASE` | Where the API is, default `/api/v1` (same origin) |
+| `VITE_TURNSTILE_SITEKEY` | Cloudflare Turnstile site key for creating a quote. Empty in development: the backend's development token is sent, which the server accepts only while it has no real Turnstile secret |
+| `VITE_WHATSAPP_NUMBER` | Number for "Order on WhatsApp instead" when a quote fails, e.g. `919876543210`; the link is hidden when empty |
+
 | Script | What it does |
 |---|---|
 | `npm run dev` | Dev server on port 5174 (the admin panel uses 5173) |
@@ -27,5 +35,6 @@ Colours, fonts and spacing come from `branding/colors.css`.
 | `src/App.tsx` | The shell: sizes, then the builder for the chosen size |
 | `src/pages/Create/` | The builder: `SizePicker` (switch size, the photo is kept and re-cropped), `PhotoStep` (photo, crop locked to the size, brightness and contrast), `EstimatePanel` (the instant price from the model's volume and detail, `POST /store/lithophane/estimate/`, debounced 300 ms; plain messages for throttling, a bad estimate and network trouble) |
 | `src/preview/` | The 3D preview (loaded only once there is a model, three.js is large): `LithophaneMesh.ts` (the panel from the heightmap, thinned to about 300 points a side for the screen), `materials.ts` (white PLA, and the **Light on** shader: light through ≈ `exp(-k·(t − t_min))`, warm), `backlit.ts` (the same look as a flat picture: the `preview` upload, `renderPreviewPng`, and the view for browsers without WebGL), `PreviewCanvas.tsx` (orbit controls, draws only when something moves) |
+| `src/pages/Create/QuoteStep.tsx`, `QuoteStatus.tsx` | **Continue**: consent, Turnstile, the quote (`POST /store/lithophane/quotes/`), the cropped photo and the lit preview PUT straight to storage (fresh links tried once if an upload fails, nothing is sliced after a failed upload), submit, then the status every 3 s until the final price; a price more than 10 % above the estimate needs **Accept**. The quote token is kept in `sessionStorage`, so a reload resumes it |
 | `src/heightmap/` | `geometry.ts` (docs/05 "Lithophane geometry" in TypeScript, with a port of Pillow's Lanczos resize so the browser matches the server), `heightmap.worker.ts` (builds the model off the main thread from the cropped JPEG it exports, at most 2400 px, decoded again: the same pixels the server will slice), `useHeightmap.ts`, and `parity.test.ts`, which runs the backend's fixtures (`backend/apps/production/tests/fixtures/lithophane/`) and requires their volumes within 1 % (today they match exactly) |
 | `src/test/` | Vitest setup and a `fetch` stub (`mockApi`) |

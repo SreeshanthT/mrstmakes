@@ -4,6 +4,7 @@ import { cm, formatPrice } from '../../format'
 import PreviewBoundary from '../../preview/PreviewBoundary'
 import EstimatePanel from './EstimatePanel'
 import PhotoStep, { type PhotoResult } from './PhotoStep'
+import QuoteStep from './QuoteStep'
 import SizePicker from './SizePicker'
 
 // three.js is large: it loads only once there is a model to show, so the size list stays quick
@@ -49,6 +50,7 @@ export default function CreatePage({
             </PreviewBoundary>
             {/* a new panel per size: the old size's price never shows under the new one */}
             <EstimatePanel key={size.id} size={size} stats={current ? current.model.stats : null} />
+            {current && <QuoteStep key={size.id} size={size} model={current.model} />}
           </div>
         )}
       </div>

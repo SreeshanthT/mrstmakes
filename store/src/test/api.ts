@@ -17,7 +17,15 @@ export function mockApi(routes: Record<string, Route>) {
     vi.fn(async (url: string, init: RequestInit = {}) => {
       const method = (init.method ?? 'GET').toUpperCase()
       const path = String(url).replace(/^\/api\/v1/, '').split('?')[0]
-      const call: Call = { method, path, body: init.body ? JSON.parse(String(init.body)) : undefined }
+      let sent: unknown = init.body ?? undefined
+      if (typeof init.body === 'string') {
+        try {
+          sent = JSON.parse(init.body)
+        } catch {
+          sent = init.body
+        }
+      }
+      const call: Call = { method, path, body: sent } // uploads keep their Blob
       calls.push(call)
       const route = routes[`${method} ${path}`]
       const reply = typeof route === 'function' ? route(call) : route
