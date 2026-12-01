@@ -109,7 +109,44 @@ describe('lithophane sizes page', () => {
     await screen.findByRole('button', { name: 'Add size' }) // the form closed
     const a5 = screen.getByText('15 x 20 cm').closest('tr')!
     expect(within(a5).getByText('Inactive')).toBeInTheDocument()
-    expect(calls.find((c) => c.method === 'PATCH')!.body).toMatchObject({ active: false, product: 7 })
+    expect(calls.find((c) => c.method === 'PATCH')!.body).toEqual({ active: false }) // only what changed
+  })
+
+  it('keeps showing an inactive product the size already uses', async () => {
+    const { calls } = mockApi(
+      routes(OWNER, {
+        'GET /lithophane-sizes/': { body: page([{ ...A5, product: 9, product_sku: 'LITHO-OLD' }]) },
+        'PATCH /lithophane-sizes/1/': { body: A5 },
+      }),
+    )
+    const { user } = renderApp('/lithophane-sizes', { token: 't' })
+    await user.click(await screen.findByRole('button', { name: 'Edit size 15 x 20 cm' }))
+    const form = screen.getByRole('region', { name: 'Edit size 15 x 20 cm' })
+    const picker = within(form).getByLabelText('Product') as HTMLSelectElement
+    expect(picker.value).toBe('9')
+    expect(within(picker).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      'Choose…', 'LITHO-A5 Lithophane', 'LITHO-OLD Lithophane (inactive)',
+    ])
+    const price = within(form).getByLabelText('Add-on price (₹)')
+    await user.clear(price)
+    await user.type(price, '175')
+    await user.click(within(form).getByRole('button', { name: 'Save size' }))
+    await screen.findByRole('button', { name: 'Add size' })
+    expect(calls.find((c) => c.method === 'PATCH')!.body).toEqual({ addon_price: '175' }) // the product is left alone
+  })
+
+  it('checks the 256 mm limit before sending', async () => {
+    const { calls } = mockApi(routes(OWNER))
+    const { user } = renderApp('/lithophane-sizes', { token: 't' })
+    await user.click(await screen.findByRole('button', { name: 'Add size' }))
+    const form = screen.getByRole('region', { name: 'Add size' })
+    await user.type(within(form).getByLabelText('Name'), 'Huge')
+    await user.type(within(form).getByLabelText('Width (mm)'), '300')
+    await user.type(within(form).getByLabelText('Height (mm)'), '0')
+    await user.selectOptions(within(form).getByLabelText('Product'), '7')
+    await user.click(within(form).getByRole('button', { name: 'Add size' }))
+    expect(within(form).getAllByText('Between 0 and 256 mm.')).toHaveLength(2)
+    expect(calls.some((c) => c.method === 'POST')).toBe(false)
   })
 
   it('shows the API field errors under the fields', async () => {
@@ -123,6 +160,9 @@ describe('lithophane sizes page', () => {
     const { user } = renderApp('/lithophane-sizes', { token: 't' })
     await user.click(await screen.findByRole('button', { name: 'Edit size 15 x 20 cm' }))
     const form = screen.getByRole('region', { name: 'Edit size 15 x 20 cm' })
+    const name = within(form).getByLabelText('Name')
+    await user.clear(name)
+    await user.type(name, '10 x 10 cm')
     await user.click(within(form).getByRole('button', { name: 'Save size' }))
     expect(await within(form).findByText('A size with this name already exists (any case).')).toBeInTheDocument()
   })

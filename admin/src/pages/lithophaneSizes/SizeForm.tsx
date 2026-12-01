@@ -35,6 +35,8 @@ function localErrors(v: Values): Partial<Record<Name, string[]>> {
   const errors: Partial<Record<Name, string[]>> = {}
   const num = (s: string) => (s.trim() === '' ? NaN : Number(s))
   const [w, h, min, max, border] = [v.width_mm, v.height_mm, v.min_thickness_mm, v.max_thickness_mm, v.border_mm].map(num)
+  if (!(w > 0 && w <= 256)) errors.width_mm = ['Between 0 and 256 mm.']
+  if (!(h > 0 && h <= 256)) errors.height_mm = ['Between 0 and 256 mm.']
   if (!(min > 0)) errors.min_thickness_mm = ['More than 0.']
   if (!(max > min)) errors.max_thickness_mm = ['More than the minimum thickness.']
   if (w > 0 && h > 0 && border >= 0 && 2 * border >= Math.min(w, h)) {
@@ -46,7 +48,8 @@ function localErrors(v: Values): Partial<Record<Name, string[]>> {
 
 /**
  * Add or edit a lithophane size (Owner). The product is a unit-tracked lithophane product, so orders and print
- * plates group by size. A size is never deleted: untick Active to take it off the store.
+ * plates group by size. A size is never deleted: untick Active to take it off the store. The picker offers
+ * active products, plus the size's current product when that one was made inactive since.
  */
 export default function SizeForm({
   size,
@@ -75,16 +78,22 @@ export default function SizeForm({
     setError(null)
     if (Object.keys(found).length) return
     setBusy(true)
-    const body = {
+    const tidy: Values = {
       ...values,
       name: values.name.trim(),
       addon_name: values.addon_name.trim(),
-      product: Number(values.product),
       sort_order: values.sort_order.trim() || '0',
     }
+    // an edit sends only what changed, so it never writes back someone else's change made meanwhile
+    const before = initial(size)
+    const keys = (Object.keys(tidy) as (keyof Values)[]).filter((k) => !size || tidy[k] !== before[k])
+    const body = Object.fromEntries(keys.map((k) => [k, k === 'product' ? Number(tidy[k]) : tidy[k]]))
     try {
-      if (size) await api.patch(`/lithophane-sizes/${size.id}/`, body)
-      else await api.post('/lithophane-sizes/', body)
+      if (size) {
+        if (keys.length) await api.patch(`/lithophane-sizes/${size.id}/`, body)
+      } else {
+        await api.post('/lithophane-sizes/', body)
+      }
       onSaved()
     } catch (err) {
       setError(err)
@@ -124,11 +133,14 @@ export default function SizeForm({
           <Field label="Product" errors={errors('product')} hint="Unit-tracked lithophane products only">
             <select value={values.product} onChange={set('product')} required>
               <option value="">Choose…</option>
-              {products.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.sku} {p.name}
-                </option>
-              ))}
+              {products
+                .filter((p) => p.active || String(p.id) === values.product)
+                .map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.sku} {p.name}
+                    {p.active ? '' : ' (inactive)'}
+                  </option>
+                ))}
             </select>
           </Field>
           <Field label="Order in the store" errors={errors('sort_order')} hint="Lower numbers come first">

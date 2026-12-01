@@ -16,7 +16,7 @@ type Editing = { mode: 'add' } | { mode: 'edit'; size: LithophaneSize } | null
 
 interface SizesData {
   sizes: LithophaneSize[]
-  /** active unit-tracked lithophane products, for the form's product picker */
+  /** unit-tracked lithophane products (inactive ones too, so a size's current product can still be shown) */
   products: Product[]
 }
 
@@ -32,7 +32,7 @@ export default function LithophaneSizesPage() {
     // only someone who can add or change a size needs the product list
     const products = mayAdd || mayChange ? api.getAll<Product>('/products/', { signal }) : Promise.resolve([])
     const [s, p] = await Promise.all([sizes, products])
-    return { sizes: s, products: p.filter((x) => x.category === 'lithophane' && x.tracking_level === 'unit' && x.active) }
+    return { sizes: s, products: p.filter((x) => x.category === 'lithophane' && x.tracking_level === 'unit') }
   })
   const [editing, setEditing] = useState<Editing>(null)
 
