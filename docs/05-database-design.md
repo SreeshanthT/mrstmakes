@@ -399,7 +399,7 @@ On confirm, a custom (unit-tracked) item gets one `lithophane_unit` per qty, sta
 | batch_id | FK, nullable | Batch that printed it |
 | photo_deleted_at | timestamptz | Photo is deleted after delivery and the return window |
 | quote_id | FK, nullable | The `lithophane_quote` of a website order: its model and sliced file |
-| params | jsonb | How the customer set it up on the website (brightness, contrast); empty for WhatsApp orders |
+| params | jsonb | A copy of the quote's params (crop, brightness, contrast) as the customer set them on the website; empty for WhatsApp orders |
 
 Customer photos are personal data (DPDP Act 2023): they are kept only as long as the order needs them. A nightly job (`purge_lithophane_photos`, 04:00 IST; also a management command) deletes the photo **and the preview made from it** and stamps `photo_deleted_at`: for a cancelled order right away; for a delivered order (even one returned later) `lithophane_return_window_days` (setting, default 7) after the delivery; for an order that was never delivered because every parcel came back or was lost (RTO or lost, whether recorded by staff or only by the carrier webhook), one window after the last parcel reached that state. A setting that is not a whole number of days raises an Owner alert and the default is used, so photos are never kept by mistake. A file that cannot be deleted raises an Owner alert and is retried the next night.
 
@@ -573,7 +573,7 @@ Other store settings: `lithophane_cost_per_kg` (filament price for quotes), `sto
 
 A quote is priced with `sales.services.quote_price(grams, minutes, extras)`:
 - **Inputs:** `price_from_estimate` (next section) on the active `store` channel, with the printer in `store_pricing_printer` (its watts and wear) and filament at `lithophane_cost_per_kg`, priced as if printing started now.
-- **Not configured:** a missing or inactive printer, or no active store channel, gives `409 store_not_configured`. One store channel is expected (the Website channel, #173); if several are active, the oldest prices quotes.
+- **Not configured:** a missing or inactive printer, or a missing or inactive `website` channel, gives `409 store_not_configured`. Quotes are priced on that channel's commission, whatever other store channels exist.
 - **Final quote:** the same function prices it from the real slice's grams and minutes.
 
 ### Price from an estimate (store quotes)

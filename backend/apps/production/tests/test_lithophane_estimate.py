@@ -95,7 +95,7 @@ class QuotePriceTests(TestCase):
                     Printer.objects.filter(pk=self.printer.pk).update(active=False)
                 if what == "no channel":
                     Printer.objects.filter(pk=self.printer.pk).update(active=True)
-                    Channel.objects.filter(kind=Channel.Kind.STORE).update(active=False)
+                    Channel.objects.filter(code="website").update(active=False)
                 with self.assertRaises(DomainError) as ctx:
                     sales.quote_price(grams=50, minutes=120)
                 self.assertEqual((ctx.exception.code, ctx.exception.status_code), ("store_not_configured", 409))

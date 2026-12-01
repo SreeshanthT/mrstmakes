@@ -92,7 +92,7 @@ class LithophaneUnitSerializer(serializers.ModelSerializer):
         model = LithophaneUnit
         fields = [
             "id", "unit_code", "order", "order_no", "order_item", "product", "status", "size", "consent_at", "approved_at",
-            "batch", "has_photo", "has_preview", "photo_deleted_at", "created_at", "updated_at",
+            "batch", "has_photo", "has_preview", "photo_deleted_at", "quote", "params", "created_at", "updated_at",
         ]
         read_only_fields = fields
 

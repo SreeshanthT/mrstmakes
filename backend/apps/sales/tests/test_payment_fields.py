@@ -1,11 +1,11 @@
 """Online payment fields on orders and the website channel (docs/05 "sales_order"; #173)."""
 from decimal import Decimal
 from importlib import import_module
-from types import SimpleNamespace
 
 from django.apps import apps as django_apps
-from django.db import IntegrityError, transaction
-from django.test import TestCase
+from django.db import IntegrityError, connection, transaction
+from django.db.migrations.executor import MigrationExecutor
+from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
@@ -44,26 +44,29 @@ class PaymentFieldTests(TestCase):
         self.assertNotEqual(a.public_token, b.public_token)
         self.assertEqual(a.public_token.version, 4)
 
-    def test_the_migration_gives_existing_orders_their_own_tokens(self):
-        migration = import_module("apps.sales.migrations.0006_order_payment_fields")
-        updates = []
 
-        class Rows(list):  # stands in for the queryset of orders that have no token yet
-            def only(self, *fields):
-                return self
+class TokenMigrationTests(TransactionTestCase):
+    """0006 on a database that already has orders: each gets its own token before the column turns unique."""
 
-            def update(self, **values):
-                updates.append(values["public_token"])
+    serialized_rollback = True  # keep the seeded rows (roles, channels, settings) for the tests after this one
 
-        class FakeOrder:
-            class objects:  # noqa: N801
-                @staticmethod
-                def filter(**kw):
-                    return Rows([SimpleNamespace(pk=1), SimpleNamespace(pk=2)]) if "public_token__isnull" in kw else Rows()
-
-        migration.fill_tokens(SimpleNamespace(get_model=lambda app, name: FakeOrder), None)
-        self.assertEqual(len(updates), 2)
-        self.assertNotEqual(*updates)
+    def test_existing_orders_get_their_own_tokens(self):
+        executor = MigrationExecutor(connection)
+        before = [("sales", "0005_support_view_channel")]
+        executor.migrate(before)
+        old = executor.loader.project_state(before).apps
+        channel = old.get_model("sales", "Channel").objects.get(code="amazon")
+        customer = old.get_model("sales", "Customer").objects.create(name="Old customer")
+        Order = old.get_model("sales", "SalesOrder")
+        for n in (1, 2):
+            Order.objects.create(order_no=f"MST-9000{n}", channel=channel, customer=customer,
+                                 channel_order_ref=f"OLD-{n}", placed_at=timezone.now())
+        executor = MigrationExecutor(connection)  # reload the graph after migrating
+        executor.migrate(executor.loader.graph.leaf_nodes())
+        tokens = list(SalesOrder.objects.filter(order_no__startswith="MST-9000").values_list("public_token", flat=True))
+        self.assertEqual(len(tokens), 2)
+        self.assertNotIn(None, tokens)
+        self.assertNotEqual(*tokens)
 
 
 class StaffOrderDetailTests(APITestCase):

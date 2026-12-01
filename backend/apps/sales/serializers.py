@@ -109,7 +109,8 @@ class OrderItemSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = OrderItem
-        fields = ["id", "product", "sku", "qty", "unit_price", "gst_rate", "unit_cost"]
+        fields = ["id", "product", "sku", "qty", "unit_price", "gst_rate", "unit_cost", "store_quote"]
+        read_only_fields = ["store_quote"]  # set only by the website checkout
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
