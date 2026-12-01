@@ -57,7 +57,7 @@ class QuoteModelTests(TestCase):
         self.quote(status="failed", failure_reason="The slicer took longer than 600 s.")
 
     def test_negative_amounts_and_unknown_status_are_refused(self):
-        for kw in ({"est_price": Decimal("-1")}, {"est_grams": Decimal("-1")}, {"final_price": Decimal("-1")},
+        for kw in ({"est_volume_mm3": Decimal("-500")}, {"est_detail_mm": Decimal("-1")}, {"est_price": Decimal("-1")}, {"est_grams": Decimal("-1")}, {"final_price": Decimal("-1")},
                    {"final_grams": Decimal("-0.5")}, {"status": "paid"}):
             with self.subTest(kw):
                 self.refused(**kw)

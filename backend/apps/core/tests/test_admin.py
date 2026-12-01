@@ -30,6 +30,30 @@ class AdminTests(TestCase):
                                    items=[{"product": self.product, "qty": 1}])
         sales.confirm_order(actor=owner, order_id=order.pk)
 
+    def test_quote_change_page_never_shows_storage_keys(self):
+        import datetime
+        from decimal import Decimal
+
+        from django.utils import timezone
+
+        from apps.catalog import services as catalog
+        from apps.catalog.models import Product
+        from apps.store.models import LithophaneQuote
+
+        litho = Product.objects.create(sku="LITHO-ADM", name="Lithophane", category="lithophane",
+                                       tracking_level="unit")
+        size = catalog.create_size(actor=None, name="Admin size", width_mm=Decimal("100"), height_mm=Decimal("100"),
+                                   product=litho)
+        keys = {"photo_key": "store/q/photo-secret.jpg", "preview_key": "store/q/preview-secret.png",
+                "stl_key": "store/q/model-secret.stl", "sliced_3mf_key": "store/q/sliced-secret.3mf"}
+        quote = LithophaneQuote.objects.create(size=size, expires_at=timezone.now() + datetime.timedelta(days=7),
+                                               **keys)
+        page = self.client.get(reverse("admin:store_lithophanequote_change", args=[quote.pk]))
+        self.assertEqual(page.status_code, 200)
+        for value in keys.values():
+            self.assertNotContains(page, value)
+        self.assertContains(page, str(quote.token))
+
     def models(self):
         return [m for name in OUR_APPS for m in apps.get_app_config(name).get_models()]
 

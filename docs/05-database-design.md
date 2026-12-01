@@ -34,12 +34,16 @@ flowchart TB
   subgraph FUL[Fulfilment]
     shipment; shipment_event; lithophane_unit
   end
+  subgraph STO[Store, phase 2]
+    lithophane_size; lithophane_quote
+  end
   subgraph SYS[System]
     setting; electricity_tariff; tariff_slot; audit_log; sync_event
   end
   CP -->|a closed batch's complete products become a stock lot; leftover parts become parts stock| INV
   INV -->|orders reserve units from lots| SAL
   SAL -->|orders ship; custom items get units| FUL
+  STO -->|a paid quote becomes an order and a unit| SAL
 ```
 
 The diagram groups the tables; the sections below list each table's columns. Foreign keys are named after the table they point to, for example `batch_id` or `order_id`. The product table is referenced from batches, lots, order items and channel listings.
@@ -601,6 +605,8 @@ Example with parts: a run printing 4 Heads of 20 g and 8 Legs of 5 g costs 60.00
 | channel_listing | (product_id, channel_id) |
 | shipment | awb |
 | lithophane_unit | unit_code |
+| lithophane_size | lower(name) |
+| lithophane_quote | token |
 | sync_event | (source, external_id) |
 | product_part | (product_id, lower(name)) |
 | part_alias | (product_id, lower(alias)) |
@@ -636,6 +642,7 @@ Example with parts: a run printing 4 Heads of 20 g and 8 Legs of 5 g costs 60.00
 | print_run | (batch_id, started_at) | A batch's runs |
 | shipment | status, partial: not delivered | Tracking refresh job |
 | audit_log | (table_name, row_id) | History of one record |
+| lithophane_quote | (status, expires_at) | Purging expired, unpaid quotes |
 
 **Rules enforced in code, not only in the database**
 

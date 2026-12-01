@@ -50,6 +50,12 @@ class LithophaneQuote(TimeStamped):
                 condition=Q(status__in=["awaiting_upload", "slicing", "ready", "failed", "expired", "ordered"]),
                 name="quote_status_valid"),
             models.CheckConstraint(
+                condition=Q(est_volume_mm3__gte=0) | Q(est_volume_mm3__isnull=True),
+                name="quote_est_volume_not_negative"),
+            models.CheckConstraint(
+                condition=Q(est_detail_mm__gte=0) | Q(est_detail_mm__isnull=True),
+                name="quote_est_detail_not_negative"),
+            models.CheckConstraint(
                 condition=Q(est_grams__gte=0) | Q(est_grams__isnull=True),
                 name="quote_est_grams_not_negative"),
             models.CheckConstraint(
