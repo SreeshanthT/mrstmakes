@@ -160,8 +160,9 @@ EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
 EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS", "1") == "1"
 EMAIL_TIMEOUT = int(os.environ.get("EMAIL_TIMEOUT", "10"))
 DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "Mr. ST Makes <orders@localhost>")
-# The store frontend's address: links in customer emails point there (no trailing slash).
-STORE_PUBLIC_URL = os.environ.get("STORE_PUBLIC_URL", "http://localhost:5174").rstrip("/")
+# The store frontend's address: links in customer emails point there (no trailing slash). No default in
+# production: without it no confirmation is sent (the Owner is alerted) rather than one with a localhost link.
+STORE_PUBLIC_URL = os.environ.get("STORE_PUBLIC_URL", "http://localhost:5174" if DEBUG else "").rstrip("/")
 
 # Encrypts printer LAN access codes (catalog/secrets.py); derived from SECRET_KEY when empty.
 PRINTER_CODE_KEY = os.environ.get("PRINTER_CODE_KEY", "")

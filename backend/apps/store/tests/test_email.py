@@ -53,18 +53,58 @@ class ConfirmationEmailTests(HookFixture):
             self.pay()
         self.assertEqual(mail.outbox, [])
 
-    def test_a_mail_failure_is_retried_then_alerted(self):
-        order = SalesOrder.objects.get(order_no=self.placed["order_no"])
-        SalesOrder.objects.filter(pk=order.pk).update(payment_status="paid")
+    def test_a_failure_without_a_broker_alerts_and_never_breaks_the_webhook(self):
         broken = mock.patch("django.core.mail.EmailMultiAlternatives.send",
                             side_effect=smtplib.SMTPServerDisconnected("gone"))
-        with broken, mock.patch.object(tasks.send_order_confirmation, "retry",
-                                       side_effect=RuntimeError("retry queued")) as retry:
-            with self.assertRaises(RuntimeError):
-                tasks.send_order_confirmation.apply(args=[order.pk], throw=True)
-        self.assertEqual(retry.call_args.kwargs["countdown"], 60)
-        task = tasks.send_order_confirmation
-        with broken, mock.patch.object(type(task.request), "retries", task.max_retries, create=True), \
+        with broken, self.assertLogs("apps.core.alerts", "ERROR") as logs:
+            res = self.pay()  # eager Celery, as in development and tests: the real retry path
+        self.assertEqual(res.status_code, 200)
+        self.assertIn("could not be sent (SMTPServerDisconnected)", logs.output[0])
+        from apps.core.models import SyncEvent
+        self.assertEqual(SyncEvent.objects.get().status, "applied")
+        self.assertEqual(SalesOrder.objects.get(order_no=self.placed["order_no"]).payment_status, "paid")
+
+    def test_a_broker_that_is_down_only_alerts(self):
+        with mock.patch.object(tasks.send_order_confirmation, "delay", side_effect=ConnectionError("no broker")), \
                 self.assertLogs("apps.core.alerts", "ERROR") as logs:
-            self.assertEqual(task.run(order.pk), "failed")
+            res = self.pay()
+        self.assertEqual(res.status_code, 200)
+        self.assertIn("could not be queued", logs.output[0])
+
+    def test_a_worker_retries_after_1_5_and_15_minutes_then_alerts(self):
+        order = SalesOrder.objects.get(order_no=self.placed["order_no"])
+        task = tasks.send_order_confirmation
+        broken = mock.patch("django.core.mail.EmailMultiAlternatives.send",
+                            side_effect=smtplib.SMTPServerDisconnected("gone"))
+        for retries, countdown in enumerate((60, 300, 900)):
+            with self.subTest(retries=retries), broken, \
+                    mock.patch.object(task, "retry", side_effect=RuntimeError("queued")) as retry:
+                task.push_request(retries=retries, is_eager=False)
+                try:
+                    with self.assertRaises(RuntimeError):
+                        task.run(order.pk)
+                finally:
+                    task.pop_request()
+                self.assertEqual(retry.call_args.kwargs["countdown"], countdown)
+        task.push_request(retries=3, is_eager=False)
+        try:
+            with broken, self.assertLogs("apps.core.alerts", "ERROR") as logs:
+                self.assertEqual(task.run(order.pk), "failed")
+        finally:
+            task.pop_request()
         self.assertIn("could not be sent", logs.output[0])
+        self.assertNotIn("anu@example.com", logs.output[0])
+
+    @override_settings(STORE_PUBLIC_URL="")
+    def test_no_store_address_sends_nothing_and_alerts(self):
+        with self.assertLogs("apps.core.alerts", "ERROR") as logs:
+            self.pay()
+        self.assertEqual(mail.outbox, [])
+        self.assertIn("STORE_PUBLIC_URL", logs.output[0])
+
+    def test_names_read_as_typed(self):
+        Customer.objects.update(name="Anu & O'Brien <b>")
+        self.pay()
+        message = mail.outbox[0]
+        self.assertIn("Hello Anu & O'Brien <b>,", message.body)  # plain text is not HTML
+        self.assertIn("Anu &amp; O&#x27;Brien &lt;b&gt;", message.alternatives[0][0])  # HTML is escaped

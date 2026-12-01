@@ -979,6 +979,10 @@ def order_confirmation(order) -> dict | None:
     if not email:
         log.warning("Order %s is paid but its customer has no email; no confirmation sent", order.order_no)
         return None
+    if not settings.STORE_PUBLIC_URL:
+        logging.getLogger("apps.core.alerts").error(
+            "Owner alert: STORE_PUBLIC_URL is not set, so the confirmation of order %s was not sent", order.order_no)
+        return None
     items = []
     for item in order.items.select_related("store_quote__size", "product"):
         size = item.store_quote.size if item.store_quote_id else None
@@ -1005,7 +1009,7 @@ def send_order_confirmation(order_id) -> str:
         return "missing"
     mail = order_confirmation(order)
     if mail is None:
-        return "no_email"
+        return "not_sent"
     message = EmailMultiAlternatives(mail["subject"], mail["text"], to=[mail["to"]])
     message.attach_alternative(mail["html"], "text/html")
     message.send()

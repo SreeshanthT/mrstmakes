@@ -1,4 +1,4 @@
-Hello {{ name }},
+{% autoescape off %}Hello {{ name }},
 
 Thank you! We have your payment for order {{ order_no }}.
 
@@ -14,4 +14,4 @@ Your photo is used only to make your lithophane. We delete it, and the 3D model 
 
 Questions? Just reply to this email.
 
-Mr. ST Makes
+Mr. ST Makes{% endautoescape %}

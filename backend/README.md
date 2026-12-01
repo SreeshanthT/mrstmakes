@@ -66,12 +66,12 @@ Customer emails (order confirmations) use Django's mail settings:
 | Variable | Meaning |
 |---|---|
 | `EMAIL_BACKEND` | Default: the console backend with `DJANGO_DEBUG` (mails are printed), SMTP otherwise |
-| `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS` | The SMTP server (port 587 with TLS by default), e.g. a transactional mail service |
+| `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS` | The SMTP server (port 587 with TLS by default), e.g. a transactional mail service. **Needed in production**: the default `localhost` fails every send |
 | `EMAIL_TIMEOUT` | Seconds before a send gives up (default 10); the task then retries |
-| `DEFAULT_FROM_EMAIL` | The sender, e.g. `Mr. ST Makes <orders@mrstmakes.com>` |
-| `STORE_PUBLIC_URL` | The store frontend's address for links in emails (default `http://localhost:5174`), e.g. `https://store.mrstmakes.com` |
+| `DEFAULT_FROM_EMAIL` | The sender, e.g. `Mr. ST Makes <orders@mrstmakes.com>`. **Set it in production** (the default `orders@localhost` is refused or lands in spam) |
+| `STORE_PUBLIC_URL` | The store frontend's address for links in emails, e.g. `https://store.mrstmakes.com`. Default `http://localhost:5174` with `DJANGO_DEBUG` only; **without it in production no confirmation is sent** and the Owner is alerted |
 
-The confirmation is sent by the worker (`apps.store.tasks.send_order_confirmation`) after a website order is paid; a failure is retried after 1, 5 and 15 minutes, then the Owner is alerted.
+The confirmation is sent by the worker (`apps.store.tasks.send_order_confirmation`) after a website order is paid; a failure is retried after 1, 5 and 15 minutes, then the Owner is alerted. Without a broker (tasks run inline) a failure alerts at once; nothing about the email can fail the payment webhook.
 
 Online payments go through `apps/sales/payments/`: `PAYMENT_GATEWAY` picks the client (default `fake`, which takes no money; `razorpay` in production), with `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` (API keys, Razorpay dashboard → Settings → API keys) and `RAZORPAY_WEBHOOK_SECRET` (the secret typed in when adding the webhook). `PAYMENT_FAKE_FAIL=1` makes the fake gateway fail so the 502 `payment_unavailable` path can be tried. The fake gateway is refused when `DJANGO_DEBUG=0` unless `PAYMENT_ALLOW_FAKE=1`. Only gateway ids are stored, never card or UPI details.
 

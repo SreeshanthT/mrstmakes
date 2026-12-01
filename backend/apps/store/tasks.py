@@ -35,9 +35,11 @@ def send_order_confirmation(self, order_id: int) -> str:
     try:
         return services.send_order_confirmation(order_id)
     except Exception as exc:  # noqa: BLE001 - SMTP, network, DNS: try again later
-        if self.request.retries >= self.max_retries:
+        # without a broker (eager) there is nobody to retry later: a retry would raise into the webhook
+        if self.request.is_eager or self.request.retries >= self.max_retries:
             logging.getLogger("apps.core.alerts").error(
-                "Owner alert: the confirmation email of order id %s could not be sent: %s", order_id, exc)
+                "Owner alert: the confirmation email of order id %s could not be sent (%s); tell the customer",
+                order_id, type(exc).__name__)  # the class only: an SMTP refusal names the address
             return "failed"
         logging.getLogger(__name__).warning("Confirmation email for order id %s failed, retrying: %s",
                                             order_id, exc)
