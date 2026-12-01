@@ -1,4 +1,5 @@
-/** "1249.00" -> "₹1,249" (Indian grouping); paise only when there are any. */
+/** "1249.00" -> "₹1,249" (Indian grouping); paise only when there are any. The store sells in INR only
+ * (docs/06: the options answer `currency: "INR"`). */
 export function formatPrice(value: string | number): string {
   const n = Number(value)
   if (!Number.isFinite(n)) return '—'

@@ -54,6 +54,6 @@ describe('store shell', () => {
       'GET /store/lithophane/options/': { body: { ...OPTIONS, sizes: [{ ...OPTIONS.sizes[0], from_price: null }] } },
     })
     render(<App />)
-    expect(await screen.findByText('Price on request')).toBeInTheDocument()
+    expect(await screen.findByText('Price not available right now')).toBeInTheDocument()
   })
 })

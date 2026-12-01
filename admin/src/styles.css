@@ -565,12 +565,12 @@ a.btn {
 
 .order-items .form-grid {
   align-items: end;
-  margin-bottom: var(--space-4);
+  margin-bottom: var(--space-3);
 }
 
 .subform {
   display: grid;
-  gap: var(--space-4);
+  gap: var(--space-3);
 }
 
 .unit-picker.field-invalid,

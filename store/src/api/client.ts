@@ -4,7 +4,7 @@
  */
 
 /** In production the store may live on another origin than the API; VITE_API_BASE points at it. */
-export const API_BASE: string = (import.meta.env.VITE_API_BASE as string | undefined) ?? '/api/v1'
+export const API_BASE: string = ((import.meta.env.VITE_API_BASE as string | undefined) ?? '/api/v1').replace(/\/+$/, '')
 
 export type FieldErrors = Record<string, unknown>
 

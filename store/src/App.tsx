@@ -41,7 +41,7 @@ export default function App() {
                 </span>
                 {size.addon_name && <span className="size-addon">With {size.addon_name.toLowerCase()}</span>}
                 <span className="size-price">
-                  {size.from_price ? `from ${formatPrice(size.from_price)}` : 'Price on request'}
+                  {size.from_price ? `from ${formatPrice(size.from_price)}` : 'Price not available right now'}
                 </span>
               </li>
             ))}
