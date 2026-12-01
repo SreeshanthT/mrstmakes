@@ -71,9 +71,9 @@ describe('photo step', () => {
     // a square photo cropped to 100 x 150 mm (2:3) from the centre
     expect(load.type === 'load' && load.crop).toEqual({ x: 200, y: 0, width: 800, height: 1200 })
     expect(load.type === 'load' && load.params).toMatchObject({ widthMm: 100, heightMm: 150, minMm: 0.8, maxMm: 3 })
-    expect(screen.getByRole('status')).toHaveTextContent('Preparing your lithophane')
+    expect(within(screen.getByRole('region', { name: 'Your photo' })).getByRole('status')).toHaveTextContent('Preparing your lithophane')
     worker.answer()
-    expect(screen.getByRole('status')).toHaveTextContent('Model ready: 251 × 376 points, 0.8–3 mm thick, 30.0 cm³ of plastic.')
+    expect(within(screen.getByRole('region', { name: 'Your photo' })).getByRole('status')).toHaveTextContent('Model ready: 251 × 376 points, 0.8–3 mm thick, 30.0 cm³ of plastic.')
   })
 
   it('brightness and contrast rebuild in the worker without reloading the photo', async () => {

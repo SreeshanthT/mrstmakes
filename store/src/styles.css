@@ -205,3 +205,40 @@ h2 {
   color: var(--error);
 }
 
+
+.create-grid {
+  display: grid;
+  gap: var(--space-6);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  align-items: start;
+}
+
+.preview {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.preview-stage {
+  width: 100%;
+  height: min(60vh, 480px);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  touch-action: none;
+}
+
+.preview-flat {
+  width: 100%;
+  height: auto;
+  max-height: 60vh;
+  object-fit: contain;
+  border-radius: var(--radius-lg);
+  background: #111111;
+  image-rendering: auto;
+}
+
+.preview-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+}
