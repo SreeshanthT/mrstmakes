@@ -134,6 +134,16 @@ SHIPPING_FAKE_FAIL = os.environ.get("SHIPPING_FAKE_FAIL", "0") == "1"
 # The fake carrier hands out fake AWBs and labels; refuse it in production unless asked for explicitly.
 SHIPPING_ALLOW_FAKE = os.environ.get("SHIPPING_ALLOW_FAKE", "1" if DEBUG else "0") == "1"
 
+# Payment gateway (apps/sales/payments): "fake" for development, "razorpay" in production. Only gateway ids
+# are stored, never card or UPI details.
+PAYMENT_GATEWAY = os.environ.get("PAYMENT_GATEWAY", "fake")
+RAZORPAY_KEY_ID = os.environ.get("RAZORPAY_KEY_ID", "")
+RAZORPAY_KEY_SECRET = os.environ.get("RAZORPAY_KEY_SECRET", "")
+RAZORPAY_WEBHOOK_SECRET = os.environ.get("RAZORPAY_WEBHOOK_SECRET", "")
+PAYMENT_FAKE_FAIL = os.environ.get("PAYMENT_FAKE_FAIL", "0") == "1"
+# The fake gateway takes no money; refuse it in production unless asked for explicitly.
+PAYMENT_ALLOW_FAKE = os.environ.get("PAYMENT_ALLOW_FAKE", "1" if DEBUG else "0") == "1"
+
 # Encrypts printer LAN access codes (catalog/secrets.py); derived from SECRET_KEY when empty.
 PRINTER_CODE_KEY = os.environ.get("PRINTER_CODE_KEY", "")
 # A printer counts as online when the bridge reported it within this many seconds.
