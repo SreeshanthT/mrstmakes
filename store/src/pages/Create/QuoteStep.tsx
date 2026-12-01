@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ApiError, errorMessage } from '../../api/client'
 import { quotes, upload } from '../../api/quotes'
 import type { SizeOption } from '../../api/types'
@@ -20,20 +20,60 @@ const STEP_TEXT: Record<Step, string> = {
 
 /**
  * Continue: the anti-bot check, a quote with the instant estimate, the cropped photo and the lit preview sent
- * straight to storage, then the exact slice. A failed upload stops before anything is sliced.
+ * straight to storage, then the exact slice. A failed upload stops before anything is sliced; a failed
+ * submit is retried on the same quote, not a new one. This step belongs to one model: CreatePage starts a
+ * new one whenever the photo or its settings change.
  */
 export default function QuoteStep({ size, model }: { size: SizeOption; model: Model }) {
   const [consent, setConsent] = useState(false)
   const [step, setStep] = useState<Step>('idle')
   const [problem, setProblem] = useState<string | null>(null)
   const [token, setToken] = useState<string | null>(null)
+  // a quote whose photo is uploaded but whose submit failed: Continue submits it again
+  const pending = useRef<string | null>(null)
   const box = useRef<HTMLDivElement>(null)
+  const alive = useRef(true)
+
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false // a size switch or a new photo: whatever is in flight must not be saved
+    }
+  }, [])
+
+  async function submit(quoteToken: string) {
+    setStep('submitting')
+    try {
+      await quotes.submit(quoteToken)
+    } catch (err) {
+      // the server may have taken it already (the answer was lost): then it is slicing, follow it
+      const slicing = err instanceof ApiError && err.code === 'wrong_status' &&
+        (err.fields as { status?: string }).status !== 'expired'
+      if (!slicing) throw err
+    }
+    if (!alive.current) return
+    pending.current = null
+    saveQuote({ token: quoteToken, sizeId: size.id })
+    setToken(quoteToken)
+  }
 
   async function go() {
     setProblem(null)
     try {
+      if (pending.current) {
+        await submit(pending.current)
+        return
+      }
+      // the lit picture first: if this browser cannot draw it, the quote goes ahead with the photo alone
+      let preview: Blob | null = null
+      try {
+        preview = await renderPreviewPng(model, model.params.minMm)
+      } catch {
+        preview = null
+      }
       setStep('checking')
       const turnstile = await turnstileToken(box.current)
+      if (!alive.current) return
       setStep('creating')
       const created = await quotes.create({
         size: size.id,
@@ -45,30 +85,32 @@ export default function QuoteStep({ size, model }: { size: SizeOption; model: Mo
         consent: true,
         turnstile_token: turnstile,
       })
+      if (!alive.current) return
       setStep('uploading')
-      const preview = await renderPreviewPng(model, model.params.minMm)
+      const send = async (photoUrl: string, previewUrl: string) => {
+        await upload(photoUrl, model.photo, 'image/jpeg')
+        if (preview) await upload(previewUrl, preview, 'image/png')
+      }
       try {
-        await upload(created.photo_upload_url, model.photo, 'image/jpeg')
-        await upload(created.preview_upload_url, preview, 'image/png')
+        await send(created.photo_upload_url, created.preview_upload_url)
       } catch {
         // one more go with fresh links (the first ones last only minutes)
         const links = await quotes.uploadLinks(created.token)
-        await upload(links.photo_upload_url, model.photo, 'image/jpeg')
-        await upload(links.preview_upload_url, preview, 'image/png')
+        await send(links.photo_upload_url, links.preview_upload_url)
       }
-      setStep('submitting')
-      await quotes.submit(created.token)
-      saveQuote({ token: created.token, sizeId: size.id })
-      setToken(created.token)
+      if (!alive.current) return
+      pending.current = created.token
+      await submit(created.token)
     } catch (err) {
-      setProblem(err instanceof ApiError || !(err instanceof Error) ? errorMessage(err) : err.message)
+      if (alive.current) setProblem(err instanceof ApiError || !(err instanceof Error) ? errorMessage(err) : err.message)
     } finally {
-      setStep('idle')
+      if (alive.current) setStep('idle')
     }
   }
 
   function startAgain() {
     saveQuote(null)
+    pending.current = null
     setToken(null)
   }
 

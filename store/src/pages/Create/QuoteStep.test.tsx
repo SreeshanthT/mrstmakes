@@ -129,6 +129,42 @@ describe('quote step', () => {
   })
 })
 
+describe('quote step, hard cases', () => {
+  it('goes ahead with the photo alone when the lit picture cannot be drawn', async () => {
+    const { renderPreviewPng } = await import('../../preview/backlit')
+    vi.mocked(renderPreviewPng).mockRejectedValueOnce(new ReferenceError('OffscreenCanvas is not defined'))
+    const { calls } = mockApi(routes([quote({ status: 'ready', final_price: '369.00' })]))
+    await continueWithConsent()
+    expect(await screen.findByText('₹369')).toBeInTheDocument()
+    expect(calls.some((c) => c.path === '/upload/preview')).toBe(false)
+    expect(calls.filter((c) => c.path === '/store/lithophane/quotes/')).toHaveLength(1)
+  })
+
+  it('a failed submit is retried on the same quote, not a new one', async () => {
+    let failSubmit = true
+    const { calls } = mockApi(routes([quote({ status: 'ready', final_price: '369.00' })], {
+      [`POST /store/lithophane/quotes/${TOKEN}/submit/`]: () =>
+        failSubmit ? apiError(502, 'error', 'Bad gateway') : { status: 202, body: { token: TOKEN, status: 'slicing' } },
+    }))
+    const user = await continueWithConsent()
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    failSubmit = false
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+    expect(await screen.findByText('₹369')).toBeInTheDocument()
+    expect(calls.filter((c) => c.path === '/store/lithophane/quotes/')).toHaveLength(1) // one quote only
+  })
+
+  it('a submit the server already took (answer lost) is followed, not repeated', async () => {
+    mockApi(routes([quote({ status: 'ready', final_price: '369.00' })], {
+      [`POST /store/lithophane/quotes/${TOKEN}/submit/`]: apiError(409, 'wrong_status', 'This quote is slicing', {
+        status: 'slicing',
+      }),
+    }))
+    await continueWithConsent()
+    expect(await screen.findByText('₹369')).toBeInTheDocument()
+  })
+})
+
 describe('resume', () => {
   it('a quote from before a reload shows where it is', async () => {
     saveQuote({ token: TOKEN, sizeId: 2 })
