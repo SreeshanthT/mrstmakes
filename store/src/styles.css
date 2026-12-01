@@ -136,3 +136,72 @@ h2 {
   color: var(--muted);
   font-size: 0.875rem;
 }
+
+.size-pick {
+  all: unset;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  cursor: pointer;
+  width: 100%;
+}
+
+.size-pick:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 4px;
+}
+
+.size-card:hover {
+  border-color: var(--ink-100);
+}
+
+.link-button {
+  all: unset;
+  cursor: pointer;
+  color: var(--ink-100);
+  text-decoration: underline;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.photo-step {
+  display: grid;
+  gap: var(--space-4);
+  margin-top: var(--space-4);
+}
+
+.file-pick {
+  justify-self: start;
+}
+
+.crop-area {
+  position: relative;
+  width: 100%;
+  height: min(60vh, 480px);
+  background: var(--surface-200);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+
+.sliders {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--space-4);
+}
+
+.sliders label {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.problem {
+  color: var(--error);
+}
+

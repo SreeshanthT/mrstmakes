@@ -1,0 +1,113 @@
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import App from '../../App'
+import type { LithophaneOptions } from '../../api/types'
+import type { WorkerRequest, WorkerResponse } from '../../heightmap/protocol'
+import { setWorkerFactory } from '../../heightmap/useHeightmap'
+import { mockApi } from '../../test/api'
+
+const OPTIONS: LithophaneOptions = {
+  currency: 'INR',
+  turnaround_days: 7,
+  sizes: [
+    {
+      id: 2, name: '10 x 15 cm', width_mm: '100.0', height_mm: '150.0', orientation: 'portrait',
+      min_thickness_mm: '0.80', max_thickness_mm: '3.00', border_mm: '3.0', addon_name: '', addon_price: '0.00',
+      from_price: '219.00',
+    },
+  ],
+}
+
+/** Stands in for the heightmap worker: records requests, answers when told to. */
+class FakeWorker {
+  sent: WorkerRequest[] = []
+  onmessage: ((e: MessageEvent<WorkerResponse>) => void) | null = null
+  postMessage(msg: WorkerRequest) {
+    this.sent.push(msg)
+  }
+  terminate() {}
+  answer(extra: Partial<WorkerResponse> = {}) {
+    const last = this.sent[this.sent.length - 1]
+    const reply = {
+      id: last.id, type: 'built', heightmap: new Float64Array(4), nx: 250, ny: 375,
+      stats: { volume_mm3: 30000, max_thickness: 3, footprint: [100, 150], detail_mm: 7000 },
+      photo: last.type === 'load' ? new Blob(['jpeg']) : undefined, ...extra,
+    } as WorkerResponse
+    act(() => this.onmessage?.({ data: reply } as MessageEvent<WorkerResponse>))
+  }
+}
+
+let worker: FakeWorker
+
+beforeEach(() => {
+  worker = new FakeWorker()
+  setWorkerFactory(() => worker as unknown as Worker)
+  vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 1200, height: 1200, close() {} })))
+  URL.createObjectURL = vi.fn(() => 'blob:photo')
+  URL.revokeObjectURL = vi.fn()
+})
+
+afterEach(() => setWorkerFactory(null))
+
+async function openSize() {
+  mockApi({ 'GET /store/lithophane/options/': { body: OPTIONS } })
+  const user = userEvent.setup({ applyAccept: false })
+  render(<App />)
+  await user.click(await screen.findByRole('button', { name: /Choose 10 x 15 cm/ }))
+  return user
+}
+
+const photo = (name = 'me.jpg', type = 'image/jpeg') => new File(['x'], name, { type })
+
+describe('photo step', () => {
+  it('builds the model in the worker from a centred crop as soon as a photo is chosen', async () => {
+    const user = await openSize()
+    const step = screen.getByRole('region', { name: 'Your photo' })
+    await user.upload(within(step).getByLabelText(/Choose a photo/), photo())
+    await vi.waitFor(() => expect(worker.sent).toHaveLength(1))
+    const load = worker.sent[0]
+    expect(load.type).toBe('load')
+    // a square photo cropped to 100 x 150 mm (2:3) from the centre
+    expect(load.type === 'load' && load.crop).toEqual({ x: 200, y: 0, width: 800, height: 1200 })
+    expect(load.type === 'load' && load.params).toMatchObject({ widthMm: 100, heightMm: 150, minMm: 0.8, maxMm: 3 })
+    expect(screen.getByRole('status')).toHaveTextContent('Preparing your lithophane')
+    worker.answer()
+    expect(screen.getByRole('status')).toHaveTextContent('Model ready: 251 × 376 points, 0.8–3 mm thick.')
+  })
+
+  it('brightness and contrast rebuild in the worker without reloading the photo', async () => {
+    const user = await openSize()
+    await user.upload(screen.getByLabelText(/Choose a photo/), photo())
+    await vi.waitFor(() => expect(worker.sent).toHaveLength(1))
+    worker.answer()
+    fireEvent.change(screen.getByLabelText('Brightness'), { target: { value: '0.05' } })
+    const last = worker.sent[worker.sent.length - 1]
+    expect(last.type).toBe('adjust')
+    expect(last.type === 'adjust' && last.params.brightness).toBeCloseTo(0.05)
+  })
+
+  it('refuses HEIC with a plain message and never starts the worker', async () => {
+    const user = await openSize()
+    await user.upload(screen.getByLabelText(/Choose a photo/), photo('IMG_0001.HEIC', 'image/heic'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('HEIC')
+    expect(worker.sent).toHaveLength(0)
+  })
+
+  it('refuses a photo over 40 megapixels', async () => {
+    vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 8000, height: 6000, close() {} })))
+    const user = await openSize()
+    await user.upload(screen.getByLabelText(/Choose a photo/), photo())
+    expect(await screen.findByRole('alert')).toHaveTextContent('40 megapixels')
+    expect(worker.sent).toHaveLength(0)
+  })
+
+  it('shows a worker error', async () => {
+    const user = await openSize()
+    await user.upload(screen.getByLabelText(/Choose a photo/), photo())
+    await vi.waitFor(() => expect(worker.sent).toHaveLength(1))
+    const last = worker.sent[0]
+    act(() => worker.onmessage?.({ data: { id: last.id, type: 'error', message: 'The photo could not be prepared.' } } as MessageEvent<WorkerResponse>))
+    expect(screen.getByRole('alert')).toHaveTextContent('could not be prepared')
+  })
+})
