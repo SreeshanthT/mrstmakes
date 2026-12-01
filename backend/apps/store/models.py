@@ -1,1 +1,83 @@
-"""Store tables (lithophane quotes) come in P2.3; the public store rules live in services.py."""
+"""Store tables (docs/05 "lithophane_quote"). Rules live in services.py."""
+import uuid
+
+from django.db import models
+from django.db.models import Q
+
+from apps.core.models import TimeStamped
+
+
+class LithophaneQuote(TimeStamped):
+    """One customer's quote: the photo, the instant estimate, then the exact price from the real slice.
+    `token` is the only id a customer ever sees. Unpaid quotes are deleted with their files when they
+    expire; an ordered quote's photo belongs to its lithophane unit (docs/05)."""
+
+    class Status(models.TextChoices):
+        AWAITING_UPLOAD = "awaiting_upload"
+        SLICING = "slicing"
+        READY = "ready"
+        FAILED = "failed"
+        EXPIRED = "expired"
+        ORDERED = "ordered"
+
+    token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    size = models.ForeignKey("catalog.LithophaneSize", on_delete=models.PROTECT, related_name="quotes")
+    params = models.JSONField(default=dict, blank=True)  # crop, brightness, contrast as the customer set them
+    photo_key = models.CharField(max_length=300, blank=True)
+    preview_key = models.CharField(max_length=300, blank=True)
+    stl_key = models.CharField(max_length=300, blank=True)
+    sliced_3mf_key = models.CharField(max_length=300, blank=True)
+    # the instant estimate, from what the browser measured
+    est_volume_mm3 = models.DecimalField(max_digits=12, decimal_places=3, null=True, blank=True)
+    est_detail_mm = models.DecimalField(max_digits=12, decimal_places=3, null=True, blank=True)
+    est_grams = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    est_minutes = models.PositiveIntegerField(null=True, blank=True)
+    est_price = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    # the exact figures, from the real slice
+    final_grams = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    final_minutes = models.PositiveIntegerField(null=True, blank=True)
+    final_price = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.AWAITING_UPLOAD)
+    failure_reason = models.CharField(max_length=500, blank=True)  # for staff and logs only
+    consent_at = models.DateTimeField(null=True, blank=True)  # the customer agreed to us using the photo
+    price_accepted_at = models.DateTimeField(null=True, blank=True)
+    expires_at = models.DateTimeField()
+
+    class Meta:
+        indexes = [models.Index(fields=["status", "expires_at"], name="quote_status_expiry")]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(status__in=["awaiting_upload", "slicing", "ready", "failed", "expired", "ordered"]),
+                name="quote_status_valid"),
+            models.CheckConstraint(
+                condition=Q(est_volume_mm3__gte=0) | Q(est_volume_mm3__isnull=True),
+                name="quote_est_volume_not_negative"),
+            models.CheckConstraint(
+                condition=Q(est_detail_mm__gte=0) | Q(est_detail_mm__isnull=True),
+                name="quote_est_detail_not_negative"),
+            models.CheckConstraint(
+                condition=Q(est_grams__gte=0) | Q(est_grams__isnull=True),
+                name="quote_est_grams_not_negative"),
+            models.CheckConstraint(
+                condition=Q(est_price__gte=0) | Q(est_price__isnull=True),
+                name="quote_est_price_not_negative"),
+            models.CheckConstraint(
+                condition=Q(final_grams__gte=0) | Q(final_grams__isnull=True),
+                name="quote_final_grams_not_negative"),
+            models.CheckConstraint(
+                condition=Q(final_price__gte=0) | Q(final_price__isnull=True),
+                name="quote_final_price_not_negative"),
+            models.CheckConstraint(
+                condition=~Q(status__in=["ready", "ordered"])
+                | Q(final_price__isnull=False, final_grams__isnull=False, final_minutes__isnull=False),
+                name="quote_ready_has_final_figures"),
+            models.CheckConstraint(
+                condition=~Q(status="ordered") | Q(price_accepted_at__isnull=False, consent_at__isnull=False),
+                name="quote_ordered_was_accepted"),
+            models.CheckConstraint(
+                condition=~Q(status="failed") | ~Q(failure_reason=""),
+                name="quote_failed_has_reason"),
+        ]
+
+    def __str__(self):
+        return f"Quote {self.token} ({self.status})"
