@@ -113,3 +113,85 @@ class QuoteSerializer(serializers.Serializer):
     expires_at = serializers.DateTimeField()
     preview_url = serializers.CharField(allow_null=True)
     message = serializers.CharField(allow_blank=True)
+
+
+# ---- checkout ---------------------------------------------------------------------------------------------
+
+class AddressSerializer(serializers.Serializer):
+    line1 = serializers.CharField(max_length=200)
+    line2 = serializers.CharField(max_length=200, required=False, allow_blank=True, default="")
+    city = serializers.CharField(max_length=80)
+    state = serializers.CharField(max_length=80)
+    pin = serializers.RegexField(r"^[1-9][0-9]{5}$", error_messages={"invalid": "A 6-digit PIN code."})
+
+
+class StoreOrderCreateSerializer(serializers.Serializer):
+    quote = serializers.UUIDField()
+    name = serializers.CharField(max_length=120)
+    phone = serializers.CharField(max_length=20)
+    email = serializers.EmailField(max_length=254)
+    address = AddressSerializer()
+    photo_consent = serializers.BooleanField()
+    turnstile_token = serializers.CharField(max_length=2048, allow_blank=True)
+
+    def validate_name(self, value):
+        value = " ".join(value.split())
+        if not value:
+            raise serializers.ValidationError("This field may not be blank.")
+        return value
+
+    def validate_phone(self, value):
+        """An Indian mobile number, stored as its 10 digits (+91, a leading 0, spaces and dashes dropped)."""
+        import re
+
+        digits = re.sub(r"[\s\-()]", "", value)
+        digits = re.sub(r"^(\+?91|0)(?=\d{10}$)", "", digits)
+        if not re.fullmatch(r"[6-9]\d{9}", digits):
+            raise serializers.ValidationError("A 10-digit Indian mobile number.")
+        return digits
+
+    def validate_email(self, value):
+        return value.strip().lower()
+
+    def validate_photo_consent(self, value):
+        if value is not True:
+            raise serializers.ValidationError("We need your consent to use the photo for your lithophane.")
+        return value
+
+    def validate_address(self, value):
+        """Stored the way the admin panel writes it (docs/05 "customer"): only the lines filled in."""
+        clean = {k: " ".join(str(v).split()) for k, v in value.items()}
+        address = {"line1": clean["line1"], "city": clean["city"], "state": clean["state"], "pincode": clean["pin"]}
+        if clean.get("line2"):
+            address["line2"] = clean["line2"]
+        for key in ("line1", "city", "state"):
+            if not address[key]:
+                raise serializers.ValidationError({key: "This field may not be blank."})
+        return address
+
+
+class CheckoutPrefillSerializer(serializers.Serializer):
+    name = serializers.CharField()
+    email = serializers.CharField()
+    contact = serializers.CharField()
+
+
+class StoreCheckoutSerializer(serializers.Serializer):
+    order_no = serializers.CharField()
+    public_token = serializers.UUIDField()
+    status = serializers.CharField()
+    payment_status = serializers.CharField()
+    total = serializers.DecimalField(max_digits=12, decimal_places=2)
+    razorpay_order_id = serializers.CharField()
+    key_id = serializers.CharField(allow_blank=True)
+    amount = serializers.IntegerField()
+    currency = serializers.CharField()
+    prefill = CheckoutPrefillSerializer()
+
+
+class StoreOrderStatusSerializer(serializers.Serializer):
+    order_no = serializers.CharField()
+    status = serializers.CharField()
+    payment_status = serializers.CharField()
+    total = serializers.DecimalField(max_digits=12, decimal_places=2)
+    placed_at = serializers.DateTimeField()

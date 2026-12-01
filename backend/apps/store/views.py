@@ -8,7 +8,8 @@ from apps.core.permissions import PublicStorePermission
 from . import services
 from .serializers import (
     EstimateRequestSerializer, EstimateSerializer, LithophaneOptionsSerializer, QuoteCreatedSerializer,
-    QuoteCreateSerializer, QuoteSerializer,
+    QuoteCreateSerializer, QuoteSerializer, StoreCheckoutSerializer, StoreOrderCreateSerializer,
+    StoreOrderStatusSerializer,
 )
 
 
@@ -107,3 +108,25 @@ class QuoteAcceptView(PublicStoreView):
 
     def post(self, request, token):
         return Response(QuoteSerializer(services.accept_quote(token)).data)
+
+
+class StoreOrderCreateView(PublicStoreView):
+    """POST /store/orders/: a website order from a ready quote, with its Razorpay order (docs/06)."""
+
+    throttle_scope = "store_order"
+
+    def post(self, request):
+        data = StoreOrderCreateSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        v = data.validated_data
+        services.verify_turnstile(v["turnstile_token"], client_ip(request))  # before any work is done
+        checkout, created = services.place_store_order(
+            quote_token=v["quote"], name=v["name"], phone=v["phone"], email=v["email"], address=v["address"])
+        return Response(StoreCheckoutSerializer(checkout).data, status=201 if created else 200)
+
+
+class StoreOrderView(PublicStoreView):
+    """GET /store/orders/<public_token>/: what the thank-you page shows (docs/06)."""
+
+    def get(self, request, token):
+        return Response(StoreOrderStatusSerializer(services.store_order_status(token)).data)

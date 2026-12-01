@@ -144,6 +144,7 @@ def _priced_items(channel, items):
                 "qty": item["qty"],
                 "unit_price": money(unit_price),
                 "gst_rate": Decimal(item.get("gst_rate") or 0),
+                "store_quote": item.get("store_quote"),  # set only by the website checkout
             }
         )
     return priced
@@ -209,7 +210,7 @@ def create_order(
 
     OrderItem.objects.bulk_create(
         [OrderItem(order=order, product=i["product"], qty=i["qty"], unit_price=i["unit_price"],
-                   gst_rate=i["gst_rate"]) for i in priced]
+                   gst_rate=i["gst_rate"], store_quote=i["store_quote"]) for i in priced]
     )
     audit.log(
         actor, "create", "sales_salesorder", order.pk,
