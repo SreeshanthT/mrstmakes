@@ -10,6 +10,9 @@ export interface Model {
   /** the JPEG to upload and the crop this model was built from: they always travel together */
   photo: Blob
   crop: CropBox
+  /** the settings and the size it was built for (not whatever is on screen when it arrives) */
+  params: LithophaneParams
+  sizeId: number
 }
 
 /** Made by a function so tests can swap the worker for a fake (jsdom has no workers). */
@@ -50,7 +53,7 @@ export function useHeightmap() {
       setError(null)
       setModel({
         heightmap: answer.heightmap, nx: answer.nx, ny: answer.ny, stats: answer.stats,
-        photo: answer.photo, crop: answer.crop,
+        photo: answer.photo, crop: answer.crop, params: answer.params, sizeId: answer.sizeId,
       })
     }
     return () => {
@@ -66,11 +69,14 @@ export function useHeightmap() {
   }, [])
 
   const load = useCallback(
-    (bitmap: ImageBitmap, crop: CropBox, params: LithophaneParams) =>
-      send({ type: 'load', bitmap, crop, params }, [bitmap]),
+    (bitmap: ImageBitmap, crop: CropBox, params: LithophaneParams, sizeId: number) =>
+      send({ type: 'load', bitmap, crop, params, sizeId }, [bitmap]),
     [send],
   )
-  const adjust = useCallback((params: LithophaneParams) => send({ type: 'adjust', params }), [send])
+  const adjust = useCallback(
+    (params: LithophaneParams, sizeId: number) => send({ type: 'adjust', params, sizeId }),
+    [send],
+  )
 
   return { model, busy, error, load, adjust }
 }

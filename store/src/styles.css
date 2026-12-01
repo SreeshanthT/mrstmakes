@@ -258,6 +258,7 @@ h2 {
 }
 
 .size-option {
+  position: relative;
   display: flex;
   flex-direction: column;
   padding: var(--space-2) var(--space-4);

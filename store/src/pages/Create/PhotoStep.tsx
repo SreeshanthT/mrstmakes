@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
 import Cropper, { type Area } from 'react-easy-crop'
 import type { SizeOption } from '../../api/types'
-import { cropToAspect, gridSize, type LithophaneParams } from '../../heightmap/geometry'
+import { cropToAspect, gridSize } from '../../heightmap/geometry'
 import { paramsFor } from '../../heightmap/params'
 import type { CropBox } from '../../heightmap/protocol'
 import { useHeightmap, type Model } from '../../heightmap/useHeightmap'
@@ -10,9 +10,8 @@ const ACCEPTED = ['image/jpeg', 'image/png', 'image/webp']
 const MAX_PIXELS = 40_000_000 // the server refuses bigger photos (docs/05)
 
 export interface PhotoResult {
-  /** the model with the JPEG to upload and the crop it was built from */
+  /** the model with the JPEG to upload, its crop, and the size and settings it was built for */
   model: Model
-  params: LithophaneParams
 }
 
 /**
@@ -44,7 +43,7 @@ export default function PhotoStep({ size, onModel }: { size: SizeOption; onModel
   }, [url])
 
   useEffect(() => {
-    if (model) onModel?.({ model, params: paramsFor(size, tone.current.brightness, tone.current.contrast) })
+    if (model) onModel?.({ model })
     // the model changes whenever its inputs do
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [model])
@@ -55,7 +54,7 @@ export default function PhotoStep({ size, onModel }: { size: SizeOption; onModel
       try {
         const bitmap =
           source instanceof File ? await createImageBitmap(source, { imageOrientation: 'from-image' }) : source
-        load(bitmap, box, paramsFor(size, tone.current.brightness, tone.current.contrast))
+        load(bitmap, box, paramsFor(size, tone.current.brightness, tone.current.contrast), size.id)
       } catch {
         setProblem('This photo cannot be opened. Please try another one.')
       }
@@ -101,6 +100,7 @@ export default function PhotoStep({ size, onModel }: { size: SizeOption; onModel
   useEffect(() => {
     if (shownSize.current === size.id) return
     shownSize.current = size.id
+    if (settle.current) clearTimeout(settle.current) // a crop for the old shape must not follow
     setZoom(1)
     setCropPos({ x: 0, y: 0 })
     if (file && photoSize.current) {
@@ -126,7 +126,7 @@ export default function PhotoStep({ size, onModel }: { size: SizeOption; onModel
     if (which === 'brightness') setBrightness(value)
     else setContrast(value)
     tone.current = next
-    if (file) adjust(paramsFor(size, next.brightness, next.contrast))
+    if (file) adjust(paramsFor(size, next.brightness, next.contrast), size.id)
   }
 
   const [nx, ny] = gridSize(params)

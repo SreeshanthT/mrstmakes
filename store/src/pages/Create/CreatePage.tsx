@@ -22,10 +22,7 @@ export default function CreatePage({
   const [size, setSize] = useState(initial)
   const [result, setResult] = useState<PhotoResult | null>(null)
   // right after a size change the last model is still the old size's: never price it against the new one
-  const current =
-    result && result.params.widthMm === Number(size.width_mm) && result.params.heightMm === Number(size.height_mm)
-      ? result
-      : null
+  const current = result && result.model.sizeId === size.id ? result : null
   return (
     <section aria-label="Make your lithophane">
       <button type="button" className="link-button" onClick={onBack}>
@@ -44,13 +41,14 @@ export default function CreatePage({
               <Suspense fallback={<p role="status">Loading the 3D preview…</p>}>
                 <PreviewCanvas
                   grid={result.model}
-                  widthMm={result.params.widthMm}
-                  heightMm={result.params.heightMm}
-                  minMm={result.params.minMm}
+                  widthMm={result.model.params.widthMm}
+                  heightMm={result.model.params.heightMm}
+                  minMm={result.model.params.minMm}
                 />
               </Suspense>
             </PreviewBoundary>
-            <EstimatePanel size={size} stats={current ? current.model.stats : null} />
+            {/* a new panel per size: the old size's price never shows under the new one */}
+            <EstimatePanel key={size.id} size={size} stats={current ? current.model.stats : null} />
           </div>
         )}
       </div>

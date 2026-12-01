@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { SizeOption } from '../../api/types'
 import type { Stats } from '../../heightmap/geometry'
 import { apiError, mockApi } from '../../test/api'
+import { DEBOUNCE_MS, RETRY_AFTER_THROTTLE_MS } from './estimate'
 import EstimatePanel from './EstimatePanel'
 
 const SIZE: SizeOption = {
@@ -54,4 +55,25 @@ describe('instant price', () => {
     render(<EstimatePanel size={SIZE} stats={stats(30000)} />)
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('could not reach the shop'))
   })
+
+  it('tries again by itself after being throttled', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let first = true
+    const { calls } = mockApi({
+      'POST /store/lithophane/estimate/': () => {
+        if (first) {
+          first = false
+          return apiError(429, 'throttled', 'Request was throttled.')
+        }
+        return { body: { price: '349.00', eta_days: 7, currency: 'INR' } }
+      },
+    })
+    render(<EstimatePanel size={SIZE} stats={stats(30000)} />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Lots of changes')
+    await vi.advanceTimersByTimeAsync(RETRY_AFTER_THROTTLE_MS + DEBOUNCE_MS + 50)
+    expect(await screen.findByText('₹349')).toBeInTheDocument()
+    expect(calls).toHaveLength(2)
+    vi.useRealTimers()
+  })
 })
+
