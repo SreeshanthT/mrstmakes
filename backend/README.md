@@ -35,6 +35,7 @@ For S3 set:
 | `AWS_S3_ENDPOINT_URL` | Optional, for an S3-compatible store |
 | `STORAGE_LINK_SECONDS` | Lifetime of upload and download links, default 600 (10 minutes) |
 | `MEDIA_ROOT`, `MEDIA_URL` | Local storage folder and link prefix |
+| `STATIC_ROOT` | Where `collectstatic` puts the Django admin's CSS and JS (default `backend/staticfiles/`) |
 
 The public store API (`apps/store`, docs/06 "Public store API") needs:
 
@@ -47,7 +48,7 @@ The public store API (`apps/store`, docs/06 "Public store API") needs:
 | `CACHE_REDIS_URL` | Redis for Django's cache, e.g. `redis://localhost:6379/1`. **Needed in production**: throttle counters live in the cache, so without it each web worker counts on its own and a restart resets the limits |
 | `STORE_THROTTLE_READ`, `_ESTIMATE`, `_QUOTE`, `_QUOTE_SUBMIT`, `_ORDER` | Per-IP limits, default `120/min`, `60/min`, `20/hour`, `60/hour`, `20/hour` |
 
-**Slicer worker.** Quote slicing (`apps.store.tasks.slice_quote`) is routed to its own `slicer` queue, so it runs only on a worker that has the slicer and up to 3 GB of RAM: in the slicer image (slicer/README.md), start `celery -A mstmakes worker -Q slicer --concurrency 1 -l info` with `SLICER_BIN=/opt/orca/AppRun`. The default worker (`celery -A mstmakes worker -l info`) leaves that queue alone. Without a broker the slice runs inline, as every task does.
+**Slicer worker.** Quote slicing (`apps.store.tasks.slice_quote`) is routed to its own `slicer` queue, so it runs only on a worker that has the slicer and up to 3 GB of RAM: in the slicer image (slicer/README.md), start `celery -A mstmakes worker -Q slicer --concurrency 1 -l info` with `SLICER_BIN=/opt/orca/AppRun`. The default worker (`celery -A mstmakes worker -l info`) leaves that queue alone. The slicer image's `worker` target is this worker ready to run (`docker build --build-context backend=backend --target worker slicer/`); `docker-compose.yml` starts it as the `slicer` service. Without a broker the slice runs inline, as every task does.
 
 Store quotes are sliced with a Bambu-family slicer CLI (`apps/production/slicer.py`; set-up and measurements in [slicer/README.md](../slicer/README.md)):
 

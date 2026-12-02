@@ -9,5 +9,6 @@ printer-bridge/
 slicer/
 docs/
 .claude/
-.env
+**/.env
+**/.env.*
 *.log

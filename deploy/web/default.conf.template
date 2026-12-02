@@ -10,6 +10,7 @@ upstream django {
 server {
     listen 8080;
     root /srv/website;
+    absolute_redirect off;  # redirects keep the browser's host and port
     client_max_body_size 25m;
 
     # The lithophane page names the production API and store; point it at this stack instead.
@@ -19,14 +20,14 @@ server {
 
     location /api/   { proxy_pass http://django; include /etc/nginx/conf.d/proxy_headers.inc; }
     location /media/ { proxy_pass http://django; include /etc/nginx/conf.d/proxy_headers.inc; }
-    location / { try_files $uri $uri/ $uri/index.html =404; }
+    # Plain static files: /lithophane gets a 301 to /lithophane/, so its relative CSS and JS resolve.
 }
 
 # --- Admin panel (staff) + Django admin ---
 server {
     listen 8081;
     root /srv/admin;
-    client_max_body_size 110m;  # STL uploads go through /media
+    client_max_body_size 25m;  # uploads go through /media; Django's own limit is lower (#231)
 
     location /api/   { proxy_pass http://django; include /etc/nginx/conf.d/proxy_headers.inc; }
     location /media/ { proxy_pass http://django; include /etc/nginx/conf.d/proxy_headers.inc; }
