@@ -872,3 +872,7 @@ fieldset.panel .link-button {
   display: contents;
 }
 
+/* a lithophane ordered on the website */
+.badge-web {
+  margin-left: var(--space-2);
+}

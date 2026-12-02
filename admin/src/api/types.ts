@@ -352,6 +352,10 @@ export interface LithophaneUnit {
   has_preview?: boolean
   /** set when the photo was deleted after the return window (docs/05) */
   photo_deleted_at?: string | null
+  /** the website (a paid quote, approved already) or WhatsApp (staff upload the photo) */
+  source?: 'store' | 'whatsapp'
+  /** how the customer set it up on the website; empty for WhatsApp */
+  params?: { crop?: number[]; brightness?: number; contrast?: number }
   created_at?: string
 }
 
@@ -360,6 +364,10 @@ export interface LithophaneUnitDetail extends LithophaneUnit {
   photo_url: string | null
   preview_url: string | null
   upload_url?: string
+  /** a short-lived link to the sliced print file of a web unit, while it exists (it goes with the photo) */
+  sliced_3mf_url?: string | null
+  /** the size's thickness settings the web model was built with; null for WhatsApp units */
+  thickness?: { min_mm: string; max_mm: string; border_mm: string } | null
 }
 
 /** GET /batches/{id}/cost/ (Owner only) */
@@ -498,6 +506,10 @@ export interface ShipmentSummary {
 
 /** GET /orders/{id}/ */
 export interface OrderDetail extends Order {
+  /** online payment (website): Razorpay's order id and payment id, and when it was paid */
+  payment_ref?: string
+  payment_id?: string
+  paid_at?: string | null
   items: OrderItem[]
   shipments: ShipmentSummary[]
 }

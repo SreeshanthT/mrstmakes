@@ -145,6 +145,26 @@ export default function OrderPage() {
           <dd>{formatDateTime(o.placed_at)}</dd>
           <dt>Payment</dt>
           <dd>{PAYMENT_LABELS[o.payment_status] ?? o.payment_status}</dd>
+          {o.payment_ref && (
+            <>
+              <dt>Payment reference</dt>
+              <dd>
+                <code>{o.payment_ref}</code>
+                {o.payment_id && (
+                  <>
+                    {' · '}
+                    <code>{o.payment_id}</code>
+                  </>
+                )}
+              </dd>
+            </>
+          )}
+          {o.paid_at && (
+            <>
+              <dt>Paid</dt>
+              <dd>{formatDateTime(o.paid_at)}</dd>
+            </>
+          )}
           <dt>Subtotal</dt>
           <dd>{formatMoney(o.subtotal)}</dd>
           <dt>Shipping</dt>

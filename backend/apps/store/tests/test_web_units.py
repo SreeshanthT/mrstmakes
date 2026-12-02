@@ -17,7 +17,9 @@ PHOTO, PREVIEW = "store/quotes/x/checked/photo.jpg", "store/quotes/x/checked/pre
 MODEL, SLICED = "store/quotes/x/checked/model.stl", "store/quotes/x/checked/sliced.gcode.3mf"
 
 
-class WebUnitTests(HookFixture):
+class WebUnitFixture(HookFixture):
+    """A paid-for web order's quote with its files in temporary storage."""
+
     def setUp(self):
         super().setUp()  # storage in a temporary folder, with the quote's photo
         for key, data in ((PREVIEW, b"preview"), (MODEL, b"model"), (SLICED, b"sliced")):
@@ -30,6 +32,8 @@ class WebUnitTests(HookFixture):
         with self.captureOnCommitCallbacks(execute=True):
             self.post(event("payment.captured", self.ref))
 
+
+class WebUnitTests(WebUnitFixture):
     def test_paying_creates_an_approved_unit_from_the_quote(self):
         self.pay()
         unit = LithophaneUnit.objects.get()
@@ -165,3 +169,58 @@ class WebUnitTests(HookFixture):
         with self.assertLogs("apps.core.alerts", "ERROR") as logs:
             self.pay()
         self.assertIn("held by LP-", logs.output[0])
+
+
+class WebUnitApiTests(WebUnitFixture):
+    """GET /lithophane/ for staff: where a unit came from, and the print file of a web unit (#180)."""
+
+    def setUp(self):
+        super().setUp()
+        from apps.core.tests.factories import make_user
+        self.pay()
+        self.unit = LithophaneUnit.objects.get()
+        self.client.force_authenticate(make_user("owner-180"))
+
+    def test_a_web_unit_shows_its_settings_and_print_file(self):
+        data = self.client.get(f"/api/v1/lithophane/{self.unit.pk}/").data
+        self.assertEqual(data["source"], "store")
+        self.assertEqual(data["params"], {"crop": [0, 0, 600, 900], "brightness": 0.1, "contrast": 1.2})
+        self.assertEqual(data["thickness"], {"min_mm": "0.80", "max_mm": "3.00", "border_mm": "3.0"})
+        link = data["sliced_3mf_url"]
+        self.assertTrue(link)
+        from urllib.parse import urlsplit
+        parts = urlsplit(link)
+        self.client.force_authenticate(None)  # the link itself needs no login, like the photo's
+        res = self.client.get(f"{parts.path}?{parts.query}")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(b"".join(res.streaming_content) if res.streaming else res.content, b"sliced")
+
+    def test_no_key_or_quote_token_is_ever_sent(self):
+        import json
+        body = json.dumps(self.client.get(f"/api/v1/lithophane/{self.unit.pk}/").data, default=str)
+        self.quote.refresh_from_db()
+        for secret in (str(self.quote.token), SLICED, self.unit.photo_key, MODEL):
+            self.assertNotIn(f'"{secret}"', body)
+        self.assertNotIn(str(self.quote.token), body)
+        self.assertNotIn("_key", body)
+
+    def test_the_print_file_link_goes_with_the_photo(self):
+        SalesOrder.objects.filter(pk=self.unit.order_item.order_id).update(status="cancelled")
+        fulfilment.purge_lithophane_photos(now=timezone.now() + datetime.timedelta(days=1))
+        data = self.client.get(f"/api/v1/lithophane/{self.unit.pk}/").data
+        self.assertIsNone(data["sliced_3mf_url"])
+        self.assertEqual(data["source"], "store")
+
+    def test_a_whatsapp_unit_has_no_print_file(self):
+        from apps.sales import services as sales
+        from apps.sales.models import Channel, Customer
+        order = sales.create_order(
+            actor=None, channel=Channel.objects.get(code="whatsapp"), customer=Customer.objects.create(name="W"),
+            items=[{"product": self.size.product, "qty": 1, "unit_price": 500}])
+        sales.confirm_order(actor=None, order_id=order.pk)
+        unit = LithophaneUnit.objects.get(order_item__order=order)
+        data = self.client.get(f"/api/v1/lithophane/{unit.pk}/").data
+        self.assertEqual((data["source"], data["sliced_3mf_url"], data["thickness"], data["params"]),
+                         ("whatsapp", None, None, {}))
+        listed = {row["id"]: row["source"] for row in self.client.get("/api/v1/lithophane/").data["results"]}
+        self.assertEqual((listed[unit.pk], listed[self.unit.pk]), ("whatsapp", "store"))

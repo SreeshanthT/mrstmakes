@@ -205,4 +205,38 @@ describe('lithophane', () => {
     expect(screen.queryByRole('region', { name: 'Photo' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Customer approved' })).not.toBeInTheDocument()
   })
+
+  it('shows a web unit with its settings and the print file', async () => {
+    const WEB: LithophaneUnitDetail = {
+      ...WITH_PHOTO, status: 'approved', source: 'store', approved_at: '2026-12-02T05:00:00Z',
+      params: { crop: [10, 20, 600, 900], brightness: 0.1, contrast: 1.2 },
+      thickness: { min_mm: '0.80', max_mm: '3.00', border_mm: '3.0' },
+      sliced_3mf_url: '/media/store/quotes/x/checked/sliced.gcode.3mf?token=g',
+    }
+    mockApi({ 'GET /me/': { body: OWNER }, 'GET /lithophane/21/': { body: WEB } })
+    renderApp('/lithophane/21', { token: 't' })
+    expect(await screen.findByText('Web order', { selector: '.badge' })).toBeInTheDocument()
+    const web = screen.getByRole('region', { name: 'Web order' })
+    expect(within(web).getByText('600 × 900 px from (10, 20)')).toBeInTheDocument()
+    expect(within(web).getByText('0.80 to 3.00 mm, border 3.0 mm')).toBeInTheDocument()
+    const download = within(web).getByRole('link', { name: 'Download print file (.3mf)' })
+    expect(download).toHaveAttribute('href', WEB.sliced_3mf_url)
+    expect(download).toHaveAttribute('download', 'LP-0001.gcode.3mf')
+  })
+
+  it('says when the print file went with the photo', async () => {
+    mockApi({ 'GET /me/': { body: OWNER },
+      'GET /lithophane/21/': { body: { ...WITH_PHOTO, status: 'qc_done', source: 'store', params: {}, thickness: null,
+        sliced_3mf_url: null } } })
+    renderApp('/lithophane/21', { token: 't' })
+    expect(await screen.findByText('The print file was deleted with the photo.')).toBeInTheDocument()
+  })
+
+  it('a WhatsApp unit has no web block', async () => {
+    mockApi({ 'GET /me/': { body: OWNER }, 'GET /lithophane/21/': { body: { ...WITH_PHOTO, source: 'whatsapp' } } })
+    renderApp('/lithophane/21', { token: 't' })
+    await screen.findByRole('heading', { name: 'LP-0001' })
+    expect(screen.queryByRole('region', { name: 'Web order' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Web order')).not.toBeInTheDocument()
+  })
 })
