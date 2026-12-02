@@ -2,7 +2,7 @@ from django.contrib import admin
 
 from apps.core.admin_base import AuditedAdmin, ReadOnlyAdmin
 
-from .models import FilamentSpool, LithophaneSize, PartAlias, Printer, Product, ProductPart
+from .models import DesignSlice, FilamentSpool, LithophaneSize, PartAlias, Printer, Product, ProductPart
 
 
 @admin.register(Product)
@@ -10,8 +10,10 @@ class ProductAdmin(AuditedAdmin):
     list_display = ["sku", "name", "category", "tracking_level", "base_price", "reorder_level", "active"]
     list_filter = ["category", "tracking_level", "active"]
     search_fields = ["sku", "name"]
-    readonly_fields = ["deleted_at"]
-    exclude = ["stl_key"]  # storage keys are never shown or typed in; files go through core/storage
+    # designs are set up in the panel, where the publishing rules (artwork, a ready slice) are checked
+    readonly_fields = ["deleted_at", "is_design", "store_published"]
+    # storage keys are never shown or typed in; files go through core/storage
+    exclude = ["stl_key", "design_image_key", "design_image_pending_key"]
 
 
 @admin.register(Printer)
@@ -67,3 +69,11 @@ class LithophaneSizeAdmin(AuditedAdmin):
     list_filter = ["active", "orientation"]
     search_fields = ["name"]
     readonly_fields = ["orientation"]
+
+
+@admin.register(DesignSlice)
+class DesignSliceAdmin(ReadOnlyAdmin):
+    list_display = ["product", "size", "status", "suggested_price", "price_override", "updated_at"]
+    list_filter = ["status"]
+    search_fields = ["product__sku", "size__name"]
+    exclude = ["sliced_3mf_key"]

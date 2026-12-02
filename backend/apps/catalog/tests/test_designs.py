@@ -47,6 +47,11 @@ class DesignRuleTests(APITestCase):
         res = self.client.patch(f"/api/v1/products/{design.pk}/", {"is_design": False, "store_published": True},
                                 format="json")
         self.assertEqual((res.status_code, res.data["error"]["code"]), (400, "publish_needs_design"))
+        from apps.catalog.models import DesignSlice, LithophaneSize
+        size = LithophaneSize.objects.create(name="A5", width_mm=100, height_mm=150, product=Product.objects.create(
+            sku="LITHO-SZ", name="Size product", category="lithophane", tracking_level="unit"))
+        DesignSlice.objects.create(product=design, size=size, status="ready", grams=40, minutes=150,
+                                   suggested_price=349)  # sliced (#183)
         res = self.client.patch(f"/api/v1/products/{design.pk}/",
                                 {"store_published": True, "store_description": "A night sky, softly lit."},
                                 format="json")
