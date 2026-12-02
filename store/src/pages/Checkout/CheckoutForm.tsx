@@ -1,0 +1,218 @@
+import { useRef, useState } from 'react'
+import { ApiError, errorMessage } from '../../api/client'
+import { orders, type Checkout } from '../../api/orders'
+import { formatPrice } from '../../format'
+import { goTo } from '../../navigate'
+import { pay } from '../../razorpay'
+import { turnstileToken } from '../../turnstile'
+import { saveQuote } from '../Create/quoteSession'
+import { type CheckoutErrors, type CheckoutValues, EMPTY, STATES, cleanPhone, validate } from './validate'
+
+const whatsapp = (): string => (import.meta.env.VITE_WHATSAPP_NUMBER as string | undefined) ?? ''
+
+type Step = 'idle' | 'checking' | 'ordering' | 'paying'
+
+const STEP_TEXT: Record<Step, string> = {
+  idle: '',
+  checking: 'Checking you are not a robot…',
+  ordering: 'Placing your order…',
+  paying: 'Waiting for the payment window…',
+}
+
+/** The server's field errors, by form field ("address" ones are nested; "pin" stays "pin"). */
+function serverErrors(err: ApiError): CheckoutErrors {
+  const out: CheckoutErrors = {}
+  const first = (value: unknown): string | undefined =>
+    Array.isArray(value) ? String(value[0]) : typeof value === 'string' ? value : undefined
+  const fields = err.fields as Record<string, unknown>
+  for (const key of ['name', 'phone', 'email'] as const) {
+    const message = first(fields[key])
+    if (message) out[key] = message
+  }
+  const consent = first(fields.photo_consent)
+  if (consent) out.consent = consent
+  const address = fields.address
+  if (address && typeof address === 'object' && !Array.isArray(address)) {
+    for (const key of ['line1', 'line2', 'city', 'state', 'pin'] as const) {
+      const message = first((address as Record<string, unknown>)[key])
+      if (message) out[key] = message
+    }
+  }
+  return out
+}
+
+/**
+ * Checkout for a quote whose final price is confirmed: details, consent, the anti-bot check, the order, then
+ * Razorpay's payment window. Paying goes to the order's status page, which waits for Razorpay's word to the
+ * shop. Closing the window keeps the order: Pay now opens it again.
+ */
+export default function CheckoutForm({ quoteToken, price, sizeName }: {
+  quoteToken: string
+  price: string
+  sizeName: string
+}) {
+  const [values, setValues] = useState<CheckoutValues>(EMPTY)
+  const [errors, setErrors] = useState<CheckoutErrors>({})
+  const [step, setStep] = useState<Step>('idle')
+  const [problem, setProblem] = useState<string | null>(null)
+  const [contactUs, setContactUs] = useState(false)
+  const [placed, setPlaced] = useState<Checkout | null>(null)
+  const [unpaid, setUnpaid] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+
+  const set = (field: keyof CheckoutValues) => (value: string | boolean) => {
+    setValues((v) => ({ ...v, [field]: value }))
+    setErrors((e) => ({ ...e, [field]: undefined }))
+  }
+
+  async function openPayment(checkout: Checkout) {
+    if (!checkout.key_id) {
+      if (import.meta.env.DEV) {
+        // the development gateway takes no money: there is no window to open
+        saveQuote(null)
+        goTo(`/orders/${checkout.public_token}`)
+        return
+      }
+      throw new Error('Online payment is not set up yet. Please contact us to order.')
+    }
+    setStep('paying')
+    const outcome = await pay(checkout, `Lithophane ${sizeName}`)
+    if (outcome === 'paid') {
+      saveQuote(null)
+      goTo(`/orders/${checkout.public_token}`)
+      return
+    }
+    setUnpaid(true)
+    setProblem(outcome === 'failed'
+      ? 'The payment did not go through. Nothing was charged; you can try again.'
+      : 'Payment not completed. Your order is saved; pay when you are ready.')
+  }
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault()
+    setProblem(null)
+    setContactUs(false)
+    const found = validate(values)
+    setErrors(found)
+    if (Object.keys(found).length > 0) return
+    try {
+      setStep('checking')
+      const turnstile = await turnstileToken(box.current)
+      setStep('ordering')
+      const checkout = await orders.create({
+        quote: quoteToken,
+        name: values.name.trim(),
+        phone: cleanPhone(values.phone) ?? values.phone,
+        email: values.email.trim(),
+        address: { line1: values.line1.trim(), line2: values.line2.trim(), city: values.city.trim(),
+          state: values.state, pin: values.pin.trim() },
+        photo_consent: true,
+        turnstile_token: turnstile,
+      })
+      setPlaced(checkout)
+      await openPayment(checkout)
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'already_paid') {
+        const token = (err.fields as { public_token?: string }).public_token
+        if (token) {
+          saveQuote(null)
+          goTo(`/orders/${token}`)
+          return
+        }
+      }
+      if (err instanceof ApiError && err.code === 'order_exists') setContactUs(true)
+      if (err instanceof ApiError && err.status === 400) setErrors(serverErrors(err))
+      setProblem(err instanceof ApiError || !(err instanceof Error) ? errorMessage(err) : err.message)
+    } finally {
+      setStep('idle')
+    }
+  }
+
+  async function payAgain() {
+    if (!placed) return
+    setProblem(null)
+    try {
+      await openPayment(placed)
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : errorMessage(err))
+    } finally {
+      setStep('idle')
+    }
+  }
+
+  const busy = step !== 'idle'
+  const number = whatsapp()
+  const field = (name: keyof CheckoutValues, label: string, props: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
+    <div className="field">
+      <label htmlFor={`checkout-${name}`}>{label}</label>
+      <input
+        id={`checkout-${name}`}
+        value={values[name] as string}
+        onChange={(e) => set(name)(e.target.value)}
+        aria-invalid={errors[name] ? true : undefined}
+        aria-describedby={errors[name] ? `checkout-${name}-error` : undefined}
+        disabled={busy || unpaid}
+        {...props}
+      />
+      {errors[name] && <p id={`checkout-${name}-error`} className="field-error">{errors[name]}</p>}
+    </div>
+  )
+
+  if (unpaid && placed) {
+    return (
+      <section className="checkout" aria-label="Payment">
+        <p>Order <strong>{placed.order_no}</strong>: {formatPrice(placed.total)}</p>
+        {problem && <p className="problem" role="alert">{problem}</p>}
+        <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void payAgain()}>
+          Pay now
+        </button>
+        {busy && <p role="status">{STEP_TEXT[step]}</p>}
+        <p className="muted">An unpaid order is cancelled after 24 hours.</p>
+      </section>
+    )
+  }
+
+  return (
+    <form className="checkout" aria-label="Checkout" noValidate onSubmit={(e) => void submit(e)}>
+      <h3>Where should we send it?</h3>
+      {field('name', 'Full name', { autoComplete: 'name', maxLength: 120 })}
+      {field('phone', 'Mobile number', { autoComplete: 'tel', inputMode: 'tel', maxLength: 20 })}
+      {field('email', 'Email', { autoComplete: 'email', type: 'email', maxLength: 254 })}
+      {field('line1', 'Address', { autoComplete: 'address-line1', maxLength: 200 })}
+      {field('line2', 'Address line 2 (optional)', { autoComplete: 'address-line2', maxLength: 200 })}
+      {field('city', 'City or town', { autoComplete: 'address-level2', maxLength: 80 })}
+      <div className="field">
+        <label htmlFor="checkout-state">State</label>
+        <select id="checkout-state" value={values.state} onChange={(e) => set('state')(e.target.value)}
+          aria-invalid={errors.state ? true : undefined}
+          aria-describedby={errors.state ? 'checkout-state-error' : undefined} disabled={busy}>
+          <option value="">Choose…</option>
+          {STATES.map((s) => <option key={s} value={s}>{s}</option>)}
+        </select>
+        {errors.state && <p id="checkout-state-error" className="field-error">{errors.state}</p>}
+      </div>
+      {field('pin', 'PIN code', { autoComplete: 'postal-code', inputMode: 'numeric', maxLength: 6 })}
+      <label className="consent">
+        <input type="checkbox" checked={values.consent} onChange={(e) => set('consent')(e.target.checked)}
+          aria-describedby={errors.consent ? 'checkout-consent-error' : undefined} disabled={busy} />
+        <span>
+          You may use my photo to make this lithophane. It is deleted after delivery and the return window
+          (<a href="/privacy" target="_blank" rel="noopener">privacy note</a>).
+        </span>
+      </label>
+      {errors.consent && <p id="checkout-consent-error" className="field-error">{errors.consent}</p>}
+      <div ref={box} className="turnstile" />
+      <button type="submit" className="btn btn-primary" disabled={busy}>
+        Pay {formatPrice(price)}
+      </button>
+      {busy && <p role="status">{STEP_TEXT[step]}</p>}
+      {problem && <p className="problem" role="alert">{problem}</p>}
+      {contactUs && number && (
+        <a className="btn btn-secondary" href={`https://wa.me/${number}?text=${encodeURIComponent(`Lithophane order, quote ${quoteToken}`)}`}>
+          Message us on WhatsApp
+        </a>
+      )}
+      <p className="muted">Free shipping in India. Payment by Razorpay: UPI, cards or net banking.</p>
+    </form>
+  )
+}
