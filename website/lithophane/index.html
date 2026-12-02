@@ -11,7 +11,8 @@
 <meta name="msm-store" content="https://store.mrstmakes.com">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+<noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet"></noscript>
 <link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
 <link rel="apple-touch-icon" href="../assets/apple-touch-icon.png">
 <meta property="og:type" content="website">
@@ -27,14 +28,46 @@
   "@context": "https://schema.org",
   "@type": "FAQPage",
   "mainEntity": [
-    {"@type": "Question", "name": "What happens to my photo?",
-     "acceptedAnswer": {"@type": "Answer", "text": "We use it only to make your lithophane. A quote you do not order is deleted after 7 days; for an order, the photo and the 3D model made from it are deleted once the return window after delivery has passed."}},
-    {"@type": "Question", "name": "How long does it take?",
-     "acceptedAnswer": {"@type": "Answer", "text": "Most lithophanes are printed, checked and shipped within a few working days of payment. The store shows the current time before you order."}},
-    {"@type": "Question", "name": "How do I light it?",
-     "acceptedAnswer": {"@type": "Answer", "text": "Any warm light behind it works: a window, a lamp or an LED stand. The thin parts glow, the thick parts stay dark, and the photo appears."}},
-    {"@type": "Question", "name": "How do I pay?",
-     "acceptedAnswer": {"@type": "Answer", "text": "Online by UPI, card or net banking through Razorpay. The price includes GST and shipping within India."}}
+    {
+      "@type": "Question",
+      "name": "What happens to my photo?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "We use it only to make your lithophane, and only our staff can open it. A quote you do not order is deleted after 7 days. For an order, the photo and the 3D model made from it are deleted once the return window after delivery has passed."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "How long does it take?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Usually about a week from payment to dispatch. The store shows the current time before you order."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "How do I light it?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Any warm light behind it works: a window, a lamp or an LED stand. The thin parts glow, the thick parts stay dark, and the photo appears."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "How do I look after it?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Keep it out of strong sun and away from heat: it is printed in PLA. Dust it with a soft dry brush."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "How do I pay?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Online by UPI, card or net banking through Razorpay. The price you see is the price you pay, with shipping within India included."
+      }
+    }
   ]
 }
 </script>
@@ -42,7 +75,7 @@
 <body>
 
 <header class="nav">
-  <a class="brand" href="../" aria-label="Mr. ST Makes home"><img src="../assets/mr-st-makes-logo-white.svg" alt="Mr. ST Makes" height="56" width="140"></a>
+  <a class="brand" href="../" aria-label="Mr. ST Makes home"><img src="../assets/mr-st-makes-logo-white.svg" alt="Mr. ST Makes" height="56" width="170"></a>
   <nav aria-label="Lithophane page">
     <a href="#how">How it works</a>
     <a href="#sizes">Sizes</a>
@@ -63,7 +96,7 @@
       </div>
       <figure class="compare" aria-label="The same lithophane, unlit and lit from behind">
         <div class="compare-frame">
-          <img class="compare-unlit" src="img/sample-scene.svg" alt="The lithophane in daylight: a white relief" width="600" height="800">
+          <img class="compare-unlit" src="img/sample-scene.svg" alt="The lithophane in daylight: a white relief" width="600" height="800" fetchpriority="high">
           <div class="compare-lit" style="--reveal:50%">
             <img src="img/sample-scene.svg" alt="The same lithophane lit from behind: the photo glows" width="600" height="800">
           </div>
@@ -72,7 +105,7 @@
         </div>
         <label class="visually-hidden" for="compare-range">Slide between lit and daylight</label>
         <input id="compare-range" class="compare-range" type="range" min="0" max="100" value="50">
-        <figcaption>Drag to compare. Sample picture; real prints are in the gallery below.</figcaption>
+        <figcaption>Drag to compare. Sample picture.</figcaption>
       </figure>
     </div>
   </section>
@@ -82,9 +115,9 @@
       <p class="eyebrow">How it works</p>
       <h2 id="how-title" class="big">Three steps, about a minute.</h2>
       <ol class="steps">
-        <li><span class="step-no">01</span><h3>Pick a size and a photo</h3><p>Crop it to the size you want, and tune brightness and contrast if you like.</p></li>
-        <li><span class="step-no">02</span><h3>See it lit, get the price</h3><p>A live 3D preview shows the panel with a light behind it. The price comes from slicing your actual model.</p></li>
-        <li><span class="step-no">03</span><h3>Pay, and we make it</h3><p>We print, check and ship it to you. Your photo is deleted after delivery.</p></li>
+        <li><span class="step-no" aria-hidden="true">01</span><h3>Pick a size and a photo</h3><p>Crop it to the size you want, and tune brightness and contrast if you like.</p></li>
+        <li><span class="step-no" aria-hidden="true">02</span><h3>See it lit, get the price</h3><p>A live 3D preview shows the panel with a light behind it, with an instant price. We confirm it by slicing your actual model, usually within a minute.</p></li>
+        <li><span class="step-no" aria-hidden="true">03</span><h3>Pay, and we make it</h3><p>We print, check and ship it to you. Your photo is deleted once the return window after delivery has passed.</p></li>
       </ol>
     </div>
   </section>
@@ -123,10 +156,10 @@
       <p class="eyebrow">FAQ</p>
       <h2 id="faq-title" class="big">Questions people ask.</h2>
       <details><summary>What happens to my photo?</summary><p>We use it only to make your lithophane, and only our staff can open it. A quote you do not order is deleted after 7 days. For an order, the photo and the 3D model made from it are deleted once the return window after delivery has passed. See the <a data-store data-store-path="/privacy" href="https://store.mrstmakes.com/privacy">privacy note</a>.</p></details>
-      <details><summary>How long does it take?</summary><p>Most lithophanes are printed, checked and shipped within a few working days of payment. The store shows the current time before you order.</p></details>
+      <details><summary>How long does it take?</summary><p>Usually about a week from payment to dispatch. The store shows the current time before you order.</p></details>
       <details><summary>How do I light it?</summary><p>Any warm light behind it works: a window, a lamp or an LED stand. The thin parts glow, the thick parts stay dark, and the photo appears.</p></details>
       <details><summary>How do I look after it?</summary><p>Keep it out of strong sun and away from heat: it is printed in PLA. Dust it with a soft dry brush.</p></details>
-      <details><summary>How do I pay?</summary><p>Online by UPI, card or net banking through Razorpay. The price includes GST and shipping within India.</p></details>
+      <details><summary>How do I pay?</summary><p>Online by UPI, card or net banking through Razorpay. The price you see is the price you pay, with shipping within India included.</p></details>
     </div>
   </section>
 

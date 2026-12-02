@@ -29,8 +29,8 @@ export default function Privacy() {
 
       <h2>Payment</h2>
       <p>
-        Payments are handled by Razorpay. Your card, UPI or bank details go to Razorpay, never to us. Prices
-        include GST, and shipping within India is free.
+        Payments are handled by Razorpay. Your card, UPI or bank details go to Razorpay, never to us. The price
+        you see is the price you pay, with shipping within India included.
       </p>
 
       <h2>Your order</h2>

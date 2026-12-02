@@ -31,9 +31,11 @@ h3{font-size:22px;margin:var(--space-2) 0}
 .note{font-size:14px;color:var(--muted)}
 
 /* buttons */
-.btn{display:inline-block;padding:14px 26px;border-radius:var(--radius-md);background:var(--surface-inverse);color:var(--ink-inverse);text-decoration:none;font-weight:600;letter-spacing:.04em}
-.btn:hover{opacity:.88}
-.btn-light{background:#fff;color:#000}
+/* the main page's button (../style.css) */
+.btn{display:inline-block;text-decoration:none;font-size:13px;font-weight:600;letter-spacing:.18em;text-transform:uppercase;padding:16px 28px;border-radius:var(--radius-md);background:var(--surface-inverse);color:var(--ink-inverse);border:1px solid var(--ink-100);transition:transform .25s}
+.btn:hover{transform:translateY(-3px)}
+.btn-light{background:#fff;color:#000;border-color:#fff}
+@media(prefers-reduced-motion:reduce){.btn:hover{transform:none}}
 
 /* sections */
 section{padding:var(--space-24) 0}
@@ -63,7 +65,7 @@ section{padding:var(--space-24) 0}
 /* steps */
 .steps{list-style:none;display:grid;grid-template-columns:repeat(3,1fr);gap:var(--space-8)}
 @media(max-width:860px){.steps{grid-template-columns:1fr}}
-.step-no{font-family:var(--font-serif);font-size:40px;color:var(--disabled)}
+.step-no{font-family:var(--font-serif);font-size:40px;color:var(--muted)}
 
 /* sizes, designs */
 .cards{list-style:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:var(--space-6);margin-bottom:var(--space-8)}

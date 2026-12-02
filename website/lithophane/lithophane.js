@@ -23,7 +23,10 @@
   var range = document.getElementById('compare-range')
   var lit = document.querySelector('.compare-lit')
   if (range && lit) {
-    var show = function () { lit.style.setProperty('--reveal', range.value + '%') }
+    var show = function () {
+      lit.style.setProperty('--reveal', range.value + '%')
+      range.setAttribute('aria-valuetext', range.value + '% lit from behind')
+    }
     range.addEventListener('input', show)
     show()
   }
@@ -87,9 +90,8 @@
       var a = el('a')
       a.href = STORE + '/designs'
       var img = el('img')
-      img.src = d.image_url
-      img.alt = d.name
-      img.loading = 'lazy'
+      img.src = d.image_url // loaded now, not lazily: the link lasts only 5 minutes
+      img.alt = '' // the heading below names the link
       img.width = 300
       img.height = 400
       a.appendChild(img)
@@ -115,6 +117,8 @@
       img.src = p.src
       img.alt = p.alt
       img.loading = 'lazy'
+      img.width = 300
+      img.height = 400
       li.appendChild(img)
       gallery.appendChild(li)
     })
