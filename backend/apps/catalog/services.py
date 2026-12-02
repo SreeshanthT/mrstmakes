@@ -325,3 +325,53 @@ def drop_design_image(*, actor, product) -> None:
     product.design_image_key = product.design_image_pending_key = ""
     product.save(update_fields=["design_image_key", "design_image_pending_key", "updated_at"])
     _design_image_audit(actor, product, before, "no longer a design")
+
+
+# ---- design slices (docs/06 "POST /products/{id}/slice-design/") ---------------------------------------------
+
+@transaction.atomic
+def start_design_slices(*, actor, product_id) -> list:
+    """Slice the design's artwork at every active size, on the slicer worker. A size sliced before is sliced
+    again (its price override is kept). Returns the slices of the active sizes."""
+    from .models import DesignSlice
+
+    product = _locked_product(product_id)
+    if not product.is_design:
+        raise DomainError("not_a_design", "Mark the product as a ready-made design first.", {"is_design": False})
+    if not product.design_image_key:
+        raise DomainError("design_image_missing", "Upload the design's artwork first.", {})
+    sizes = list(LithophaneSize.objects.filter(active=True).order_by("sort_order", "id"))
+    if not sizes:
+        raise DomainError("no_active_sizes", "There is no active lithophane size to slice for.", {})
+    slices = []
+    for size in sizes:
+        row, _ = DesignSlice.objects.select_for_update().get_or_create(product=product, size=size)
+        row.status, row.failure_reason, row.slice_started_at = DesignSlice.Status.SLICING, "", None
+        row.save(update_fields=["status", "failure_reason", "slice_started_at", "updated_at"])
+        slices.append(row)
+    audit.log(actor, "update", "catalog_product", product.pk, {},
+              {"design_slices": "started", "sizes": [s.size_id for s in slices]})
+
+    def queue():
+        from apps.store.tasks import slice_design
+
+        for row in slices:
+            slice_design.delay(row.pk)
+    transaction.on_commit(queue)
+    return slices
+
+
+@transaction.atomic
+def set_design_price(*, actor, product_id, slice_id, price_override):
+    """The Owner's own price for a design at one size; None goes back to the suggested price."""
+    from .models import DesignSlice
+
+    row = DesignSlice.objects.select_for_update().filter(pk=slice_id, product_id=product_id).first()
+    if row is None:
+        raise NotFound("Design slice not found.")
+    before = {"price_override": str(row.price_override) if row.price_override is not None else None}
+    row.price_override = price_override
+    row.save(update_fields=["price_override", "updated_at"])
+    audit.log(actor, "update", "catalog_designslice", row.pk, before,
+              {"price_override": str(price_override) if price_override is not None else None})
+    return row

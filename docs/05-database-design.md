@@ -73,7 +73,22 @@ Every table also has `id`, `created_at` and `updated_at` (see conventions). Only
 | store_published | boolean, default false | Shown in the store's designs tab; needs artwork |
 | store_description | text (up to 1000) | The line the store shows under the design |
 
-Check constraints: `is_design` only on a `lithophane` product with `unit` tracking; `store_published` only on a design.
+Check constraints: `is_design` only on a `lithophane` product with `unit` tracking; `store_published` only on a design. Publishing also needs artwork and at least one `ready` design slice of an active size (checked by the API).
+
+**design_slice** (P2.6): a ready-made design sliced at one lithophane size
+
+| Column | Type | Notes |
+|---|---|---|
+| product_id, size_id | FK | Unique together: one slice per design and size |
+| params | jsonb | What it was built with: the size's thickness and border, and the artwork key |
+| grams, minutes | numeric(10,2), integer | From the real slice (costs: shown only with `core.view_costs`) |
+| sliced_3mf_key | text | `catalog/designs/<product>/slices/<size>.gcode.3mf`; links only, never the key |
+| suggested_price | numeric(12,2) | The store price from the slice, as for a customer quote (`quote_price`, add-on included) |
+| price_override | numeric(12,2), nullable | The Owner's own price (above 0); kept when the design is sliced again |
+| status | text | `slicing`, `ready`, `failed` (`failure_reason` for staff) |
+| slice_started_at | timestamptz | When the slicer worker began |
+
+The price a design sells at is `price_override`, else `suggested_price`.
 
 **product_part** (P1.8)
 

@@ -259,3 +259,47 @@ class LithophaneSize(TimeStamped):
         if self.width_mm is not None and self.height_mm is not None:
             self.orientation = self.orientation_for(self.width_mm, self.height_mm)
         super().save(*args, **kwargs)
+
+
+class DesignSlice(TimeStamped):
+    """A ready-made design sliced at one lithophane size: its print file and price (docs/05 "design_slice")."""
+
+    class Status(models.TextChoices):
+        SLICING = "slicing"
+        READY = "ready"
+        FAILED = "failed"
+
+    product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="design_slices")
+    size = models.ForeignKey(LithophaneSize, on_delete=models.PROTECT, related_name="design_slices")
+    params = models.JSONField(default=dict, blank=True)  # the thickness and border it was built with
+    grams = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    minutes = models.PositiveIntegerField(null=True, blank=True)
+    sliced_3mf_key = models.CharField(max_length=300, blank=True)
+    suggested_price = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    price_override = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.SLICING)
+    failure_reason = models.CharField(max_length=500, blank=True)
+    slice_started_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["product", "size"], name="design_slice_one_per_size"),
+            models.CheckConstraint(condition=models.Q(status__in=["slicing", "ready", "failed"]),
+                                   name="design_slice_status_valid"),
+            models.CheckConstraint(
+                condition=(models.Q(grams__gte=0) | models.Q(grams__isnull=True))
+                & (models.Q(suggested_price__gte=0) | models.Q(suggested_price__isnull=True))
+                & (models.Q(price_override__gt=0) | models.Q(price_override__isnull=True)),
+                name="design_slice_figures_valid"),
+            models.CheckConstraint(
+                condition=~models.Q(status="ready")
+                | models.Q(grams__isnull=False, minutes__isnull=False, suggested_price__isnull=False),
+                name="design_slice_ready_has_figures"),
+        ]
+
+    @property
+    def price(self):
+        return self.price_override if self.price_override is not None else self.suggested_price
+
+    def __str__(self):
+        return f"{self.product.sku} at {self.size.name}"
