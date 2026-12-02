@@ -22,6 +22,9 @@ class LithophaneQuote(TimeStamped):
 
     token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     size = models.ForeignKey("catalog.LithophaneSize", on_delete=models.PROTECT, related_name="quotes")
+    # a ready-made design instead of the customer's photo (P2.6): the order's product
+    design = models.ForeignKey("catalog.Product", null=True, blank=True, on_delete=models.PROTECT,
+                               related_name="design_quotes")
     params = models.JSONField(default=dict, blank=True)  # crop, brightness, contrast as the customer set them
     is_test = models.BooleanField(default=False)  # a staff test slice of a size: never served to customers
     photo_key = models.CharField(max_length=300, blank=True)

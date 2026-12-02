@@ -7,9 +7,9 @@ from apps.core.permissions import PublicStorePermission
 
 from . import services
 from .serializers import (
-    EstimateRequestSerializer, EstimateSerializer, LithophaneOptionsSerializer, QuoteCreatedSerializer,
-    QuoteCreateSerializer, QuoteSerializer, StoreCheckoutSerializer, StoreOrderCreateSerializer,
-    StoreOrderStatusSerializer,
+    DesignQuoteCreateSerializer, EstimateRequestSerializer, EstimateSerializer, LithophaneOptionsSerializer,
+    QuoteCreatedSerializer, QuoteCreateSerializer, QuoteSerializer, StoreCheckoutSerializer, StoreDesignSerializer,
+    StoreOrderCreateSerializer, StoreOrderStatusSerializer,
 )
 
 
@@ -63,6 +63,8 @@ class QuoteCreateView(PublicStoreView):
     throttle_scope = "store_quote"
 
     def post(self, request):
+        if isinstance(request.data, dict) and "design" in request.data:
+            return self._design_quote(request)
         data = QuoteCreateSerializer(data=request.data)
         data.is_valid(raise_exception=True)
         v = data.validated_data
@@ -73,6 +75,23 @@ class QuoteCreateView(PublicStoreView):
         return Response(QuoteCreatedSerializer({
             "token": quote.token, "photo_upload_url": photo_url, "preview_upload_url": preview_url,
             "est_price": quote.est_price, "expires_at": quote.expires_at}).data, status=201)
+
+
+    def _design_quote(self, request):
+        """A ready-made design at one size: ready at once, no upload and no slicing (docs/06)."""
+        data = DesignQuoteCreateSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        v = data.validated_data
+        services.verify_turnstile(v["turnstile_token"], client_ip(request))
+        quote = services.create_design_quote(design_id=v["design"], size_id=v["size"])
+        return Response(QuoteSerializer(services.quote_view(quote)).data, status=201)
+
+
+class StoreDesignsView(PublicStoreView):
+    """GET /store/designs/: the ready-made designs on sale, with a price per size (docs/06)."""
+
+    def get(self, request):
+        return Response(StoreDesignSerializer(services.store_designs(), many=True).data)
 
 
 class QuoteSubmitView(PublicStoreView):
