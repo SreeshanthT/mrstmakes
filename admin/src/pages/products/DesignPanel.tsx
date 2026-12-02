@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ApiError, api, formErrorMessage } from '../../api/client'
+import { ApiError, api, fieldErrors, formErrorMessage } from '../../api/client'
 import type { DesignSlice, Product } from '../../api/types'
 import { formatMoney } from '../../format'
 import { Button } from '../../ui/Button'
@@ -41,7 +41,9 @@ function PriceCell({ row, productId, canChange, onSaved }: {
     <div className="inline-form">
       <label className="visually-hidden" htmlFor={`price-${row.id}`}>Price for {row.size.name}</label>
       <input id={`price-${row.id}`} inputMode="decimal" size={8} value={value}
-        placeholder={row.suggested_price ?? ''} onChange={(e) => setValue(e.target.value)} />
+        placeholder={row.suggested_price ?? ''} onChange={(e) => setValue(e.target.value)}
+        aria-invalid={error !== null ? true : undefined}
+        aria-describedby={error !== null ? `price-${row.id}-error` : undefined} />
       <button type="button" className="link-button" disabled={busy || !value.trim()}
         onClick={() => void save(value.trim())}>
         Save<span className="visually-hidden"> price for {row.size.name}</span>
@@ -51,8 +53,11 @@ function PriceCell({ row, productId, canChange, onSaved }: {
           Clear<span className="visually-hidden"> price for {row.size.name}</span>
         </button>
       )}
-      {error !== null && <p className="field-error" role="alert">{formErrorMessage(error, ['price_override'])
-        ?? 'The price was not saved.'}</p>}
+      {error !== null && (
+        <p id={`price-${row.id}-error`} className="field-error" role="alert">
+          {fieldErrors(error, 'price_override')[0] ?? formErrorMessage(error, ['price_override']) ?? 'The price was not saved.'}
+        </p>
+      )}
     </div>
   )
 }
@@ -71,7 +76,14 @@ export function DesignPanel({ product, canChange, onChanged }: {
   const [busy, setBusy] = useState<string | null>(null)
   const [file, setFile] = useState<File | null>(null)
   const [picker, setPicker] = useState(0)
-  const [description, setDescription] = useState(product.store_description ?? '')
+  const stored = product.store_description ?? ''
+  const [description, setDescription] = useState(stored)
+  const [lastStored, setLastStored] = useState(stored)
+  if (stored !== lastStored) {
+    // saved here or changed elsewhere: the box shows what the server holds
+    setLastStored(stored)
+    setDescription(stored)
+  }
   const [slices, setSlices] = useState<DesignSlice[] | null>(null)
   const [sliceVersion, setSliceVersion] = useState(0)
   const isDesign = !!product.is_design
@@ -89,6 +101,7 @@ export function DesignPanel({ product, canChange, onChanged }: {
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return
         setError(err)
+        timer = setTimeout(load, SLICE_POLL_MS * 2) // a passing hiccup: keep following
       }
     }
     void load()
@@ -128,7 +141,10 @@ export function DesignPanel({ product, canChange, onChanged }: {
     await api.post(`/products/${product.id}/design-image/confirm/`)
     setFile(null)
     setPicker((n) => n + 1)
+    setSliceVersion((n) => n + 1) // new artwork: the server slices the sized design again
   }
+
+  const sliced = (slices ?? []).length > 0
 
   const columns: Column<DesignSlice>[] = [
     { key: 'size', header: 'Size', render: (r) => <>{r.size.name}{!r.size.active && <span className="muted"> (not on sale)</span>}</> },
@@ -145,7 +161,7 @@ export function DesignPanel({ product, canChange, onChanged }: {
   columns.push({
     key: 'price', header: 'Price',
     render: (r) => (
-      <PriceCell row={r} productId={product.id} canChange={canChange}
+      <PriceCell key={`${r.id}-${r.price_override ?? ''}`} row={r} productId={product.id} canChange={canChange}
         onSaved={(next) => setSlices((rows) => rows?.map((x) => (x.id === next.id ? next : x)) ?? null)} />
     ),
   })
@@ -161,8 +177,14 @@ export function DesignPanel({ product, canChange, onChanged }: {
       {message && <p className="notice" role="status">{message}</p>}
       <label className="checkbox">
         <input type="checkbox" checked={isDesign} disabled={!canChange || busy !== null}
-          onChange={(e) => void run('design', () => patch({ is_design: e.target.checked }),
-            e.target.checked ? 'Marked as a ready-made design.' : 'No longer a design: its artwork was removed.')} />
+          onChange={(e) => {
+            const on = e.target.checked
+            // the artwork is deleted for good when it stops being a design
+            if (!on && product.design_image_url
+              && !window.confirm('Stop selling this as a design? Its artwork is deleted and cannot be brought back.')) return
+            void run('design', () => patch({ is_design: on }),
+              on ? 'Marked as a ready-made design.' : 'No longer a design: its artwork was removed.')
+          }} />
         Ready-made design (the shop's own artwork, sold at every lithophane size)
       </label>
 
@@ -181,7 +203,9 @@ export function DesignPanel({ product, canChange, onChanged }: {
               </Field>
               <div className="form-actions">
                 <Button busy={busy === 'art'} disabled={!file || !ART_TYPES.includes(file.type) || busy !== null}
-                  onClick={() => void run('art', uploadArt, 'Artwork uploaded. The design is sliced again at every size.')}>
+                  onClick={() => void run('art', uploadArt, sliced
+                    ? 'Artwork uploaded. The design is sliced again at every size.'
+                    : 'Artwork uploaded. Now slice it at every size.')}>
                   Upload artwork
                 </Button>
               </div>
@@ -194,7 +218,7 @@ export function DesignPanel({ product, canChange, onChanged }: {
           </Field>
           {canChange && (
             <div className="form-actions">
-              <Button busy={busy === 'description'} disabled={busy !== null || description === (product.store_description ?? '')}
+              <Button busy={busy === 'description'} disabled={busy !== null || description.trim() === stored}
                 onClick={() => void run('description', () => patch({ store_description: description.trim() }), 'Description saved.')}>
                 Save description
               </Button>

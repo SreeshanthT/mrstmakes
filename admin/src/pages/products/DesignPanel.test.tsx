@@ -60,14 +60,20 @@ describe('store design panel', () => {
     expect(within(table).queryByRole('columnheader', { name: 'Filament (g)' })).not.toBeInTheDocument()
   })
 
-  it('uploads artwork in two steps: link, PUT, confirm', async () => {
+  it('uploads artwork in two steps: link, PUT, confirm, then follows the new slicing', async () => {
+    let confirmed = false
     const { calls } = mockApi(routes(LITHO, {
+      'GET /products/5/design-slices/': () => ({ body: [confirmed ? slice({ status: 'slicing' }) : slice()] }),
       'POST /products/5/design-image/': { body: { ...LITHO, upload_url: '/media/catalog/designs/5/new.png?token=p' } },
       'PUT /media/catalog/designs/5/new.png': { status: 200 },
-      'POST /products/5/design-image/confirm/': { body: LITHO },
+      'POST /products/5/design-image/confirm/': () => {
+        confirmed = true
+        return { body: LITHO }
+      },
     }))
     const { user } = renderApp('/products/5', { token: 't' })
     const panel = await screen.findByRole('region', { name: 'Store design' })
+    await within(panel).findByRole('link', { name: '.3mf for 10 x 15 cm' })
     await user.upload(within(panel).getByLabelText('New artwork'), new File(['art'], 'star.png', { type: 'image/png' }))
     await user.click(within(panel).getByRole('button', { name: 'Upload artwork' }))
     expect(await within(panel).findByText(/Artwork uploaded/)).toBeInTheDocument()
@@ -75,18 +81,21 @@ describe('store design panel', () => {
     expect(order).toEqual(['POST /products/5/design-image/', 'PUT /media/catalog/designs/5/new.png',
       'POST /products/5/design-image/confirm/'])
     expect(calls.find((c) => c.path === '/products/5/design-image/')!.body).toEqual({ content_type: 'image/png' })
+    expect(await within(panel).findByText(/Slicing… the table updates by itself/)).toBeInTheDocument()
   })
 
   it('slices at every size and follows the progress until ready', async () => {
     let reads = 0
     const { calls } = mockApi(routes(LITHO, {
       'POST /products/5/slice-design/': { status: 202, body: [slice({ status: 'slicing', price: null })] },
-      'GET /products/5/design-slices/': () => ({ body: [reads++ < 2 ? slice({ status: 'slicing' }) : slice()] }),
+      // ready on the first read (nothing to follow), slicing after the button, then ready again
+      'GET /products/5/design-slices/': () => ({ body: [reads++ === 0 || reads > 3 ? slice() : slice({ status: 'slicing' })] }),
     }))
     const { user } = renderApp('/products/5', { token: 't' })
     const panel = await screen.findByRole('region', { name: 'Store design' })
     await user.click(await within(panel).findByRole('button', { name: 'Slice at every size' }))
     expect(await within(panel).findByText(/Slicing… the table updates by itself/)).toBeInTheDocument()
+    expect(calls.filter((c) => c.method === 'POST').map((c) => c.path)).toEqual(['/products/5/slice-design/'])
     await act(() => vi.advanceTimersByTimeAsync(SLICE_POLL_MS * 3))
     await waitFor(() => expect(within(panel).queryByText(/Slicing…/)).not.toBeInTheDocument())
     const asked = calls.filter((c) => c.path === '/products/5/design-slices/').length
@@ -131,5 +140,32 @@ describe('store design panel', () => {
     expect(within(panel).queryByRole('button', { name: 'Slice at every size' })).not.toBeInTheDocument()
     expect(within(panel).queryByLabelText('New artwork')).not.toBeInTheDocument()
     expect(within(panel).getByRole('checkbox', { name: 'On sale in the store' })).toBeDisabled()
+  })
+
+  it('shows why a price was refused', async () => {
+    mockApi(routes(LITHO, {
+      'PATCH /products/5/design-slices/': apiError(400, 'validation_error', 'Some fields are not valid.',
+        { price_override: ['Ensure this value is greater than or equal to 1.'] }),
+    }))
+    const { user } = renderApp('/products/5', { token: 't' })
+    const input = await screen.findByLabelText('Price for 10 x 15 cm')
+    await user.type(input, '0')
+    await user.click(screen.getByRole('button', { name: 'Save price for 10 x 15 cm' }))
+    expect(await screen.findByText('Ensure this value is greater than or equal to 1.')).toBeInTheDocument()
+    expect(input).toHaveAttribute('aria-invalid', 'true')
+  })
+
+  it('asks before a design with artwork stops being one', async () => {
+    const { calls } = mockApi(routes(LITHO, { 'PATCH /products/5/': { body: { ...LITHO, is_design: false } } }))
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+    const { user } = renderApp('/products/5', { token: 't' })
+    const panel = await screen.findByRole('region', { name: 'Store design' })
+    const toggle = within(panel).getByRole('checkbox', { name: /Ready-made design/ })
+    await user.click(toggle)
+    expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(0) // said no: nothing sent
+    await user.click(toggle)
+    await waitFor(() => expect(calls.filter((c) => c.method === 'PATCH').map((c) => c.body)).toEqual([{ is_design: false }]))
+    expect(confirm).toHaveBeenCalledTimes(2)
+    confirm.mockRestore()
   })
 })
