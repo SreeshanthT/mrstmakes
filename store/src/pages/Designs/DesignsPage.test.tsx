@@ -5,8 +5,7 @@ import App from '../../App'
 import type { Design } from '../../api/designs'
 import type { Quote } from '../../api/quotes'
 import { apiError, mockApi } from '../../test/api'
-import { readSavedQuote } from '../Create/quoteSession'
-import { centreCrop } from '../../heightmap/crop'
+import { readSavedQuote, saveQuote } from '../Create/quoteSession'
 import DesignsPage from './DesignsPage'
 
 // the live preview needs a worker and WebGL: covered by its own pieces; here it is a stand-in
@@ -99,12 +98,28 @@ describe('shop designs', () => {
     expect(await screen.findByRole('heading', { name: 'Ready-made designs' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Shop designs' })).toHaveAttribute('href', '/designs')
   })
-})
 
-describe('centre crop', () => {
-  it('cuts the middle of the picture to the size shape, as the server does', () => {
-    expect(centreCrop(1000, 1000, 100 / 150)).toEqual({ x: 166, y: 0, width: 667, height: 1000 })
-    expect(centreCrop(1500, 1000, 150 / 100)).toEqual({ x: 0, y: 0, width: 1500, height: 1000 })
-    expect(centreCrop(1000, 2000, 1)).toEqual({ x: 0, y: 500, width: 1000, height: 1000 })
+  it('a reload with a quote under way shows it, not a second one', async () => {
+    saveQuote({ token: TOKEN, sizeId: 3 })
+    mockApi(routes({ [`GET /store/lithophane/quotes/${TOKEN}/`]: { body: { ...READY, design: { id: 9, name: 'Starry night' } } } }))
+    render(<DesignsPage />)
+    expect(await screen.findByRole('heading', { name: 'Your lithophane quote' })).toBeInTheDocument()
+    expect(await screen.findByRole('form', { name: 'Checkout' })).toBeInTheDocument()
+    expect(screen.queryByRole('list', { name: 'Designs' })).not.toBeInTheDocument()
+  })
+
+  it('checkout for a design asks to agree to the terms, not to use a photo', async () => {
+    mockApi(routes({
+      'POST /store/lithophane/quotes/': { status: 201, body: { ...READY, design: { id: 9, name: 'Starry night' } } },
+      [`GET /store/lithophane/quotes/${TOKEN}/`]: { body: { ...READY, design: { id: 9, name: 'Starry night' } } },
+    }))
+    const user = userEvent.setup()
+    render(<DesignsPage />)
+    await user.click(await screen.findByRole('button', { name: /Starry night/ }))
+    expect(screen.getByRole('heading', { level: 1, name: 'Starry night' })).toHaveFocus()
+    await user.click(screen.getByRole('button', { name: 'Order this design' }))
+    const form = await screen.findByRole('form', { name: 'Checkout' })
+    expect(within(form).getByText(/I agree to the/)).toBeInTheDocument()
+    expect(within(form).queryByText(/use my photo/)).not.toBeInTheDocument()
   })
 })

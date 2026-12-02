@@ -81,8 +81,9 @@ export default function QuoteStatus({ token, onStartAgain }: { token: string; on
               </button>
             </div>
           ) : (
-            <CheckoutForm quoteToken={token} price={quote.final_price} sizeName={quote.size.name}
-              onStartAgain={onStartAgain} />
+            <CheckoutForm quoteToken={token} price={quote.final_price}
+              sizeName={quote.design ? `${quote.design.name}, ${quote.size.name}` : quote.size.name}
+              design={quote.design?.name ?? null} onStartAgain={onStartAgain} />
           )}
         </>
       )}

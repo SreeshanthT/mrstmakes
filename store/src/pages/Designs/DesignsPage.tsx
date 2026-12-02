@@ -1,12 +1,12 @@
-import { lazy, Suspense, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { api, ApiError, errorMessage } from '../../api/client'
 import { designs, type Design } from '../../api/designs'
 import type { LithophaneOptions } from '../../api/types'
-import { cm, formatPrice } from '../../format'
+import { formatPrice } from '../../format'
 import { turnstileToken } from '../../turnstile'
 import { useApi } from '../../useApi'
 import QuoteStatus from '../Create/QuoteStatus'
-import { saveQuote } from '../Create/quoteSession'
+import { readSavedQuote, saveQuote } from '../Create/quoteSession'
 
 // the preview pulls in the heightmap worker and three.js: only when a design is open
 const DesignPreview = lazy(() => import('./DesignPreview'))
@@ -25,6 +25,8 @@ function DesignDetail({ design, options, onBack }: {
   const [problem, setProblem] = useState<string | null>(null)
   const [token, setToken] = useState<string | null>(null)
   const box = useRef<HTMLDivElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => heading.current?.focus(), []) // a new view: say where we are
   const chosen = design.sizes.find((s) => s.size.id === sizeId) ?? design.sizes[0]
   const sizeOption = options?.sizes.find((s) => s.id === chosen.size.id) ?? null
 
@@ -49,11 +51,11 @@ function DesignDetail({ design, options, onBack }: {
   return (
     <section aria-label={design.name}>
       <button type="button" className="link-button" onClick={onBack}>← All designs</button>
-      <h2>{design.name}</h2>
+      <h1 ref={heading} tabIndex={-1}>{design.name}</h1>
       {design.description && <p className="lead">{design.description}</p>}
       <div className="create-grid">
         <div>
-          <img className="design-art" src={design.image_url} alt={`${design.name} artwork`} />
+          <img className="design-art" src={design.image_url} alt={`${design.name} artwork`} crossOrigin="anonymous" />
         </div>
         <div className="create-side">
           {sizeOption && (
@@ -74,7 +76,7 @@ function DesignDetail({ design, options, onBack }: {
                   <label key={size.id}>
                     <input type="radio" name="design-size" value={size.id} checked={size.id === chosen.size.id}
                       onChange={() => setSizeId(size.id)} />
-                    {size.name} ({cm(size.width_mm)} × {cm(size.height_mm)} cm){size.addon_name && `, with ${size.addon_name.toLowerCase()}`}
+                    {size.name}{size.addon_name && `, with ${size.addon_name.toLowerCase()}`}
                     {' '}<strong>{formatPrice(price)}</strong>
                   </label>
                 ))}
@@ -103,7 +105,27 @@ export default function DesignsPage() {
   const list = useApi((signal) => designs.list(signal))
   const options = useApi((signal) => api.get<LithophaneOptions>('/store/lithophane/options/', { signal }))
   const [open, setOpen] = useState<Design | null>(null)
+  const [opener, setOpener] = useState<number | null>(null)
+  // a quote from before a reload (a design or a photo): show where it is, never start a second one
+  const [resume, setResume] = useState(readSavedQuote)
+  const grid = useRef<HTMLUListElement>(null)
+  useEffect(() => {
+    if (!open && opener !== null) grid.current?.querySelector<HTMLElement>(`[data-design="${opener}"]`)?.focus()
+  }, [open, opener])
 
+  if (resume) {
+    const forget = () => {
+      saveQuote(null)
+      setResume(null)
+    }
+    return (
+      <section aria-label="Your quote so far">
+        <h1>Your lithophane quote</h1>
+        <QuoteStatus token={resume.token} onStartAgain={forget} />
+        <button type="button" className="link-button" onClick={forget}>Start a new one</button>
+      </section>
+    )
+  }
   if (open) return <DesignDetail design={open} options={options.data ?? null} onBack={() => setOpen(null)} />
   return (
     <section aria-label="Shop designs">
@@ -119,11 +141,14 @@ export default function DesignsPage() {
       ) : list.data && list.data.length === 0 ? (
         <p>No designs are on sale right now. You can still <a href="/">make one from your photo</a>.</p>
       ) : (
-        <ul className="designs" aria-label="Designs">
+        <ul ref={grid} className="designs" aria-label="Designs">
           {list.data?.map((d) => (
             <li key={d.id} className="design-card">
-              <button type="button" className="design-pick" onClick={() => setOpen(d)}>
-                <img src={d.image_url} alt="" />
+              <button type="button" className="design-pick" data-design={d.id} onClick={() => {
+                setOpener(d.id)
+                setOpen(d)
+              }}>
+                <img src={d.image_url} alt="" crossOrigin="anonymous" />
                 <span className="size-name">{d.name}</span>
                 <span className="size-price">from {formatPrice(fromPrice(d))}</span>
               </button>
