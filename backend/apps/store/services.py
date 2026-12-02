@@ -901,7 +901,7 @@ def place_store_order(*, quote_token, name, phone, email, address: dict) -> tupl
             net, _gst = gst_split(quote.final_price, gst_pct)
             order = sales.create_order(
                 actor=None, channel=channel, customer=customer, channel_order_ref=order_ref(quote),
-                shipping_fee=0, items=[{"product": quote.size.product, "qty": 1, "unit_price": net,
+                shipping_fee=0, items=[{"product": quote.design or quote.size.product, "qty": 1, "unit_price": net,
                                         "gst_rate": gst_pct, "store_quote": quote}])
             quote.status = S.ORDERED
             quote.consent_at = quote.consent_at or timezone.now()
@@ -1124,3 +1124,79 @@ def fail_stuck_design_slices(product_id) -> int:
                 row.product.sku, row.size.name, row.failure_reason)
             failed += 1
     return failed
+
+
+# ---- ready-made designs in the store (docs/06 "GET /store/designs/") --------------------------------------------
+
+def _published_designs():
+    from apps.catalog.models import Product
+
+    return Product.objects.filter(is_design=True, store_published=True, active=True, deleted_at__isnull=True)
+
+
+def _sellable_slices(design_ids):
+    from apps.catalog.models import DesignSlice
+
+    return (DesignSlice.objects.filter(product_id__in=design_ids, status=DesignSlice.Status.READY, size__active=True)
+            .select_related("size").order_by("size__sort_order", "size_id"))
+
+
+def store_designs() -> list:
+    """The designs on sale, each with its price per size it is ready at (override, else suggested). No costs."""
+    from apps.core import storage
+
+    designs = list(_published_designs().exclude(design_image_key="").order_by("name", "id"))
+    by_design = {}
+    for row in _sellable_slices([d.pk for d in designs]):
+        by_design.setdefault(row.product_id, []).append(row)
+    out = []
+    for design in designs:
+        rows = by_design.get(design.pk)
+        if not rows:
+            continue
+        out.append({
+            "id": design.pk, "name": design.name, "description": design.store_description,
+            "image_url": storage.download_url(design.design_image_key, 300),
+            "sizes": [{"size": {"id": r.size_id, "name": r.size.name, "width_mm": r.size.width_mm,
+                                "height_mm": r.size.height_mm, "orientation": r.size.orientation,
+                                "addon_name": r.size.addon_name},
+                       "price": r.price} for r in rows],
+        })
+    return out
+
+
+def create_design_quote(*, design_id, size_id):
+    """A quote for a ready-made design at one size, `ready` at once: the slice's price and print file, and a copy
+    of the artwork as its photo, all under the quote's own folder, so ordering, units and retention work as for a
+    photo quote. 404 unless the design is on sale and ready at that size. The caller has checked Turnstile."""
+    import datetime
+
+    from django.db import transaction
+    from django.utils import timezone
+    from rest_framework.exceptions import NotFound
+
+    from apps.core import storage
+
+    from .models import LithophaneQuote
+
+    design = _published_designs().exclude(design_image_key="").filter(pk=design_id).first()
+    row = _sellable_slices([design.pk]).filter(size_id=size_id).first() if design else None
+    if row is None or not row.sliced_3mf_key:
+        raise NotFound("This design is not on sale at this size.")
+    now = timezone.now()
+    with transaction.atomic():
+        quote = LithophaneQuote.objects.create(
+            size=row.size, design=design, params={"design": design.pk, **(row.params or {})},
+            est_grams=row.grams, est_minutes=row.minutes, est_price=row.price,
+            final_grams=row.grams, final_minutes=row.minutes, final_price=row.price,
+            status=LithophaneQuote.Status.READY, price_accepted_at=now, consent_at=now,
+            expires_at=now + datetime.timedelta(days=QUOTE_DAYS))
+        folder = f"store/quotes/{quote.token}/checked"
+        ext = design.design_image_key.rsplit(".", 1)[-1].lower()
+        quote.photo_key = storage.put_bytes(f"{folder}/photo.{ext}", storage.read_bytes(design.design_image_key),
+                                            _content_type(f"photo.{ext}"))
+        quote.sliced_3mf_key = storage.put_bytes(f"{folder}/{SLICED_FILE}", storage.read_bytes(row.sliced_3mf_key),
+                                                 THREE_MF)
+        quote.save(update_fields=["photo_key", "sliced_3mf_key", "updated_at"])
+    return quote
+

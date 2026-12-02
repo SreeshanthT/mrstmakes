@@ -195,3 +195,32 @@ class StoreOrderStatusSerializer(serializers.Serializer):
     payment_status = serializers.CharField()
     total = serializers.DecimalField(max_digits=12, decimal_places=2)
     placed_at = serializers.DateTimeField()
+
+
+class DesignQuoteCreateSerializer(serializers.Serializer):
+    design = serializers.IntegerField(min_value=1)
+    size = serializers.IntegerField(min_value=1)
+    turnstile_token = serializers.CharField(max_length=2048, allow_blank=True)
+
+
+class StoreDesignSizeSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    name = serializers.CharField()
+    width_mm = serializers.DecimalField(max_digits=6, decimal_places=1)
+    height_mm = serializers.DecimalField(max_digits=6, decimal_places=1)
+    orientation = serializers.CharField()
+    addon_name = serializers.CharField(allow_blank=True)
+
+
+class StoreDesignPriceSerializer(serializers.Serializer):
+    size = StoreDesignSizeSerializer()
+    price = serializers.DecimalField(max_digits=12, decimal_places=2)
+
+
+class StoreDesignSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    name = serializers.CharField()
+    description = serializers.CharField(allow_blank=True)
+    image_url = serializers.CharField()
+    sizes = StoreDesignPriceSerializer(many=True)
+

@@ -433,6 +433,7 @@ Customer photos are personal data (DPDP Act 2023): they are kept only as long as
 |---|---|---|
 | token | uuid, unique | Random (UUID4); the only id a customer ever sees or sends |
 | size_id | FK | The `lithophane_size` quoted |
+| design_id | FK, nullable | A ready-made design (P2.6) instead of the customer's photo: the order's product. Such a quote is `ready` at once, with copies of the design's artwork and print file |
 | params | jsonb | Crop, brightness and contrast as the customer set them |
 | is_test | bool | A staff test slice of a size (sample photo, no customer); never served on customer endpoints |
 | photo_key, preview_key, stl_key, sliced_3mf_key | text | Storage keys of the cropped photo, the preview render, the model and the sliced file. After submit, those that exist live under `store/quotes/<token>/checked/`, where no upload link points (the preview is optional; the model and sliced file exist once a slice succeeded) |

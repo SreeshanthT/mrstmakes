@@ -12,6 +12,7 @@ urlpatterns = [
     path("store/lithophane/quotes/<uuid:token>/submit/", views.QuoteSubmitView.as_view(), name="store-quote-submit"),
     path("store/lithophane/quotes/<uuid:token>/upload-links/", views.QuoteUploadLinksView.as_view(),
          name="store-quote-upload-links"),
+    path("store/designs/", views.StoreDesignsView.as_view(), name="store-designs"),
     path("store/orders/", views.StoreOrderCreateView.as_view(), name="store-order-create"),
     path("store/orders/<uuid:token>/", views.StoreOrderView.as_view(), name="store-order"),
     path("hooks/razorpay/", hooks.RazorpayHookView.as_view(), name="hook-razorpay"),
