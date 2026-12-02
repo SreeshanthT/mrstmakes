@@ -419,8 +419,11 @@ def _slice_and_price(quote) -> dict:
     folder = f"store/quotes/{quote.token}/checked"
     stl_key = storage.put_bytes(f"{folder}/{MODEL_FILE}", stl, "model/stl")
     sliced_key = storage.put_bytes(f"{folder}/{SLICED_FILE}", sliced.gcode_3mf, THREE_MF)
+    built_with = {"min_mm": str(quote.size.min_thickness_mm), "max_mm": str(quote.size.max_thickness_mm),
+                  "border_mm": str(quote.size.border_mm)}
     return {"stl_key": stl_key, "sliced_3mf_key": sliced_key, "final_grams": Decimal(str(sliced.grams)),
-            "final_minutes": sliced.minutes, "final_price": price}
+            "final_minutes": sliced.minutes, "final_price": price,
+            "params": {**(quote.params or {}), "thickness": built_with}}
 
 
 def _finish(quote_id, result: dict) -> str:
@@ -830,6 +833,12 @@ def _open_payment(order_id):
     return order
 
 
+def order_ref(quote) -> str:
+    """A website order's channel_order_ref: one order per quote, without the token (the customer's secret),
+    which every staff role would otherwise see next to the order number."""
+    return f"Q{quote.pk}"
+
+
 def _existing_order(quote, details: dict):
     """The order a quote already became, for placing it again: only with the same details (so a quote token
     alone never shows whose order it is, and a changed address is not silently dropped) and only while it
@@ -837,7 +846,7 @@ def _existing_order(quote, details: dict):
     from apps.sales.models import SalesOrder
 
     order = (SalesOrder.objects.select_related("customer")
-             .filter(channel__code=WEBSITE, channel_order_ref=str(quote.token)).first())
+             .filter(channel__code=WEBSITE, channel_order_ref=order_ref(quote)).first())
     if order is None or order.status == SalesOrder.Status.CANCELLED:
         raise DomainError("order_cancelled", "This quote's order was cancelled; start a new quote",
                           {"status": order.status if order else None})
@@ -852,7 +861,7 @@ def _existing_order(quote, details: dict):
 def place_store_order(*, quote_token, name, phone, email, address: dict) -> tuple[dict, bool]:
     """Turn a ready, accepted quote into a website order and open its Razorpay order. The caller has
     checked Turnstile and photo consent. Returns (checkout details, created). Placing it again with the same
-    quote and details returns the same order (channel_order_ref = quote token)."""
+    quote and details returns the same order (channel_order_ref = order_ref(quote))."""
     from django.db import transaction
     from django.utils import timezone
 
@@ -891,7 +900,7 @@ def place_store_order(*, quote_token, name, phone, email, address: dict) -> tupl
             gst_pct = get_decimal("store_gst_pct")
             net, _gst = gst_split(quote.final_price, gst_pct)
             order = sales.create_order(
-                actor=None, channel=channel, customer=customer, channel_order_ref=str(quote.token),
+                actor=None, channel=channel, customer=customer, channel_order_ref=order_ref(quote),
                 shipping_fee=0, items=[{"product": quote.size.product, "qty": 1, "unit_price": net,
                                         "gst_rate": gst_pct, "store_quote": quote}])
             quote.status = S.ORDERED

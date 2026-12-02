@@ -59,7 +59,7 @@ class PlaceOrderTests(OrderFixture):
         self.assertEqual(res.status_code, 201, res.data)
         order = SalesOrder.objects.get(order_no=res.data["order_no"])
         self.assertEqual((order.channel.code, order.channel_order_ref, order.status, order.payment_status),
-                         ("website", str(self.quote.token), "new", "pending"))
+                         ("website", f"Q{self.quote.pk}", "new", "pending"))  # never the token
         # the quote's price already holds the GST: the order records it, and the total is the quoted price
         self.assertEqual((order.subtotal, order.gst_amount, order.total, order.shipping_fee),
                          (Decimal("295.76"), Decimal("53.24"), Decimal("349.00"), Decimal("0.00")))
@@ -89,7 +89,7 @@ class PlaceOrderTests(OrderFixture):
         self.assertEqual((res.status_code, res.data["key_id"], res.data["razorpay_order_id"]),
                          (201, "rzp_test_abc", "order_RZP1"))
         amount, receipt, notes = create.call_args.args
-        self.assertEqual((amount, receipt, notes["quote"]), (34900, res.data["order_no"], str(self.quote.token)))
+        self.assertEqual((amount, receipt, notes["quote"]), (34900, res.data["order_no"], f"Q{self.quote.pk}"))
 
     def test_placing_it_again_returns_the_same_order(self):
         first = self.order()

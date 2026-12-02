@@ -1,5 +1,6 @@
 """A paid web order's lithophane units come from its quote, already approved (docs/04; #177)."""
 import datetime
+import json
 from unittest import mock
 
 from django.utils import timezone
@@ -13,29 +14,39 @@ from apps.store.models import LithophaneQuote
 
 from .test_razorpay_hook import PAID_TS, HookFixture, event
 
-PHOTO, PREVIEW = "store/quotes/x/checked/photo.jpg", "store/quotes/x/checked/preview.png"
-MODEL, SLICED = "store/quotes/x/checked/model.stl", "store/quotes/x/checked/sliced.gcode.3mf"
+BUILT_WITH = {"min_mm": "0.80", "max_mm": "3.00", "border_mm": "3.0"}  # recorded by the slice
 
 
-class WebUnitTests(HookFixture):
+class WebUnitFixture(HookFixture):
+    """A paid-for web order's quote with its files in temporary storage."""
+
     def setUp(self):
-        super().setUp()  # storage in a temporary folder, with the quote's photo
-        for key, data in ((PREVIEW, b"preview"), (MODEL, b"model"), (SLICED, b"sliced")):
+        super().setUp()  # storage in a temporary folder
+        folder = f"store/quotes/{self.quote.token}/checked"  # the real layout: the token is in every key
+        self.PHOTO, self.PREVIEW = f"{folder}/photo.jpg", f"{folder}/preview.png"
+        self.MODEL, self.SLICED = f"{folder}/model.stl", f"{folder}/sliced.gcode.3mf"
+        for key, data in ((self.PHOTO, b"photo"), (self.PREVIEW, b"preview"), (self.MODEL, b"model"),
+                          (self.SLICED, b"sliced")):
             storage.put_bytes(key, data)
         LithophaneQuote.objects.filter(pk=self.quote.pk).update(
-            preview_key=PREVIEW, stl_key=MODEL, sliced_3mf_key=SLICED,
-            params={"crop": [0, 0, 600, 900], "brightness": 0.1, "contrast": 1.2})
+            photo_key=self.PHOTO, preview_key=self.PREVIEW, stl_key=self.MODEL, sliced_3mf_key=self.SLICED,
+            params={"crop": [0, 0, 600, 900], "brightness": 0.1, "contrast": 1.2, "thickness": BUILT_WITH})
 
     def pay(self):
         with self.captureOnCommitCallbacks(execute=True):
             self.post(event("payment.captured", self.ref))
 
+
+class WebUnitTests(WebUnitFixture):
     def test_paying_creates_an_approved_unit_from_the_quote(self):
         self.pay()
         unit = LithophaneUnit.objects.get()
         self.quote.refresh_from_db()
         self.assertEqual((unit.status, unit.quote, unit.size), ("approved", self.quote, "10 x 15 cm"))
-        self.assertEqual(unit.params, {"crop": [0, 0, 600, 900], "brightness": 0.1, "contrast": 1.2})
+        self.assertEqual(unit.params, {"crop": [0, 0, 600, 900], "brightness": 0.1, "contrast": 1.2,
+                                       "thickness": BUILT_WITH})
+        self.assertEqual(unit.print_file_key, f"lithophane/{unit.unit_code}/{unit.unit_code}.gcode.3mf")
+        self.assertEqual(storage.read_bytes(unit.print_file_key), b"sliced")
         self.assertEqual(int(unit.approved_at.timestamp()), PAID_TS)  # approved when paid
         self.assertIsNotNone(unit.consent_at)
         # the unit's own copies; the quote let go of its images and keeps what the printer needs
@@ -44,9 +55,9 @@ class WebUnitTests(HookFixture):
         self.assertEqual(storage.read_bytes(unit.photo_key), b"photo")
         self.assertEqual(storage.read_bytes(unit.preview_key), b"preview")
         self.assertEqual((self.quote.photo_key, self.quote.preview_key), ("", ""))
-        self.assertFalse(storage.exists(PHOTO) or storage.exists(PREVIEW))
-        self.assertEqual((self.quote.stl_key, self.quote.sliced_3mf_key), (MODEL, SLICED))
-        self.assertTrue(storage.exists(SLICED))
+        self.assertFalse(storage.exists(self.PHOTO) or storage.exists(self.PREVIEW))
+        self.assertEqual((self.quote.stl_key, self.quote.sliced_3mf_key), (self.MODEL, self.SLICED))
+        self.assertTrue(storage.exists(self.SLICED))
 
     def test_the_unit_can_go_straight_onto_a_plate(self):
         self.pay()
@@ -67,7 +78,7 @@ class WebUnitTests(HookFixture):
         result = fulfilment.purge_lithophane_photos(now=timezone.now() + datetime.timedelta(days=1))
         self.assertEqual(result, {"purged": 1, "failed": 0})
         self.assertFalse(storage.exists(photo) or storage.exists(preview))
-        self.assertFalse(storage.exists(MODEL) or storage.exists(SLICED))  # the model is the photo in relief
+        self.assertFalse(storage.exists(self.MODEL) or storage.exists(self.SLICED))  # the model is the photo in relief
         self.quote.refresh_from_db()
         self.assertEqual((self.quote.stl_key, self.quote.sliced_3mf_key), ("", ""))
 
@@ -100,7 +111,7 @@ class WebUnitTests(HookFixture):
         real = storage.read_bytes
 
         def broken(key):
-            if key == PREVIEW:
+            if key == self.PREVIEW:
                 raise OSError("storage hiccup")
             return real(key)
         with mock.patch("apps.core.storage.read_bytes", side_effect=broken), \
@@ -112,12 +123,12 @@ class WebUnitTests(HookFixture):
         from django.conf import settings
         left = list((Path(settings.MEDIA_ROOT) / "lithophane").rglob("*.*"))
         self.assertEqual(left, [])  # the copy made before the failure is gone
-        self.assertTrue(storage.exists(PHOTO))  # the quote keeps its own, for a later confirm
+        self.assertTrue(storage.exists(self.PHOTO))  # the quote keeps its own, for a later confirm
 
     def test_a_missing_photo_file_is_quote_photo_missing(self):
         from apps.core.exceptions import DomainError
         from apps.sales import services as sales
-        storage.delete(PHOTO)
+        storage.delete(self.PHOTO)
         order = SalesOrder.objects.get(order_no=self.placed["order_no"])
         with self.assertRaises(DomainError) as ctx:
             sales.confirm_order(actor=None, order_id=order.pk)
@@ -131,9 +142,9 @@ class WebUnitTests(HookFixture):
         self.assertNotEqual(first.photo_key, second.photo_key)
         LithophaneUnit.objects.filter(pk=first.pk).update(photo_deleted_at=timezone.now())  # purged already
         SalesOrder.objects.filter(order_no=self.placed["order_no"]).update(status="cancelled")
-        self.assertTrue(storage.exists(MODEL))
+        self.assertTrue(storage.exists(self.MODEL))
         fulfilment.purge_lithophane_photos(now=timezone.now() + datetime.timedelta(days=1))
-        self.assertFalse(storage.exists(MODEL) or storage.exists(SLICED))
+        self.assertFalse(storage.exists(self.MODEL) or storage.exists(self.SLICED))
 
     def test_a_storage_failure_keeps_every_key_for_the_next_night(self):
         self.pay()
@@ -142,7 +153,7 @@ class WebUnitTests(HookFixture):
         real = storage.delete
 
         def broken(key):
-            if key == SLICED:
+            if key == self.SLICED:
                 raise OSError("storage down")
             return real(key)
         with mock.patch("apps.core.storage.delete", side_effect=broken), \
@@ -152,7 +163,7 @@ class WebUnitTests(HookFixture):
         unit.refresh_from_db()
         self.quote.refresh_from_db()
         self.assertIsNone(unit.photo_deleted_at)
-        self.assertEqual(self.quote.sliced_3mf_key, SLICED)
+        self.assertEqual(self.quote.sliced_3mf_key, self.SLICED)
         fulfilment.purge_lithophane_photos(now=timezone.now() + datetime.timedelta(days=1))  # next night
         self.quote.refresh_from_db()
         self.assertEqual(self.quote.sliced_3mf_key, "")
@@ -165,3 +176,63 @@ class WebUnitTests(HookFixture):
         with self.assertLogs("apps.core.alerts", "ERROR") as logs:
             self.pay()
         self.assertIn("held by LP-", logs.output[0])
+
+
+class WebUnitApiTests(WebUnitFixture):
+    """GET /lithophane/ for staff: where a unit came from, and the print file of a web unit (#180)."""
+
+    def setUp(self):
+        super().setUp()
+        from apps.core.tests.factories import make_user
+        self.pay()
+        self.unit = LithophaneUnit.objects.get()
+        self.client.force_authenticate(make_user("owner-180"))
+
+    def test_a_web_unit_shows_its_settings_and_print_file(self):
+        data = self.client.get(f"/api/v1/lithophane/{self.unit.pk}/").data
+        self.assertEqual(data["source"], "store")
+        self.assertEqual(data["params"]["crop"], [0, 0, 600, 900])
+        self.assertEqual(data["thickness"], BUILT_WITH)
+        self.size.max_thickness_mm = "3.20"  # the size changes later: what this unit was built with does not
+        self.size.save()
+        self.assertEqual(self.client.get(f"/api/v1/lithophane/{self.unit.pk}/").data["thickness"], BUILT_WITH)
+        self.assertIn(f"{self.unit.unit_code}.gcode.3mf", data["sliced_3mf_url"])  # named after the unit
+        link = data["sliced_3mf_url"]
+        self.assertTrue(link)
+        from urllib.parse import urlsplit
+        parts = urlsplit(link)
+        self.client.force_authenticate(None)  # the link itself needs no login, like the photo's
+        res = self.client.get(f"{parts.path}?{parts.query}")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(b"".join(res.streaming_content) if res.streaming else res.content, b"sliced")
+
+    def test_no_key_or_quote_token_is_ever_sent(self):
+        body = json.dumps(self.client.get(f"/api/v1/lithophane/{self.unit.pk}/").data, default=str)
+        self.quote.refresh_from_db()
+        self.assertNotIn(str(self.quote.token), body)  # not even inside a link
+        self.assertNotIn("store/quotes", body)
+        self.assertNotIn("_key", body)
+        order = self.client.get(f"/api/v1/orders/{self.unit.order_item.order_id}/").data
+        self.assertNotIn(str(self.quote.token), json.dumps(order, default=str))  # nor the order's reference
+
+    def test_the_print_file_link_goes_with_the_photo(self):
+        SalesOrder.objects.filter(pk=self.unit.order_item.order_id).update(status="cancelled")
+        fulfilment.purge_lithophane_photos(now=timezone.now() + datetime.timedelta(days=1))
+        data = self.client.get(f"/api/v1/lithophane/{self.unit.pk}/").data
+        self.assertIsNone(data["sliced_3mf_url"])
+        self.assertEqual(data["source"], "store")
+        self.assertFalse(storage.exists(f"lithophane/{self.unit.unit_code}/{self.unit.unit_code}.gcode.3mf"))
+
+    def test_a_whatsapp_unit_has_no_print_file(self):
+        from apps.sales import services as sales
+        from apps.sales.models import Channel, Customer
+        order = sales.create_order(
+            actor=None, channel=Channel.objects.get(code="whatsapp"), customer=Customer.objects.create(name="W"),
+            items=[{"product": self.size.product, "qty": 1, "unit_price": 500}])
+        sales.confirm_order(actor=None, order_id=order.pk)
+        unit = LithophaneUnit.objects.get(order_item__order=order)
+        data = self.client.get(f"/api/v1/lithophane/{unit.pk}/").data
+        self.assertEqual((data["source"], data["sliced_3mf_url"], data["thickness"], data["params"]),
+                         ("whatsapp", None, None, {}))
+        listed = {row["id"]: row["source"] for row in self.client.get("/api/v1/lithophane/").data["results"]}
+        self.assertEqual((listed[unit.pk], listed[self.unit.pk]), ("whatsapp", "store"))

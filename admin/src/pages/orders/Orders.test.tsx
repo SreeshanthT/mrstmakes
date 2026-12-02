@@ -225,4 +225,25 @@ describe('orders', () => {
     expect(screen.queryByRole('region', { name: 'Actions' })).not.toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Lithophane units' })).not.toBeInTheDocument()
   })
+
+  it('shows the online payment of a website order', async () => {
+    mockApi({
+      'GET /me/': { body: SUPPORT },
+      'GET /orders/7/': { body: { ...DETAIL, payment_status: 'paid', payment_ref: 'order_RZP1', payment_id: 'pay_1',
+        paid_at: '2026-12-02T05:00:00Z' } },
+      'GET /lithophane/': { body: page([]) },
+    })
+    renderApp('/orders/7', { token: 't' })
+    expect(await screen.findByText('order_RZP1')).toBeInTheDocument()
+    expect(screen.getByText('pay_1')).toBeInTheDocument()
+    expect(screen.getByText('Paid', { selector: 'dt' })).toBeInTheDocument()
+  })
+
+  it('shows no payment rows for an order paid outside the website', async () => {
+    mockApi({ 'GET /me/': { body: SUPPORT }, 'GET /orders/7/': { body: { ...DETAIL, payment_ref: '', paid_at: null } },
+      'GET /lithophane/': { body: page([]) } })
+    renderApp('/orders/7', { token: 't' })
+    await screen.findByRole('heading', { name: 'MST-10003' })
+    expect(screen.queryByText('Payment reference')).not.toBeInTheDocument()
+  })
 })

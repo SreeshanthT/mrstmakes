@@ -1,5 +1,5 @@
 import { fireEvent, screen, within } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { LithophaneUnit, LithophaneUnitDetail } from '../../api/types'
 import { apiError, mockApi, page, type Call } from '../../test/api'
 import { OWNER, PRODUCTION, renderApp, SUPPORT } from '../../test/render'
@@ -204,5 +204,46 @@ describe('lithophane', () => {
     await screen.findByRole('heading', { name: 'LP-0001' })
     expect(screen.queryByRole('region', { name: 'Photo' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Customer approved' })).not.toBeInTheDocument()
+  })
+
+  it('shows a web unit with its settings and the print file', async () => {
+    const WEB: LithophaneUnitDetail = {
+      ...WITH_PHOTO, status: 'approved', source: 'store', approved_at: '2026-12-02T05:00:00Z',
+      params: { crop: [10, 20, 600, 900], brightness: 0.1, contrast: 1.2 },
+      thickness: { min_mm: '0.80', max_mm: '3.00', border_mm: '3.0' },
+      sliced_3mf_url: '/media/lithophane/LP-0001/LP-0001.gcode.3mf?token=old',
+    }
+    let reads = 0
+    mockApi({ 'GET /me/': { body: OWNER }, 'GET /lithophane/21/': () => ({
+      body: reads++ === 0 ? WEB : { ...WEB, sliced_3mf_url: '/media/lithophane/LP-0001/LP-0001.gcode.3mf?token=fresh' },
+    }) })
+    const assign = vi.fn()
+    vi.stubGlobal('location', { ...window.location, assign })
+    const { user } = renderApp('/lithophane/21', { token: 't' })
+    expect(await screen.findByText('Web order', { selector: '.badge' })).toBeInTheDocument()
+    const web = screen.getByRole('region', { name: 'Web order' })
+    expect(within(web).getByText('600 × 900 px from (10, 20)')).toBeInTheDocument()
+    expect(within(web).getByText('0.80 to 3.00 mm, border 3.0 mm')).toBeInTheDocument()
+    expect(within(web).getByText(/LP-0001\.gcode\.3mf/)).toBeInTheDocument()
+    await user.click(within(web).getByRole('button', { name: 'Download print file (.3mf)' }))
+    // a fresh link, read when staff click: the one the page loaded with may have expired
+    await vi.waitFor(() => expect(assign).toHaveBeenCalledWith('/media/lithophane/LP-0001/LP-0001.gcode.3mf?token=fresh'))
+    vi.unstubAllGlobals()
+  })
+
+  it('says when the print file went with the photo', async () => {
+    mockApi({ 'GET /me/': { body: OWNER },
+      'GET /lithophane/21/': { body: { ...WITH_PHOTO, status: 'qc_done', source: 'store', params: {}, thickness: null,
+        sliced_3mf_url: null, photo_deleted_at: '2026-12-20T04:00:00Z' } } })
+    renderApp('/lithophane/21', { token: 't' })
+    expect(await screen.findByText('The print file was deleted with the photo.')).toBeInTheDocument()
+  })
+
+  it('a WhatsApp unit has no web block', async () => {
+    mockApi({ 'GET /me/': { body: OWNER }, 'GET /lithophane/21/': { body: { ...WITH_PHOTO, source: 'whatsapp' } } })
+    renderApp('/lithophane/21', { token: 't' })
+    await screen.findByRole('heading', { name: 'LP-0001' })
+    expect(screen.queryByRole('region', { name: 'Web order' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Web order')).not.toBeInTheDocument()
   })
 })
