@@ -261,10 +261,20 @@ def update_size(*, actor, size_id, **changes) -> LithophaneSize:
 DESIGN_IMAGE_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
 
 
+def _design_image_audit(actor, product, before: dict, reason: str) -> None:
+    after = {"design_image_key": product.design_image_key, "design_image_pending_key": product.design_image_pending_key}
+    audit.log(actor, "update", "catalog_product", product.pk, before, {**after, "reason": reason})
+
+
+def _image_keys(product) -> dict:
+    return {"design_image_key": product.design_image_key, "design_image_pending_key": product.design_image_pending_key}
+
+
 @transaction.atomic
 def start_design_image(*, actor, product_id, content_type) -> tuple:
-    """A new artwork for a design: a fresh key (so a link to the old file never shows the new one), a signed
-    link to PUT it to, and the old file deleted once this commits. Returns (product, upload link)."""
+    """Step 1 of new artwork: a fresh key held as pending and a signed link to PUT the file to. The image shown
+    now stays until confirm_design_image finds the new file (a PUT that never happens loses nothing). A pending
+    upload from before is dropped. Returns (product, upload link)."""
     import secrets
 
     from apps.core import storage
@@ -276,23 +286,42 @@ def start_design_image(*, actor, product_id, content_type) -> tuple:
     product = _locked_product(product_id)
     if not product.is_design:
         raise DomainError("not_a_design", "Mark the product as a ready-made design first.", {"is_design": False})
-    old = product.design_image_key
-    product.design_image_key = (f"catalog/designs/{product.pk}/{secrets.token_hex(8)}."
-                                f"{DESIGN_IMAGE_TYPES[content_type]}")
-    product.save(update_fields=["design_image_key", "updated_at"])
-    if old:
-        transaction.on_commit(lambda: _delete_quietly(old))
-    audit.log(actor, "update", "catalog_product", product.pk, {"design_image": bool(old)},
-              {"design_image": "replaced" if old else "added"})
-    return product, storage.upload_url(product.design_image_key, content_type)
+    before = _image_keys(product)
+    storage.delete_after_commit(product.design_image_pending_key)
+    product.design_image_pending_key = (f"catalog/designs/{product.pk}/{secrets.token_hex(8)}."
+                                        f"{DESIGN_IMAGE_TYPES[content_type]}")
+    product.save(update_fields=["design_image_pending_key", "updated_at"])
+    _design_image_audit(actor, product, before, "upload started")
+    return product, storage.upload_url(product.design_image_pending_key, content_type)
 
 
-def _delete_quietly(key) -> None:
-    import logging
-
+@transaction.atomic
+def confirm_design_image(*, actor, product_id):
+    """Step 2: the uploaded file becomes the design's image and the old one is deleted after commit.
+    409 no_pending_image without step 1, 409 image_missing while the file has not arrived."""
     from apps.core import storage
 
-    try:
-        storage.delete(key)
-    except Exception:  # noqa: BLE001 - an orphaned artwork is not personal data; log it for cleanup
-        logging.getLogger(__name__).warning("Could not delete the old design image %s", key, exc_info=True)
+    product = _locked_product(product_id)
+    if not product.design_image_pending_key:
+        raise DomainError("no_pending_image", "Ask for an upload link first.", {})
+    if not storage.exists(product.design_image_pending_key):
+        raise DomainError("image_missing", "The new artwork has not arrived; upload it again.", {})
+    before = _image_keys(product)
+    storage.delete_after_commit(product.design_image_key)
+    product.design_image_key, product.design_image_pending_key = product.design_image_pending_key, ""
+    product.save(update_fields=["design_image_key", "design_image_pending_key", "updated_at"])
+    _design_image_audit(actor, product, before, "replaced" if before["design_image_key"] else "added")
+    return product
+
+
+def drop_design_image(*, actor, product) -> None:
+    """A product that stops being a design keeps no artwork (called after the edit is saved, same transaction)."""
+    from apps.core import storage
+
+    if not (product.design_image_key or product.design_image_pending_key):
+        return
+    before = _image_keys(product)
+    storage.delete_after_commit(product.design_image_key, product.design_image_pending_key)
+    product.design_image_key = product.design_image_pending_key = ""
+    product.save(update_fields=["design_image_key", "design_image_pending_key", "updated_at"])
+    _design_image_audit(actor, product, before, "no longer a design")

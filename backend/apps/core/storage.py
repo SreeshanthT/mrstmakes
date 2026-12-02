@@ -224,3 +224,11 @@ def size(key) -> int:
 
 def delete(key) -> None:
     get_storage().delete(key)
+
+
+def delete_after_commit(*keys) -> None:
+    """Delete these files once the current transaction commits (a rollback keeps them). Blank keys are skipped."""
+    from django.db import transaction
+
+    for key in {k for k in keys if k}:
+        transaction.on_commit(lambda key=key: delete(key))

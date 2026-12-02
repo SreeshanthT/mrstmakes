@@ -35,6 +35,8 @@ class Product(TimeStamped):
     # database defaults too, so a row written without these columns (an older migration state) still saves
     is_design = models.BooleanField(default=False, db_default=False)
     design_image_key = models.CharField(max_length=300, blank=True, db_default="")  # never returned; links only
+    # an artwork asked for but not confirmed yet: the shown image stays until the new file is really there
+    design_image_pending_key = models.CharField(max_length=300, blank=True, db_default="")
     store_published = models.BooleanField(default=False, db_default=False)
     store_description = models.CharField(max_length=1000, blank=True, db_default="")
 

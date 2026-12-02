@@ -13,7 +13,7 @@ class ProductSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Product
-        exclude = ["deleted_at", "design_image_key"]  # storage keys are never returned
+        exclude = ["deleted_at", "design_image_key", "design_image_pending_key"]  # keys are never returned
         read_only_fields = ["created_at", "updated_at"]
 
     def get_design_image_url(self, product):
@@ -31,9 +31,13 @@ class ProductSerializer(serializers.ModelSerializer):
             raise DomainError("design_not_lithophane", "Only a unit-tracked lithophane can be a ready-made design.",
                               {"is_design": ["Set the category to lithophane and tracking to unit first."]},
                               status_code=400)
-        if (value("store_published") or False) and not is_design:
+        publishing = value("store_published") or False
+        if publishing and not is_design:
             raise DomainError("publish_needs_design", "Only a ready-made design can be shown in the store.",
                               {"store_published": ["Mark it as a design first."]}, status_code=400)
+        if publishing and not (self.instance and self.instance.design_image_key):
+            raise DomainError("publish_needs_image", "Upload the design's artwork before showing it in the store.",
+                              {"store_published": ["Upload the artwork first."]}, status_code=400)
         # a product with parts stays batch-tracked: unit-tracked products (lithophane) have no parts
         if (self.instance is not None and attrs.get("tracking_level") == Product.Tracking.UNIT
                 and self.instance.parts.exists()):
