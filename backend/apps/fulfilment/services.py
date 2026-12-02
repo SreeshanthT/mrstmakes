@@ -403,8 +403,7 @@ def _unit_state(unit) -> dict:
 
 def _delete_after_commit(*keys):
     """Customer images that no key points to any more are removed, so nothing outlives the retention rule."""
-    for key in {k for k in keys if k}:
-        transaction.on_commit(lambda key=key: storage.delete(key))
+    storage.delete_after_commit(*keys)
 
 
 @transaction.atomic

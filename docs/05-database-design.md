@@ -67,6 +67,13 @@ Every table also has `id`, `created_at` and `updated_at` (see conventions). Only
 | reorder_level | integer, default 0 | The dashboard suggests "print N more" when available stock falls below it (N = 2 × reorder level − available, so stock refills to twice the level); 0 turns the alert off |
 | active | boolean | Hidden from new listings when false |
 | deleted_at | timestamptz | Soft delete |
+| is_design | boolean, default false | A ready-made lithophane design (P2.6): the shop's own artwork, sold per lithophane size |
+| design_image_key | text | Storage key of the design's artwork (`catalog/designs/<product id>/<random>.<ext>`); never returned, only short-lived links |
+| design_image_pending_key | text | New artwork asked for but not confirmed yet (`/design-image/confirm/` swaps it in once the file is there) |
+| store_published | boolean, default false | Shown in the store's designs tab; needs artwork |
+| store_description | text (up to 1000) | The line the store shows under the design |
+
+Check constraints: `is_design` only on a `lithophane` product with `unit` tracking; `store_published` only on a design.
 
 **product_part** (P1.8)
 
