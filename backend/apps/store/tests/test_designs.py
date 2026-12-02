@@ -126,3 +126,63 @@ class DesignOrderTests(DesignFixture):
         self.assertEqual(storage.read_bytes(unit.photo_key), b"artwork")
         self.assertEqual(storage.read_bytes(unit.print_file_key), b"print file")
         self.assertTrue(storage.exists(self.design.design_image_key))  # the design keeps its own artwork
+
+
+class DesignQuoteDetailTests(DesignFixture):
+    def test_the_quote_says_which_design_and_holds_no_key_or_consent(self):
+        token = self.design_quote().data["token"]
+        view = self.client.get(f"{QUOTES}{token}/").data
+        self.assertEqual(view["design"], {"id": self.design.pk, "name": "Starry night"})
+        quote = LithophaneQuote.objects.get(token=token)
+        self.assertEqual(set(quote.params), {"design", "thickness"})  # no storage key from the slice
+        self.assertIsNone(quote.consent_at)  # no photo of theirs: checkout records consent for the order
+        photo = self.client.get(f"{QUOTES}{self.quote.token}/").data
+        self.assertIsNone(photo["design"])
+
+    def test_photo_steps_do_not_apply_to_a_design_quote(self):
+        token = self.design_quote().data["token"]
+        for step in ("submit", "upload-links"):
+            with self.subTest(step):
+                res = self.client.post(f"{QUOTES}{token}/{step}/")
+                self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "wrong_status"))
+        self.assertEqual(self.client.post(f"{QUOTES}{token}/accept/").status_code, 200)
+
+    def test_a_failed_copy_leaves_no_file_and_no_quote(self):
+        from pathlib import Path
+        from unittest import mock
+
+        from django.conf import settings
+        real = storage.put_bytes
+
+        def broken(key, data, content_type="application/octet-stream"):
+            if key.endswith(".3mf"):
+                raise OSError("storage hiccup")
+            return real(key, data, content_type)
+        with mock.patch("apps.core.storage.put_bytes", side_effect=broken), self.assertRaises(OSError):
+            self.design_quote()
+        self.assertFalse(LithophaneQuote.objects.filter(design__isnull=False).exists())
+        left = [p for p in (Path(settings.MEDIA_ROOT) / "store" / "quotes").rglob("*.*")] \
+            if (Path(settings.MEDIA_ROOT) / "store" / "quotes").exists() else []
+        self.assertEqual(left, [])
+
+    def test_a_design_taken_off_sale_cannot_be_ordered(self):
+        token = self.design_quote().data["token"]
+        for change in ({"store_published": False}, {"active": False}):
+            with self.subTest(change):
+                Product.objects.filter(pk=self.design.pk).update(**change)
+                res = self.order(quote=token)
+                self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "design_unavailable"))
+                Product.objects.filter(pk=self.design.pk).update(store_published=True, active=True)
+        self.assertEqual(self.order(quote=token).status_code, 201)
+
+    @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+                       STORE_PUBLIC_URL="https://store.example.com")
+    def test_the_confirmation_names_the_design(self):
+        from django.core import mail
+        placed = self.order(quote=self.design_quote().data["token"]).data
+        from apps.sales.payments import fake
+        body = json.dumps(event("payment.captured", placed["razorpay_order_id"], amount=49900)).encode()
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.generic("POST", "/api/v1/hooks/razorpay/", body, content_type="application/json",
+                                HTTP_X_RAZORPAY_EVENT_ID="evt_m", HTTP_X_RAZORPAY_SIGNATURE=fake.sign_webhook(body))
+        self.assertIn("Starry night, 10 x 15 cm", mail.outbox[0].body)

@@ -40,7 +40,7 @@ class PollTests(QuoteFixture):
         self.assertEqual(data["status"], "ready")
         self.assertIsNotNone(data["final_price"])
         self.assertFalse(data["needs_acceptance"])  # within 10 %: accepted already
-        self.assertEqual(set(data), {"token", "status", "size", "est_price", "final_price", "needs_acceptance",
+        self.assertEqual(set(data), {"token", "status", "size", "design", "est_price", "final_price", "needs_acceptance",
                                      "expires_at", "preview_url", "message"})
         self.assertEqual(data["size"], {"id": self.size.pk, "name": "10 x 15 cm"})
         body = str(data)

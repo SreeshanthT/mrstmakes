@@ -107,6 +107,7 @@ class QuoteSerializer(serializers.Serializer):
     token = serializers.UUIDField()
     status = serializers.CharField()
     size = QuoteSizeSerializer()
+    design = QuoteSizeSerializer(allow_null=True)  # {id, name} of a ready-made design, else null
     est_price = serializers.DecimalField(max_digits=12, decimal_places=2, allow_null=True)
     final_price = serializers.DecimalField(max_digits=12, decimal_places=2, allow_null=True)
     needs_acceptance = serializers.BooleanField()

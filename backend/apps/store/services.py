@@ -563,6 +563,7 @@ def quote_view(quote) -> dict:
     return {
         "token": quote.token, "status": quote.status,
         "size": {"id": quote.size_id, "name": quote.size.name},
+        "design": {"id": quote.design_id, "name": quote.design.name} if quote.design_id else None,
         "est_price": quote.est_price, "final_price": quote.final_price if quote.status in (S.READY, S.ORDERED) else None,
         "needs_acceptance": quote.status == S.READY and quote.price_accepted_at is None,
         "expires_at": quote.expires_at,
@@ -889,6 +890,9 @@ def place_store_order(*, quote_token, name, phone, email, address: dict) -> tupl
             if quote.price_accepted_at is None:
                 raise DomainError("price_not_accepted", "Accept the final price before ordering",
                                   {"final_price": str(quote.final_price)})
+            if quote.design_id and not _published_designs().filter(pk=quote.design_id).exists():
+                raise DomainError("design_unavailable", "This design is no longer on sale.",
+                                  {"design": quote.design_id})
             if quote.final_price < 1:  # below Rs 1 no gateway takes it: the size is priced wrong
                 raise DomainError("store_not_configured", "This quote cannot be paid online; please contact us",
                                   {"final_price": str(quote.final_price)})
@@ -995,7 +999,9 @@ def order_confirmation(order) -> dict | None:
     items = []
     for item in order.items.select_related("store_quote__size", "product"):
         size = item.store_quote.size if item.store_quote_id else None
-        items.append({"name": f"Lithophane {size.name}" if size else item.product.name,
+        design = item.store_quote_id and item.store_quote.design_id
+        name = (f"{item.product.name}, {size.name}" if design else f"Lithophane {size.name}") if size else item.product.name
+        items.append({"name": name,
                       "addon": size.addon_name if size else ""})
     context = {
         "name": order.customer.name, "order_no": order.order_no, "items": items, "total": order.total,
@@ -1168,8 +1174,10 @@ def store_designs() -> list:
 def create_design_quote(*, design_id, size_id):
     """A quote for a ready-made design at one size, `ready` at once: the slice's price and print file, and a copy
     of the artwork as its photo, all under the quote's own folder, so ordering, units and retention work as for a
-    photo quote. 404 unless the design is on sale and ready at that size. The caller has checked Turnstile."""
+    photo quote. 404 unless the design is on sale and ready at that size. The caller has checked Turnstile. The
+    files are read before and written outside the database transaction; a failure deletes what was written."""
     import datetime
+    import uuid
 
     from django.db import transaction
     from django.utils import timezone
@@ -1183,20 +1191,26 @@ def create_design_quote(*, design_id, size_id):
     row = _sellable_slices([design.pk]).filter(size_id=size_id).first() if design else None
     if row is None or not row.sliced_3mf_key:
         raise NotFound("This design is not on sale at this size.")
-    now = timezone.now()
-    with transaction.atomic():
-        quote = LithophaneQuote.objects.create(
-            size=row.size, design=design, params={"design": design.pk, **(row.params or {})},
-            est_grams=row.grams, est_minutes=row.minutes, est_price=row.price,
-            final_grams=row.grams, final_minutes=row.minutes, final_price=row.price,
-            status=LithophaneQuote.Status.READY, price_accepted_at=now, consent_at=now,
-            expires_at=now + datetime.timedelta(days=QUOTE_DAYS))
-        folder = f"store/quotes/{quote.token}/checked"
-        ext = design.design_image_key.rsplit(".", 1)[-1].lower()
-        quote.photo_key = storage.put_bytes(f"{folder}/photo.{ext}", storage.read_bytes(design.design_image_key),
-                                            _content_type(f"photo.{ext}"))
-        quote.sliced_3mf_key = storage.put_bytes(f"{folder}/{SLICED_FILE}", storage.read_bytes(row.sliced_3mf_key),
-                                                 THREE_MF)
-        quote.save(update_fields=["photo_key", "sliced_3mf_key", "updated_at"])
-    return quote
-
+    artwork, print_file = storage.read_bytes(design.design_image_key), storage.read_bytes(row.sliced_3mf_key)
+    token = uuid.uuid4()
+    folder = f"store/quotes/{token}/checked"
+    ext = design.design_image_key.rsplit(".", 1)[-1].lower()
+    written = []
+    try:
+        written.append(storage.put_bytes(f"{folder}/photo.{ext}", artwork, _content_type(f"photo.{ext}")))
+        written.append(storage.put_bytes(f"{folder}/{SLICED_FILE}", print_file, THREE_MF))
+        now = timezone.now()
+        with transaction.atomic():
+            # no photo of theirs, so no photo consent is recorded: checkout records it for the order
+            return LithophaneQuote.objects.create(
+                token=token, size=row.size, design=design,
+                params={"design": design.pk, "thickness": (row.params or {}).get("thickness")},
+                est_grams=row.grams, est_minutes=row.minutes, est_price=row.price,
+                final_grams=row.grams, final_minutes=row.minutes, final_price=row.price,
+                status=LithophaneQuote.Status.READY, price_accepted_at=now,
+                photo_key=written[0], sliced_3mf_key=written[1],
+                expires_at=now + datetime.timedelta(days=QUOTE_DAYS))
+    except Exception:
+        for key in written:
+            _delete_quiet(key)
+        raise
