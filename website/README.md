@@ -5,3 +5,13 @@ Open `index.html` in a browser (no server needed). Fonts load from Google Fonts,
 - `index.html`, `style.css`: content and styling (colours come from `assets/colors.css`)
 - `app.js`: bundled three.js scroll experience (source: `src/main.js` in the build project)
 - Placeholders to update: `hello@mrstmakes.com` (contact button) and `instagram.com/mrstmakes` in `index.html`
+
+## Lithophane page (`lithophane/`)
+
+`lithophane/index.html` with `lithophane.css` and `lithophane.js` (no framework, no build): a before/after slider, how it works, the sizes with "from ₹X" and the published designs read live from the store API, a gallery of real prints and an FAQ (with FAQ structured data for search).
+
+- **Settings**, in two `<meta>` tags at the top of `lithophane/index.html`: `msm-api` (the API, e.g. `https://api.mrstmakes.com/api/v1`) and `msm-store` (the store, e.g. `https://store.mrstmakes.com`; every "Order yours" link goes there).
+- The API must allow the website's origin: add it to the backend's `STORE_ALLOWED_ORIGINS` (CORS on `/api/v1/store/` only).
+- **API down or slow (5 s):** the sizes section keeps its static text and button, the designs section stays hidden. New sizes and designs appear by themselves.
+- **Images:** see `lithophane/img/README.md` (the hero's sample picture, and where real print photos go).
+

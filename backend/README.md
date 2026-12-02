@@ -40,7 +40,7 @@ The public store API (`apps/store`, docs/06 "Public store API") needs:
 
 | Variable | Meaning |
 |---|---|
-| `STORE_ALLOWED_ORIGINS` | Comma-separated origins of the store frontend allowed to call `/api/v1/store/` (CORS), e.g. `https://store.mrstmakes.com` |
+| `STORE_ALLOWED_ORIGINS` | Comma-separated origins allowed to call `/api/v1/store/` from a browser (CORS): the store frontend and the website's lithophane page, e.g. `https://store.mrstmakes.com,https://mrstmakes.com` |
 | `TURNSTILE_SECRET` | Cloudflare Turnstile secret key; without it quote and order creation is refused |
 | `TURNSTILE_ALLOW_FAKE` | `1` accepts the token `test-pass` (default on with `DJANGO_DEBUG`), only while `TURNSTILE_SECRET` is empty |
 | `TRUSTED_PROXY_COUNT` | How many proxies in front (nginx, a load balancer) append to `X-Forwarded-For`; default 0 uses `REMOTE_ADDR`. The throttle and the Turnstile check identify the client by it, never by a header the client chose |
