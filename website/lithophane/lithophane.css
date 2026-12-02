@@ -95,3 +95,4 @@ details p{margin-top:var(--space-2)}
 .foot{padding:var(--space-8) 0;font-size:14px;color:var(--muted)}
 
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+.cta-alt{margin-top:var(--space-6);color:#cccccc;font-size:14px}
