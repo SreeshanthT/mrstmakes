@@ -62,6 +62,10 @@ class SliceQuoteTests(QuoteFixture):
                          (self.quote.est_grams, self.quote.est_minutes))
         self.assertEqual(self.quote.final_price, self.price_of(self.quote.est_grams, self.quote.est_minutes))
         self.assertIsNotNone(self.quote.price_accepted_at)
+        size = self.quote.size  # the thickness the model was built with, kept with the quote (#180)
+        self.assertEqual(self.quote.params["thickness"], {"min_mm": str(size.min_thickness_mm),
+                                                          "max_mm": str(size.max_thickness_mm),
+                                                          "border_mm": str(size.border_mm)})
         self.assertAlmostEqual(self.quote.expires_at, timezone.now() + datetime.timedelta(days=7),
                                delta=datetime.timedelta(minutes=1))
         folder = f"store/quotes/{self.quote.token}/checked"

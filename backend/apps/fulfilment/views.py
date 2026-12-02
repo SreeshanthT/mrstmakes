@@ -78,8 +78,6 @@ class LithophaneViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewse
 
     def get_queryset(self):
         qs = super().get_queryset()
-        if self.action != "list":
-            qs = qs.select_related("quote__size")
         params = self.request.query_params
         if params.get("status"):
             qs = qs.filter(status=params["status"])
@@ -96,7 +94,7 @@ class LithophaneViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewse
         return qs
 
     def _answer(self, unit, upload_url=None):
-        unit = LithophaneUnit.objects.select_related("order_item__order", "quote__size").get(pk=unit.pk)
+        unit = LithophaneUnit.objects.select_related("order_item__order").get(pk=unit.pk)
         data = LithophaneUnitDetailSerializer(unit).data
         if upload_url:
             data["upload_url"] = upload_url  # PUT the image here with the same Content-Type

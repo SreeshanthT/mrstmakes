@@ -309,14 +309,22 @@ def _photo_missing(quote) -> DomainError:
                        {"quote": str(quote.token)})
 
 
+def _print_file_key(unit) -> str:
+    return f"lithophane/{unit.unit_code}/{unit.unit_code}.gcode.3mf"
+
+
 def _from_quote(unit, quote, order) -> None:
     if not quote.photo_key:
         raise _photo_missing(quote)
     written = []
+    preview = print_file = ""
     try:
-        written.append(_copy_image(unit, "photo", quote.photo_key))
+        written.append(photo := _copy_image(unit, "photo", quote.photo_key))
         if quote.preview_key:
-            written.append(_copy_image(unit, "preview", quote.preview_key))
+            written.append(preview := _copy_image(unit, "preview", quote.preview_key))
+        if quote.sliced_3mf_key:  # named after the unit: no quote token in its link, and staff see whose it is
+            written.append(print_file := storage.put_bytes(
+                _print_file_key(unit), storage.read_bytes(quote.sliced_3mf_key), "model/3mf"))
     except Exception as exc:
         for key in written:  # no row will point at them: never leave a customer's photo behind
             storage.delete(key)
@@ -329,10 +337,9 @@ def _from_quote(unit, quote, order) -> None:
     unit.consent_at = quote.consent_at or timezone.now()
     unit.approved_at = order.paid_at or timezone.now()
     unit.status = LithophaneUnit.Status.APPROVED
-    unit.photo_key = written[0]
-    unit.preview_key = written[1] if len(written) > 1 else ""
+    unit.photo_key, unit.preview_key, unit.print_file_key = photo, preview, print_file
     unit.save(update_fields=["quote", "params", "size", "consent_at", "approved_at", "status", "photo_key",
-                             "preview_key", "updated_at"])
+                             "preview_key", "print_file_key", "updated_at"])
 
 
 def _hand_over_quote_images(quote) -> None:
@@ -577,14 +584,18 @@ def purge_lithophane_photos(now=None) -> dict:
                 storage.delete(locked.photo_key)
                 if locked.preview_key:
                     storage.delete(locked.preview_key)
+                if locked.print_file_key:
+                    storage.delete(locked.print_file_key)
                 if locked.quote_id:  # also any copy a rolled-back confirm left under this unit code
                     for kind in ("photo", "preview"):
                         for ext in IMAGE_TYPES.values():
                             storage.delete(f"lithophane/{locked.unit_code}/{kind}.{ext}")
-                before = {"photo_key": locked.photo_key, "preview_key": locked.preview_key}
+                    storage.delete(_print_file_key(locked))
+                before = {"photo_key": locked.photo_key, "preview_key": locked.preview_key,
+                          "print_file_key": locked.print_file_key}
                 locked.photo_deleted_at = now
-                locked.preview_key = ""
-                locked.save(update_fields=["photo_deleted_at", "preview_key", "updated_at"])
+                locked.preview_key = locked.print_file_key = ""
+                locked.save(update_fields=["photo_deleted_at", "preview_key", "print_file_key", "updated_at"])
                 if locked.quote_id:
                     from apps.store.models import LithophaneQuote
                     from apps.store.services import delete_quote_files

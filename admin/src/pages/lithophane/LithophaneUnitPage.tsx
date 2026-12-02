@@ -38,7 +38,24 @@ const isHeic = (url: string | null) => !!url && /\.heic$/i.test(url.split('?')[0
 
 /** How a web customer set the panel up: the model and the print file were built from exactly this. */
 function WebSettings({ unit }: { unit: LithophaneUnitDetail }) {
+  const [problem, setProblem] = useState('')
+  const [fetching, setFetching] = useState(false)
   const p = unit.params ?? {}
+
+  // the page's link lasts only minutes: ask for a fresh one when staff actually download
+  async function download() {
+    setProblem('')
+    setFetching(true)
+    try {
+      const fresh = await api.get<LithophaneUnitDetail>(`/lithophane/${unit.id}/`)
+      if (fresh.sliced_3mf_url) window.location.assign(fresh.sliced_3mf_url)
+      else setProblem('The print file is no longer available.')
+    } catch (err) {
+      setProblem(formErrorMessage(err) ?? 'The print file could not be fetched.')
+    } finally {
+      setFetching(false)
+    }
+  }
   const crop = Array.isArray(p.crop) && p.crop.length === 4 ? p.crop : null
   return (
     <section className="panel" aria-label="Web order">
@@ -62,13 +79,22 @@ function WebSettings({ unit }: { unit: LithophaneUnitDetail }) {
       </dl>
       {unit.sliced_3mf_url ? (
         <p>
-          <a className="btn" href={unit.sliced_3mf_url} download={`${unit.unit_code}.gcode.3mf`}>
+          <button type="button" className="btn" disabled={fetching} onClick={() => void download()}>
             Download print file (.3mf)
-          </a>{' '}
-          <span className="muted">Sliced for the A1 with the lithophane profile; open it in Bambu Studio.</span>
+          </button>{' '}
+          <span className="muted">
+            {unit.unit_code}.gcode.3mf, sliced for the A1 with the lithophane profile; open it in Bambu Studio.
+          </span>
         </p>
-      ) : (
+      ) : unit.photo_deleted_at ? (
         <p className="muted">The print file was deleted with the photo.</p>
+      ) : (
+        <p className="muted">No print file for this unit.</p>
+      )}
+      {problem && (
+        <p className="field-error" role="alert">
+          {problem}
+        </p>
       )}
     </section>
   )

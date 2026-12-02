@@ -366,7 +366,7 @@ export interface LithophaneUnitDetail extends LithophaneUnit {
   upload_url?: string
   /** a short-lived link to the sliced print file of a web unit, while it exists (it goes with the photo) */
   sliced_3mf_url?: string | null
-  /** the size's thickness settings the web model was built with; null for WhatsApp units */
+  /** the thickness the web model was built with, recorded when it was sliced; null for WhatsApp units */
   thickness?: { min_mm: string; max_mm: string; border_mm: string } | null
 }
 

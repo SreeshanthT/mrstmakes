@@ -66,6 +66,8 @@ class LithophaneUnit(TimeStamped):
     quote = models.ForeignKey("store.LithophaneQuote", null=True, blank=True, on_delete=models.SET_NULL,
                               related_name="units")
     params = models.JSONField(default=dict, blank=True)
+    # a web unit's own copy of the sliced print file, named after the unit; deleted with the photo
+    print_file_key = models.CharField(max_length=300, blank=True)
 
     class Meta:
         permissions = [("upload_lithophane", "Can upload lithophane photos and previews"),

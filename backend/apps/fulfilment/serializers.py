@@ -122,17 +122,14 @@ class LithophaneUnitDetailSerializer(LithophaneUnitSerializer):
         read_only_fields = fields
 
     def get_sliced_3mf_url(self, unit):
-        """The print file the quote was priced from, while it exists (it goes with the photo)."""
-        key = unit.quote.sliced_3mf_key if unit.quote_id else ""
-        return storage.download_url(key) if key else None
+        """The unit's own copy of the print file the quote was priced from, while it exists (it goes with the
+        photo). Its key is under the unit code: the link never carries the quote token."""
+        return storage.download_url(unit.print_file_key) if unit.print_file_key else None
 
     def get_thickness(self, unit):
-        if not unit.quote_id:
-            return None
-        size = unit.quote.size
-        # strings, like every other decimal in the API
-        return {"min_mm": str(size.min_thickness_mm), "max_mm": str(size.max_thickness_mm),
-                "border_mm": str(size.border_mm)}
+        """The thickness the model was built with, recorded when it was sliced (a size may change later)."""
+        value = (unit.params or {}).get("thickness")
+        return value if isinstance(value, dict) else None
 
     def get_photo_url(self, unit):
         return storage.download_url(unit.photo_key) if self.get_has_photo(unit) else None
