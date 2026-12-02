@@ -70,7 +70,7 @@ export default function OrderStatusPage({ token }: { token: string }) {
 
   const waiting = order && order.payment_status === 'pending' && order.status !== 'cancelled'
   return (
-    <section aria-label="Your order" aria-live="polite">
+    <section aria-label="Your order">
       <h1>{order ? `Order ${order.order_no}` : 'Your order'}</h1>
       {!order && !problem && <p role="status">Loading your order…</p>}
       {waiting && !gaveUp && <p role="status">Confirming your payment with the bank… This usually takes a few seconds.</p>}
@@ -81,7 +81,13 @@ export default function OrderStatusPage({ token }: { token: string }) {
       {order && order.status === 'cancelled' && (
         <p>This order was cancelled{order.payment_status === 'pending' ? ' because it was not paid' : ''}.</p>
       )}
-      {order && order.payment_status !== 'pending' && order.status !== 'cancelled' && (
+      {order && order.payment_status === 'refunded' && (
+        <p>
+          <span className="estimate-label">Refunded</span> {formatPrice(order.total)}. The money goes back the way
+          you paid, usually within a week.
+        </p>
+      )}
+      {order && order.payment_status !== 'pending' && order.payment_status !== 'refunded' && order.status !== 'cancelled' && (
         <>
           <p className="estimate-price">
             <span className="estimate-label">Paid</span> {formatPrice(order.total)}

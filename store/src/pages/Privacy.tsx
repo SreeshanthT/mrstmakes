@@ -11,10 +11,12 @@ export default function Privacy() {
       </p>
       <ul>
         <li>A quote you do not order is deleted, with every file made from it, 7 days after you made it.</li>
-        <li>An unpaid order is cancelled after 24 hours, and its photo is deleted 3 days later.</li>
+        <li>An order not paid within about a day is cancelled, and its photo is deleted 3 days later.</li>
+        <li>A paid order that is cancelled before we make it has its photo deleted straight away.</li>
         <li>
           For an order we deliver, the photo, its preview and the 3D model made from it are deleted once the
-          return window after delivery has passed.
+          return window after delivery has passed (a few days). If a parcel cannot be delivered, they are deleted
+          the same time after it comes back.
         </li>
       </ul>
       <p>We never use your photo for anything else, never show it to anyone else, and never sell it.</p>

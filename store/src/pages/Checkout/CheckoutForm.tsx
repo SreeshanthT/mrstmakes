@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ApiError, errorMessage } from '../../api/client'
 import { orders, type Checkout } from '../../api/orders'
 import { formatPrice } from '../../format'
@@ -6,7 +6,12 @@ import { goTo } from '../../navigate'
 import { pay } from '../../razorpay'
 import { turnstileToken } from '../../turnstile'
 import { saveQuote } from '../Create/quoteSession'
+import { readPlaced, savePlaced } from './checkoutSession'
 import { type CheckoutErrors, type CheckoutValues, EMPTY, STATES, cleanPhone, validate } from './validate'
+
+/** Codes after which this quote cannot be ordered any more: the customer starts again. */
+const DEAD_QUOTE = new Set(['order_cancelled', 'quote_expired', 'quote_not_ready'])
+const FIELD_ORDER: (keyof CheckoutValues)[] = ['name', 'phone', 'email', 'line1', 'line2', 'city', 'state', 'pin', 'consent']
 
 const whatsapp = (): string => (import.meta.env.VITE_WHATSAPP_NUMBER as string | undefined) ?? ''
 
@@ -46,19 +51,31 @@ function serverErrors(err: ApiError): CheckoutErrors {
  * Razorpay's payment window. Paying goes to the order's status page, which waits for Razorpay's word to the
  * shop. Closing the window keeps the order: Pay now opens it again.
  */
-export default function CheckoutForm({ quoteToken, price, sizeName }: {
+export default function CheckoutForm({ quoteToken, price, sizeName, onStartAgain }: {
   quoteToken: string
   price: string
   sizeName: string
+  onStartAgain?: () => void
 }) {
-  const [values, setValues] = useState<CheckoutValues>(EMPTY)
+  // an order placed in this tab before a reload: offer to pay it, never ask for the details again
+  const [saved] = useState(() => readPlaced(quoteToken))
+  const [values, setValues] = useState<CheckoutValues>(saved?.values ?? EMPTY)
   const [errors, setErrors] = useState<CheckoutErrors>({})
   const [step, setStep] = useState<Step>('idle')
-  const [problem, setProblem] = useState<string | null>(null)
+  const [problem, setProblem] = useState<string | null>(saved ? 'Your order is saved; pay when you are ready.' : null)
   const [contactUs, setContactUs] = useState(false)
-  const [placed, setPlaced] = useState<Checkout | null>(null)
-  const [unpaid, setUnpaid] = useState(false)
+  const [deadQuote, setDeadQuote] = useState(false)
+  const [placed, setPlaced] = useState<Checkout | null>(saved?.checkout ?? null)
+  const [unpaid, setUnpaid] = useState(Boolean(saved))
   const box = useRef<HTMLDivElement>(null)
+  const form = useRef<HTMLFormElement>(null)
+  const [focusFirstError, setFocusFirstError] = useState(0)
+
+  useEffect(() => {
+    if (!focusFirstError) return
+    const first = FIELD_ORDER.find((f) => errors[f])
+    if (first) form.current?.querySelector<HTMLElement>(`#checkout-${first}`)?.focus()
+  }, [focusFirstError, errors])
 
   const set = (field: keyof CheckoutValues) => (value: string | boolean) => {
     setValues((v) => ({ ...v, [field]: value }))
@@ -79,6 +96,7 @@ export default function CheckoutForm({ quoteToken, price, sizeName }: {
     const outcome = await pay(checkout, `Lithophane ${sizeName}`)
     if (outcome === 'paid') {
       saveQuote(null)
+      savePlaced(null)
       goTo(`/orders/${checkout.public_token}`)
       return
     }
@@ -92,9 +110,14 @@ export default function CheckoutForm({ quoteToken, price, sizeName }: {
     event.preventDefault()
     setProblem(null)
     setContactUs(false)
+    setDeadQuote(false)
     const found = validate(values)
     setErrors(found)
-    if (Object.keys(found).length > 0) return
+    if (Object.keys(found).length > 0) {
+      setProblem('Please check the highlighted details.')
+      setFocusFirstError((n) => n + 1)
+      return
+    }
     try {
       setStep('checking')
       const turnstile = await turnstileToken(box.current)
@@ -110,18 +133,24 @@ export default function CheckoutForm({ quoteToken, price, sizeName }: {
         turnstile_token: turnstile,
       })
       setPlaced(checkout)
+      savePlaced({ quoteToken, checkout, values })
       await openPayment(checkout)
     } catch (err) {
       if (err instanceof ApiError && err.code === 'already_paid') {
         const token = (err.fields as { public_token?: string }).public_token
         if (token) {
           saveQuote(null)
+          savePlaced(null)
           goTo(`/orders/${token}`)
           return
         }
       }
       if (err instanceof ApiError && err.code === 'order_exists') setContactUs(true)
-      if (err instanceof ApiError && err.status === 400) setErrors(serverErrors(err))
+      if (err instanceof ApiError && DEAD_QUOTE.has(err.code)) setDeadQuote(true)
+      if (err instanceof ApiError && err.status === 400) {
+        setErrors(serverErrors(err))
+        setFocusFirstError((n) => n + 1)
+      }
       setProblem(err instanceof ApiError || !(err instanceof Error) ? errorMessage(err) : err.message)
     } finally {
       setStep('idle')
@@ -132,6 +161,21 @@ export default function CheckoutForm({ quoteToken, price, sizeName }: {
     if (!placed) return
     setProblem(null)
     try {
+      // paid meanwhile (a UPI request approved after the window closed), or cancelled: never open it again
+      setStep('checking')
+      const now = await orders.get(placed.public_token)
+      if (now.payment_status !== 'pending') {
+        saveQuote(null)
+        savePlaced(null)
+        goTo(`/orders/${placed.public_token}`)
+        return
+      }
+      if (now.status === 'cancelled') {
+        savePlaced(null)
+        setDeadQuote(true)
+        setProblem('This order was cancelled because it was not paid in time. Please start a new quote.')
+        return
+      }
       await openPayment(placed)
     } catch (err) {
       setProblem(err instanceof Error ? err.message : errorMessage(err))
@@ -158,14 +202,25 @@ export default function CheckoutForm({ quoteToken, price, sizeName }: {
     </div>
   )
 
+  const startAgain = deadQuote && onStartAgain && (
+    <button type="button" className="btn btn-secondary" onClick={() => {
+      savePlaced(null)
+      onStartAgain()
+    }}>
+      Start a new quote
+    </button>
+  )
+
   if (unpaid && placed) {
     return (
       <section className="checkout" aria-label="Payment">
         <p>Order <strong>{placed.order_no}</strong>: {formatPrice(placed.total)}</p>
         {problem && <p className="problem" role="alert">{problem}</p>}
-        <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void payAgain()}>
-          Pay now
-        </button>
+        {deadQuote ? startAgain : (
+          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void payAgain()}>
+            Pay now
+          </button>
+        )}
         {busy && <p role="status">{STEP_TEXT[step]}</p>}
         <p className="muted">An unpaid order is cancelled after 24 hours.</p>
       </section>
@@ -173,7 +228,7 @@ export default function CheckoutForm({ quoteToken, price, sizeName }: {
   }
 
   return (
-    <form className="checkout" aria-label="Checkout" noValidate onSubmit={(e) => void submit(e)}>
+    <form ref={form} className="checkout" aria-label="Checkout" noValidate onSubmit={(e) => void submit(e)}>
       <h3>Where should we send it?</h3>
       {field('name', 'Full name', { autoComplete: 'name', maxLength: 120 })}
       {field('phone', 'Mobile number', { autoComplete: 'tel', inputMode: 'tel', maxLength: 20 })}
@@ -193,7 +248,8 @@ export default function CheckoutForm({ quoteToken, price, sizeName }: {
       </div>
       {field('pin', 'PIN code', { autoComplete: 'postal-code', inputMode: 'numeric', maxLength: 6 })}
       <label className="consent">
-        <input type="checkbox" checked={values.consent} onChange={(e) => set('consent')(e.target.checked)}
+        <input id="checkout-consent" type="checkbox" checked={values.consent}
+          onChange={(e) => set('consent')(e.target.checked)} aria-invalid={errors.consent ? true : undefined}
           aria-describedby={errors.consent ? 'checkout-consent-error' : undefined} disabled={busy} />
         <span>
           You may use my photo to make this lithophane. It is deleted after delivery and the return window
@@ -207,6 +263,7 @@ export default function CheckoutForm({ quoteToken, price, sizeName }: {
       </button>
       {busy && <p role="status">{STEP_TEXT[step]}</p>}
       {problem && <p className="problem" role="alert">{problem}</p>}
+      {startAgain}
       {contactUs && number && (
         <a className="btn btn-secondary" href={`https://wa.me/${number}?text=${encodeURIComponent(`Lithophane order, quote ${quoteToken}`)}`}>
           Message us on WhatsApp

@@ -41,11 +41,16 @@ function loadScript(): Promise<NonNullable<Window['Razorpay']>> {
   return loading
 }
 
-/** Open the payment window for a placed order; resolves once the customer pays, closes it, or it fails. */
+/**
+ * Open the payment window for a placed order. Resolves `paid` when Razorpay reports a payment, else once the
+ * window is closed: `failed` if an attempt failed in it, `dismissed` if none did. A failed attempt does not end
+ * it: Razorpay keeps the window open so the customer can try another way.
+ */
 export async function pay(checkout: Checkout, description: string): Promise<PaymentOutcome> {
   const Razorpay = await loadScript()
   return new Promise((resolve) => {
     let settled = false
+    let attemptFailed = false
     const finish = (outcome: PaymentOutcome) => {
       if (!settled) {
         settled = true
@@ -64,9 +69,11 @@ export async function pay(checkout: Checkout, description: string): Promise<Paym
       timeout: PAYMENT_TIMEOUT_S,
       theme: { color: '#1f1f1f' },
       handler: () => finish('paid'),
-      modal: { ondismiss: () => finish('dismissed'), escape: true },
+      modal: { ondismiss: () => finish(attemptFailed ? 'failed' : 'dismissed'), escape: true },
     })
-    window_.on('payment.failed', () => finish('failed'))
+    window_.on('payment.failed', () => {
+      attemptFailed = true // the window stays open: another try may still pay
+    })
     window_.open()
   })
 }

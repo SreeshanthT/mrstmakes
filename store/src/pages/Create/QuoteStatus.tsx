@@ -58,7 +58,7 @@ export default function QuoteStatus({ token, onStartAgain }: { token: string; on
 
   const number = whatsapp()
   return (
-    <section className="quote" aria-label="Your quote" aria-live="polite">
+    <section className="quote" aria-label="Your quote">
       {!quote && !problem && <p role="status">Checking your quote…</p>}
       {quote && (quote.status === 'slicing' || quote.status === 'awaiting_upload') && (
         <p role="status">
@@ -81,7 +81,8 @@ export default function QuoteStatus({ token, onStartAgain }: { token: string; on
               </button>
             </div>
           ) : (
-            <CheckoutForm quoteToken={token} price={quote.final_price} sizeName={quote.size.name} />
+            <CheckoutForm quoteToken={token} price={quote.final_price} sizeName={quote.size.name}
+              onStartAgain={onStartAgain} />
           )}
         </>
       )}
