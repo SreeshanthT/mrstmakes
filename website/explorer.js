@@ -19,7 +19,7 @@
     ,{ title: 'Gifts: lithophane art', eyebrow: 'Category 05 · Gifts',
       text: 'Upload a photo and we turn it into a lithophane: a thin 3D print that reveals your picture when light shines through it. See it lit in 3D and get the price before you order. Made one at a time, as a gift that is personal.',
       chips: ['Photo lithophanes', 'Wedding & anniversary', 'Family portraits', 'Pet portraits', 'Night-light frames', 'Name & date gifts'],
-      cta: { label: 'Make yours', href: 'lithophane/' },
+      cta: { label: 'Make yours', href: 'lithophane/index.html' }, // the file, so it opens from disk too
       art: '<path fill-rule="evenodd" d="M36 24 h128 a6 6 0 0 1 6 6 v138 a6 6 0 0 1 -6 6 h-128 a6 6 0 0 1 -6 -6 v-138 a6 6 0 0 1 6 -6 z M46 36 h108 v114 h-108 z"/><circle cx="122" cy="74" r="14"/><path d="M46 150 L80 100 L104 134 L124 110 L154 150 Z"/>' }
   ];
   var BANDS = 12;
