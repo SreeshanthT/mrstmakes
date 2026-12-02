@@ -142,6 +142,7 @@ At **0.4 mm per pixel** (the nozzle width, so no printable detail is lost in pra
 
 - **The image:** a separate Celery worker image. It holds the backend code and the slicer and listens on its own `slicer` queue with concurrency 1.
 - **The rest:** the web app and the default worker stay small, and only this worker needs the large image and RAM.
+- **Built as:** the `worker` target of `slicer/Dockerfile` (`docker build --build-context backend=backend --target worker -t msm-slicer-worker slicer/`); `docker-compose.yml` runs it as the `slicer` service. The default target is still the plain CLI.
 - **Development:** without a broker the slice runs inline, as planned in #164.
 
 ## Print time note

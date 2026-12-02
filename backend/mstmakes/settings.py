@@ -15,6 +15,7 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.admin",
+    "django.contrib.staticfiles",  # Django admin CSS/JS: runserver serves it, collectstatic for nginx
     "rest_framework",
     "rest_framework.authtoken",
     "corsheaders",
@@ -76,6 +77,8 @@ TIME_ZONE = "Asia/Kolkata"  # shown in IST; stored in UTC
 USE_TZ = True
 
 STATIC_URL = "static/"
+# `collectstatic` target (Django admin CSS/JS); nginx serves it in docker-compose.yml.
+STATIC_ROOT = os.environ.get("STATIC_ROOT", str(BASE_DIR / "staticfiles"))
 
 # File storage (apps/core/storage.py): S3 when AWS_STORAGE_BUCKET is set, else MEDIA_ROOT.
 MEDIA_ROOT = os.environ.get("MEDIA_ROOT", str(BASE_DIR / "media"))

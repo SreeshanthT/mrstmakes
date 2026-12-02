@@ -1,7 +1,7 @@
 # OrcaSlicer CLI, headless, for slicing lithophane quotes (spike, issue #152).
 # Build:  docker build -t msm-slicer slicer/
 # Slice:  see slicer/README.md
-FROM ubuntu:24.04
+FROM ubuntu:24.04 AS slicer
 
 ARG ORCA_VERSION=2.4.2
 ARG ORCA_SHA256=d12fb8c8eac1aecd2dfb6377acd48f994f8fa439ed5292fa532dd82880f029fd
@@ -32,3 +32,23 @@ COPY flatten_profiles.py /opt/flatten_profiles.py
 
 WORKDIR /work
 ENTRYPOINT ["/opt/orca/AppRun"]
+
+# Celery worker for the `slicer` queue (store quote and design slices), used by docker-compose.yml:
+#   docker build --build-context backend=backend --target worker -t msm-slicer-worker slicer/
+# Needs BuildKit (the default builder): it skips this stage for the default target.
+FROM slicer AS worker
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
+WORKDIR /app
+COPY --from=backend requirements.txt .
+# packaging: Celery imports it but does not declare it (python:3.13-slim happens to ship it)
+RUN python3 -m venv /venv && /venv/bin/pip install -r requirements.txt packaging
+# Only the code: never the local db.sqlite3, media/ or bridge.toml.
+COPY --from=backend manage.py .
+COPY --from=backend mstmakes/ mstmakes/
+COPY --from=backend apps/ apps/
+ENV PATH=/venv/bin:$PATH SLICER_BIN=/opt/orca/AppRun SLICER_PROFILES_DIR=/opt/profiles MEDIA_ROOT=/data/media
+ENTRYPOINT []
+CMD ["celery", "-A", "mstmakes", "worker", "-Q", "slicer", "--concurrency", "1", "-l", "info"]
+
+# Default target: the plain slicer CLI, so `docker build -t msm-slicer slicer/` works as before.
+FROM slicer AS cli

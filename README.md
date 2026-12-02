@@ -103,6 +103,29 @@ npm run dev        # http://localhost:5173
 npm test
 ```
 
+## Run everything with Docker
+
+[docker-compose.yml](docker-compose.yml) runs the whole stack on one machine: PostgreSQL, Redis, the API (gunicorn), the Celery worker and scheduler, the slicer worker (OrcaSlicer), and nginx serving the website, the admin panel and the store. Needs Docker with Compose v2.17 or newer.
+
+```bash
+cp .env.example .env            # optional: every setting has a local default
+docker compose up -d --build    # first build takes a few minutes (Node builds, OrcaSlicer download)
+docker compose exec api python manage.py createsuperuser
+docker compose exec api python manage.py create_bridge shop-pc   # token for the printer bridge
+```
+
+| Address | What |
+|---|---|
+| http://localhost:8080 | Website and lithophane page |
+| http://localhost:8081 | Admin panel; Django admin at `/admin/` |
+| http://localhost:8082 | Store |
+
+- Each address also serves the API at `/api/v1`. Run the printer bridge on the host with `api_url = "http://127.0.0.1:8081/api/v1"`.
+- The stack has its own database and file store (Docker volumes `pgdata` and `media`). It does not use `backend/db.sqlite3` or `backend/media/`.
+- `DJANGO_DEBUG=1` (the default) uses the fake payment gateway, the fake carrier and the fake Turnstile token, and prints emails to the log (`docker compose logs worker`). Change the ports and secrets in `.env`.
+- `migrate` runs at every start, before the API and the workers.
+- `docker compose down` stops everything; `docker compose down -v` also deletes the data.
+
 ## Working in this repo
 
 - Branch from `dev`, open a pull request to `dev`; `scripts/ci.sh` checks the backend and the admin panel on every push.

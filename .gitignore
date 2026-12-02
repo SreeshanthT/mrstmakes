@@ -19,3 +19,6 @@ printer-bridge/bridge.toml
 
 # Slicer spike: sliced samples (large)
 slicer/out/
+
+# Django collectstatic output
+backend/staticfiles/
