@@ -385,3 +385,48 @@ a.btn {
 .prose li {
   margin-bottom: var(--space-2);
 }
+
+/* Ready-made designs */
+.shell-nav {
+  display: flex;
+  gap: var(--space-4);
+  margin-left: auto;
+}
+
+.designs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+  gap: var(--space-4);
+  list-style: none;
+  padding: 0;
+}
+
+.design-pick {
+  display: grid;
+  gap: var(--space-1);
+  width: 100%;
+  padding: var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-100);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.design-pick img,
+.design-art {
+  width: 100%;
+  height: auto;
+  border-radius: var(--radius-sm);
+}
+
+.size-choice {
+  display: grid;
+  gap: var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: var(--space-4);
+}
+

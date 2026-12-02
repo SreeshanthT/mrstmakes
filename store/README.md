@@ -9,7 +9,7 @@ cd backend && python manage.py runserver      # the API on :8000
 cd store && npm install && npm run dev        # the store on http://localhost:5174
 ```
 
-In development Vite forwards `/api` and `/media` to Django, so the browser sees one origin and needs no CORS. In production the store is static files, **served with a fallback to `index.html` for every path** (as Vite's dev server does): the order page `/orders/<token>` (the link in the confirmation email) and `/privacy` are pages of the app, not files. When the API is on another origin, set `VITE_API_BASE` (for example `https://api.mrstmakes.com/api/v1`) at build time and list the store's origin in the backend's `STORE_ALLOWED_ORIGINS`.
+In development Vite forwards `/api` and `/media` to Django, so the browser sees one origin and needs no CORS. In production the store is static files, **served with a fallback to `index.html` for every path** (as Vite's dev server does): the order page `/orders/<token>` (the link in the confirmation email), `/designs` and `/privacy` are pages of the app, not files. The bucket's CORS rule must also allow `GET` from the store's origins: the designs page reads the artwork in the browser to build its 3D preview (without it, the plain picture is shown). When the API is on another origin, set `VITE_API_BASE` (for example `https://api.mrstmakes.com/api/v1`) at build time and list the store's origin in the backend's `STORE_ALLOWED_ORIGINS`.
 
 Settings, read at build time:
 
@@ -41,4 +41,5 @@ Colours, fonts and spacing come from `branding/colors.css`.
 | `src/razorpay.ts` | Razorpay Checkout: loads `checkout.js` once, 15-minute window, resolves `paid` from the handler, else on close `failed` (an attempt failed) or `dismissed` |
 | `src/pages/OrderStatus/` | The order page: checks every 3 s while unpaid (Razorpay's word may still be on its way), up to 10 minutes |
 | `src/pages/Privacy.tsx` | Privacy and terms (photo use and deletion, payment) |
+| `src/pages/Designs/`, `src/api/designs.ts` | **Shop designs** (`/designs`): the ready-made designs on sale (`GET /store/designs/`), each with its sizes and prices, a live backlit preview (`DesignPreview`: the artwork fetched, centre-cropped like the server, `heightmap/crop.ts`, through the same worker) and **Order** (a design quote, ready at once, then the usual checkout) |
 | `src/test/` | Vitest setup and a `fetch` stub (`mockApi`) |

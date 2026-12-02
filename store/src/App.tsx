@@ -6,6 +6,7 @@ import CreatePage from './pages/Create/CreatePage'
 import QuoteStatus from './pages/Create/QuoteStatus'
 import { readSavedQuote, saveQuote } from './pages/Create/quoteSession'
 import { orderToken, usePath } from './navigate'
+import DesignsPage from './pages/Designs/DesignsPage'
 import OrderStatusPage from './pages/OrderStatus/OrderStatusPage'
 import Privacy from './pages/Privacy'
 import { useApi } from './useApi'
@@ -17,6 +18,7 @@ export default function App() {
   let page = <Shop />
   if (token) page = <OrderStatusPage token={token} />
   else if (path.replace(/\/+$/, '') === '/privacy') page = <Privacy />
+  else if (path.replace(/\/+$/, '') === '/designs') page = <DesignsPage />
   return (
     <div className="shell">
       <header className="shell-header">
@@ -24,6 +26,10 @@ export default function App() {
           Mr. ST Makes
         </a>
         <span className="tagline">Lithophane photo gifts</span>
+        <nav className="shell-nav" aria-label="Shop">
+          <a href="/">Your photo</a>
+          <a href="/designs">Shop designs</a>
+        </nav>
       </header>
       <main className="shell-main">{page}</main>
       <footer className="shell-footer">
