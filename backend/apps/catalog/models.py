@@ -32,10 +32,11 @@ class Product(TimeStamped):
     active = models.BooleanField(default=True)
     deleted_at = models.DateTimeField(null=True, blank=True)
     # a ready-made lithophane design (docs/05 "Ready-made designs"): its artwork, and whether the store shows it
-    is_design = models.BooleanField(default=False)
-    design_image_key = models.CharField(max_length=300, blank=True)  # never returned; links only
-    store_published = models.BooleanField(default=False)
-    store_description = models.CharField(max_length=1000, blank=True)
+    # database defaults too, so a row written without these columns (an older migration state) still saves
+    is_design = models.BooleanField(default=False, db_default=False)
+    design_image_key = models.CharField(max_length=300, blank=True, db_default="")  # never returned; links only
+    store_published = models.BooleanField(default=False, db_default=False)
+    store_description = models.CharField(max_length=1000, blank=True, db_default="")
 
     class Meta:
         constraints = [
