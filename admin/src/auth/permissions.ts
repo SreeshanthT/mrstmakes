@@ -10,6 +10,7 @@ export const PERM = {
   viewCosts: 'core.view_costs',
   viewProducts: 'catalog.view_product',
   addProduct: 'catalog.add_product',
+  changeProduct: 'catalog.change_product',
   viewParts: 'catalog.view_productpart',
   addPart: 'catalog.add_productpart',
   changePart: 'catalog.change_productpart',
