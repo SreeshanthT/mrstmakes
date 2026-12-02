@@ -9,3 +9,6 @@ afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
 })
+
+// jsdom has no scrolling; page changes call it
+window.scrollTo = () => {}

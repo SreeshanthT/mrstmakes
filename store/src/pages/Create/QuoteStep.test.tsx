@@ -91,7 +91,7 @@ describe('quote step', () => {
     }))
     const user = await continueWithConsent()
     await user.click(await screen.findByRole('button', { name: 'Accept ₹499' }))
-    expect(await screen.findByText(/Price confirmed/)).toBeInTheDocument()
+    expect(await screen.findByRole('form', { name: 'Checkout' })).toBeInTheDocument() // accepted: checkout opens
     expect(calls.some((c) => c.path.endsWith('/accept/'))).toBe(true)
   })
 

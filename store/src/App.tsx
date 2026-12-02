@@ -5,17 +5,18 @@ import { cm, formatPrice } from './format'
 import CreatePage from './pages/Create/CreatePage'
 import QuoteStatus from './pages/Create/QuoteStatus'
 import { readSavedQuote, saveQuote } from './pages/Create/quoteSession'
+import { orderToken, usePath } from './navigate'
+import OrderStatusPage from './pages/OrderStatus/OrderStatusPage'
+import Privacy from './pages/Privacy'
 import { useApi } from './useApi'
 
-/** The store shell: brand header, the sizes from the API (the photo builder comes next), footer. */
+/** The store shell: brand header, the page for the path, footer. */
 export default function App() {
-  const { data, error, loading, reload } = useApi((signal) =>
-    api.get<LithophaneOptions>('/store/lithophane/options/', { signal }),
-  )
-  const [chosen, setChosen] = useState<SizeOption | null>(null)
-  // a quote from before a reload: show where it is first
-  const [resume, setResume] = useState(readSavedQuote)
-
+  const path = usePath()
+  const token = orderToken(path)
+  let page = <Shop />
+  if (token) page = <OrderStatusPage token={token} />
+  else if (path.replace(/\/+$/, '') === '/privacy') page = <Privacy />
   return (
     <div className="shell">
       <header className="shell-header">
@@ -24,7 +25,25 @@ export default function App() {
         </a>
         <span className="tagline">Lithophane photo gifts</span>
       </header>
-      <main className="shell-main">
+      <main className="shell-main">{page}</main>
+      <footer className="shell-footer">
+        © Mr. ST Makes, Kerala · <a href="/privacy">Privacy and terms</a>
+      </footer>
+    </div>
+  )
+}
+
+/** The shop: the sizes from the API, then the photo builder, quote and checkout. */
+function Shop() {
+  const { data, error, loading, reload } = useApi((signal) =>
+    api.get<LithophaneOptions>('/store/lithophane/options/', { signal }),
+  )
+  const [chosen, setChosen] = useState<SizeOption | null>(null)
+  // a quote from before a reload: show where it is first
+  const [resume, setResume] = useState(readSavedQuote)
+
+  return (
+    <>
         {resume ? (
           <section aria-label="Your quote so far">
             <h2>Your lithophane quote</h2>
@@ -78,8 +97,6 @@ export default function App() {
         {data && <p className="muted">Ready to ship in about {data.turnaround_days} days after payment.</p>}
           </>
         )}
-      </main>
-      <footer className="shell-footer">© Mr. ST Makes, Kerala</footer>
-    </div>
+    </>
   )
 }

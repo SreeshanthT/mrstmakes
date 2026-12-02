@@ -339,3 +339,49 @@ a.btn {
   display: inline-block;
 }
 
+
+/* Checkout form */
+.checkout {
+  display: grid;
+  gap: var(--space-4);
+  max-width: 32rem;
+}
+
+.field {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.field label {
+  font-weight: 600;
+}
+
+.field input,
+.field select {
+  font: inherit;
+  padding: var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-100);
+  color: var(--ink-200);
+}
+
+.field input[aria-invalid='true'],
+.field select[aria-invalid='true'] {
+  border-color: var(--error);
+}
+
+.field-error {
+  margin: 0;
+  color: var(--error);
+  font-size: 0.9rem;
+}
+
+/* Text pages: privacy and terms */
+.prose {
+  max-width: 40rem;
+}
+
+.prose li {
+  margin-bottom: var(--space-2);
+}
