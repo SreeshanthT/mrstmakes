@@ -7,6 +7,8 @@ export interface Quote {
   token: string
   status: QuoteStatusName
   size: { id: number; name: string }
+  /** a ready-made design (no photo), else null */
+  design?: { id: number; name: string } | null
   est_price: string | null
   final_price: string | null
   needs_acceptance: boolean

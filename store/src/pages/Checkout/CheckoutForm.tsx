@@ -51,11 +51,13 @@ function serverErrors(err: ApiError): CheckoutErrors {
  * Razorpay's payment window. Paying goes to the order's status page, which waits for Razorpay's word to the
  * shop. Closing the window keeps the order: Pay now opens it again.
  */
-export default function CheckoutForm({ quoteToken, price, sizeName, onStartAgain }: {
+export default function CheckoutForm({ quoteToken, price, sizeName, onStartAgain, design = null }: {
   quoteToken: string
   price: string
   sizeName: string
   onStartAgain?: () => void
+  /** a ready-made design: there is no photo of theirs, so the consent is to the terms only */
+  design?: string | null
 }) {
   // an order placed in this tab before a reload: offer to pay it, never ask for the details again
   const [saved] = useState(() => readPlaced(quoteToken))
@@ -251,12 +253,23 @@ export default function CheckoutForm({ quoteToken, price, sizeName, onStartAgain
         <input id="checkout-consent" type="checkbox" checked={values.consent}
           onChange={(e) => set('consent')(e.target.checked)} aria-invalid={errors.consent ? true : undefined}
           aria-describedby={errors.consent ? 'checkout-consent-error' : undefined} disabled={busy} />
-        <span>
-          You may use my photo to make this lithophane. It is deleted after delivery and the return window
-          (<a href="/privacy" target="_blank" rel="noopener">privacy note</a>).
-        </span>
+        {design ? (
+          <span>
+            I agree to the <a href="/privacy" target="_blank" rel="noopener">privacy note and terms</a> for this
+            order.
+          </span>
+        ) : (
+          <span>
+            You may use my photo to make this lithophane. It is deleted after delivery and the return window
+            (<a href="/privacy" target="_blank" rel="noopener">privacy note</a>).
+          </span>
+        )}
       </label>
-      {errors.consent && <p id="checkout-consent-error" className="field-error">{errors.consent}</p>}
+      {errors.consent && (
+        <p id="checkout-consent-error" className="field-error">
+          {design ? 'Please agree to the terms to order.' : errors.consent}
+        </p>
+      )}
       <div ref={box} className="turnstile" />
       <button type="submit" className="btn btn-primary" disabled={busy}>
         Pay {formatPrice(price)}
