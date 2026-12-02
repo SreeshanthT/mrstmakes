@@ -4,7 +4,7 @@ Thank you! We have your payment for order {{ order_no }}.
 
 {% for item in items %}- {{ item.name }}{% if item.addon %} with {{ item.addon }}{% endif %}
 {% endfor %}
-Amount paid: Rs {{ total }} (GST included)
+Amount paid: Rs {{ total }}
 We will dispatch it in about {{ turnaround_days }} working days.
 
 Follow your order here:

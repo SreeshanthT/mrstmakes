@@ -1,0 +1,97 @@
+/* The lithophane landing page. Colours, fonts and spacing come from ../assets/colors.css. */
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{font-family:var(--font-sans);background:var(--surface-100);color:var(--ink-200);line-height:1.6;-webkit-font-smoothing:antialiased}
+img{max-width:100%;height:auto;display:block}
+a{color:inherit}
+.wrap{max-width:1160px;margin:0 auto;padding:0 24px}
+.narrow{max-width:760px}
+.visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+:focus-visible{outline:2px solid var(--focus);outline-offset:3px}
+.hero :focus-visible,.cta :focus-visible,.nav :focus-visible{outline-color:#fff}
+
+/* nav */
+.nav{position:sticky;top:0;z-index:20;display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:64px;padding:0 20px;color:#fff;background:var(--surface-inverse)}
+.nav a{text-decoration:none}
+.brand img{height:56px;width:auto}
+.nav nav{display:flex;flex-wrap:wrap;gap:4px}
+.nav nav a{font-size:12px;letter-spacing:.16em;text-transform:uppercase;font-weight:500;padding:10px 12px;border-radius:var(--radius-md)}
+.nav nav a:hover{background:rgba(255,255,255,.14)}
+.nav .nav-cta{background:#fff;color:#000}
+.nav .nav-cta:hover{background:#e8e8e8}
+@media(max-width:640px){.nav nav a:not(.nav-cta){display:none}}
+
+/* type */
+.eyebrow{font-size:12px;letter-spacing:.3em;text-transform:uppercase;color:var(--muted);margin-bottom:var(--space-2)}
+h1,.big,h3{font-family:var(--font-serif);color:var(--ink-100);line-height:1.1}
+h1{font-size:clamp(40px,6vw,72px);margin-bottom:var(--space-4)}
+.big{font-size:clamp(30px,4vw,48px);margin-bottom:var(--space-8)}
+h3{font-size:22px;margin:var(--space-2) 0}
+.lead{font-size:18px;max-width:34em;margin-bottom:var(--space-6)}
+.note{font-size:14px;color:var(--muted)}
+
+/* buttons */
+/* the main page's button (../style.css) */
+.btn{display:inline-block;text-decoration:none;font-size:13px;font-weight:600;letter-spacing:.18em;text-transform:uppercase;padding:16px 28px;border-radius:var(--radius-md);background:var(--surface-inverse);color:var(--ink-inverse);border:1px solid var(--ink-100);transition:transform .25s}
+.btn:hover{transform:translateY(-3px)}
+.btn-light{background:#fff;color:#000;border-color:#fff}
+@media(prefers-reduced-motion:reduce){.btn:hover{transform:none}}
+
+/* sections */
+section{padding:var(--space-24) 0}
+.light{background:var(--surface-200)}
+
+/* hero: dark band, the panel glows on it */
+.hero{background:radial-gradient(ellipse at 70% 40%,#2b2218 0%,#000 65%);color:#ddd;padding:var(--space-16) 0}
+.hero h1{color:#fff}
+.hero .eyebrow,.hero .note{color:#a8a8a8}
+.hero-grid{display:grid;grid-template-columns:1.1fr .9fr;gap:var(--space-12);align-items:center}
+@media(max-width:860px){.hero-grid{grid-template-columns:1fr}}
+
+/* before/after: the same picture as a white relief and as the warm lit print */
+.compare{margin:0}
+.compare-frame{position:relative;aspect-ratio:3/4;max-width:420px;margin:0 auto;border-radius:var(--radius-lg);overflow:hidden;box-shadow:0 30px 80px rgba(255,170,80,.18)}
+.compare-frame img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.compare-unlit{filter:grayscale(1) contrast(.28) brightness(1.55)}
+.compare-lit{position:absolute;inset:0;clip-path:inset(0 calc(100% - var(--reveal)) 0 0)}
+.compare-lit img{filter:sepia(.75) saturate(1.6) contrast(1.15) brightness(1.05)}
+.compare-lit::after{content:"";position:absolute;top:0;bottom:0;left:var(--reveal);width:2px;background:#fff;transform:translateX(-1px)}
+.compare-tag{position:absolute;top:12px;font-size:11px;letter-spacing:.2em;text-transform:uppercase;padding:4px 8px;border-radius:var(--radius-sm);background:rgba(0,0,0,.55);color:#fff}
+.compare-tag-left{left:12px}
+.compare-tag-right{right:12px}
+.compare-range{display:block;width:100%;max-width:420px;margin:var(--space-4) auto 0;accent-color:#fff}
+.compare figcaption{text-align:center;font-size:13px;color:#a8a8a8;margin-top:var(--space-2)}
+
+/* steps */
+.steps{list-style:none;display:grid;grid-template-columns:repeat(3,1fr);gap:var(--space-8)}
+@media(max-width:860px){.steps{grid-template-columns:1fr}}
+.step-no{font-family:var(--font-serif);font-size:40px;color:var(--muted)}
+
+/* sizes, designs */
+.cards{list-style:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:var(--space-6);margin-bottom:var(--space-8)}
+.card{border:1px solid var(--line);border-radius:var(--radius-lg);padding:var(--space-6);background:var(--surface-100);display:grid;gap:var(--space-1)}
+.card h3{margin:0}
+.card .dims,.card .addon{color:var(--muted);font-size:14px}
+.card .price{font-weight:600;color:var(--ink-100);margin-top:var(--space-2)}
+.designs .card{padding:0;overflow:hidden}
+.designs .card img{aspect-ratio:3/4;object-fit:cover;width:100%;background:var(--surface-300)}
+.designs .card .card-body{padding:var(--space-4)}
+.designs .card a{text-decoration:none}
+.fallback p{max-width:40em;margin-bottom:var(--space-4)}
+
+/* gallery */
+.gallery{list-style:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:var(--space-4)}
+.gallery img{border-radius:var(--radius-md);aspect-ratio:3/4;object-fit:cover;width:100%}
+
+/* FAQ */
+details{border-bottom:1px solid var(--line);padding:var(--space-4) 0}
+summary{cursor:pointer;font-weight:600;color:var(--ink-100)}
+details p{margin-top:var(--space-2)}
+
+/* closing call */
+.cta{background:var(--surface-inverse);text-align:center}
+.cta .big{color:#fff}
+
+.foot{padding:var(--space-8) 0;font-size:14px;color:var(--muted)}
+
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
