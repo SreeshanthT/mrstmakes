@@ -1,10 +1,12 @@
+from decimal import Decimal
+
 from django.core.exceptions import ObjectDoesNotExist
 from rest_framework import serializers
 
 from apps.core.exceptions import DomainError
 from apps.core.permissions import can_see_costs
 
-from .models import FilamentSpool, LithophaneSize, PartAlias, Printer, Product, ProductPart
+from .models import DesignSlice, FilamentSpool, LithophaneSize, PartAlias, Printer, Product, ProductPart
 from .secrets import encrypt_code
 
 
@@ -38,6 +40,11 @@ class ProductSerializer(serializers.ModelSerializer):
         if publishing and not (self.instance and self.instance.design_image_key):
             raise DomainError("publish_needs_image", "Upload the design's artwork before showing it in the store.",
                               {"store_published": ["Upload the artwork first."]}, status_code=400)
+        becoming_published = attrs.get("store_published") and not (self.instance and self.instance.store_published)
+        # checked when it goes on sale: a published design being sliced again stays editable meanwhile
+        if becoming_published and not self.instance.design_slices.filter(status="ready", size__active=True).exists():
+            raise DomainError("design_not_sliced", "Slice the design at a size before showing it in the store.",
+                              {"store_published": ["Slice it first (Slice at every size)."]})
         # a product with parts stays batch-tracked: unit-tracked products (lithophane) have no parts
         if (self.instance is not None and attrs.get("tracking_level") == Product.Tracking.UNIT
                 and self.instance.parts.exists()):
@@ -162,3 +169,46 @@ class LithophaneSizeSerializer(serializers.ModelSerializer):
                   "last_test", "created_at", "updated_at"]
         read_only_fields = ["orientation", "created_at", "updated_at"]
         validators = []  # the name check (any case) and the rules are in services.create_size / update_size
+
+
+class DesignSliceSerializer(serializers.Serializer):
+    """A design at one size. Grams and minutes (costs) only with core.view_costs; keys never, links only."""
+
+    id = serializers.IntegerField()
+    size = serializers.SerializerMethodField()
+    status = serializers.CharField()
+    suggested_price = serializers.DecimalField(max_digits=12, decimal_places=2, allow_null=True)
+    price_override = serializers.DecimalField(max_digits=12, decimal_places=2, allow_null=True)
+    price = serializers.DecimalField(max_digits=12, decimal_places=2, allow_null=True)
+    grams = serializers.DecimalField(max_digits=10, decimal_places=2, allow_null=True)
+    minutes = serializers.IntegerField(allow_null=True)
+    sliced_3mf_url = serializers.SerializerMethodField()
+    failure_reason = serializers.CharField()
+    updated_at = serializers.DateTimeField()
+
+    def get_size(self, row):
+        return {"id": row.size_id, "name": row.size.name, "active": row.size.active}
+
+    def get_sliced_3mf_url(self, row):
+        from apps.core import storage
+
+        if row.status != "ready" or not row.sliced_3mf_key:
+            return None
+        return storage.download_url(row.sliced_3mf_key)
+
+    def to_representation(self, row):
+        data = super().to_representation(row)
+        if not can_see_costs(self.context):
+            data.pop("grams", None)
+            data.pop("minutes", None)
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if not (user and user.has_perm("catalog.change_product")):  # raw errors only for those who can act on them
+            data["failure_reason"] = "Could not be sliced." if row.status == "failed" else ""
+        return data
+
+
+class DesignPriceSerializer(serializers.Serializer):
+    slice = serializers.IntegerField(min_value=1)
+    price_override = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("1"),
+                                              allow_null=True)

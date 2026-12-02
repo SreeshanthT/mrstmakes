@@ -1023,3 +1023,104 @@ def send_order_confirmation(order_id) -> str:
     message.attach_alternative(mail["html"], "text/html")
     message.send()
     return "sent"
+
+
+# ---- design slices (docs/06 "POST /products/{id}/slice-design/") ---------------------------------------------
+
+def run_design_slice(slice_id, request=None) -> str:
+    """Build a design's model at one size from its artwork, slice it and price it (the quote pipeline, with the
+    artwork in place of a photo). Only the latest request's result is saved: "skipped" when the row is not
+    `slicing` or a newer request came in (the run's file is deleted), else "ready" or "failed". Each run writes
+    its own file, so a ready row's print file is never overwritten; the previous one goes after commit."""
+    from django.db import transaction
+    from django.utils import timezone
+
+    from apps.catalog.models import DesignSlice
+    from apps.core import storage
+    from apps.production import lithophane_geometry as geo
+    from apps.production.lithophane_geometry import GeometryError
+    from apps.production.slicer import SliceFailed, slice_stl
+    from apps.sales.services import quote_price
+
+    def current(row):
+        return row is not None and row.status == DesignSlice.Status.SLICING and (
+            request is None or row.slice_request == request)
+
+    with transaction.atomic():
+        row = (DesignSlice.objects.select_for_update().select_related("product", "size")
+               .filter(pk=slice_id).first())
+        if not current(row):
+            return "skipped"
+        request = row.slice_request
+        row.slice_started_at = timezone.now()
+        row.save(update_fields=["slice_started_at", "updated_at"])
+    size, product = row.size, row.product
+    result, reason = None, ""
+    for attempt in range(1, SLICE_ATTEMPTS + 1):
+        try:
+            params = geometry_params(size)
+            hm = geo.heightmap(storage.read_bytes(product.design_image_key), params, geo.DEFAULT_MM_PER_PX)
+            sliced = slice_stl(geo.to_stl(hm, params, standing=True))
+            price = quote_price(grams=sliced.grams, minutes=sliced.minutes, extras=size.addon_price)["suggested_price"]
+            key = storage.put_bytes(f"catalog/designs/{product.pk}/slices/{size.pk}-{request}.gcode.3mf",
+                                    sliced.gcode_3mf, THREE_MF)
+            result = {"grams": Decimal(str(sliced.grams)), "minutes": sliced.minutes, "suggested_price": price,
+                      "sliced_3mf_key": key,
+                      "params": {"thickness": {"min_mm": str(size.min_thickness_mm),
+                                               "max_mm": str(size.max_thickness_mm),
+                                               "border_mm": str(size.border_mm)},
+                                 "image": product.design_image_key}}
+            break
+        except Exception as exc:  # noqa: BLE001 - every failure is recorded on the slice
+            reason = getattr(exc, "reason", "") or f"{type(exc).__name__}: {exc}"
+            log.warning("Design %s at %s, slice attempt %s failed: %s", product.sku, size.name, attempt, reason)
+            if isinstance(exc, (DomainError, GeometryError, SliceFailed, ValueError)):
+                break  # the same input fails the same way again
+    with transaction.atomic():
+        row = DesignSlice.objects.select_for_update().get(pk=slice_id)
+        if not (row.status == DesignSlice.Status.SLICING and row.slice_request == request):
+            if result:
+                _delete_quiet(result["sliced_3mf_key"])  # a newer request took over: this run's file is not used
+            return "skipped"
+        if result is None:
+            row.status, row.failure_reason = DesignSlice.Status.FAILED, (reason or "Unknown error.")[:500]
+            row.save(update_fields=["status", "failure_reason", "updated_at"])
+            return "failed"
+        old_file = row.sliced_3mf_key
+        for field, value in result.items():
+            setattr(row, field, value)
+        row.status, row.failure_reason = DesignSlice.Status.READY, ""
+        row.save()
+        if old_file and old_file != row.sliced_3mf_key:
+            storage.delete_after_commit(old_file)
+    return "ready"
+
+
+def fail_stuck_design_slices(product_id) -> int:
+    """A design slice still `slicing` long after it began (STUCK_MINUTES), or never begun after QUEUE_HOURS, will not
+    finish (the worker died or never got it): it is `failed` with a reason, and the Owner is told. Run on read."""
+    import datetime
+
+    from django.db import transaction
+    from django.db.models import Q
+    from django.utils import timezone
+
+    from apps.catalog.models import DesignSlice
+
+    now = timezone.now()
+    stuck = (Q(slice_started_at__lte=now - datetime.timedelta(minutes=STUCK_MINUTES))
+             | Q(slice_started_at__isnull=True, updated_at__lte=now - datetime.timedelta(hours=QUEUE_HOURS)))
+    failed = 0
+    with transaction.atomic():
+        for row in (DesignSlice.objects.select_for_update().select_related("product", "size")
+                    .filter(stuck, product_id=product_id, status=DesignSlice.Status.SLICING)):
+            row.status = DesignSlice.Status.FAILED
+            row.failure_reason = ("The slice did not finish." if row.slice_started_at
+                                  else "The slicer never started this slice.")
+            row.slice_request += 1  # a late run must not save over this
+            row.save(update_fields=["status", "failure_reason", "slice_request", "updated_at"])
+            logging.getLogger("apps.core.alerts").error(
+                "Owner alert: design %s at %s: %s Is the slicer worker running?",
+                row.product.sku, row.size.name, row.failure_reason)
+            failed += 1
+    return failed

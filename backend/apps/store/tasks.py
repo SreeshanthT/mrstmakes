@@ -44,3 +44,10 @@ def send_order_confirmation(self, order_id: int) -> str:
         logging.getLogger(__name__).warning("Confirmation email for order id %s failed, retrying: %s",
                                             order_id, exc)
         raise self.retry(exc=exc, countdown=RETRY_SECONDS[self.request.retries]) from exc
+
+
+@shared_task
+def slice_design(slice_id: int, request: int | None = None) -> str:
+    """Slice a ready-made design at one size (docs/06). Runs on the `slicer` queue, like quotes. `request` is
+    the slice request it was queued for: a newer request makes this run drop its result."""
+    return services.run_design_slice(slice_id, request)

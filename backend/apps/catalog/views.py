@@ -8,10 +8,10 @@ from apps.core.permissions import crud_perms
 from apps.core.viewsets import NoDeleteViewSet
 
 from . import services
-from .models import FilamentSpool, LithophaneSize, PartAlias, Printer, Product, ProductPart
+from .models import DesignSlice, FilamentSpool, LithophaneSize, PartAlias, Printer, Product, ProductPart
 from .serializers import (
-    FilamentSpoolSerializer, LithophaneSizeSerializer, PartAliasSerializer, PrinterSerializer, ProductPartSerializer,
-    ProductSerializer,
+    DesignPriceSerializer, DesignSliceSerializer, FilamentSpoolSerializer, LithophaneSizeSerializer,
+    PartAliasSerializer, PrinterSerializer, ProductPartSerializer, ProductSerializer,
 )
 
 PART_PERMS = {"view": "catalog.view_productpart", "add": "catalog.add_productpart",
@@ -23,7 +23,9 @@ class ProductViewSet(NoDeleteViewSet):
     serializer_class = ProductSerializer
     search_fields = ["sku", "name"]
     perms_by_action = {**crud_perms("catalog", "product"), "parts": PART_PERMS["view"], "add_part": PART_PERMS["add"],
-                       "design_image": "catalog.change_product", "confirm_design_image": "catalog.change_product"}
+                       "design_image": "catalog.change_product", "confirm_design_image": "catalog.change_product",
+                       "slice_design": "catalog.change_product", "design_slices": "catalog.view_product",
+                       "set_design_price": "catalog.change_product"}
 
     def perform_create(self, serializer):
         product = serializer.save()
@@ -57,6 +59,35 @@ class ProductViewSet(NoDeleteViewSet):
         product = self.get_object()
         product = services.confirm_design_image(actor=request.user, product_id=product.pk)
         return Response(ProductSerializer(product).data)
+
+    def _slices(self, product):
+        from apps.store.services import fail_stuck_design_slices
+
+        fail_stuck_design_slices(product.pk)
+        rows = (DesignSlice.objects.filter(product=product).select_related("size")
+                .order_by("size__sort_order", "size_id"))
+        return DesignSliceSerializer(rows, many=True, context={"request": self.request}).data
+
+    @action(detail=True, methods=["post"], url_path="slice-design")
+    def slice_design(self, request, pk=None):
+        """Slice the design at every active size on the slicer worker; answers 202 with the slices."""
+        product = self.get_object()
+        services.start_design_slices(actor=request.user, product_id=product.pk)
+        return Response(self._slices(product), status=202)
+
+    @action(detail=True, methods=["get"], url_path="design-slices")
+    def design_slices(self, request, pk=None):
+        return Response(self._slices(self.get_object()))
+
+    @design_slices.mapping.patch
+    def set_design_price(self, request, pk=None):
+        """The Owner's own price for one size: {"slice", "price_override"} (null goes back to the suggestion)."""
+        product = self.get_object()
+        data = DesignPriceSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        row = services.set_design_price(actor=request.user, product_id=product.pk, slice_id=data.validated_data["slice"],
+                                        price_override=data.validated_data["price_override"])
+        return Response(DesignSliceSerializer(row, context={"request": request}).data)
 
     @parts.mapping.post
     def add_part(self, request, pk=None):
