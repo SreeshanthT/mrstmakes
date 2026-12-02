@@ -44,7 +44,7 @@ describe('store design panel', () => {
     renderApp('/products/5', { token: 't' })
     const panel = await screen.findByRole('region', { name: 'Store design' })
     const table = await within(panel).findByRole('table', { name: 'Design sizes' })
-    expect(within(table).getByText('10 x 15 cm')).toBeInTheDocument()
+    expect(await within(table).findByText('10 x 15 cm')).toBeInTheDocument() // rows come after the table
     expect(within(table).getByText('40.00')).toBeInTheDocument()
     expect(within(table).getByRole('link', { name: '.3mf for 10 x 15 cm' })).toBeInTheDocument()
     expect(within(panel).getByRole('img', { name: 'Starry night artwork' })).toBeInTheDocument()
