@@ -21,3 +21,26 @@ def purge_store_quotes() -> dict:
 def cancel_unpaid_store_orders() -> dict:
     """Nightly: cancel website orders unpaid after 24 h and let their photos go (docs/04)."""
     return services.cancel_unpaid_store_orders()
+
+
+RETRY_SECONDS = (60, 300, 900)
+
+
+@shared_task(bind=True, max_retries=len(RETRY_SECONDS))
+def send_order_confirmation(self, order_id: int) -> str:
+    """Email the customer once a website order is paid (queued after the payment commits, so the webhook
+    never waits on the mail server). A failure is retried 3 times, then the Owner is told."""
+    import logging
+
+    try:
+        return services.send_order_confirmation(order_id)
+    except Exception as exc:  # noqa: BLE001 - SMTP, network, DNS: try again later
+        # without a broker (eager) there is nobody to retry later: a retry would raise into the webhook
+        if self.request.is_eager or self.request.retries >= self.max_retries:
+            logging.getLogger("apps.core.alerts").error(
+                "Owner alert: the confirmation email of order id %s could not be sent (%s); tell the customer",
+                order_id, type(exc).__name__)  # the class only: an SMTP refusal names the address
+            return "failed"
+        logging.getLogger(__name__).warning("Confirmation email for order id %s failed, retrying: %s",
+                                            order_id, exc)
+        raise self.retry(exc=exc, countdown=RETRY_SECONDS[self.request.retries]) from exc

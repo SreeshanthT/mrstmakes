@@ -592,6 +592,22 @@ def _keep_quote_photo(order) -> str:
     return "its photo is kept until you decide" if kept else "its photo was already deleted"
 
 
+WEBSITE_CHANNEL = "website"  # the own store's channel code (also apps.store.services.WEBSITE)
+
+
+def _queue_confirmation(order_pk) -> None:
+    """After the payment commits. Nothing here may fail the webhook or the nightly retry loop: a broker that is
+    down, or a send failing inline without one, only tells the Owner."""
+    from apps.store.tasks import send_order_confirmation  # store imports sales: import late
+
+    try:
+        send_order_confirmation.delay(order_pk)
+    except Exception as exc:  # noqa: BLE001
+        logging.getLogger("apps.core.alerts").error(
+            "Owner alert: the confirmation email of order id %s could not be queued (%s); tell the customer",
+            order_pk, type(exc).__name__)
+
+
 @transaction.atomic
 def apply_payment_event(payload: dict) -> str:
     """Apply a verified Razorpay event. A captured payment marks its order paid and confirms it; anything
@@ -632,6 +648,8 @@ def apply_payment_event(payload: dict) -> str:
     audit.log(None, "update", "sales_salesorder", order.pk, before,
               {"payment_status": order.payment_status, "payment_id": payment_id})
 
+    if order.status != SalesOrder.Status.CANCELLED and order.channel.code == WEBSITE_CHANNEL:
+        transaction.on_commit(lambda pk=order.pk: _queue_confirmation(pk))
     if order.status == SalesOrder.Status.CANCELLED:
         photo = _keep_quote_photo(order)
         alerts.error("Owner alert: order %s was paid (%s) after it was cancelled; refund it in Razorpay or "

@@ -966,3 +966,51 @@ def cancel_unpaid_store_orders(now=None) -> dict:
         logging.getLogger("apps.core.alerts").error(
             "Owner alert: %d unpaid website order(s) could not be cancelled: %s", len(failed), "; ".join(failed))
     return {"cancelled": cancelled, "released": released, "failed": len(failed)}
+
+
+# ---- order confirmation email (docs/04 "Web lithophane order") -------------------------------------------------
+
+def order_confirmation(order) -> dict | None:
+    """The confirmation email of a paid website order: {"to", "subject", "text", "html"}, or None (and logged)
+    when there is nobody to send it to."""
+    from django.template.loader import render_to_string
+
+    email = (order.customer.email or "").strip()
+    if not email:
+        log.warning("Order %s is paid but its customer has no email; no confirmation sent", order.order_no)
+        return None
+    if not settings.STORE_PUBLIC_URL:
+        logging.getLogger("apps.core.alerts").error(
+            "Owner alert: STORE_PUBLIC_URL is not set, so the confirmation of order %s was not sent", order.order_no)
+        return None
+    items = []
+    for item in order.items.select_related("store_quote__size", "product"):
+        size = item.store_quote.size if item.store_quote_id else None
+        items.append({"name": f"Lithophane {size.name}" if size else item.product.name,
+                      "addon": size.addon_name if size else ""})
+    context = {
+        "name": order.customer.name, "order_no": order.order_no, "items": items, "total": order.total,
+        "turnaround_days": _turnaround_days(),
+        "status_url": f"{settings.STORE_PUBLIC_URL}/orders/{order.public_token}",
+    }
+    return {"to": email, "subject": f"Order {order.order_no} is confirmed - Mr. ST Makes",
+            "text": render_to_string("store/email/order_confirmation.txt", context),
+            "html": render_to_string("store/email/order_confirmation.html", context)}
+
+
+def send_order_confirmation(order_id) -> str:
+    """Send it. A mail server error propagates, so the task retries it."""
+    from django.core.mail import EmailMultiAlternatives
+
+    from apps.sales.models import SalesOrder
+
+    order = SalesOrder.objects.select_related("customer").filter(pk=order_id, channel__code=WEBSITE).first()
+    if order is None:
+        return "missing"
+    mail = order_confirmation(order)
+    if mail is None:
+        return "not_sent"
+    message = EmailMultiAlternatives(mail["subject"], mail["text"], to=[mail["to"]])
+    message.attach_alternative(mail["html"], "text/html")
+    message.send()
+    return "sent"
