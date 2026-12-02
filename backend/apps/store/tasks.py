@@ -47,6 +47,7 @@ def send_order_confirmation(self, order_id: int) -> str:
 
 
 @shared_task
-def slice_design(slice_id: int) -> str:
-    """Slice a ready-made design at one size (docs/06). Runs on the `slicer` queue, like quotes."""
-    return services.run_design_slice(slice_id)
+def slice_design(slice_id: int, request: int | None = None) -> str:
+    """Slice a ready-made design at one size (docs/06). Runs on the `slicer` queue, like quotes. `request` is
+    the slice request it was queued for: a newer request makes this run drop its result."""
+    return services.run_design_slice(slice_id, request)

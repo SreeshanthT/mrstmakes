@@ -40,7 +40,9 @@ class ProductSerializer(serializers.ModelSerializer):
         if publishing and not (self.instance and self.instance.design_image_key):
             raise DomainError("publish_needs_image", "Upload the design's artwork before showing it in the store.",
                               {"store_published": ["Upload the artwork first."]}, status_code=400)
-        if publishing and not self.instance.design_slices.filter(status="ready", size__active=True).exists():
+        becoming_published = attrs.get("store_published") and not (self.instance and self.instance.store_published)
+        # checked when it goes on sale: a published design being sliced again stays editable meanwhile
+        if becoming_published and not self.instance.design_slices.filter(status="ready", size__active=True).exists():
             raise DomainError("design_not_sliced", "Slice the design at a size before showing it in the store.",
                               {"store_published": ["Slice it first (Slice at every size)."]})
         # a product with parts stays batch-tracked: unit-tracked products (lithophane) have no parts
@@ -199,6 +201,10 @@ class DesignSliceSerializer(serializers.Serializer):
         if not can_see_costs(self.context):
             data.pop("grams", None)
             data.pop("minutes", None)
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if not (user and user.has_perm("catalog.change_product")):  # raw errors only for those who can act on them
+            data["failure_reason"] = "Could not be sliced." if row.status == "failed" else ""
         return data
 
 

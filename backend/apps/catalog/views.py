@@ -61,6 +61,9 @@ class ProductViewSet(NoDeleteViewSet):
         return Response(ProductSerializer(product).data)
 
     def _slices(self, product):
+        from apps.store.services import fail_stuck_design_slices
+
+        fail_stuck_design_slices(product.pk)
         rows = (DesignSlice.objects.filter(product=product).select_related("size")
                 .order_by("size__sort_order", "size_id"))
         return DesignSliceSerializer(rows, many=True, context={"request": self.request}).data

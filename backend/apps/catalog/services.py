@@ -311,6 +311,7 @@ def confirm_design_image(*, actor, product_id):
     product.design_image_key, product.design_image_pending_key = product.design_image_pending_key, ""
     product.save(update_fields=["design_image_key", "design_image_pending_key", "updated_at"])
     _design_image_audit(actor, product, before, "replaced" if before["design_image_key"] else "added")
+    _reslice_after_new_artwork(product)
     return product
 
 
@@ -343,22 +344,49 @@ def start_design_slices(*, actor, product_id) -> list:
     sizes = list(LithophaneSize.objects.filter(active=True).order_by("sort_order", "id"))
     if not sizes:
         raise DomainError("no_active_sizes", "There is no active lithophane size to slice for.", {})
+    slices = _queue_slices(product, sizes)
+    audit.log(actor, "update", "catalog_product", product.pk, {},
+              {"design_slices": "started", "sizes": [s.size_id for s in slices]})
+    return slices
+
+
+def _queue_slices(product, sizes) -> list:
+    """Reset each size's slice to `slicing` under a new request number and queue it after commit. A run of an
+    earlier request that is still going drops its result when it sees the number moved on."""
+    from .models import DesignSlice
+
     slices = []
     for size in sizes:
         row, _ = DesignSlice.objects.select_for_update().get_or_create(product=product, size=size)
         row.status, row.failure_reason, row.slice_started_at = DesignSlice.Status.SLICING, "", None
-        row.save(update_fields=["status", "failure_reason", "slice_started_at", "updated_at"])
+        row.slice_request += 1
+        row.save(update_fields=["status", "failure_reason", "slice_started_at", "slice_request", "updated_at"])
         slices.append(row)
-    audit.log(actor, "update", "catalog_product", product.pk, {},
-              {"design_slices": "started", "sizes": [s.size_id for s in slices]})
+    jobs = [(row.pk, row.slice_request) for row in slices]
 
     def queue():
         from apps.store.tasks import slice_design
 
-        for row in slices:
-            slice_design.delay(row.pk)
+        for slice_id, request in jobs:
+            slice_design.delay(slice_id, request)
     transaction.on_commit(queue)
     return slices
+
+
+def _reslice_after_new_artwork(product) -> None:
+    """New artwork: every slice made from the old one is redone at its size (inactive sizes fail with the reason),
+    so no price or print file belongs to a picture the design no longer shows."""
+    from .models import DesignSlice
+
+    rows = list(DesignSlice.objects.select_for_update().select_related("size").filter(product=product))
+    active = [r.size for r in rows if r.size.active]
+    if active:
+        _queue_slices(product, active)
+    for row in rows:
+        if not row.size.active:
+            row.status, row.failure_reason = DesignSlice.Status.FAILED, "The artwork changed; this size is not on sale."
+            row.slice_request += 1  # a run of the old artwork must not save over this
+            row.save(update_fields=["status", "failure_reason", "slice_request", "updated_at"])
 
 
 @transaction.atomic

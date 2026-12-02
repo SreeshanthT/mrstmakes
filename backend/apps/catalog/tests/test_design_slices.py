@@ -148,3 +148,102 @@ class PermissionTests(DesignSliceFixture):
                 self.assertEqual(res.status_code, 403)
         row.refresh_from_db()
         self.assertIsNone(row.price_override)
+
+
+class RaceAndRecoveryTests(DesignSliceFixture):
+    def test_an_older_run_never_saves_over_a_newer_request(self):
+        from apps.store import services as store
+        self.slice_all()
+        row = DesignSlice.objects.get(size=self.small)
+        first_file = row.sliced_3mf_key
+        with self.captureOnCommitCallbacks(execute=False):  # request 2 queued, its task not run yet
+            catalog.start_design_slices(actor=None, product_id=self.design.pk)
+        row.refresh_from_db()
+        old_request = row.slice_request - 1
+        with mock.patch("apps.production.slicer.slice_stl", return_value=sliced(grams=99.0)):
+            self.assertEqual(store.run_design_slice(row.pk, old_request), "skipped")  # a late run of request 1
+        row.refresh_from_db()
+        self.assertEqual(row.status, "slicing")
+        with mock.patch("apps.production.slicer.slice_stl", return_value=sliced(grams=55.0)), \
+                self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(store.run_design_slice(row.pk, row.slice_request), "ready")
+        row.refresh_from_db()
+        self.assertEqual(row.grams, Decimal("55.00"))
+        self.assertNotEqual(row.sliced_3mf_key, first_file)  # its own file
+        self.assertFalse(storage.exists(first_file))  # the old one went after commit
+
+    def test_a_run_dropped_for_a_newer_request_deletes_its_file(self):
+        from apps.store import services as store
+        with self.captureOnCommitCallbacks(execute=False):
+            catalog.start_design_slices(actor=None, product_id=self.design.pk)
+        row = DesignSlice.objects.get(size=self.small)
+        request = row.slice_request
+
+        def newer_request_meanwhile(stl):
+            DesignSlice.objects.filter(pk=row.pk).update(slice_request=request + 1)
+            return sliced()
+        with mock.patch("apps.production.slicer.slice_stl", side_effect=newer_request_meanwhile):
+            self.assertEqual(store.run_design_slice(row.pk, request), "skipped")
+        self.assertFalse(storage.exists(f"catalog/designs/{self.design.pk}/slices/{self.small.pk}-{request}.gcode.3mf"))
+
+    def test_new_artwork_slices_the_design_again(self):
+        self.slice_all()
+        storage.put_bytes("catalog/designs/1/new.jpg", SAMPLE_PHOTO.read_bytes(), "image/jpeg")
+        Product.objects.filter(pk=self.design.pk).update(design_image_pending_key="catalog/designs/1/new.jpg")
+        with mock.patch("apps.production.slicer.slice_stl", return_value=sliced(grams=70.0)), \
+                self.captureOnCommitCallbacks(execute=True):
+            catalog.confirm_design_image(actor=None, product_id=self.design.pk)
+        for row in DesignSlice.objects.all():
+            self.assertEqual((row.status, row.grams, row.params["image"]),
+                             ("ready", Decimal("70.00"), "catalog/designs/1/new.jpg"))
+
+    def test_a_stuck_slice_fails_on_read_with_an_alert(self):
+        import datetime
+
+        from django.utils import timezone
+        with self.captureOnCommitCallbacks(execute=False):
+            catalog.start_design_slices(actor=None, product_id=self.design.pk)
+        DesignSlice.objects.filter(size=self.small).update(
+            slice_started_at=timezone.now() - datetime.timedelta(hours=1))
+        with self.assertLogs("apps.core.alerts", "ERROR") as logs:
+            rows = self.client.get(URL.format(self.design.pk) + "design-slices/").data
+        self.assertIn("Is the slicer worker running?", logs.output[0])
+        by_size = {r["size"]["id"]: r for r in rows}
+        self.assertEqual((by_size[self.small.pk]["status"], by_size[self.large.pk]["status"]), ("failed", "slicing"))
+
+    def test_a_passing_storage_error_is_tried_once_more(self):
+        with mock.patch("apps.production.slicer.slice_stl", side_effect=[OSError("storage hiccup"), sliced(),
+                                                                         OSError("again"), sliced()]):
+            with self.captureOnCommitCallbacks(execute=True):
+                self.client.post(URL.format(self.design.pk) + "slice-design/")
+        self.assertEqual(set(DesignSlice.objects.values_list("status", flat=True)), {"ready"})
+
+    def test_the_price_is_the_quote_price_with_the_add_on(self):
+        from apps.sales.services import quote_price
+        catalog.update_size(actor=None, size_id=self.small.pk, addon_name="Wooden stand", addon_price=Decimal("150"))
+        self.slice_all()
+        row = DesignSlice.objects.get(size=self.small)
+        self.assertEqual(row.suggested_price,
+                         quote_price(grams=40.0, minutes=150, extras=Decimal("150"))["suggested_price"])
+
+    def test_no_active_size(self):
+        for size in (self.small, self.large):
+            catalog.update_size(actor=None, size_id=size.pk, active=False)
+        res = self.client.post(URL.format(self.design.pk) + "slice-design/")
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "no_active_sizes"))
+
+    def test_raw_errors_only_for_those_who_can_act_on_them(self):
+        self.slice_all(side_effect=SliceFailed("Model too thin; /tmp/msm-slice-x/model.stl"))
+        owner = self.client.get(URL.format(self.design.pk) + "design-slices/").data[0]
+        self.assertIn("too thin", owner["failure_reason"])
+        self.client.force_authenticate(make_user("support2", role="Support"))
+        support = self.client.get(URL.format(self.design.pk) + "design-slices/").data[0]
+        self.assertEqual(support["failure_reason"], "Could not be sliced.")
+
+    def test_a_published_design_stays_editable_while_sliced_again(self):
+        self.slice_all()
+        Product.objects.filter(pk=self.design.pk).update(store_published=True)
+        with self.captureOnCommitCallbacks(execute=False):
+            catalog.start_design_slices(actor=None, product_id=self.design.pk)  # every size back to slicing
+        res = self.client.patch(URL.format(self.design.pk), {"name": "Starry night, blue"}, format="json")
+        self.assertEqual(res.status_code, 200, res.data)

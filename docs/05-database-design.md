@@ -82,13 +82,14 @@ Check constraints: `is_design` only on a `lithophane` product with `unit` tracki
 | product_id, size_id | FK | Unique together: one slice per design and size |
 | params | jsonb | What it was built with: the size's thickness and border, and the artwork key |
 | grams, minutes | numeric(10,2), integer | From the real slice (costs: shown only with `core.view_costs`) |
-| sliced_3mf_key | text | `catalog/designs/<product>/slices/<size>.gcode.3mf`; links only, never the key |
+| sliced_3mf_key | text | `catalog/designs/<product>/slices/<size>-<request>.gcode.3mf` (each run its own file; the previous one is deleted once the new one is saved); links only, never the key |
 | suggested_price | numeric(12,2) | The store price from the slice, as for a customer quote (`quote_price`, add-on included) |
 | price_override | numeric(12,2), nullable | The Owner's own price (above 0); kept when the design is sliced again |
 | status | text | `slicing`, `ready`, `failed` (`failure_reason` for staff) |
 | slice_started_at | timestamptz | When the slicer worker began |
+| slice_request | integer | Counts each request to slice; a worker saves only the latest request's result, an older run drops its file |
 
-The price a design sells at is `price_override`, else `suggested_price`.
+The price a design sells at is `price_override`, else `suggested_price`. New artwork slices the design again at every active size (slices of inactive sizes are failed). A slice still `slicing` 30 minutes after it began, or not begun after 6 hours, is `failed` when the slices are read, and the Owner is alerted.
 
 **product_part** (P1.8)
 
