@@ -261,6 +261,27 @@ export interface Product {
   base_price: string
   reorder_level: number
   active: boolean
+  /** a ready-made lithophane design (P2.6) and its store fields */
+  is_design?: boolean
+  store_published?: boolean
+  store_description?: string
+  /** a short-lived link to the artwork; null without one */
+  design_image_url?: string | null
+}
+
+/** GET /products/{id}/design-slices/: a design at one size. Grams and minutes only with core.view_costs. */
+export interface DesignSlice {
+  id: number
+  size: { id: number; name: string; active: boolean }
+  status: 'slicing' | 'ready' | 'failed'
+  suggested_price: string | null
+  price_override: string | null
+  price: string | null
+  grams?: string | null
+  minutes?: number | null
+  sliced_3mf_url: string | null
+  failure_reason: string
+  updated_at: string
 }
 
 /** The latest staff test slice of a size (the bundled sample photo through the quote pipeline). */
