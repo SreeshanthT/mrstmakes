@@ -254,3 +254,45 @@ def update_size(*, actor, size_id, **changes) -> LithophaneSize:
         audit.log(actor, "update", "catalog_lithophanesize", size.pk,
                   {k: before[k] for k in changed}, {k: after[k] for k in changed})
     return size
+
+
+# ---- ready-made designs (docs/06 "POST /products/{id}/design-image/") ----------------------------------------
+
+DESIGN_IMAGE_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
+
+
+@transaction.atomic
+def start_design_image(*, actor, product_id, content_type) -> tuple:
+    """A new artwork for a design: a fresh key (so a link to the old file never shows the new one), a signed
+    link to PUT it to, and the old file deleted once this commits. Returns (product, upload link)."""
+    import secrets
+
+    from apps.core import storage
+
+    if content_type not in DESIGN_IMAGE_TYPES:
+        raise DomainError("validation_error", "Unsupported image type.",
+                          {"content_type": [f"Must be one of {', '.join(sorted(DESIGN_IMAGE_TYPES))}."]},
+                          status_code=400)
+    product = _locked_product(product_id)
+    if not product.is_design:
+        raise DomainError("not_a_design", "Mark the product as a ready-made design first.", {"is_design": False})
+    old = product.design_image_key
+    product.design_image_key = (f"catalog/designs/{product.pk}/{secrets.token_hex(8)}."
+                                f"{DESIGN_IMAGE_TYPES[content_type]}")
+    product.save(update_fields=["design_image_key", "updated_at"])
+    if old:
+        transaction.on_commit(lambda: _delete_quietly(old))
+    audit.log(actor, "update", "catalog_product", product.pk, {"design_image": bool(old)},
+              {"design_image": "replaced" if old else "added"})
+    return product, storage.upload_url(product.design_image_key, content_type)
+
+
+def _delete_quietly(key) -> None:
+    import logging
+
+    from apps.core import storage
+
+    try:
+        storage.delete(key)
+    except Exception:  # noqa: BLE001 - an orphaned artwork is not personal data; log it for cleanup
+        logging.getLogger(__name__).warning("Could not delete the old design image %s", key, exc_info=True)

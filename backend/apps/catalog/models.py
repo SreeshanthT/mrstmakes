@@ -31,9 +31,22 @@ class Product(TimeStamped):
     reorder_level = models.PositiveIntegerField(default=0)  # dashboard says "print N more" below this; 0 = off
     active = models.BooleanField(default=True)
     deleted_at = models.DateTimeField(null=True, blank=True)
+    # a ready-made lithophane design (docs/05 "Ready-made designs"): its artwork, and whether the store shows it
+    is_design = models.BooleanField(default=False)
+    design_image_key = models.CharField(max_length=300, blank=True)  # never returned; links only
+    store_published = models.BooleanField(default=False)
+    store_description = models.CharField(max_length=1000, blank=True)
 
     class Meta:
         constraints = [
+            models.CheckConstraint(
+                condition=models.Q(is_design=False) | models.Q(category="lithophane", tracking_level="unit"),
+                name="product_design_is_lithophane",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(store_published=False) | models.Q(is_design=True),
+                name="product_published_is_design",
+            ),
             models.CheckConstraint(
                 condition=models.Q(category__in=["brain-toy", "decor", "gadget", "toy", "lithophane"]),
                 name="product_category_valid",

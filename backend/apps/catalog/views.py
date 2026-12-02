@@ -21,7 +21,8 @@ class ProductViewSet(NoDeleteViewSet):
     queryset = Product.objects.filter(deleted_at__isnull=True).order_by("sku")
     serializer_class = ProductSerializer
     search_fields = ["sku", "name"]
-    perms_by_action = {**crud_perms("catalog", "product"), "parts": PART_PERMS["view"], "add_part": PART_PERMS["add"]}
+    perms_by_action = {**crud_perms("catalog", "product"), "parts": PART_PERMS["view"], "add_part": PART_PERMS["add"],
+                       "design_image": "catalog.change_product"}
 
     def perform_create(self, serializer):
         product = serializer.save()
@@ -37,6 +38,14 @@ class ProductViewSet(NoDeleteViewSet):
         product = self.get_object()
         rows = ProductPart.objects.filter(product=product).prefetch_related("aliases").order_by("id")
         return Response(ProductPartSerializer(rows, many=True).data)
+
+    @action(detail=True, methods=["post"], url_path="design-image")
+    def design_image(self, request, pk=None):
+        """A new artwork for a ready-made design: answers the product and a signed link to PUT the file to."""
+        product = self.get_object()
+        product, upload_url = services.start_design_image(
+            actor=request.user, product_id=product.pk, content_type=str(request.data.get("content_type", "")))
+        return Response({**ProductSerializer(product).data, "upload_url": upload_url})
 
     @parts.mapping.post
     def add_part(self, request, pk=None):
