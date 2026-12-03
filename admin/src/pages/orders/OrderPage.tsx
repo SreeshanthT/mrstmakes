@@ -151,7 +151,8 @@ export default function OrderPage() {
             {PAYMENT_LABELS[o.payment_status] ?? o.payment_status}
             {o.payment_method && ` · ${METHOD_LABELS[o.payment_method] ?? o.payment_method}`}
             {o.payment_status === 'pending' && o.payment_mode === 'offline' && ' · to be paid on WhatsApp or Instagram'}
-            {o.payment_id?.startsWith('manual:') && o.payment_method !== 'cash' && (
+            {o.payment_status === 'pending' && o.payment_mode === 'razorpay' && ' · to be paid online (Razorpay)'}
+            {o.payment_id?.startsWith('manual:') && o.payment_id !== 'manual:cash' && (
               <>
                 {' · '}
                 <code>{o.payment_id.slice('manual:'.length)}</code>
@@ -198,7 +199,7 @@ export default function OrderPage() {
         </div>
       )}
       {canRecordPayment(o) && can(user, PERM.recordPayment) && (o.status !== 'new' || can(user, PERM.confirmOrder)) && (
-        <RecordPaymentPanel order={o} onDone={done} />
+        <RecordPaymentPanel order={o} onDone={done} onStale={stale} />
       )}
 
       {(o.status === 'new' && can(user, PERM.confirmOrder)) || (CANCELLABLE.includes(o.status) && can(user, PERM.cancelOrder)) ? (

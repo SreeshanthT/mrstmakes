@@ -60,6 +60,10 @@ class RecordPaymentTests(OfflineOrderFixture):
         self.assertEqual((res.data["payment_method"], res.data["payment_mode"]), ("upi", "offline"))
         self.assertEqual(res.data["payment_result"], "confirmed")
 
+    def test_the_longest_reference_is_kept_whole(self, send):
+        self.assertEqual(self.record({"method": "bank", "reference": "R" * 57}).status_code, 200)
+        self.assertEqual(SalesOrder.objects.get(pk=self.sales_order.pk).payment_id, "manual:" + "R" * 57)
+
     def test_cash_needs_no_reference_and_defaults_to_now(self, send):
         res = self.record({"method": "cash"})
         self.assertEqual(res.status_code, 200, res.data)
@@ -72,7 +76,7 @@ class RecordPaymentTests(OfflineOrderFixture):
         typo = (timezone.now() - datetime.timedelta(days=3650)).isoformat()
         for body, field in (({"method": "card", "reference": "x"}, "method"),
                             ({"method": "upi", "reference": ""}, "reference"),
-                            ({"method": "bank", "reference": "x" * 61}, "reference"),
+                            ({"method": "bank", "reference": "x" * 58}, "reference"),
                             ({"method": "upi", "reference": "r", "paid_at": future}, "paid_at"),
                             ({"method": "upi", "reference": "r", "paid_at": typo}, "paid_at")):
             res = self.record(body)

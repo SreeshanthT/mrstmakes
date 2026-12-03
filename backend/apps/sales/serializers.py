@@ -4,7 +4,7 @@ from apps.catalog.models import Product
 from apps.core.permissions import can_see_costs
 
 from .models import Channel, ChannelListing, Customer, OrderItem, SalesOrder
-from .services import MANUAL_METHODS
+from .services import MANUAL_METHODS, MAX_REFERENCE
 
 
 class ChannelSerializer(serializers.ModelSerializer):
@@ -137,7 +137,7 @@ class OrderSerializer(serializers.ModelSerializer):
 class RecordPaymentSerializer(serializers.Serializer):
     """POST /orders/{id}/record-payment/: a payment staff collected outside the app."""
     method = serializers.ChoiceField(choices=MANUAL_METHODS)
-    reference = serializers.CharField(max_length=60, required=False, allow_blank=True, default="")
+    reference = serializers.CharField(max_length=MAX_REFERENCE, required=False, allow_blank=True, default="")
     paid_at = serializers.DateTimeField(required=False, allow_null=True, default=None)
 
 

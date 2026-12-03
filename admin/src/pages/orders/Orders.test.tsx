@@ -286,10 +286,10 @@ describe('orders', () => {
     await user.selectOptions(within(panel).getByLabelText('Paid by'), 'cash')
     const date = within(panel).getByLabelText('Date paid')
     await user.clear(date)
-    await user.type(date, '2026-11-28')
+    await user.type(date, '2026-12-01')
     await user.click(within(panel).getByRole('button', { name: /Record .* paid/ }))
     expect(await screen.findByText(/could not be confirmed/)).toBeInTheDocument()
-    expect(posts(calls)[0].body).toEqual({ method: 'cash', reference: '', paid_at: '2026-11-28T12:00:00+05:30' })
+    expect(posts(calls)[0].body).toEqual({ method: 'cash', reference: '', paid_at: '2026-12-01T12:00:00+05:30' })
   })
 
   it('puts the server refusals under their fields', async () => {
@@ -329,5 +329,52 @@ describe('orders', () => {
     renderApp('/orders', { token: 't' })
     expect((await screen.findByText('MST-10003')).closest('tr')).toHaveTextContent('Pay offline')
     expect(screen.getByText('MST-10004').closest('tr')).toHaveTextContent('Paid')
+  })
+
+  it('a payment day before the order time is sent as the order time', async () => {
+    const { calls } = mockApi({
+      'GET /me/': { body: SUPPORT },
+      'GET /orders/7/': { body: { ...DETAIL, placed_at: '2026-11-30T12:30:00Z' } }, // 18:00 IST
+      'POST /orders/7/record-payment/': { body: { ...DETAIL, payment_status: 'paid' } },
+    })
+    const { user } = renderApp('/orders/7', { token: 't' })
+    const panel = await screen.findByRole('region', { name: 'Record payment' })
+    await user.type(within(panel).getByLabelText('Reference'), 'r1')
+    const date = within(panel).getByLabelText('Date paid')
+    await user.clear(date)
+    await user.type(date, '2026-11-30')
+    await user.click(within(panel).getByRole('button', { name: /Record .* paid/ }))
+    await vi.waitFor(() => expect(posts(calls)).toHaveLength(1))
+    expect(posts(calls)[0].body).toEqual({ method: 'upi', reference: 'r1', paid_at: '2026-11-30T12:30:00Z' })
+  })
+
+  it('reloads the order when it was paid meanwhile, and a changed form gets a new key', async () => {
+    let reads = 0
+    let answer = apiError(409, 'idempotency_key_reused', 'This Idempotency-Key was already used for a different request')
+    const { calls } = mockApi({
+      'GET /me/': { body: SUPPORT },
+      'GET /orders/7/': () => {
+        reads += 1
+        return { body: reads < 3 ? DETAIL : { ...DETAIL, payment_status: 'paid', payment_method: 'upi' } }
+      },
+      'POST /orders/7/record-payment/': () => answer,
+      'GET /lithophane/': { body: page([]) },
+    })
+    const { user } = renderApp('/orders/7', { token: 't' })
+    let panel = await screen.findByRole('region', { name: 'Record payment' })
+    await user.type(within(panel).getByLabelText('Reference'), '412398')
+    vi.mocked(fetch).mockRejectedValueOnce(new TypeError('Failed to fetch')) // the answer is lost
+    await user.click(within(panel).getByRole('button', { name: /Record .* paid/ }))
+    expect(await within(panel).findByRole('alert')).toBeInTheDocument()
+    await user.type(within(panel).getByLabelText('Reference'), '7') // a typo fixed: a new request
+    await user.click(within(panel).getByRole('button', { name: /Record .* paid/ }))
+    await vi.waitFor(() => expect(reads).toBe(2)) // idempotency_key_reused: the order is read again
+    const keys = posts(calls).map((c) => c.headers['Idempotency-Key'])
+    expect(keys).toHaveLength(1) // the lost attempt never reached the mock; the second used a fresh key
+    panel = await screen.findByRole('region', { name: 'Record payment' })
+    answer = apiError(409, 'not_pending', 'This order is already paid', { payment_status: 'paid' })
+    await user.click(within(panel).getByRole('button', { name: /Record .* paid/ }))
+    await vi.waitFor(() => expect(screen.queryByRole('region', { name: 'Record payment' })).not.toBeInTheDocument())
+    expect(screen.getByText(/Paid · UPI/)).toBeInTheDocument()
   })
 })
