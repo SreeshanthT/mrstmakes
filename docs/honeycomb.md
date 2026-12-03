@@ -1,0 +1,288 @@
+# Honeycomb wall art
+
+A portrait turned into a black honeycomb lattice that hangs on a white wall. It moved here from its own Django app (`honeycomb_app`, app `studio`) into `backend/apps/honeycomb/` in phase 2 (milestone P2.10). This page carries over that app's engine, frame-size and printing guides and grows with each P2.10 issue.
+
+**Where things run.** `make_spec`, `spec_problem` and `clean_settings` need only numpy and PIL, so the API uses them directly. Cutting the person out (rembg with the `u2net_human_seg` model, about 1 GB of RAM) and building the STL parts (shapely, manifold3d, trimesh) run on the honeycomb worker. Their libraries are in `backend/requirements-honeycomb.txt`, which CI installs so the engine tests run. Tests never call rembg: they hand `prepare` a ready cut-out.
+
+**Price.** Unlike the old app there is no fixed price per size: an instant estimate from the cells, then the exact price from slicing the real parts with the honeycomb print profile (P2.10 "Instant estimate" and "Exact price").
+
+## Engine
+
+All logic is in `backend/apps/honeycomb/engine.py` (copied from the old app's `studio/engine.py`). The live-preview half is mirrored in the browser (the old `honeycomb.js`; the store's TypeScript port comes with the store page).
+
+### Units and coordinates
+
+- Everything is in **millimetres**.
+- In 2D, the origin is the **top-left corner of the art area** (inside the frame) and **y points down**, like an image.
+- The frame sits outside the art area, so its coordinates can be negative. `spec["origin"]` is the outer top-left corner.
+- In 3D, y is flipped (y up) and z = 0 is the **front face**, which prints on the bed.
+
+### Constants
+
+| Constant | Value | Meaning |
+|---|---|---|
+| `LATTICE_T` | 2.5 mm | Honeycomb thickness |
+| `FRAME_T` | 6.0 mm | Frame depth; the extra 3.5 mm keeps the lattice off the wall and casts a shadow |
+| `MIN_WALL` | 0.4 mm per cell side | Neighbouring cells share a wall, so the thinnest printed wall is 0.8 mm (two 0.4 mm lines) |
+| `BG_WALL` | 0.45 mm per side | Background grid walls, 0.9 mm printed |
+| `GAMMA` | 0.75 | Brightens mid-tones so faces open up |
+| `DARK_EXP` | 1.5 | Keeps mid-tones light; only real shadows get thick walls |
+| `DETAIL_CELL` | 1: 4.5, 2: 4.0, 3: 3.5, 4: 3.0, 5: 2.75 mm | Detail slider → face cell size across flats |
+| Background cells | 3 × face cell size | e.g. 9 mm at detail 4 |
+| `BED` | 254 mm | Longest side of one printed part (A1 bed 256 mm, 1 mm margin each side) |
+| `MAX_LONG` | 508 mm | Longest frame allowed (two panels) |
+
+Client settings and their limits (`DEFAULTS`, `LIMITS`, `clean_settings`):
+
+| Setting | Default | Range | Effect |
+|---|---|---|---|
+| `detail` | 4 | 1–5 | Face cell size (see table above) |
+| `brightness` | 0.12 | −0.4 to 0.4 | Added to tone before the curve |
+| `contrast` | 1.5 | 0.8–2.2 | Spread around mid-grey |
+| `zoom` | 1.0 | 1.0–2.5 | Photo scale inside the art area (1 = just covers it) |
+| `panx`, `pany` | 0, −0.2 | −1 to 1 | Which part of the photo shows when zoomed or cropped |
+| `orient` | portrait | portrait / landscape | Swaps art width and height |
+| `frame` | (first active) | FrameSize id | Checked against active sizes by the view |
+
+Unknown keys are dropped and out-of-range numbers are clamped, so a tampered request can't break a build.
+
+### Step A: `prepare(photo)` → prepared image
+
+1. Fix the EXIF rotation, convert to RGB, and shrink so the longest side is at most 1600 px.
+2. **Cut-out:** rembg with `u2net_human_seg` gives a person mask (alpha > 127 = subject). If less than 2% of the photo is a person, the whole photo is treated as the subject.
+3. **Grey and sharpen:** grey = 1.8 × photo − 0.8 × Gaussian blur, with σ = max(1, width / 650). This makes glasses, eyebrows and smiles crisper.
+4. **CLAHE** (local contrast, clip 2.0, 8 × 8 tiles) brings out detail in both bright and shadowed areas.
+5. **Normalise on the subject only:** map the subject's 2nd–98th percentile grey to 0–1, so every skin tone and exposure uses the full range.
+6. Save as an `LA` PNG: L = tone (0–255), A = subject mask (0 or 255).
+
+### Step B: `make_cells(prepared, settings, spec)` → cells
+
+**Photo placement (`Sampler`).** The photo is scaled to cover the art area (`k = max(art_w / img_w, art_h / img_h) × zoom`, in mm per pixel), centred, then shifted by `panx` / `pany` across whatever overflows. A point outside the photo counts as white and not subject.
+
+**Two passes over the art's bounding box,** first the background grid (cell size 3d), then the subject grid (cell size d). Cells are pointy-top hexagons with circumradius `r0 = d / √3`, rows `1.5 · r0` apart, and odd rows shifted by `d / 2`. Each cell centre is checked against the subject mask, so each grid only fills its own region.
+
+**Subject cell wall:**
+
+```
+l    = average tone of 9 points (3 × 3, spaced r0/2) around the centre
+l    = clamp((l − 0.5) × contrast + 0.5 + brightness, 0, 1) ^ GAMMA
+dark = (1 − l) ^ DARK_EXP
+a    = d / 2                      (apothem)
+lw   = max(dark × a × 1.05, MIN_WALL)
+solid cell if lw ≥ 0.92 × a, otherwise a ring with inner circumradius r0 − lw / cos30°
+```
+
+**Background cells** always get `lw = BG_WALL`, so the background grid is always visible.
+
+The thickest walls go where the face is darkest, so the open (wall-coloured) area matches brightness. Because every cell keeps at least `MIN_WALL`, the lattice always holds together.
+
+### Frame shapes: `make_spec(shape, art_w, art_h, frame, orient)`
+
+| Shape | Art outline | Outer outline |
+|---|---|---|
+| `rect` | Rectangle | Rectangle grown by the frame width |
+| `hexagon` | Inscribed in the art box: **pointy-top** when tall, **flat-top** when wide | Grown by the frame width with sharp corners (`_offset_convex`) |
+| `circle` | Ellipse inscribed in the art box (a circle when width = height), 144 points | Ellipse with both radii plus the frame width |
+
+Art width and height are entered as portrait; landscape swaps them. The spec contains `art`, `art_poly`, `outer_poly`, `origin`, `outer` (printed size), `panels` (1 if the longest side ≤ 254 mm, else 2) and `split` (`v` = left/right when wider than tall, `h` = top/bottom). `spec_problem()` refuses specs whose shorter side is over 254 mm or longer side over 508 mm.
+
+### 2D geometry: `lattice_geometry(cells, spec)`
+
+1. Each cell becomes a hexagon (outer radius + 0.01 mm so neighbours fuse) with a hexagonal hole, or a solid hexagon.
+2. Union all cells and clip to the art outline.
+3. Add the frame ring (outer outline minus art outline).
+4. **Opening:** shrink 0.225 mm, then grow 0.225 mm (sharp corners). This removes slivers under about 0.45 mm wide, which the printer can't make and which would otherwise create broken meshes.
+5. Keep the largest connected piece. The count of any other piece over 0.5 mm² is reported as `loose_bits_removed` (it should be 0).
+
+### Keyholes: `find_keyholes(spec, frame)`
+
+Each keyhole has a 6 mm head hole and a 3.0 mm slot running up from it. In depth, measured from the front face:
+
+| z range | Part |
+|---|---|
+| 0–2.0 mm | solid front skin |
+| 2.0–4.5 mm | wide cavity (head hole plus a 6 mm wide slot) that holds the screw head |
+| 4.5–6.1 mm | back lip: head hole plus a 3.2 mm slot for the screw shank |
+
+Placement works for any shape. It starts 42% of the art width either side of centre and steps inward 1 mm at a time until **both** keyholes fit entirely inside the frame band (with 1 mm to spare) in the upper half of the piece. If no pair fits, it tries one keyhole in the centre. If even that won't fit, there are none, and the README says to use Command strips. The spacing is reported in the build stats and README.
+
+### STL parts and package: `build_parts` / `package` / `build_package`
+
+1. Make the cells and geometry, render the preview PNG, and place the keyholes.
+2. Extrude: geometry 0 → 2.5 mm, frame ring 2.5 → 6.0 mm. Union and subtract the keyholes with manifold3d. The result is always closed (watertight).
+3. **Panels:** for one-panel sizes, a single STL. For two panels, cut the geometry at the art centre (left/right or top/bottom), add the keyholes to the panel(s) holding the top of the frame, move the second panel near the origin, and add `joiner_x2.stl` (9 × 60 × 2 mm, print two).
+4. `build_parts` returns the STL bytes per part, the preview and the stats: the slicer slices each part on its own plate. `package` zips the STL(s), `preview.png` and `README.txt` with print settings, hanging instructions and per-part grams and size. `build_package` is both together (the staff download).
+
+`stats` (saved on the unit as `build_stats`) has the cell count, `loose_bits_removed`, outer size, shape, orientation, keyhole count and spacing, and for each part whether it's watertight, its volume, grams of PLA (at 1.24 g/cm³) and bounding box.
+
+### Tuning guide
+
+| You want… | Change | Notes |
+|---|---|---|
+| Finer faces | Lower `DETAIL_CELL` values | Below about 2.75 mm with 0.8 mm walls, faces turn grey and muddy; consider a 0.2 mm nozzle profile |
+| Lighter overall look | Raise `GAMMA` toward 0.85, or the default brightness | Mirror any change of the shared constants (they reach JS automatically) |
+| Thinner walls (0.2 mm nozzle) | `MIN_WALL` 0.2, `BG_WALL` 0.25 and smaller `DETAIL_CELL` | Also lower the opening radius (0.225) to match |
+| Stiffer piece | `LATTICE_T` 3.0 | Adds weight and print time |
+| Bigger gap from the wall | `FRAME_T` 7–8 | Update the keyhole depths if you change it a lot |
+
+Constants passed to the browser: `detail_cell`, `defaults`, `limits`, `min_wall`, `bg_wall`, `gamma`, `dark_exp` (served by the store API's options endpoint). Any new rule must be coded in both `engine.py` and `honeycomb.js`.
+
+## Frame sizes
+
+> Carried over from the old app's admin guide. In this app the sizes are managed in the admin panel (P2.10 "Frame sizes"), and there is no fixed price: the "Price" field becomes an optional add-on price.
+
+Go to **Admin → Honeycomb wall art → Frame sizes**. Every size the client page offers comes from here.
+
+### Fields
+
+| Field | Meaning | Tips |
+|---|---|---|
+| Name | Shown to clients on the size button, e.g. "Medium" | The same name can be used for different shapes |
+| Shape | Rectangle, Hexagon, or Circle / oval | See shapes below |
+| Active | Untick to stop offering the size | It vanishes from the client page at once; past orders are not affected |
+| Sort order | Lower numbers show first | The first active size is preselected on the client page |
+| Price (INR) | Shown on the size button | Leave empty to show "Price on confirmation" |
+| Art width / height (mm) | The picture area inside the frame, **as a portrait** | Landscape swaps them. Allowed 60–480 mm |
+| Frame width (mm) | Width of the black border | 9–30 mm; 12 mm is the default and leaves comfortable room for keyholes |
+| Allow portrait / Allow landscape | Which orientations clients can pick | At least one is required (ignored for perfect circles) |
+
+The list page shows the **printed size** (outer size including the frame) and a small drawing of each size. You can edit price, active and sort order right in the list and save them all at once.
+
+The edit page shows a **Preview** of every allowed orientation with its printed size. A dashed red line marks where a two-panel size is split.
+
+### Shapes and orientation
+
+| Shape | Portrait (tall) | Landscape (wide) |
+|---|---|---|
+| Rectangle | Taller than wide | Wider than tall |
+| Hexagon | Pointy top and bottom | Flat top and bottom |
+| Circle / oval | Tall oval | Wide oval |
+| Circle (equal width and height) | One option only; the orientation buttons are hidden | |
+
+**Regular hexagon:** height = width × 1.155 (e.g. 180 × 208). Other ratios give a stretched hexagon, which is allowed.
+
+**Perfect circle:** equal width and height (e.g. 200 × 200).
+
+### Size limits (automatic)
+
+The A1 prints parts up to 256 × 256 mm; the app uses 254 mm to leave a margin.
+
+- **Longest side ≤ 254 mm** → one piece.
+- **Longest side 255–508 mm** → **two panels** automatically, split across the middle of the long side, plus two joiner plates.
+- **Shorter side over 254 mm, or longer side over 508 mm** → refused when you save, with the reason.
+
+Sizes are checked as entered (portrait). Landscape is the same piece turned sideways, so it has the same limits.
+
+### Default sizes (created by the migration)
+
+| Name | Shape | Art (portrait) | Printed size | Pieces |
+|---|---|---|---|---|
+| Small | Rectangle | 120 × 150 | 144 × 174 | 1 |
+| Medium | Rectangle | 180 × 225 | 204 × 249 | 1 |
+| Large | Rectangle | 228 × 285 | 252 × 309 | 2 |
+| Medium | Hexagon | 180 × 208 | 204 × 236 | 1 |
+| Medium | Circle | 200 × 200 | 224 × 224 | 1 |
+| Medium oval | Circle / oval | 170 × 210 | 194 × 234 | 1 |
+
+Edit, deactivate or delete them freely. A size that already has orders can't be deleted (to protect the orders); deactivate it instead.
+
+### How many faces fit
+
+Detail is limited by how many cells cross a face. With 3 mm face cells, about 15+ cells across a face looks good.
+
+| Art width | 1 person | 2 people | 3 people | 5 people |
+|---|---|---|---|---|
+| 120 mm | Good | Soft | Not advised | No |
+| 180 mm | Very good | Good | Soft | No |
+| 228 mm | Very good | Very good | Good | Soft |
+
+For groups, prefer landscape, the largest size, and a heads-and-shoulders crop. See [honeycomb-engine.md](#tuning-guide) for finer-detail options.
+
+### Recipes
+
+- **Stop selling Large for now:** untick Active in the list, then save.
+- **Hexagon only in portrait:** open it and untick Allow landscape.
+- **Add a Small hexagon:** Add frame size → Hexagon, art 130 × 150, frame 10, Allow both.
+- **Bigger circle:** Circle, 230 × 230, frame 12 → printed 254 × 254, still one piece.
+- **Change a price:** edit the Price column in the list, then save.
+
+### Keyholes per shape
+
+Keyholes are placed automatically (see [honeycomb-engine.md](#keyholes-find_keyholesspec-frame)): two keyholes as far apart as the top of the frame allows. Rectangles get the widest spacing. Hexagons and circles get them on the upper slanted or curved part of the frame. Each order's build shows the spacing ("Keyholes: 2, 151.2 mm apart"), and the README in the zip tells you how far apart to put the screws.
+
+Very narrow frames (under about 9 mm) may leave no room. The build then says "No room for keyholes", and the piece should be hung with Command strips.
+
+## Printing (Bambu Lab A1)
+
+> The settings below become the seeded "Honeycomb" process and "Matte black PLA" filament print profiles (P2.10 spike), so every quote and order is sliced with them.
+
+### The part
+
+- One colour: black. Frame and honeycomb are a single part (or two panels for big sizes).
+- The **front face is at z = 0**, already flat on the bed. No supports are needed.
+- The lattice is 2.5 mm thick and the frame 6 mm deep. The thinnest walls are 0.8 mm (face) and 0.9 mm (background).
+- Expect about 100–140 g of PLA for a Medium (the README in the zip gives the solid-volume grams per part).
+
+### Import into Bambu Studio
+
+- **One panel:** drag in the `.stl` and centre it.
+- **Two panels:** import each panel onto its own plate (each fits the bed), and the joiner plate twice. Sliced together, the joiners can go on the same plate as a panel.
+- Don't scale. The sizes are exact.
+
+### Recommended settings
+
+| Setting | Value | Why |
+|---|---|---|
+| Filament | Matte black PLA, dried at about 50 °C for 6 h | Matte hides layer lines; dry filament avoids stringing |
+| Plate | Textured PEI (matte front) or smooth PEI (glossy front) | The plate surface becomes the front finish |
+| Nozzle / bed | 210–220 °C / 55–60 °C | |
+| Layer height | 0.20 mm, first layer 0.20 mm | |
+| Wall generator | **Arachne**, **Detect thin walls ON** | Essential for the 0.8 mm walls |
+| Walls / infill | 2 walls, 3 bottom layers, 15% gyroid | Bottom layers are the front face |
+| First layer line width | 0.42 mm | The default is wider and can close small face cells |
+| Elephant foot compensation | 0.15–0.2 mm | Keeps the front holes open |
+| Outer wall speed | 60–80 mm/s | Cleaner walls |
+| Inner wall speed | about 120 mm/s | |
+| First layer speed | 30 mm/s | |
+| Slow down for overhangs | ON | |
+| Avoid crossing walls | **ON** | Thousands of holes; stops strings across the face |
+| Wipe while retracting | ON (default retraction) | |
+| Part cooling | 100% after the first layers | |
+
+Save these as a filament + process preset called "Honeycomb" so every order uses them.
+
+### Before you press print
+
+1. **Preview layer 1:** the face cells should be open, not sealed. If they're sealed, raise elephant foot compensation or lower the first-layer flow slightly.
+2. **Thin-wall check:** walls should look continuous in the preview with no gaps.
+3. **Placement:** centre it. Big pieces use most of the plate, so only add a brim if the corners lift.
+
+### Precautions
+
+- **Warping:** keep the printer away from fans, AC and open windows. Clean the plate with dish soap. Use glue stick or mouse ears if corners lift.
+- **Removal:** let the plate cool completely, flex it, and peel slowly from one corner. A thin lattice bends if pulled fast.
+- **Strings:** a quick pass of a heat gun or lighter removes them. Never sand the front.
+- **Keyholes:** check both slots are clear of strings.
+
+### Two-panel assembly
+
+1. Dry-fit the two panels on a flat table, front face down.
+2. Glue the joint edge with CA (super) glue and hold for 30 seconds.
+3. Glue one joiner plate across the seam on the back of the frame at each end of the joint (top and bottom for left/right panels; left and right for top/bottom panels).
+4. Let it cure for 10 minutes before hanging.
+
+### Hanging
+
+- Two screws or nails about 3 mm thick, heads **no wider than 6 mm**.
+- Screw spacing is in `README.txt` (e.g. "Hang on two screws 151.2 mm apart"). Use a spirit level.
+- Leave about 3 mm of each screw sticking out, hang the piece over the screw heads, and slide it down to lock.
+- Frames with no room for keyholes: use two Command picture-hanging strips on the back of the frame.
+
+### Quality checklist before shipping
+
+- [ ] No strings across the face
+- [ ] Face cells open and even, no blobs
+- [ ] Frame edges clean, corners not lifted
+- [ ] Keyholes clear; it hangs flat on a test screw
+- [ ] Two-panel joint is flush and both joiners are glued
+- [ ] Photo of the finished piece on a white wall for the client (and for your Instagram, with their permission)

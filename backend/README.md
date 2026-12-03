@@ -7,6 +7,7 @@ Django + Django REST Framework. Layout and rules: see `docs/06-api-design.md`; t
 ```
 python -m venv .venv && . .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
+pip install -r requirements-honeycomb.txt          # honeycomb engine (photo cut-out, STL build); CI installs it
 python manage.py migrate
 python manage.py create_roles
 python manage.py createsuperuser                   # superuser counts as Owner

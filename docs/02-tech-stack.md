@@ -28,6 +28,7 @@ Start with one Django app split into clean modules, not microservices. For a one
 - **Shipments:** labels, tracking events, returns.
 - **Lithophane:** photo requests, previews, approvals, per-unit tracking.
 - **Channels:** stock and order sync with the store and marketplaces.
+- **Honeycomb wall art** (P2.10, `apps.honeycomb`): frame sizes, quotes and units, and the engine that turns a portrait into a printable lattice ([honeycomb.md](honeycomb.md)). The engine needs opencv, rembg with onnxruntime (cutting the person out), shapely, trimesh and manifold3d (building the STL parts), listed in `backend/requirements-honeycomb.txt`. They run only on a honeycomb worker. The API needs only numpy and PIL to size frames and check settings.
 
 ## Store: own build (decided Nov 30, 2026)
 

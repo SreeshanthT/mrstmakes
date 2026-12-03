@@ -6,7 +6,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 
 # Backend: Django checks, migrations check, tests
 cd "$root/backend"
-python -m pip install --quiet -r requirements.txt
+python -m pip install --quiet -r requirements.txt -r requirements-honeycomb.txt
 python manage.py shell -c "from django.db import connection; connection.ensure_connection(); print('database backend:', connection.vendor)"
 python manage.py check
 python manage.py makemigrations --check --dry-run
