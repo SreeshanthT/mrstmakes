@@ -78,6 +78,41 @@ class OfflineCheckoutTests(OrderFixture):
         gateway.assert_not_called()
         self.assertEqual(again.data["order_no"], res.data["order_no"])
 
+    def test_an_online_order_razorpay_never_opened_becomes_offline_after_a_switch(self):
+        from apps.core.exceptions import DomainError
+
+        Setting.objects.filter(key="store_payment_mode").update(value="razorpay")
+        down = DomainError("payment_unavailable", "down", status_code=502)
+        with mock.patch("apps.sales.payments.create_payment_order", side_effect=down):
+            self.assertEqual(self.place().status_code, 502)
+        order = SalesOrder.objects.get()
+        self.assertEqual((order.payment_mode, order.payment_ref), ("razorpay", ""))
+        # still online: placing again tries Razorpay again
+        with mock.patch("apps.sales.payments.create_payment_order", side_effect=down) as gateway:
+            self.assertEqual(self.place().status_code, 502)
+        gateway.assert_called_once()
+        # the shop switched to offline: the stuck order is now paid by hand
+        Setting.objects.filter(key="store_payment_mode").update(value="offline")
+        with mock.patch("apps.sales.payments.create_payment_order") as gateway:
+            res = self.place()
+        gateway.assert_not_called()
+        self.assertEqual((res.status_code, res.data["payment_mode"], res.data["razorpay_order_id"]),
+                         (200, "offline", ""))
+        self.assertEqual(SalesOrder.objects.get().payment_mode, "offline")
+        self.assertEqual(len(mail.outbox), 1)  # told how to pay
+
+    def test_received_email_failure_alerts_and_never_breaks_the_order(self):
+        with mock.patch("django.core.mail.EmailMultiAlternatives.send", side_effect=OSError("smtp down")),                 self.assertLogs("apps.core.alerts", "ERROR") as logs:
+            res = self.place()
+        self.assertEqual(res.status_code, 201)
+        self.assertIn("order-received email", logs.output[0])
+        from apps.store import services
+
+        order = SalesOrder.objects.get()
+        with mock.patch("apps.store.tasks.send_order_received.delay", side_effect=RuntimeError("no broker")),                 self.assertLogs("apps.core.alerts", "ERROR") as logs:
+            services._queue_order_received(order.pk)  # a broker that is down only alerts
+        self.assertIn("could not be queued", logs.output[0])
+
     def test_an_online_order_keeps_razorpay_after_a_switch_to_offline(self):
         Setting.objects.filter(key="store_payment_mode").update(value="razorpay")
         res = self.place()

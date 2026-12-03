@@ -802,10 +802,9 @@ def _website_customer(*, name, phone, email, address):
 
 
 def _contact() -> dict:
-    from apps.core.services import get_setting
+    from apps.core.services import store_contact
 
-    return {"whatsapp": get_setting("store_contact_whatsapp") or "",
-            "instagram": get_setting("store_contact_instagram") or ""}
+    return store_contact()
 
 
 def _checkout_view(order) -> dict:
@@ -889,6 +888,14 @@ def place_store_order(*, quote_token, name, phone, email, address: dict) -> tupl
         quote = _locked_quote(quote_token)
         if quote.status == S.ORDERED:
             order = _existing_order(quote, details)
+            if (order.payment_mode != SalesOrder.Mode.OFFLINE and not order.payment_ref
+                    and store_payment_mode() == SalesOrder.Mode.OFFLINE):
+                # Razorpay never opened for it (gateway down) and the shop now takes payments by hand: no money
+                # can have been taken online, so it becomes an offline order instead of failing again
+                order = SalesOrder.objects.select_for_update().get(pk=order.pk)
+                order.payment_mode = SalesOrder.Mode.OFFLINE
+                order.save(update_fields=["payment_mode", "updated_at"])
+                transaction.on_commit(lambda pk=order.pk: _queue_order_received(pk))
         else:
             if quote.status == S.EXPIRED:
                 raise DomainError("quote_expired", "This quote has expired; start a new one",
@@ -1070,8 +1077,9 @@ def order_email(order, kind) -> dict | None:
         "name": order.customer.name, "order_no": order.order_no, "items": items, "total": order.total,
         "turnaround_days": _turnaround_days(),
         "status_url": f"{settings.STORE_PUBLIC_URL}/orders/{order.public_token}",
-        **_contact(), "unpaid_days": _offline_unpaid_days(),
     }
+    if kind == "received":  # how to pay: only the offline order's email needs it
+        context.update(_contact(), unpaid_days=_offline_unpaid_days())
     return {"to": email, "subject": subject.format(order.order_no),
             "text": render_to_string(f"store/email/{template}.txt", context),
             "html": render_to_string(f"store/email/{template}.html", context)}
