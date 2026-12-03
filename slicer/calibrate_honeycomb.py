@@ -39,7 +39,8 @@ HONEYCOMB_PROCESS = {  # the seeded "Honeycomb 0.20 mm" overrides (production 00
     "outer_wall_speed": ["70"], "inner_wall_speed": ["120"], "initial_layer_speed": ["30"],
 }
 MATTE_BLACK = {"nozzle_temperature": ["215"], "nozzle_temperature_initial_layer": ["215"],
-               "hot_plate_temp": ["60"], "hot_plate_temp_initial_layer": ["60"]}
+               "hot_plate_temp": ["60"], "hot_plate_temp_initial_layer": ["60"],
+               "fan_min_speed": ["100"], "fan_max_speed": ["100"]}
 
 # (name, shape, art width, art height, frame) as the six default sizes
 SIZES = [("small", "rect", 120, 150, 12), ("medium", "rect", 180, 225, 12), ("large", "rect", 228, 285, 12),
@@ -113,7 +114,7 @@ def main():
             (work / part).write_bytes(stl)
             jobs.append(part)
         rows.append({"build": name, "panels": spec["panels"], "detail": detail, **stats,
-                     "parts": list(parts), "solid_cm3": sum(p["volume_cm3"] for p in build["parts"].values())})
+                     "parts": list(parts), "solid_cm3": round(sum(p["volume_cm3"] for p in build["parts"].values()), 1)})
         print(f"built {name}: {len(parts)} part(s), {stats}")
     script = "for f in /w/*.stl; do n=$(basename \"$f\" .stl); mkdir -p /w/out/$n; " \
              "/opt/orca/AppRun --slice 0 --arrange 1 --orient 0 " \
@@ -141,7 +142,10 @@ def main():
         w.writeheader()
         w.writerows(rows)
     fit(rows)
-    shutil.rmtree(work, ignore_errors=True)
+    if os.environ.get("KEEP_WORK"):
+        print(f"work folder kept: {work}")
+    else:
+        shutil.rmtree(work, ignore_errors=True)
 
 
 def fit(rows):

@@ -17,7 +17,11 @@ export const SETTING_META: Record<string, SettingMeta> = {
     group: 'Honeycomb',
     hint: 'Grams = lattice area × 2.5 mm × this + frame area × 3.5 mm × the frame factor. Fitted from real slices (slicer/README.md).',
   },
-  honeycomb_grams_frame: { label: 'Estimate: grams per cm³ of frame', group: 'Honeycomb' },
+  honeycomb_grams_frame: {
+    label: 'Estimate: frame factor',
+    group: 'Honeycomb',
+    hint: 'Fitted for the whole frame ring; frame area × 3.5 mm is only its scale, so this is not a density.',
+  },
   honeycomb_minutes_a: { label: 'Estimate: base minutes (a)', group: 'Honeycomb', unit: 'minutes' },
   honeycomb_minutes_b: { label: 'Estimate: minutes per gram (b)', group: 'Honeycomb' },
   honeycomb_minutes_c: { label: 'Estimate: minutes per mm of wall (c)', group: 'Honeycomb' },

@@ -131,26 +131,30 @@ Constants passed to the browser: `detail_cell`, `defaults`, `limits`, `min_wall`
 
 Honeycomb pieces are sliced with two seeded print profiles, which are the honeycomb defaults (Print profiles page):
 - **Honeycomb 0.20 mm** (process, on "0.20mm Standard @BBL A1"): Arachne walls with thin-wall detection, gyroid infill, avoid crossing walls on, first-layer line width 0.42 mm, elephant foot 0.15 mm, outer and inner wall speed 70 and 120 mm/s, first layer 30 mm/s. The base already has 0.20 mm layers, 2 walls, 3 bottom layers and 15 % infill.
-- **Matte black PLA** (filament, on "Bambu PLA Matte @BBL A1"): nozzle 215 °C, bed 60 °C.
+- **Matte black PLA** (filament, on "Bambu PLA Matte @BBL A1"): nozzle 215 °C, bed 60 °C, part cooling 100 % (the preset's own is 60–80 %).
 
-The standard preset has no `brim_type`, so the brim stays on the slicer's automatic choice. The guide adds a brim only if corners lift. A test print by the owner confirms the profiles; tune them on the Print profiles page if needed.
+**No brim.** The system preset has no `brim_type` key, which would leave the brim to the slicer's automatic choice. So the flattened base `process_standard_0.20.json` carries `brim_type: no_brim`, as `flatten_profiles.py` notes. Per the guide, add a brim on the Print profiles page only if corners lift.
+
+A test print by the owner (#267) confirms the profiles; tune them on the Print profiles page if needed.
 
 ## Instant estimate inputs (#243)
 
 `engine.cell_stats(cells, spec)` gives what the instant estimate needs. It uses only the cells and the frame polygons, so the browser's port gives the same numbers:
 
-| Stat | Meaning |
+These are **estimate inputs, not exact measures**. The fit absorbs the difference: background and face cells overlap at the face's edge, a cell centred inside the art counts whole, the build's sliver clean-up is ignored, and the art outline is left out of the walls. Don't use them to compute a real volume.
+
+| Stat | What it stands for |
 |---|---|
-| `lattice_mm2` | Solid area of the cells whose centre is inside the art: hexagon minus hole, `3√3/2 · (ro² − ri²)` |
-| `frame_mm2` | Frame ring: outer polygon minus art polygon (shoelace) |
-| `wall_mm` | What the nozzle traces: every hole's edge (`6 · ri`) plus the outer outline |
+| `lattice_mm2` | The lattice: the area of the cells whose centre is inside the art, hexagon minus hole, `3√3/2 · (ro² − ri²)` |
+| `frame_mm2` | The frame ring: outer polygon minus art polygon (shoelace) |
+| `wall_mm` | How much the nozzle traces: every hole's edge (`6 · ri`) plus the outer outline |
 
 ```
 grams   = honeycomb_grams_lattice · lattice_mm2 · 2.5 / 1000 + honeycomb_grams_frame · frame_mm2 · 3.5 / 1000
 minutes = honeycomb_minutes_a + honeycomb_minutes_b · grams + honeycomb_minutes_c · wall_mm
 ```
 
-These were fitted on 17 sliced builds: grams within 1.0 % on average (2.8 % at most), minutes within 5.8 % (13.4 % at most). See `slicer/README.md` "Honeycomb". The estimate endpoint itself comes with P2.10 "Instant estimate" (#246).
+These were fitted on 17 sliced builds: grams within 1.0 % on average (2.8 % at most), minutes within 5.8 % (13.4 % at most). `honeycomb_grams_frame` is a fitted factor for the whole 6 mm frame ring, not a density: `frame_mm2 · 3.5 mm` is only its scale. See `slicer/README.md` "Honeycomb". The estimate endpoint itself comes with P2.10 "Instant estimate" (#246).
 
 ## Frame sizes
 
@@ -249,7 +253,7 @@ Very narrow frames (under about 9 mm) may leave no room. The build then says "No
 - One colour: black. Frame and honeycomb are a single part (or two panels for big sizes).
 - The **front face is at z = 0**, already flat on the bed. No supports are needed.
 - The lattice is 2.5 mm thick and the frame 6 mm deep. The thinnest walls are 0.8 mm (face) and 0.9 mm (background).
-- Expect about 100–140 g of PLA for a Medium (the README in the zip gives the solid-volume grams per part).
+- Expect about 80–95 g of PLA for a Medium rectangle with the seeded profiles (the sliced figures in `slicer/calibration_honeycomb.csv`; the README in the zip gives the solid-volume grams per part).
 
 ### Import into Bambu Studio
 

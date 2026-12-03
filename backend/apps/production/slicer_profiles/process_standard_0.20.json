@@ -10,6 +10,7 @@
     "50"
   ],
   "brim_object_gap": "0.1",
+  "brim_type": "no_brim",
   "brim_width": "5",
   "circle_compensation_manual_offset": "0",
   "compatible_printers": [

@@ -32,7 +32,7 @@ DEFAULTS = {
     "lithophane_turnaround_days": "7",  # days from payment to dispatch, shown in the store
     # Honeycomb instant estimate (docs/honeycomb.md "Instant estimate"; fitted in slicer/README.md, #243)
     "honeycomb_grams_lattice": "1.270459",  # grams per cm3 of lattice (area x 2.5 mm)
-    "honeycomb_grams_frame": "0.971115",  # grams per cm3 of frame above the lattice (area x 3.5 mm)
+    "honeycomb_grams_frame": "0.971115",  # fitted for the whole frame ring, per cm3 of (frame area x 3.5 mm)
     "honeycomb_minutes_a": "6.047845",
     "honeycomb_minutes_b": "1.035711",  # minutes per gram
     "honeycomb_minutes_c": "0.013887",  # minutes per mm of wall
