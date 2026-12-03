@@ -271,6 +271,19 @@ Slicing settings are named, versioned presets like Bambu Studio's, so print qual
 
 An edit saves the next version (overrides always apply to the base preset, not to the previous version) and moves `current_id`; it is audited as an `update` of the profile. Quotes, design slices and lithophane units record the versions in `slice_profiles`, so an edit never changes a price already quoted or a print file already made. The migration seeds the presets used before (`Bambu Lab A1 0.4 nozzle`, `Lithophane 0.12 mm`, `PLA Basic`) as version 1 with no overrides, so lithophane prices did not change. Lithophanes slice with those three until per-product and per-size choices come (#239).
 
+**slicer_profile_import** (#238): a Bambu Studio user preset uploaded to become a profile.
+
+| Column | Type | Notes |
+|---|---|---|
+| name, kind | text | The profile to make (`process` or `filament`) |
+| preset | jsonb | The uploaded file as it was |
+| status | text | `pending`, `done`, `failed` (`failure_reason`) |
+| dropped_keys | jsonb | Settings of the preset that the base preset does not have, so they were left out |
+| profile_id | FK, nullable | The profile made |
+| created_by | FK, nullable | |
+
+The slicer worker resolves the preset's `inherits` chain against the slicer's own system presets, keeps only the settings that differ from the bundled base preset of its kind, and saves those as version 1's overrides.
+
 ## Inventory and stock ledger
 
 Stock is never edited directly. Every change is a row in `stock_movement`, and the cached numbers on `stock_lot` are updated in the same database transaction.

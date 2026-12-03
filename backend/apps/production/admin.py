@@ -4,7 +4,7 @@ from apps.core.admin_base import ReadOnlyAdmin
 
 from .models import (
     Bridge, PrintBatch, PrinterAssignment, PrinterLiveStatus, PrintRun, PrintRunLine,
-    PrintRunSpoolUsage, SlicerProfile, SlicerProfileVersion,
+    PrintRunSpoolUsage, SlicerProfile, SlicerProfileImport, SlicerProfileVersion,
 )
 
 
@@ -65,3 +65,10 @@ class SlicerProfileAdmin(ReadOnlyAdmin):
 class SlicerProfileVersionAdmin(ReadOnlyAdmin):
     list_display = ["profile", "number", "note", "created_by", "created_at"]
     list_filter = ["profile"]
+
+
+@admin.register(SlicerProfileImport)
+class SlicerProfileImportAdmin(ReadOnlyAdmin):
+    list_display = ["name", "kind", "status", "profile", "created_by", "created_at"]
+    list_filter = ["status", "kind"]
+    exclude = ["preset"]
