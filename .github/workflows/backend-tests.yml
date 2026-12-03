@@ -35,7 +35,9 @@ jobs:
         with:
           python-version: "3.13"
           cache: pip
-          cache-dependency-path: backend/requirements.txt
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-honeycomb.txt
       - uses: actions/setup-node@v4
         with:
           node-version: "22"

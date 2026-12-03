@@ -26,6 +26,7 @@ INSTALLED_APPS = [
     "apps.sales",
     "apps.fulfilment",
     "apps.store",
+    "apps.honeycomb",
 ]
 
 MIDDLEWARE = [
