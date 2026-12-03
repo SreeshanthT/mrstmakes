@@ -76,7 +76,7 @@ SETTING_RULES = {
     "lithophane_turnaround_days": ("integer", 1, 90),
     # ("choice", choices, None) and ("text", pattern, max length) are the non-numeric kinds
     "store_payment_mode": ("choice", PAYMENT_MODES, None),
-    "store_contact_whatsapp": ("text", r"\d{10,15}", 15),
+    "store_contact_whatsapp": ("text", r"[0-9]{10,15}", 15),
     "store_contact_instagram": ("text", r"[A-Za-z0-9._]{1,30}", 30),
     "store_offline_unpaid_days": ("integer", 0, 90),
 }
@@ -188,9 +188,22 @@ def update_settings(*, actor, changes: dict) -> dict:
 
 def store_payment_mode() -> str:
     """How website orders are paid now: "offline" (collected outside the app) or "razorpay". A bad stored
-    value falls back to offline, which never takes money by mistake."""
+    value, or "razorpay" while the server's gateway can no longer take payments (keys removed after the
+    switch), falls back to offline, so checkout never offers a payment it cannot take."""
+    import logging
+
+    from apps.sales.payments import gateway_ready
+
     value = get_setting("store_payment_mode")
-    return value if value in PAYMENT_MODES else "offline"
+    if value not in PAYMENT_MODES:
+        return "offline"
+    if value == "razorpay":
+        problem = gateway_ready()
+        if problem:
+            logging.getLogger("apps.core.alerts").error(
+                "Owner alert: store_payment_mode is razorpay but %s; the store takes orders offline", problem)
+            return "offline"
+    return value
 
 
 def store_payment_options() -> dict:

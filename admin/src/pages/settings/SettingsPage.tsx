@@ -13,11 +13,15 @@ import { PageHeader } from '../../ui/Panel'
 import { CHOICE_LABELS, GROUPS, metaFor } from './settingsMeta'
 import TariffPanel from './TariffPanel'
 
-/** Same value? Stored decimals carry 2 places ("30.00") while some defaults do not ("30"). */
-function sameValue(a: string, b: string) {
+const NUMBER_KINDS: SettingRow['kind'][] = ['decimal', 'integer', 'precise']
+
+/** Same value? Stored decimals carry 2 places ("30.00") while some defaults do not ("30"). Text and choices
+ * compare as text: "0919876543210" is another phone number than "919876543210". */
+function sameValue(a: string, b: string, kind: SettingRow['kind']) {
   const x = a.trim()
   const y = b.trim()
   if (x === y) return true
+  if (!NUMBER_KINDS.includes(kind)) return false
   return x !== '' && y !== '' && Number.isFinite(Number(x)) && Number(x) === Number(y)
 }
 
@@ -50,7 +54,7 @@ export default function SettingsPage() {
   const [notice, setNotice] = useState<string | null>(null)
 
   const keys = settings ? Object.keys(settings) : []
-  const changed = keys.filter((k) => k in edits && !sameValue(edits[k], settings![k].value))
+  const changed = keys.filter((k) => k in edits && !sameValue(edits[k], settings![k].value, settings![k].kind))
 
   function set(key: string, value: string) {
     setEdits((e) => ({ ...e, [key]: value }))
@@ -113,6 +117,11 @@ export default function SettingsPage() {
                     >
                       {row.kind === 'choice' ? (
                         <select name={key} value={value} onChange={(e) => set(key, e.target.value)}>
+                          {!(row.choices ?? []).includes(value) && (
+                            <option value={value} disabled>
+                              {value || 'Not set'} (not valid, pick one)
+                            </option>
+                          )}
                           {(row.choices ?? []).map((choice) => (
                             <option key={choice} value={choice}>
                               {CHOICE_LABELS[choice] ?? choice}
@@ -132,7 +141,7 @@ export default function SettingsPage() {
                   )
                 })}
                 {canChange &&
-                  inGroup.some((k) => !sameValue(edits[k] ?? settings[k].value, settings[k].default)) && (
+                  inGroup.some((k) => !sameValue(edits[k] ?? settings[k].value, settings[k].default, settings[k].kind)) && (
                     <button
                       type="button"
                       className="link-button"

@@ -25,7 +25,8 @@ class PaymentSettingRulesTests(APITestCase):
         self.assertEqual(parse_setting("store_contact_whatsapp", None), "")
         self.assertEqual(parse_setting("store_contact_instagram", "mr.st_makes"), "mr.st_makes")
         for key, bad in (("store_contact_whatsapp", "+91 98765"), ("store_contact_whatsapp", "12345"),
-                         ("store_contact_whatsapp", 919876543210), ("store_contact_instagram", "@mrstmakes"),
+                         ("store_contact_whatsapp", 919876543210),
+                         ("store_contact_whatsapp", "\u0669\u0661\u0669\u0668\u0667\u0666\u0665\u0664\u0663\u0662"), ("store_contact_instagram", "@mrstmakes"),
                          ("store_contact_instagram", "a" * 31), ("store_contact_instagram", "x y")):
             with self.assertRaises(ValueError, msg=(key, bad)):
                 parse_setting(key, bad)
@@ -34,6 +35,15 @@ class PaymentSettingRulesTests(APITestCase):
         self.assertEqual(store_payment_mode(), "offline")
         Setting.objects.create(key="store_payment_mode", value="broken")
         self.assertEqual(store_payment_mode(), "offline")
+
+    def test_razorpay_mode_falls_back_when_the_gateway_is_no_longer_ready(self):
+        Setting.objects.create(key="store_payment_mode", value="razorpay")
+        with override_settings(**RAZORPAY_READY):
+            self.assertEqual(store_payment_mode(), "razorpay")
+        with override_settings(**{**RAZORPAY_READY, "RAZORPAY_KEY_SECRET": ""}), \
+                self.assertLogs("apps.core.alerts", "ERROR") as logs:
+            self.assertEqual(store_payment_mode(), "offline")
+        self.assertIn("RAZORPAY_KEY_SECRET", logs.output[0])
 
 
 class PaymentSettingsApiTests(APITestCase):
@@ -65,8 +75,9 @@ class PaymentSettingsApiTests(APITestCase):
             self.assertIn("RAZORPAY_WEBHOOK_SECRET", res.data["error"]["fields"]["store_payment_mode"][0])
         with override_settings(**RAZORPAY_READY):
             res = self.patch({"store_payment_mode": "razorpay"})
-        self.assertEqual(res.status_code, 200, res.data)
-        self.assertEqual(store_payment_mode(), "razorpay")
+            self.assertEqual(res.status_code, 200, res.data)
+            self.assertEqual(store_payment_mode(), "razorpay")
+        self.assertEqual(Setting.objects.get(key="store_payment_mode").value, "razorpay")
         # switching back to offline needs nothing
         self.assertEqual(self.patch({"store_payment_mode": "offline"}).status_code, 200)
 
@@ -82,6 +93,13 @@ class PaymentSettingsApiTests(APITestCase):
 
 
 class PublicPaymentOptionsTests(APITestCase):
+    def test_public_and_throttled(self):
+        from apps.store.views import PaymentOptionsView, PublicStoreView
+
+        self.assertTrue(issubclass(PaymentOptionsView, PublicStoreView))
+        self.assertEqual(PaymentOptionsView.throttle_scope, "store_read")
+        self.assertEqual(PaymentOptionsView.authentication_classes, [])
+
     def test_store_reads_mode_and_contacts_without_login(self):
         Setting.objects.create(key="store_contact_whatsapp", value="919876543210")
         res = self.client.get("/api/v1/store/payment/")

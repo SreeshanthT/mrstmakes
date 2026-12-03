@@ -79,6 +79,32 @@ describe('settings', () => {
     })
   })
 
+  it('treats phone numbers as text and shows a broken stored choice', async () => {
+    const odd: Settings = {
+      ...SETTINGS,
+      store_payment_mode: { value: 'broken', default: 'offline', kind: 'choice', choices: ['offline', 'razorpay'],
+        updated_at: null, updated_by: null },
+      store_contact_whatsapp: { value: '919876543210', default: '', kind: 'text', max_length: 15,
+        updated_at: null, updated_by: null },
+    }
+    const { calls } = mockApi({
+      'GET /me/': { body: OWNER }, 'GET /settings/': { body: odd }, 'GET /settings/tariffs/': { body: [] },
+      'PATCH /settings/': { body: odd },
+    })
+    const { user } = renderApp('/settings', { token: 't' })
+    const mode = await screen.findByLabelText('How customers pay')
+    expect(mode).toHaveValue('broken')
+    const phone = screen.getByLabelText('WhatsApp number')
+    await user.clear(phone)
+    await user.type(phone, '0919876543210')
+    await user.selectOptions(mode, 'offline')
+    await user.click(screen.getByRole('button', { name: 'Save 2 changes' }))
+    expect(await screen.findByText('Saved 2 settings.')).toBeInTheDocument()
+    expect(calls.find((c) => c.method === 'PATCH')!.body).toEqual({
+      store_payment_mode: 'offline', store_contact_whatsapp: '0919876543210',
+    })
+  })
+
   it('treats 30 and 30.00 as the same value', async () => {
     const stored = { ...SETTINGS, profit_pct: row('30.00', { default: '30' }) }
     mockApi({ 'GET /me/': { body: OWNER }, 'GET /settings/': { body: stored } })
