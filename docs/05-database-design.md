@@ -124,6 +124,7 @@ A product without parts is printed as a whole and counts as one part, qty 1, wit
 | addon_name, addon_price | text, numeric(10,2) | Optional extra included with the size, such as a wooden stand; the price is added to the quote as extras. Not negative |
 | product_id | FK | A unit-tracked lithophane product (checked when chosen, in the service and in Django admin), so orders and print plates group by size. A product that sizes use keeps its category and tracking level (400 `product_has_sizes`) |
 | active, sort_order | bool, int | The store lists active sizes by `sort_order` |
+| process_profile_id, filament_profile_id | FK, nullable | (P2.9) `slicer_profile` this size is sliced with instead of the lithophane default; an active profile of that kind |
 
 **printer**
 
@@ -269,7 +270,7 @@ Slicing settings are named, versioned presets like Bambu Studio's, so print qual
 | created_by | FK, nullable | |
 | created_at | timestamptz | |
 
-An edit saves the next version (overrides always apply to the base preset, not to the previous version) and moves `current_id`; it is audited as an `update` of the profile. Quotes, design slices and lithophane units record the versions in `slice_profiles`, so an edit never changes a price already quoted or a print file already made. The migration seeds the presets used before (`Bambu Lab A1 0.4 nozzle`, `Lithophane 0.12 mm`, `PLA Basic`) as version 1 with no overrides, so lithophane prices did not change. Lithophanes slice with those three until per-product and per-size choices come (#239).
+An edit saves the next version (overrides always apply to the base preset, not to the previous version) and moves `current_id`; it is audited as an `update` of the profile. Quotes, design slices and lithophane units record the versions in `slice_profiles`, so an edit never changes a price already quoted or a print file already made. The migration seeds the presets used before (`Bambu Lab A1 0.4 nozzle`, `Lithophane 0.12 mm`, `PLA Basic`) as version 1 with no overrides, so lithophane prices did not change. **Which profiles slice what (#239):** a product type's defaults are system `setting` rows holding a profile id: `slicer_machine_profile` (one machine for now), `lithophane_process_profile`, `lithophane_filament_profile`, `honeycomb_process_profile`, `honeycomb_filament_profile`. They are read and changed through `/slicer-profiles/defaults/`, not the Settings page. A size's own `process_profile_id` / `filament_profile_id` wins over the default. A migration points the machine and lithophane defaults at the seeded profiles; the honeycomb ones stay empty until its profiles exist. A missing or inactive profile fails the slice with `slicer_profile_missing`, and a profile a default or a size uses cannot be made inactive (`profile_in_use`). The store's "from" price cache key includes the profiles' versions, so a profile edit shows at once; a quote already priced keeps its price and its recorded versions.
 
 **slicer_profile_import** (#238): a Bambu Studio user preset uploaded to become a profile.
 

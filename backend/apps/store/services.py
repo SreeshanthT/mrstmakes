@@ -92,6 +92,11 @@ def _fingerprint() -> str:
     now = timezone.localtime()
     in_force = tariff_at(now)
     parts.append(f"t{in_force.pk if in_force else 0}-{now:%Y%m%d%H}{now.minute // 30}")
+    # the print profiles' versions: a profile edit changes no size, setting or tariff row (#239)
+    from apps.production.models import SlicerProfile
+
+    agg = SlicerProfile.objects.aggregate(n=Count("pk"), at=Max("updated_at"))
+    parts.append(f"p{agg['n']}@{agg['at'].timestamp() if agg['at'] else 0}")
     return "-".join(parts)
 
 
@@ -414,7 +419,7 @@ def _slice_and_price(quote) -> dict:
         contrast=float(quote.params.get("contrast", 1)))
     hm = geo.heightmap(storage.read_bytes(quote.photo_key), params, geo.DEFAULT_MM_PER_PX)
     stl = geo.to_stl(hm, params, standing=True)
-    profiles = lithophane_profiles()
+    profiles = lithophane_profiles(quote.size)
     sliced = slice_stl(stl, profiles=profiles)
     price = quote_price(grams=sliced.grams, minutes=sliced.minutes, extras=quote.size.addon_price)["suggested_price"]
     # the files are written last, so a failure before this leaves nothing made from the photo behind
@@ -720,6 +725,16 @@ def start_test_slice(size):
     return quote
 
 
+def _profile_versions(recorded: dict) -> list[dict]:
+    """A quote's recorded profile versions as [{kind, profile, name, number}] for staff."""
+    from apps.production.models import SlicerProfileVersion
+
+    ids = {kind: pk for kind, pk in (recorded or {}).items() if isinstance(pk, int)}
+    found = SlicerProfileVersion.objects.select_related("profile").in_bulk(ids.values())
+    return [{"kind": kind, "profile": found[pk].profile_id, "name": found[pk].profile.name,
+             "number": found[pk].number} for kind, pk in ids.items() if pk in found]
+
+
 def last_test(size, *, with_costs: bool) -> dict | None:
     """The size's latest test slice, for staff: its state and figures, a 5-minute link to the sliced file,
     and with `core.view_costs` the price steps."""
@@ -728,9 +743,10 @@ def last_test(size, *, with_costs: bool) -> dict | None:
 
     from .models import LithophaneQuote
 
-    quote = LithophaneQuote.objects.filter(size=size, is_test=True).order_by("-id").first()
-    if quote is None:
+    tests = list(LithophaneQuote.objects.filter(size=size, is_test=True).order_by("-id")[:2])
+    if not tests:
         return None
+    quote, earlier = tests[0], (tests[1] if len(tests) > 1 else None)
     quote = _refresh_state(quote.token, include_tests=True)  # a test that never ran ends failed, not slicing
     ready = quote.status in (LithophaneQuote.Status.READY, LithophaneQuote.Status.EXPIRED) and quote.final_price
     def text(value):  # money and grams as strings, like every other answer
@@ -742,6 +758,12 @@ def last_test(size, *, with_costs: bool) -> dict | None:
         "final_price": text(quote.final_price),
         "sliced_3mf_url": storage.download_url(quote.sliced_3mf_key, 300) if quote.sliced_3mf_key else None,
         "failure_reason": quote.failure_reason, "created_at": quote.created_at,
+        "slice_profiles": _profile_versions(quote.slice_profiles),
+        # the test before it, so a profile change shows as before/after (#239)
+        "previous": None if earlier is None else {
+            "status": earlier.status, "final_grams": text(earlier.final_grams),
+            "final_minutes": earlier.final_minutes, "final_price": text(earlier.final_price),
+            "slice_profiles": _profile_versions(earlier.slice_profiles), "created_at": earlier.created_at},
     }
     if with_costs:
         answer["price_steps"] = None
@@ -1148,7 +1170,7 @@ def run_design_slice(slice_id, request=None) -> str:
         try:
             params = geometry_params(size)
             hm = geo.heightmap(storage.read_bytes(product.design_image_key), params, geo.DEFAULT_MM_PER_PX)
-            profiles = lithophane_profiles()
+            profiles = lithophane_profiles(size)
             sliced = slice_stl(geo.to_stl(hm, params, standing=True), profiles=profiles)
             price = quote_price(grams=sliced.grams, minutes=sliced.minutes, extras=size.addon_price)["suggested_price"]
             key = storage.put_bytes(f"catalog/designs/{product.pk}/slices/{size.pk}-{request}.gcode.3mf",

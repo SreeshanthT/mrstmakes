@@ -214,6 +214,11 @@ class LithophaneSize(TimeStamped):
     product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="lithophane_sizes")
     active = models.BooleanField(default=True)
     sort_order = models.PositiveIntegerField(default=0)
+    # slicer profiles for this size instead of the lithophane defaults (production.profiles.resolve; #239)
+    process_profile = models.ForeignKey("production.SlicerProfile", null=True, blank=True, on_delete=models.PROTECT,
+                                        related_name="+")
+    filament_profile = models.ForeignKey("production.SlicerProfile", null=True, blank=True,
+                                         on_delete=models.PROTECT, related_name="+")
 
     class Meta:
         ordering = ["sort_order", "id"]

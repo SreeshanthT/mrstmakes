@@ -11,7 +11,7 @@ import logging
 import re
 from pathlib import Path
 
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, models, transaction
 from django.db.models import Max
 
 from apps.core import audit
@@ -22,8 +22,15 @@ from .models import SlicerProfile, SlicerProfileImport, SlicerProfileVersion
 log = logging.getLogger(__name__)
 PRESETS_DIR = Path(__file__).resolve().parent / "slicer_profiles"
 KINDS = ("machine", "process", "filament")
-# what lithophanes are sliced with until per-product settings and per-size choices come (#239)
-LITHOPHANE = {"machine": "Bambu Lab A1 0.4 nozzle", "process": "Lithophane 0.12 mm", "filament": "PLA Basic"}
+# the default profile per product type: system Setting rows holding a profile id (GET/PATCH
+# /slicer-profiles/defaults/; #239). A size may choose its own process and filament profile instead.
+MACHINE_KEY = "slicer_machine_profile"
+DEFAULT_KEYS = {
+    MACHINE_KEY: "machine",
+    "lithophane_process_profile": "process", "lithophane_filament_profile": "filament",
+    "honeycomb_process_profile": "process", "honeycomb_filament_profile": "filament",
+}
+PRODUCTS = ("lithophane", "honeycomb")
 
 
 def base_settings(preset: str) -> dict:
@@ -53,17 +60,86 @@ def new_version(*, actor, profile: SlicerProfile, overrides: dict, note: str = "
     return version
 
 
-def lithophane_profiles() -> dict[str, SlicerProfileVersion]:
-    """The current versions lithophanes are sliced with, by kind."""
-    found = {p.name: p for p in SlicerProfile.objects.select_related("current").filter(name__in=LITHOPHANE.values())}
+def defaults() -> dict[str, int | None]:
+    """The default profile id per key (None: not chosen)."""
+    from apps.core.models import Setting
+
+    stored = dict(Setting.objects.filter(key__in=DEFAULT_KEYS).values_list("key", "value"))
+    return {key: int(stored[key]) if stored.get(key, "").isdigit() else None for key in DEFAULT_KEYS}
+
+
+def set_defaults(*, actor, changes: dict) -> dict[str, int | None]:
+    """Point product-type defaults at profiles: each must exist, be active and be of the key's kind. None
+    clears a honeycomb default; the machine and lithophane ones are always set (the store slices with them)."""
+    from rest_framework.exceptions import ValidationError
+
+    from apps.core.models import Setting
+
+    errors, clean = {}, {}
+    for key, value in (changes or {}).items():
+        if key not in DEFAULT_KEYS:
+            errors[key] = ["Unknown default."]
+            continue
+        if value is None:
+            if not key.startswith("honeycomb_"):
+                errors[key] = ["Choose a profile: lithophanes are sliced with it."]
+            else:
+                clean[key] = None
+            continue
+        profile = SlicerProfile.objects.filter(pk=value).first() if isinstance(value, int) else None
+        if profile is None or profile.kind != DEFAULT_KEYS[key] or not profile.active:
+            errors[key] = [f"Choose an active {DEFAULT_KEYS[key]} profile."]
+            continue
+        clean[key] = profile.pk
+    if errors:
+        raise ValidationError(errors)
+    with transaction.atomic():
+        before = defaults()
+        for key, value in clean.items():
+            if value is None:
+                Setting.objects.filter(key=key).delete()
+            else:
+                Setting.objects.update_or_create(
+                    key=key, defaults={"value": str(value),
+                                       "updated_by": actor if getattr(actor, "pk", None) else None})
+        after = defaults()
+        changed = [k for k in after if after[k] != before[k]]
+        if changed:
+            audit.log(actor, "update", "core_setting", "slicer_profile_defaults", {k: before[k] for k in changed},
+                      {k: after[k] for k in changed})
+    return after
+
+
+def resolve(product: str, size=None) -> dict[str, SlicerProfileVersion]:
+    """The current versions a `product` ("lithophane", "honeycomb") is sliced with, by kind: the size's own
+    process or filament profile when it has one, otherwise the product type's default."""
+    chosen_ids = defaults()
+    wanted = {"machine": chosen_ids[MACHINE_KEY],
+              "process": getattr(size, "process_profile_id", None) or chosen_ids[f"{product}_process_profile"],
+              "filament": getattr(size, "filament_profile_id", None) or chosen_ids[f"{product}_filament_profile"]}
+    found = SlicerProfile.objects.select_related("current").in_bulk([pk for pk in wanted.values() if pk])
     chosen = {}
-    for kind, name in LITHOPHANE.items():
-        profile = found.get(name)
+    for kind, pk in wanted.items():
+        profile = found.get(pk)
         if profile is None or profile.current is None or profile.kind != kind or not profile.active:
-            raise DomainError("slicer_profile_missing", f"The {kind} profile {name!r} is missing or inactive.",
-                              {"profile": name})
+            name = profile.name if profile else "none chosen"
+            raise DomainError("slicer_profile_missing", f"The {kind} profile for {product} ({name}) is missing or "
+                              "inactive; choose one under Print profiles", {"product": product, "kind": kind})
         chosen[kind] = profile.current
     return chosen
+
+
+def lithophane_profiles(size=None) -> dict[str, SlicerProfileVersion]:
+    """The current versions lithophanes of `size` are sliced with, by kind."""
+    return resolve("lithophane", size)
+
+
+def in_use(profile) -> bool:
+    """A default or a size points at it, so slicing needs it."""
+    from apps.catalog.models import LithophaneSize
+
+    return profile.pk in defaults().values() or LithophaneSize.objects.filter(
+        models.Q(process_profile=profile) | models.Q(filament_profile=profile)).exists()
 
 
 def version_ids(profiles: dict[str, SlicerProfileVersion]) -> dict[str, int]:
@@ -277,14 +353,13 @@ def create_profile(*, actor, name: str, kind: str, base_preset: str, overrides: 
 def edit_profile(*, actor, profile: SlicerProfile, overrides=None, note: str = "", name=None, active=None)\
         -> SlicerProfile:
     """New overrides save a new version (they replace the previous set); a name or active change does not.
-    A profile lithophanes slice with is never renamed or made inactive (slicing finds it by name)."""
+    A profile a default or a size uses is never made inactive (slicing would fail)."""
     with transaction.atomic():
         profile = SlicerProfile.objects.select_for_update().get(pk=profile.pk)
         before = {"name": profile.name, "active": profile.active}
-        in_use = profile.name in LITHOPHANE.values()
-        if in_use and ((name is not None and name != profile.name) or active is False):
-            raise DomainError("profile_in_use", f"{profile.name} is what lithophanes are sliced with: it cannot be "
-                              "renamed or made inactive", {"profile": profile.pk})
+        if active is False and profile.active and in_use(profile):
+            raise DomainError("profile_in_use", f"{profile.name} is a default or chosen by a size: choose another "
+                              "profile there first", {"profile": profile.pk})
         if name is not None and name != profile.name:
             if SlicerProfile.objects.filter(name__iexact=name).exclude(pk=profile.pk).exists():
                 raise _name_taken()
