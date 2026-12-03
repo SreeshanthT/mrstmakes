@@ -164,6 +164,43 @@ class LocalFileViewTests(SimpleTestCase):
             res = self.client.get(down)
         self.assertEqual(res.json()["error"]["code"], "link_expired")
 
+    def test_photo_over_django_form_limit_is_stored(self):
+        # 5 MB is above DATA_UPLOAD_MAX_MEMORY_SIZE (2.5 MB) but within the upload links' own limit
+        data = b"\xff\xd8" + b"x" * (5 * 1024 * 1024)
+        res = self.client.put(storage.upload_url("store/q/photo.jpg", "image/jpeg"), data=data,
+                              content_type="image/jpeg")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(storage.read_bytes("store/q/photo.jpg"), data)
+
+    def test_upload_limit_boundary(self):
+        from apps.core import file_views
+
+        up = storage.upload_url("a/big.jpg", "image/jpeg")
+        with mock.patch.object(file_views, "MAX_UPLOAD_BYTES", 1000):
+            too_big = self.client.put(up, data=b"x" * 1001, content_type="image/jpeg")
+            self.assertFalse(storage.exists("a/big.jpg"))
+            exact = self.client.put(up, data=b"x" * 1000, content_type="image/jpeg")
+        self.assertEqual((too_big.status_code, too_big.json()["error"]["code"]), (413, "file_too_large"))
+        self.assertEqual(exact.status_code, 200)
+
+    def test_declared_length_over_the_limit_is_refused_before_reading(self):
+        from apps.core import file_views
+
+        up = storage.upload_url("a/huge.jpg", "image/jpeg")
+        with mock.patch.object(file_views, "MAX_UPLOAD_BYTES", 1000), \
+                mock.patch("django.core.handlers.wsgi.WSGIRequest.read", side_effect=AssertionError("read")):
+            res = self.client.generic("PUT", up, data=b"x" * 10, content_type="image/jpeg",
+                                      CONTENT_LENGTH="5000")
+        self.assertEqual((res.status_code, res.json()["error"]["code"]), (413, "file_too_large"))
+        self.assertFalse(storage.exists("a/huge.jpg"))
+
+    def test_upload_without_length_is_refused_not_stored_empty(self):
+        up = storage.upload_url("a/chunked.jpg", "image/jpeg")
+        # the test client drops Content-Type with an empty body, so set it as a chunked client would send it
+        res = self.client.generic("PUT", up, data=b"", CONTENT_TYPE="image/jpeg")
+        self.assertEqual((res.status_code, res.json()["error"]["code"]), (411, "length_required"))
+        self.assertFalse(storage.exists("a/chunked.jpg"))
+
     def test_missing_file_is_404(self):
         res = self.client.get(storage.download_url("a/none.png"))
         self.assertEqual((res.status_code, res.json()["error"]["code"]), (404, "file_not_found"))

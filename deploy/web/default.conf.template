@@ -27,7 +27,7 @@ server {
 server {
     listen 8081;
     root /srv/admin;
-    client_max_body_size 25m;  # uploads go through /media; Django's own limit is lower (#231)
+    client_max_body_size 25m;  # uploads go through /media; Django refuses over 20 MB
 
     location /api/   { proxy_pass http://django; include /etc/nginx/conf.d/proxy_headers.inc; }
     location /media/ { proxy_pass http://django; include /etc/nginx/conf.d/proxy_headers.inc; }
