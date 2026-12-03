@@ -186,9 +186,14 @@ def _check_size(size, check_product=True) -> None:
         errors["width_mm"] = ["Between 0 and 256 mm (the printer's build volume)."]
     if not (0 < size.height_mm <= 256):
         errors["height_mm"] = ["Between 0 and 256 mm (the printer's build volume)."]
+    from apps.production.models import SlicerProfile
+
     for field, kind in (("process_profile", "process"), ("filament_profile", "filament")):
-        profile = getattr(size, field)
-        if profile is not None and (profile.kind != kind or not profile.active):
+        pk = getattr(size, f"{field}_id")
+        # read under a lock (create_size and update_size are atomic), so a profile made inactive at the same
+        # moment cannot be chosen (production.profiles.edit_profile locks it too)
+        profile = SlicerProfile.objects.select_for_update().filter(pk=pk).first() if pk else None
+        if pk and (profile is None or profile.kind != kind or not profile.active):
             errors[field] = [f"Choose an active {kind} profile, or none for the lithophane default."]
     if not size.min_thickness_mm > 0:
         errors["min_thickness_mm"] = ["Must be more than 0."]

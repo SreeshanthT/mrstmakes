@@ -75,25 +75,29 @@ def set_defaults(*, actor, changes: dict) -> dict[str, int | None]:
 
     from apps.core.models import Setting
 
-    errors, clean = {}, {}
-    for key, value in (changes or {}).items():
-        if key not in DEFAULT_KEYS:
-            errors[key] = ["Unknown default."]
-            continue
-        if value is None:
-            if not key.startswith("honeycomb_"):
-                errors[key] = ["Choose a profile: lithophanes are sliced with it."]
-            else:
-                clean[key] = None
-            continue
-        profile = SlicerProfile.objects.filter(pk=value).first() if isinstance(value, int) else None
-        if profile is None or profile.kind != DEFAULT_KEYS[key] or not profile.active:
-            errors[key] = [f"Choose an active {DEFAULT_KEYS[key]} profile."]
-            continue
-        clean[key] = profile.pk
-    if errors:
-        raise ValidationError(errors)
+    if not isinstance(changes, dict):
+        raise ValidationError({"non_field_errors": ["Send an object of default: profile id."]})
     with transaction.atomic():
+        errors, clean = {}, {}
+        for key, value in changes.items():
+            if key not in DEFAULT_KEYS:
+                errors[key] = ["Unknown default."]
+                continue
+            if value is None:
+                if not key.startswith("honeycomb_"):
+                    errors[key] = ["Choose a profile: lithophanes are sliced with it."]
+                else:
+                    clean[key] = None
+                continue
+            # locked, so a profile made inactive at the same moment cannot become a default (edit_profile locks it)
+            is_id = isinstance(value, int) and not isinstance(value, bool)
+            profile = SlicerProfile.objects.select_for_update().filter(pk=value).first() if is_id else None
+            if profile is None or profile.kind != DEFAULT_KEYS[key] or not profile.active:
+                errors[key] = [f"Choose an active {DEFAULT_KEYS[key]} profile."]
+                continue
+            clean[key] = profile.pk
+        if errors:
+            raise ValidationError(errors)
         before = defaults()
         for key, value in clean.items():
             if value is None:

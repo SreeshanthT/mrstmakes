@@ -92,11 +92,6 @@ def _fingerprint() -> str:
     now = timezone.localtime()
     in_force = tariff_at(now)
     parts.append(f"t{in_force.pk if in_force else 0}-{now:%Y%m%d%H}{now.minute // 30}")
-    # the print profiles' versions: a profile edit changes no size, setting or tariff row (#239)
-    from apps.production.models import SlicerProfile
-
-    agg = SlicerProfile.objects.aggregate(n=Count("pk"), at=Max("updated_at"))
-    parts.append(f"p{agg['n']}@{agg['at'].timestamp() if agg['at'] else 0}")
     return "-".join(parts)
 
 
@@ -725,12 +720,10 @@ def start_test_slice(size):
     return quote
 
 
-def _profile_versions(recorded: dict) -> list[dict]:
-    """A quote's recorded profile versions as [{kind, profile, name, number}] for staff."""
-    from apps.production.models import SlicerProfileVersion
-
-    ids = {kind: pk for kind, pk in (recorded or {}).items() if isinstance(pk, int)}
-    found = SlicerProfileVersion.objects.select_related("profile").in_bulk(ids.values())
+def _profile_versions(recorded: dict, found: dict) -> list[dict]:
+    """A quote's recorded profile versions as [{kind, profile, name, number}] for staff; `found` holds the
+    versions by id (one query for every quote shown)."""
+    ids = {kind: pk for kind, pk in (recorded or {}).items() if isinstance(pk, int) and not isinstance(pk, bool)}
     return [{"kind": kind, "profile": found[pk].profile_id, "name": found[pk].profile.name,
              "number": found[pk].number} for kind, pk in ids.items() if pk in found]
 
@@ -746,8 +739,13 @@ def last_test(size, *, with_costs: bool) -> dict | None:
     tests = list(LithophaneQuote.objects.filter(size=size, is_test=True).order_by("-id")[:2])
     if not tests:
         return None
+    from apps.production.models import SlicerProfileVersion
+
+    # a test that never ran ends failed, not slicing: the one before it too
+    tests = [_refresh_state(t.token, include_tests=True) for t in tests]
     quote, earlier = tests[0], (tests[1] if len(tests) > 1 else None)
-    quote = _refresh_state(quote.token, include_tests=True)  # a test that never ran ends failed, not slicing
+    version_ids = {pk for t in tests for pk in (t.slice_profiles or {}).values() if isinstance(pk, int)}
+    versions = SlicerProfileVersion.objects.select_related("profile").in_bulk(version_ids) if version_ids else {}
     ready = quote.status in (LithophaneQuote.Status.READY, LithophaneQuote.Status.EXPIRED) and quote.final_price
     def text(value):  # money and grams as strings, like every other answer
         return None if value is None else str(value)
@@ -758,12 +756,12 @@ def last_test(size, *, with_costs: bool) -> dict | None:
         "final_price": text(quote.final_price),
         "sliced_3mf_url": storage.download_url(quote.sliced_3mf_key, 300) if quote.sliced_3mf_key else None,
         "failure_reason": quote.failure_reason, "created_at": quote.created_at,
-        "slice_profiles": _profile_versions(quote.slice_profiles),
+        "slice_profiles": _profile_versions(quote.slice_profiles, versions),
         # the test before it, so a profile change shows as before/after (#239)
         "previous": None if earlier is None else {
             "status": earlier.status, "final_grams": text(earlier.final_grams),
             "final_minutes": earlier.final_minutes, "final_price": text(earlier.final_price),
-            "slice_profiles": _profile_versions(earlier.slice_profiles), "created_at": earlier.created_at},
+            "slice_profiles": _profile_versions(earlier.slice_profiles, versions), "created_at": earlier.created_at},
     }
     if with_costs:
         answer["price_steps"] = None

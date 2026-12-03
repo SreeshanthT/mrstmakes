@@ -7,7 +7,6 @@ from apps.core.tests.factories import make_user
 from apps.production import profiles
 from apps.production.models import SlicerProfile
 from apps.production.slicer import SliceResult
-from apps.store import services as store
 from apps.store.models import LithophaneQuote
 from apps.store.tests.test_quotes import QuoteFixture
 from apps.store.tests.test_slice_quote import FAKE_3MF
@@ -100,6 +99,13 @@ class DefaultsApiTests(AssignmentFixture):
         res = self.client.patch(f"{URL}{self.fine.pk}/", {"active": False}, format="json")
         self.assertEqual(res.status_code, 200)  # nothing uses it
 
+    def test_a_body_that_is_not_an_object_or_a_boolean_id_is_refused(self):
+        for body in ([1], "x"):
+            with self.subTest(body):
+                self.assertEqual(self.client.patch(f"{URL}defaults/", body, format="json").status_code, 400)
+        res = self.client.patch(f"{URL}defaults/", {"slicer_machine_profile": True}, format="json")
+        self.assertEqual(res.status_code, 400)
+
     def test_permissions(self):
         self.client.force_authenticate(make_user("packer", "Packing"))
         self.assertEqual(self.client.get(f"{URL}defaults/").status_code, 403)
@@ -126,12 +132,10 @@ class SizeOverrideTests(AssignmentFixture):
 
 
 class PricesAndTestSliceTests(AssignmentFixture):
-    def test_a_profile_edit_changes_the_options_key_but_not_priced_quotes(self):
+    def test_a_profile_edit_leaves_priced_quotes_alone(self):
         quote, _ = self.test_slice()
         price, recorded = quote.final_price, dict(quote.slice_profiles)
-        key = store._fingerprint()
         profiles.edit_profile(actor=self.owner, profile=self.litho, overrides={"wall_loops": "3"})
-        self.assertNotEqual(store._fingerprint(), key)
         quote.refresh_from_db()
         self.assertEqual((quote.final_price, quote.slice_profiles), (price, recorded))
         self.assertNotEqual(profiles.lithophane_profiles()["process"].pk, recorded["process"])
@@ -147,3 +151,16 @@ class PricesAndTestSliceTests(AssignmentFixture):
         self.assertEqual((before["final_grams"], before["final_minutes"]), ("40.00", 260))
         self.assertEqual({p["kind"]: p["number"] for p in before["slice_profiles"]}["process"], 1)
         self.assertEqual((last["final_grams"], last["final_minutes"]), ("44.00", 290))
+
+    def test_a_previous_test_that_never_ran_shows_failed(self):
+        import datetime
+
+        from django.utils import timezone
+
+        with mock.patch("apps.store.tasks.slice_quote.delay"), self.captureOnCommitCallbacks(execute=True):
+            self.client.post(f"/api/v1/lithophane-sizes/{self.size.pk}/test-slice/")  # the worker never runs it
+        LithophaneQuote.objects.filter(is_test=True).update(updated_at=timezone.now() - datetime.timedelta(hours=7))
+        self.test_slice()
+        with self.assertLogs("apps.core.alerts", "ERROR"), self.captureOnCommitCallbacks(execute=True):
+            last = self.client.get(f"/api/v1/lithophane-sizes/{self.size.pk}/").data["last_test"]
+        self.assertEqual((last["status"], last["previous"]["status"]), ("ready", "failed"))
