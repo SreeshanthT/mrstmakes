@@ -42,12 +42,24 @@ def _float(value) -> float:
     return float(value[0] if isinstance(value, list) else value)
 
 
-def slice_set(profiles: dict, log=print) -> tuple[list[Sample], list[str]]:
+def _profile_number(version, key: str, fallback=None) -> float:
+    """A number from a profile version's settings, or a clear calibration_failed naming the profile."""
+    raw = version.settings.get(key, fallback)
+    try:
+        value = _float(raw)
+    except (TypeError, ValueError, IndexError):
+        value = float("nan")
+    if not math.isfinite(value) or value <= 0:
+        raise DomainError("calibration_failed", f"{version.profile.name} v{version.number} has no usable {key} "
+                          f"({raw!r})", status_code=409)
+    return value
+
+
+def slice_set(profiles: dict, layer_mm: float, log=print) -> tuple[list[Sample], list[str]]:
     """Build and slice every panel of the set with `profiles`; failures are listed, not fatal."""
     from apps.production import lithophane_geometry as geo
     from apps.production.slicer import slice_stl
 
-    layer_mm = _float(profiles["process"].settings["layer_height"])
     samples, failed = [], []
     for image, sizes in LITHOPHANE_SET:
         data = (SET_DIR / image).read_bytes()
@@ -100,7 +112,7 @@ def calibrate(product: str, *, actor=None, dry_run=False, log=print) -> dict:
     from django.utils import timezone
 
     from apps.core.models import Setting
-    from apps.core.services import parse_setting, update_settings
+    from apps.core.services import get_setting, parse_setting, update_settings
 
     from .profiles import lithophane_profiles, version_ids
 
@@ -111,11 +123,12 @@ def calibrate(product: str, *, actor=None, dry_run=False, log=print) -> dict:
         raise DomainError("validation_error", f"Unknown product {product!r}: use lithophane or honeycomb",
                           status_code=400)
     profiles = lithophane_profiles()
-    density = _float(profiles["filament"].settings.get("filament_density", "1.24"))
-    layer_mm = _float(profiles["process"].settings["layer_height"])
+    # a filament profile without a density keeps the current setting (only density x flow matters)
+    density = _profile_number(profiles["filament"], "filament_density", get_setting("lithophane_density"))
+    layer_mm = _profile_number(profiles["process"], "layer_height")
     log(f"Slicing {sum(len(s) for _, s in LITHOPHANE_SET)} panels with "
         + ", ".join(f"{v.profile.name} v{v.number}" for v in profiles.values()))
-    samples, failed = slice_set(profiles, log=log)
+    samples, failed = slice_set(profiles, layer_mm, log=log)
     if len(samples) < MIN_SLICES:
         raise DomainError("calibration_failed", f"Only {len(samples)} panels sliced (at least {MIN_SLICES} are "
                           f"needed): {'; '.join(failed) or 'none'}", status_code=409)

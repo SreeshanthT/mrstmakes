@@ -55,7 +55,8 @@ class CalibrateTests(TestCase):
         self.assertTrue(report["saved"])
         self.assertEqual(slicer.call_args.kwargs["profiles"], profiles.lithophane_profiles())
         self.assertAlmostEqual(float(get_setting("lithophane_flow_factor")), TRUE["flow"], places=2)
-        self.assertAlmostEqual(float(get_setting("lithophane_minutes_b")), TRUE["b"], places=1)
+        for key, places in (("a", 0), ("b", 1), ("c", 2), ("d", 2)):  # each coefficient lands on its own column
+            self.assertAlmostEqual(float(get_setting(f"lithophane_minutes_{key}")), TRUE[key], places=places, msg=key)
         self.assertEqual(Decimal(get_setting("lithophane_density")), Decimal("1.26"))
         self.assertEqual(Decimal(get_setting("lithophane_layer_mm")), Decimal("0.12"))  # same as default: not stored
         self.assertLess(report["minutes_error_pct"]["max"], 2)
@@ -89,6 +90,14 @@ class CalibrateTests(TestCase):
         self.assertIn("out of range", ctx.exception.message)
         self.assertEqual(dict(Setting.objects.values_list("key", "value")), before)
 
+    def test_a_profile_without_a_usable_layer_height_is_a_clear_error(self):
+        litho = SlicerProfile.objects.get(name="Lithophane 0.12 mm")
+        profiles.new_version(actor=None, profile=litho, overrides={"layer_height": "0"})
+        with self.assertRaises(Exception) as ctx:
+            self.run_calibration()
+        self.assertEqual(ctx.exception.code, "calibration_failed")
+        self.assertIn("layer_height", ctx.exception.message)
+
     def test_honeycomb_has_nothing_to_calibrate_yet(self):
         with self.assertRaises(Exception) as ctx:
             calibration.calibrate("honeycomb")
@@ -105,6 +114,12 @@ class CalibrateTests(TestCase):
 
 
 class StatusTests(TestCase):
+    def test_the_baseline_is_version_1_even_if_a_profile_was_edited_before_the_migration(self):
+        record = json.loads(Setting.objects.get(key=calibration.RECORD_KEY).value)
+        litho = SlicerProfile.objects.get(name="Lithophane 0.12 mm")
+        self.assertEqual(record["profiles"]["process"], litho.versions.get(number=1).pk)
+        self.assertIsNone(record["at"])
+
     def test_a_fresh_install_is_calibrated_and_a_profile_change_makes_it_stale(self):
         self.assertFalse(calibration.calibration_status()["stale"])  # the seeded versions are the baseline
         litho = SlicerProfile.objects.get(name="Lithophane 0.12 mm")
