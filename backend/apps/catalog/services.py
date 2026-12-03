@@ -164,13 +164,14 @@ def remember_alias(*, actor, part, object_name):
 # ---- lithophane sizes (docs/05 "lithophane_size") ---------------------------------------------------------
 
 SIZE_FIELDS = ("name", "width_mm", "height_mm", "min_thickness_mm", "max_thickness_mm", "border_mm", "addon_name",
-               "addon_price", "product", "active", "sort_order")
+               "addon_price", "product", "active", "sort_order", "process_profile", "filament_profile")
+SIZE_FKS = ("product", "process_profile", "filament_profile")
 
 
 def _size_snapshot(size) -> dict:
     out = {}
     for f in SIZE_FIELDS + ("orientation",):
-        value = getattr(size, "product_id" if f == "product" else f)
+        value = getattr(size, f"{f}_id" if f in SIZE_FKS else f)
         field = LithophaneSize._meta.get_field(f)
         if field.get_internal_type() == "DecimalField":  # as stored, whatever was typed ("250" is "250.0")
             value = format(Decimal(value), f".{field.decimal_places}f")
@@ -185,6 +186,15 @@ def _check_size(size, check_product=True) -> None:
         errors["width_mm"] = ["Between 0 and 256 mm (the printer's build volume)."]
     if not (0 < size.height_mm <= 256):
         errors["height_mm"] = ["Between 0 and 256 mm (the printer's build volume)."]
+    from apps.production.models import SlicerProfile
+
+    for field, kind in (("process_profile", "process"), ("filament_profile", "filament")):
+        pk = getattr(size, f"{field}_id")
+        # read under a lock (create_size and update_size are atomic), so a profile made inactive at the same
+        # moment cannot be chosen (production.profiles.edit_profile locks it too)
+        profile = SlicerProfile.objects.select_for_update().filter(pk=pk).first() if pk else None
+        if pk and (profile is None or profile.kind != kind or not profile.active):
+            errors[field] = [f"Choose an active {kind} profile, or none for the lithophane default."]
     if not size.min_thickness_mm > 0:
         errors["min_thickness_mm"] = ["Must be more than 0."]
     if not size.max_thickness_mm > size.min_thickness_mm:

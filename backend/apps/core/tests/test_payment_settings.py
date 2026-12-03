@@ -4,7 +4,7 @@ from django.test import override_settings
 from rest_framework.test import APITestCase
 
 from apps.core.models import Setting
-from apps.core.services import parse_setting, store_payment_mode, store_payment_options
+from apps.core.services import DEFAULTS, parse_setting, store_payment_mode, store_payment_options
 from apps.core.tests.factories import make_user
 
 URL = "/api/v1/settings/"
@@ -69,7 +69,7 @@ class PaymentSettingsApiTests(APITestCase):
         res = self.patch({"store_payment_mode": "razorpay", "store_contact_whatsapp": "919876543210"})
         self.assertEqual(res.status_code, 400)
         self.assertIn("Razorpay is not configured", res.data["error"]["fields"]["store_payment_mode"][0])
-        self.assertFalse(Setting.objects.exists())  # nothing saved, not even the valid contact
+        self.assertFalse(Setting.objects.filter(key__in=DEFAULTS).exists())  # nothing saved, not even the valid contact
         with override_settings(**{**RAZORPAY_READY, "RAZORPAY_WEBHOOK_SECRET": ""}):
             res = self.patch({"store_payment_mode": "razorpay"})
             self.assertIn("RAZORPAY_WEBHOOK_SECRET", res.data["error"]["fields"]["store_payment_mode"][0])

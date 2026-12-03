@@ -200,7 +200,8 @@ class SlicerProfileViewSet(viewsets.ViewSet):
 
     perms_by_action = {**PROFILE_PERMS, "versions": PROFILE_PERMS["retrieve"],
                        "current_settings": PROFILE_PERMS["retrieve"], "fields": PROFILE_PERMS["list"],
-                       "import_preset": PROFILE_PERMS["create"],
+                       "import_preset": PROFILE_PERMS["create"], "defaults": PROFILE_PERMS["list"],
+                       "set_defaults": PROFILE_PERMS["update"],
                        # no PUT or DELETE (made inactive, never deleted): 405 for those who may change, 403 otherwise
                        "put": PROFILE_PERMS["update"], "delete": PROFILE_PERMS["update"]}
     http_method_names = ["get", "post", "patch", "head", "options"]
@@ -246,6 +247,15 @@ class SlicerProfileViewSet(viewsets.ViewSet):
     @action(detail=False, methods=["get"])
     def fields(self, request):
         return Response({"curated": profiles.CURATED, "base_presets": profiles.base_presets()})
+
+    @action(detail=False, methods=["get"])
+    def defaults(self, request):
+        """The default profile per product type ({key: profile id or null})."""
+        return Response(profiles.defaults())
+
+    @defaults.mapping.patch
+    def set_defaults(self, request):
+        return Response(profiles.set_defaults(actor=request.user, changes=request.data))
 
     @action(detail=False, methods=["post"], url_path="import")
     def import_preset(self, request):

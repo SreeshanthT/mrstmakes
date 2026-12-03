@@ -68,14 +68,13 @@ class CreateAndEditTests(ProfileApiFixture):
         self.assertEqual(self.client.patch(f"{URL}{made['id']}/", {"name": "PLA BASIC"}, format="json").status_code,
                          400)
 
-    def test_a_profile_lithophanes_slice_with_is_never_renamed_or_made_inactive(self):
-        for body in ({"name": "Litho fine"}, {"active": False}):
-            with self.subTest(body):
-                res = self.client.patch(f"{URL}{self.litho.pk}/", body, format="json")
-                self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "profile_in_use"))
+    def test_a_profile_in_use_is_never_made_inactive_but_may_be_renamed(self):
+        res = self.client.patch(f"{URL}{self.litho.pk}/", {"active": False}, format="json")
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "profile_in_use"))
+        res = self.client.patch(f"{URL}{self.litho.pk}/", {"name": "Litho fine", "overrides": {"wall_loops": 3}},
+                                format="json")
+        self.assertEqual(res.status_code, 200)  # found by id, so a new name changes nothing for slicing
         self.assertEqual(profiles.lithophane_profiles()["process"].profile_id, self.litho.pk)
-        res = self.client.patch(f"{URL}{self.litho.pk}/", {"overrides": {"wall_loops": 3}}, format="json")
-        self.assertEqual(res.status_code, 200)  # its settings can still change
 
     def test_the_database_refuses_a_name_in_another_case(self):
         from django.db import IntegrityError, transaction

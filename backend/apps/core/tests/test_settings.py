@@ -58,7 +58,7 @@ class SettingsApiTests(APITestCase):
             "colour_of_sky", "electricity_rate_per_kwh", "profit_pct", "channel_stock_buffer", "gst_on_fees_pct",
             "price_ending",
         })
-        self.assertFalse(Setting.objects.exists())
+        self.assertFalse(Setting.objects.filter(key__in=DEFAULTS).exists())
         for big in ("1e999999999", "9" * 40):
             res = self.patch({"channel_stock_buffer": big})
             self.assertEqual(res.status_code, 400, big)
