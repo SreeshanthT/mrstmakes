@@ -596,6 +596,8 @@ The defaults were fitted on 23 real slices (`slicer/README.md`, "Production fit"
 
 Other store settings: `lithophane_cost_per_kg` (filament price for quotes), `store_pricing_printer` (below), and `lithophane_turnaround_days` (default 7, 1–90: days from payment to dispatch, shown in the store; it does not change the price).
 
+Store payment settings: `store_payment_mode` (`offline`, the default: website orders are placed without payment and the money is collected outside the app, on WhatsApp or Instagram; `razorpay`: customers pay online at checkout), `store_contact_whatsapp` and `store_contact_instagram` (shown to customers to arrange payment; may be empty), and `store_offline_unpaid_days` (default 7, 0–90; 0 never cancels: how long an offline order may stay unpaid).
+
 A quote is priced with `sales.services.quote_price(grams, minutes, extras)`:
 - **Inputs:** `price_from_estimate` (next section) on the active `store` channel, with the printer in `store_pricing_printer` (its watts and wear) and filament at `lithophane_cost_per_kg`, priced as if printing started now.
 - **Not configured:** a missing or inactive printer, or a missing or inactive `website` channel, gives `409 store_not_configured`. Quotes are priced on that channel's commission, whatever other store channels exist.

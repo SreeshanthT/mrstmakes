@@ -10,19 +10,29 @@ import { ErrorBanner } from '../../ui/ErrorBanner'
 import { Field } from '../../ui/Field'
 import { Loading } from '../../ui/Loading'
 import { PageHeader } from '../../ui/Panel'
-import { GROUPS, metaFor } from './settingsMeta'
+import { CHOICE_LABELS, GROUPS, metaFor } from './settingsMeta'
 import TariffPanel from './TariffPanel'
 
-/** Same value? Stored decimals carry 2 places ("30.00") while some defaults do not ("30"). */
-function sameValue(a: string, b: string) {
+const NUMBER_KINDS: SettingRow['kind'][] = ['decimal', 'integer', 'precise']
+
+/** Same value? Stored decimals carry 2 places ("30.00") while some defaults do not ("30"). Text and choices
+ * compare as text: "0919876543210" is another phone number than "919876543210". */
+function sameValue(a: string, b: string, kind: SettingRow['kind']) {
   const x = a.trim()
   const y = b.trim()
   if (x === y) return true
+  if (!NUMBER_KINDS.includes(kind)) return false
   return x !== '' && y !== '' && Number.isFinite(Number(x)) && Number(x) === Number(y)
 }
 
+function limits(row: SettingRow) {
+  if (row.kind === 'choice') return `Default ${CHOICE_LABELS[row.default] ?? row.default}.`
+  if (row.kind === 'text') return row.format ? `Use ${row.format}, or leave it empty.` : 'May be left empty.'
+  return `Default ${row.default}, allowed ${row.min} to ${row.max}.`
+}
+
 function hint(row: SettingRow, extra?: string) {
-  const parts = [`Default ${row.default}, allowed ${row.min} to ${row.max}.`]
+  const parts = [limits(row)]
   if (row.updated_by || row.updated_at) {
     parts.push(`Changed${row.updated_by ? ` by ${row.updated_by}` : ''}${row.updated_at ? ` on ${formatDateTime(row.updated_at)}` : ''}.`)
   }
@@ -44,7 +54,7 @@ export default function SettingsPage() {
   const [notice, setNotice] = useState<string | null>(null)
 
   const keys = settings ? Object.keys(settings) : []
-  const changed = keys.filter((k) => k in edits && !sameValue(edits[k], settings![k].value))
+  const changed = keys.filter((k) => k in edits && !sameValue(edits[k], settings![k].value, settings![k].kind))
 
   function set(key: string, value: string) {
     setEdits((e) => ({ ...e, [key]: value }))
@@ -105,17 +115,33 @@ export default function SettingsPage() {
                       errors={error instanceof ApiError ? fieldErrors(error, key) : []}
                       hint={hint(row, meta.hint)}
                     >
-                      <input
-                        name={key}
-                        inputMode={row.kind === 'integer' ? 'numeric' : 'decimal'}
-                        value={value}
-                        onChange={(e) => set(key, e.target.value)}
-                      />
+                      {row.kind === 'choice' ? (
+                        <select name={key} value={value} onChange={(e) => set(key, e.target.value)}>
+                          {!(row.choices ?? []).includes(value) && (
+                            <option value={value} disabled>
+                              {value || 'Not set'} (not valid, pick one)
+                            </option>
+                          )}
+                          {(row.choices ?? []).map((choice) => (
+                            <option key={choice} value={choice}>
+                              {CHOICE_LABELS[choice] ?? choice}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          name={key}
+                          inputMode={row.kind === 'text' ? 'text' : row.kind === 'integer' ? 'numeric' : 'decimal'}
+                          maxLength={row.kind === 'text' ? row.max_length : undefined}
+                          value={value}
+                          onChange={(e) => set(key, e.target.value)}
+                        />
+                      )}
                     </Field>
                   )
                 })}
                 {canChange &&
-                  inGroup.some((k) => !sameValue(edits[k] ?? settings[k].value, settings[k].default)) && (
+                  inGroup.some((k) => !sameValue(edits[k] ?? settings[k].value, settings[k].default, settings[k].kind)) && (
                     <button
                       type="button"
                       className="link-button"

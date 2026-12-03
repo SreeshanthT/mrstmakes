@@ -9,9 +9,26 @@ export interface SettingMeta {
   hint?: string
 }
 
-export const GROUPS = ['Costs', 'Pricing', 'Stock', 'Printing', 'Lithophane', 'Other'] as const
+export const GROUPS = ['Store payments', 'Costs', 'Pricing', 'Stock', 'Printing', 'Lithophane', 'Other'] as const
 
 export const SETTING_META: Record<string, SettingMeta> = {
+  store_payment_mode: {
+    label: 'How customers pay',
+    group: 'Store payments',
+    hint: 'Offline: the order is placed without payment and you collect it on WhatsApp or Instagram, then record it on the order. Razorpay: customers pay online at checkout (needs the Razorpay keys on the server).',
+  },
+  store_contact_whatsapp: {
+    label: 'WhatsApp number',
+    group: 'Store payments',
+    hint: 'Shown to customers to arrange payment.',
+  },
+  store_contact_instagram: { label: 'Instagram handle', group: 'Store payments' },
+  store_offline_unpaid_days: {
+    label: 'Cancel unpaid offline orders after',
+    group: 'Store payments',
+    unit: 'days',
+    hint: '0 never cancels them.',
+  },
   packing_cost: {
     label: 'Packing cost',
     group: 'Costs',
@@ -86,6 +103,12 @@ export const SETTING_META: Record<string, SettingMeta> = {
     unit: 'days',
     hint: 'Customer photos are deleted this many days after delivery.',
   },
+}
+
+/** Labels for choice values; unknown values show as they are. */
+export const CHOICE_LABELS: Record<string, string> = {
+  offline: 'Offline (WhatsApp / Instagram)',
+  razorpay: 'Online (Razorpay)',
 }
 
 export function metaFor(key: string): SettingMeta {

@@ -422,9 +422,15 @@ export interface Lot {
 export interface SettingRow {
   value: string
   default: string
-  kind: 'decimal' | 'integer' | 'precise'
-  min: string
-  max: string
+  kind: 'decimal' | 'integer' | 'precise' | 'choice' | 'text'
+  /** numbers only */
+  min?: string
+  max?: string
+  /** choice settings only */
+  choices?: string[]
+  /** text settings only */
+  max_length?: number
+  format?: string
   updated_at: string | null
   updated_by: string | null
 }

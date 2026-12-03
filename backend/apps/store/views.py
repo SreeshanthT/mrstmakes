@@ -36,6 +36,15 @@ class HealthView(PublicStoreView):
         return Response({"status": "ok"})
 
 
+class PaymentOptionsView(PublicStoreView):
+    """GET /store/payment/: how orders are paid now (offline or razorpay) and the contact links (docs/06)."""
+
+    def get(self, request):
+        from apps.core.services import store_payment_options
+
+        return Response(store_payment_options())
+
+
 class LithophaneOptionsView(PublicStoreView):
     """GET /store/lithophane/options/: the sizes the store offers, with a "from" price each (docs/06)."""
 
