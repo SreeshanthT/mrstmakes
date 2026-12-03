@@ -42,7 +42,7 @@ Client settings and their limits (`DEFAULTS`, `LIMITS`, `clean_settings`):
 | `zoom` | 1.0 | 1.0–2.5 | Photo scale inside the art area (1 = just covers it) |
 | `panx`, `pany` | 0, −0.2 | −1 to 1 | Which part of the photo shows when zoomed or cropped |
 | `orient` | portrait | portrait / landscape | Swaps art width and height |
-| `frame` | (first active) | FrameSize id | Checked against active sizes by the view |
+| `frame` | (first active) | FrameSize id | Checked against the active sizes by the quote service (P2.10 "Quotes") |
 
 Unknown keys are dropped and out-of-range numbers are clamped, so a tampered request can't break a build.
 
@@ -113,25 +113,28 @@ Placement works for any shape. It starts 42% of the art width either side of cen
 3. **Panels:** for one-panel sizes, a single STL. For two panels, cut the geometry at the art centre (left/right or top/bottom), add the keyholes to the panel(s) holding the top of the frame, move the second panel near the origin, and add `joiner_x2.stl` (9 × 60 × 2 mm, print two).
 4. `build_parts` returns the STL bytes per part, the preview and the stats: the slicer slices each part on its own plate. `package` zips the STL(s), `preview.png` and `README.txt` with print settings, hanging instructions and per-part grams and size. `build_package` is both together (the staff download).
 
-`stats` (saved on the unit as `build_stats`) has the cell count, `loose_bits_removed`, outer size, shape, orientation, keyhole count and spacing, and for each part whether it's watertight, its volume, grams of PLA (at 1.24 g/cm³) and bounding box.
+`stats` (to be saved on the honeycomb unit as `build_stats`, P2.10 "Checkout and units") has the cell count, `loose_bits_removed`, outer size, shape, orientation, keyhole count and spacing, and for each part whether it's watertight, its volume, grams of PLA (at 1.24 g/cm³) and bounding box.
 
 ### Tuning guide
 
 | You want… | Change | Notes |
 |---|---|---|
 | Finer faces | Lower `DETAIL_CELL` values | Below about 2.75 mm with 0.8 mm walls, faces turn grey and muddy; consider a 0.2 mm nozzle profile |
-| Lighter overall look | Raise `GAMMA` toward 0.85, or the default brightness | Mirror any change of the shared constants (they reach JS automatically) |
+| Lighter overall look | Raise `GAMMA` toward 0.85, or the default brightness | The constants will reach the browser through the store API; any rule change must be mirrored in the browser port |
 | Thinner walls (0.2 mm nozzle) | `MIN_WALL` 0.2, `BG_WALL` 0.25 and smaller `DETAIL_CELL` | Also lower the opening radius (0.225) to match |
 | Stiffer piece | `LATTICE_T` 3.0 | Adds weight and print time |
 | Bigger gap from the wall | `FRAME_T` 7–8 | Update the keyhole depths if you change it a lot |
 
-Constants passed to the browser: `detail_cell`, `defaults`, `limits`, `min_wall`, `bg_wall`, `gamma`, `dark_exp` (served by the store API's options endpoint). Any new rule must be coded in both `engine.py` and `honeycomb.js`.
+Constants passed to the browser: `detail_cell`, `defaults`, `limits`, `min_wall`, `bg_wall`, `gamma`, `dark_exp` (to be served by the store's honeycomb options endpoint, P2.10 "Quotes"). Any new rule must be coded in both `engine.py` and the browser port, and the parity test (P2.10 "Store page") keeps them together.
 
 ## Frame sizes
 
-> Carried over from the old app's admin guide. In this app the sizes are managed in the admin panel (P2.10 "Frame sizes"), and there is no fixed price: the "Price" field becomes an optional add-on price.
+> **Target, carried over from the old app's admin guide.** None of this exists here yet. The frame-size model, its API and the seeding of the six default sizes come with P2.10 "Frame sizes" (#244), and the admin panel page with #251. Three things change from the old app:
+> - there is no fixed price: the "Price" field becomes an optional add-on price;
+> - sizes are never deleted, only made inactive;
+> - the list and edit views described below are the old Django admin's. The panel page will offer the same information.
 
-Go to **Admin → Honeycomb wall art → Frame sizes**. Every size the client page offers comes from here.
+Every size the store's honeycomb page offers comes from the frame sizes.
 
 ### Fields
 
@@ -141,7 +144,7 @@ Go to **Admin → Honeycomb wall art → Frame sizes**. Every size the client pa
 | Shape | Rectangle, Hexagon, or Circle / oval | See shapes below |
 | Active | Untick to stop offering the size | It vanishes from the client page at once; past orders are not affected |
 | Sort order | Lower numbers show first | The first active size is preselected on the client page |
-| Price (INR) | Shown on the size button | Leave empty to show "Price on confirmation" |
+| Add-on price (INR) | Added to every quote for this size, e.g. a hanging kit | The print itself is priced from the photo (estimate, then slice) |
 | Art width / height (mm) | The picture area inside the frame, **as a portrait** | Landscape swaps them. Allowed 60–480 mm |
 | Frame width (mm) | Width of the black border | 9–30 mm; 12 mm is the default and leaves comfortable room for keyholes |
 | Allow portrait / Allow landscape | Which orientations clients can pick | At least one is required (ignored for perfect circles) |
@@ -173,7 +176,7 @@ The A1 prints parts up to 256 × 256 mm; the app uses 254 mm to leave a margin.
 
 Sizes are checked as entered (portrait). Landscape is the same piece turned sideways, so it has the same limits.
 
-### Default sizes (created by the migration)
+### Default sizes (to be seeded by #244)
 
 | Name | Shape | Art (portrait) | Printed size | Pieces |
 |---|---|---|---|---|
@@ -184,7 +187,7 @@ Sizes are checked as entered (portrait). Landscape is the same piece turned side
 | Medium | Circle | 200 × 200 | 224 × 224 | 1 |
 | Medium oval | Circle / oval | 170 × 210 | 194 × 234 | 1 |
 
-Edit, deactivate or delete them freely. A size that already has orders can't be deleted (to protect the orders); deactivate it instead.
+Edit or deactivate them freely. Sizes are never deleted, so past orders keep theirs.
 
 ### How many faces fit
 
@@ -196,7 +199,7 @@ Detail is limited by how many cells cross a face. With 3 mm face cells, about 15
 | 180 mm | Very good | Good | Soft | No |
 | 228 mm | Very good | Very good | Good | Soft |
 
-For groups, prefer landscape, the largest size, and a heads-and-shoulders crop. See [honeycomb-engine.md](#tuning-guide) for finer-detail options.
+For groups, prefer landscape, the largest size, and a heads-and-shoulders crop. See [Tuning guide](#tuning-guide) for finer-detail options.
 
 ### Recipes
 
@@ -208,7 +211,7 @@ For groups, prefer landscape, the largest size, and a heads-and-shoulders crop. 
 
 ### Keyholes per shape
 
-Keyholes are placed automatically (see [honeycomb-engine.md](#keyholes-find_keyholesspec-frame)): two keyholes as far apart as the top of the frame allows. Rectangles get the widest spacing. Hexagons and circles get them on the upper slanted or curved part of the frame. Each order's build shows the spacing ("Keyholes: 2, 151.2 mm apart"), and the README in the zip tells you how far apart to put the screws.
+Keyholes are placed automatically (see [Keyholes](#keyholes-find_keyholesspec-frame)): two keyholes as far apart as the top of the frame allows. Rectangles get the widest spacing. Hexagons and circles get them on the upper slanted or curved part of the frame. Each order's build shows the spacing ("Keyholes: 2, 151.2 mm apart"), and the README in the zip tells you how far apart to put the screws.
 
 Very narrow frames (under about 9 mm) may leave no room. The build then says "No room for keyholes", and the piece should be hung with Command strips.
 
