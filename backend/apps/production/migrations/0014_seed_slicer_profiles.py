@@ -1,5 +1,8 @@
 """The three presets slicing used before profiles existed become version 1 of the first profiles, so
-lithophane prices do not change (#237)."""
+lithophane prices do not change (#237).
+
+It reads the preset files as they are now, so never edit a file in slicer_profiles/ in place: add a new file
+name and point a profile (or a new profile) at it instead."""
 import json
 from pathlib import Path
 

@@ -254,10 +254,10 @@ Slicing settings are named, versioned presets like Bambu Studio's, so print qual
 | name | text, unique | For example `Lithophane 0.12 mm` |
 | kind | text | `machine`, `process`, `filament` |
 | base_preset | text | The flattened preset it starts from: a file in `backend/apps/production/slicer_profiles/` (a copy of `slicer/profiles/`, kept identical by a test) |
-| active | boolean, default true | |
+| active | boolean, default true | An inactive profile is never sliced with: slicing fails with `slicer_profile_missing` |
 | current_id | FK, nullable | Its latest `slicer_profile_version`: what new slices use |
 
-**slicer_profile_version** (#237): one saved state of a profile; never changed or deleted.
+**slicer_profile_version** (#237): one saved state of a profile; never changed or deleted (the model refuses it, bulk writes included). A base preset file is never edited in place either: a changed preset gets a new file name.
 
 | Column | Type | Notes |
 |---|---|---|

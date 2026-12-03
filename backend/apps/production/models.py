@@ -270,6 +270,19 @@ class SlicerProfile(TimeStamped):
         return self.name
 
 
+class VersionQuerySet(models.QuerySet):
+    """Bulk writes would skip the rule on save()/delete(): refuse them too."""
+
+    def update(self, **kwargs):
+        raise ValueError("A slicer profile version is never changed; save a new version instead.")
+
+    def delete(self):
+        raise ValueError("A slicer profile version is never deleted.")
+
+    def bulk_update(self, *args, **kwargs):
+        raise ValueError("A slicer profile version is never changed; save a new version instead.")
+
+
 class SlicerProfileVersion(models.Model):
     """One saved state of a profile. Never changed or deleted: quotes, design slices and units record the
     version ids they were sliced with."""
@@ -283,6 +296,8 @@ class SlicerProfileVersion(models.Model):
     settings = models.JSONField()  # the merged preset the slicer CLI gets
     note = models.CharField(max_length=300, blank=True)
     created_at = models.DateTimeField(default=timezone.now)
+
+    objects = VersionQuerySet.as_manager()
 
     class Meta:
         ordering = ["profile_id", "number"]

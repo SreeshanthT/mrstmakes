@@ -56,8 +56,8 @@ def lithophane_profiles() -> dict[str, SlicerProfileVersion]:
     chosen = {}
     for kind, name in LITHOPHANE.items():
         profile = found.get(name)
-        if profile is None or profile.current is None or profile.kind != kind:
-            raise DomainError("slicer_profile_missing", f"The {kind} profile {name!r} is missing.",
+        if profile is None or profile.current is None or profile.kind != kind or not profile.active:
+            raise DomainError("slicer_profile_missing", f"The {kind} profile {name!r} is missing or inactive.",
                               {"profile": name})
         chosen[kind] = profile.current
     return chosen

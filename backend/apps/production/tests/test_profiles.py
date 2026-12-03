@@ -37,6 +37,12 @@ class SeededProfileTests(TestCase):
             profiles.lithophane_profiles()
         self.assertEqual(ctx.exception.code, "slicer_profile_missing")
 
+    def test_an_inactive_profile_is_not_used(self):
+        SlicerProfile.objects.filter(name="Lithophane 0.12 mm").update(active=False)
+        with self.assertRaises(DomainError) as ctx:
+            profiles.lithophane_profiles()
+        self.assertEqual(ctx.exception.code, "slicer_profile_missing")
+
 
 class NewVersionTests(TestCase):
     def setUp(self):
@@ -70,6 +76,13 @@ class NewVersionTests(TestCase):
             self.v1.save()
         with self.assertRaises(ValueError):
             self.v1.delete()
+        versions = SlicerProfileVersion.objects.filter(pk=self.v1.pk)
+        with self.assertRaises(ValueError):
+            versions.update(note="edited")
+        with self.assertRaises(ValueError):
+            versions.delete()
+        with self.assertRaises(ValueError):
+            SlicerProfileVersion.objects.bulk_update([self.v1], ["note"])
         self.assertEqual(SlicerProfileVersion.objects.get(pk=self.v1.pk).note,
                          "Preset used before profiles were editable.")
 
