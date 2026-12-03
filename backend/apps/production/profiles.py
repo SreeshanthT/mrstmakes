@@ -7,10 +7,11 @@ points the profile at it, so a quote or print file keeps the settings it was sli
 from __future__ import annotations
 
 import json
+import logging
 import re
 from pathlib import Path
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Max
 
 from apps.core import audit
@@ -18,6 +19,7 @@ from apps.core.exceptions import DomainError
 
 from .models import SlicerProfile, SlicerProfileImport, SlicerProfileVersion
 
+log = logging.getLogger(__name__)
 PRESETS_DIR = Path(__file__).resolve().parent / "slicer_profiles"
 KINDS = ("machine", "process", "filament")
 # what lithophanes are sliced with until per-product settings and per-size choices come (#239)
@@ -103,7 +105,7 @@ CURATED = {
         "initial_layer_speed": {"label": "First layer speed", "type": "number", "min": 5, "max": 500,
                                 "unit": "mm/s"},
         "initial_layer_line_width": {"label": "First layer line width", "type": "number", "min": 0.1, "max": 2,
-                                     "unit": "mm"},
+                                     "unit": "mm", "percent_ok": True},
         "elefant_foot_compensation": {"label": "Elephant foot compensation", "type": "number", "min": 0, "max": 1,
                                       "unit": "mm"},
         "reduce_crossing_wall": {"label": "Avoid crossing walls", "type": "bool"},
@@ -146,7 +148,7 @@ def _check_scalar(key: str, base, value, spec: dict | None) -> str:
     if isinstance(value, bool):
         value = "1" if value else "0"
     if isinstance(value, (int, float)):
-        value = format(value, "g") if isinstance(value, float) else str(value)
+        value = repr(value) if isinstance(value, float) else str(value)
     if not isinstance(value, str):
         raise ValueError("must be text or a number")
     value = value.strip()
@@ -161,6 +163,10 @@ def _check_scalar(key: str, base, value, spec: dict | None) -> str:
         if kind == "bool":
             if value not in ("0", "1"):
                 raise ValueError("must be 0 or 1")
+            return value
+        if spec.get("percent_ok") and value.endswith("%"):  # Bambu takes a line width in mm or % of the nozzle
+            if not NUMBER.match(value[:-1]) or not 1 <= float(value[:-1]) <= 500:
+                raise ValueError("must be a percentage between 1% and 500%")
             return value
         text = value[:-1] if kind == "percent" and value.endswith("%") else value
         if not NUMBER.match(text) or (kind == "int" and "." in text):
@@ -197,8 +203,10 @@ def check_overrides(base: dict, overrides, kind: str) -> dict:
         try:
             if isinstance(old, list):
                 items = value if isinstance(value, list) else [value] * max(len(old), 1)
-                if len(items) != len(old) or not items:
+                if old and len(items) != len(old):  # an empty base list (e.g. bed_exclude_area) takes any length
                     raise ValueError(f"must have {len(old)} value(s)")
+                if len(items) > 64:
+                    raise ValueError("has too many values")
                 clean[key] = [_check_scalar(key, old[0] if old else "", v, spec) for v in items]
             elif isinstance(old, str):
                 if isinstance(value, (list, dict)):
@@ -213,6 +221,36 @@ def check_overrides(base: dict, overrides, kind: str) -> dict:
     return clean
 
 
+def error_text(exc) -> str:
+    """A ValidationError's detail as "key: message; …" for staff, not Python reprs."""
+    detail = getattr(exc, "detail", None)
+    if detail is None:
+        return str(exc)
+    parts = []
+
+    def walk(value, key=""):
+        if isinstance(value, dict):
+            for k, v in value.items():
+                walk(v, k)
+        elif isinstance(value, list):
+            for v in value:
+                walk(v, key)
+        else:
+            text = str(value)
+            parts.append(text if not key or text.startswith(key) else f"{key}: {text}")
+    walk(detail)
+    return "; ".join(parts)
+
+
+NAME_TAKEN = "A profile with this name already exists."
+
+
+def _name_taken():
+    from rest_framework.exceptions import ValidationError
+
+    return ValidationError({"name": [NAME_TAKEN]})
+
+
 def create_profile(*, actor, name: str, kind: str, base_preset: str, overrides: dict, note: str = "")\
         -> SlicerProfile:
     from rest_framework.exceptions import ValidationError
@@ -223,8 +261,12 @@ def create_profile(*, actor, name: str, kind: str, base_preset: str, overrides: 
     clean = check_overrides(base, overrides, kind)
     with transaction.atomic():
         if SlicerProfile.objects.filter(name__iexact=name).exists():
-            raise ValidationError({"name": ["A profile with this name already exists."]})
-        profile = SlicerProfile.objects.create(name=name, kind=kind, base_preset=base_preset)
+            raise _name_taken()
+        try:
+            with transaction.atomic():  # the unique index (any case) decides when two saves race
+                profile = SlicerProfile.objects.create(name=name, kind=kind, base_preset=base_preset)
+        except IntegrityError as exc:
+            raise _name_taken() from exc
         audit.log(actor, "create", "slicer_profile", profile.pk, None,
                   {"name": name, "kind": kind, "base_preset": base_preset})
         new_version(actor=actor, profile=profile, overrides=clean, note=note or "Created.")
@@ -234,21 +276,28 @@ def create_profile(*, actor, name: str, kind: str, base_preset: str, overrides: 
 
 def edit_profile(*, actor, profile: SlicerProfile, overrides=None, note: str = "", name=None, active=None)\
         -> SlicerProfile:
-    """New overrides save a new version (they replace the previous set); a name or active change does not."""
-    from rest_framework.exceptions import ValidationError
-
+    """New overrides save a new version (they replace the previous set); a name or active change does not.
+    A profile lithophanes slice with is never renamed or made inactive (slicing finds it by name)."""
     with transaction.atomic():
         profile = SlicerProfile.objects.select_for_update().get(pk=profile.pk)
         before = {"name": profile.name, "active": profile.active}
+        in_use = profile.name in LITHOPHANE.values()
+        if in_use and ((name is not None and name != profile.name) or active is False):
+            raise DomainError("profile_in_use", f"{profile.name} is what lithophanes are sliced with: it cannot be "
+                              "renamed or made inactive", {"profile": profile.pk})
         if name is not None and name != profile.name:
             if SlicerProfile.objects.filter(name__iexact=name).exclude(pk=profile.pk).exists():
-                raise ValidationError({"name": ["A profile with this name already exists."]})
+                raise _name_taken()
             profile.name = name
         if active is not None:
             profile.active = active
         after = {"name": profile.name, "active": profile.active}
         if after != before:
-            profile.save(update_fields=["name", "active", "updated_at"])
+            try:
+                with transaction.atomic():
+                    profile.save(update_fields=["name", "active", "updated_at"])
+            except IntegrityError as exc:
+                raise _name_taken() from exc
             audit.log(actor, "update", "slicer_profile", profile.pk, before, after)
         if overrides is not None:
             clean = check_overrides(base_settings(profile.base_preset), overrides, profile.kind)
@@ -278,7 +327,11 @@ def flatten(preset: dict, folder: Path) -> dict:
     presets, chain, seen = None, [preset], set()
     parent = preset.get("inherits")
     while parent:
+        if not isinstance(parent, str):
+            raise ValueError("Its `inherits` must be the name of a preset.")
         if presets is None:
+            if not folder.is_dir():
+                raise ValueError(f"The slicer's system presets are not available on this worker ({folder}).")
             presets = _index(folder)
         if parent in seen or parent not in presets:
             raise ValueError(f"The preset it is based on ({parent!r}) is not one of the slicer's system presets.")
@@ -299,7 +352,7 @@ def start_import(*, actor, name: str, kind: str, preset: dict) -> SlicerProfileI
     if len(json.dumps(preset)) > MAX_PRESET_BYTES:
         raise ValidationError({"preset": ["The preset file is larger than 1 MB."]})
     if SlicerProfile.objects.filter(name__iexact=name).exists():
-        raise ValidationError({"name": ["A profile with this name already exists."]})
+        raise _name_taken()
     with transaction.atomic():
         row = SlicerProfileImport.objects.create(name=name, kind=kind, preset=preset,
                                                  created_by=actor if getattr(actor, "pk", None) else None)
@@ -310,7 +363,8 @@ def start_import(*, actor, name: str, kind: str, preset: dict) -> SlicerProfileI
 
 def run_import(import_id: int) -> str:
     """Flatten the uploaded preset, keep what differs from the bundled base preset of its kind as overrides, and
-    make a profile with them as version 1. Settings the base does not have are dropped and listed."""
+    make a profile with them as version 1. A setting the base does not have, or whose value is refused, is left
+    out and listed with the reason; the rest still make the profile."""
     from django.conf import settings
     from rest_framework.exceptions import ValidationError
 
@@ -323,13 +377,27 @@ def run_import(import_id: int) -> str:
             raise ValueError(f"There is no bundled {row.kind} base preset.")
         base = base_settings(bases[0])
         flat = flatten(row.preset, Path(settings.SLICER_SYSTEM_PRESETS_DIR) / row.kind)
-        overrides = {k: v for k, v in flat.items() if k in base and k not in METADATA and base[k] != v}
-        dropped = sorted(k for k in flat if k not in base and k not in METADATA)
+        overrides, dropped = {}, []
+        for key in sorted(flat):
+            if key in METADATA:
+                continue
+            if key not in base:
+                dropped.append({"key": key, "reason": "The base preset has no such setting."})
+            elif base[key] != flat[key]:
+                try:
+                    overrides.update(check_overrides(base, {key: flat[key]}, row.kind))
+                except ValidationError as exc:
+                    dropped.append({"key": key, "reason": error_text(exc)[:300]})
+        source = row.preset.get("name") if isinstance(row.preset.get("name"), str) else "a preset"
         profile = create_profile(actor=row.created_by, name=row.name, kind=row.kind, base_preset=bases[0],
-                                 overrides=overrides, note=f"Imported from {row.preset.get('name') or 'a preset'}.")
-    except (ValueError, ValidationError, DomainError) as exc:
-        detail = getattr(exc, "detail", None)
-        row.status, row.failure_reason = SlicerProfileImport.Status.FAILED, (str(detail or exc))[:500]
+                                 overrides=overrides, note=f"Imported from {source}"[:299] + ".")
+    except Exception as exc:  # noqa: BLE001 - an import always ends done or failed, never stuck pending
+        if isinstance(exc, (ValueError, ValidationError, DomainError)):
+            reason = error_text(exc)
+        else:
+            log.exception("Slicer preset import %s failed", import_id)
+            reason = f"The import failed unexpectedly ({type(exc).__name__}); try again or ask for help."
+        row.status, row.failure_reason = SlicerProfileImport.Status.FAILED, reason[:500]
         row.save(update_fields=["status", "failure_reason", "updated_at"])
         return "failed"
     row.status, row.profile, row.dropped_keys = SlicerProfileImport.Status.DONE, profile, dropped

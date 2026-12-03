@@ -251,7 +251,7 @@ Slicing settings are named, versioned presets like Bambu Studio's, so print qual
 
 | Column | Type | Notes |
 |---|---|---|
-| name | text, unique | For example `Lithophane 0.12 mm` |
+| name | text, unique in any case | For example `Lithophane 0.12 mm`. The three lithophanes slice with are never renamed or made inactive |
 | kind | text | `machine`, `process`, `filament` |
 | base_preset | text | The flattened preset it starts from: a file in `backend/apps/production/slicer_profiles/` (a copy of `slicer/profiles/`, kept identical by a test) |
 | active | boolean, default true | An inactive profile is never sliced with: slicing fails with `slicer_profile_missing` |
@@ -278,7 +278,7 @@ An edit saves the next version (overrides always apply to the base preset, not t
 | name, kind | text | The profile to make (`process` or `filament`) |
 | preset | jsonb | The uploaded file as it was |
 | status | text | `pending`, `done`, `failed` (`failure_reason`) |
-| dropped_keys | jsonb | Settings of the preset that the base preset does not have, so they were left out |
+| dropped_keys | jsonb | `[{"key", "reason"}]`: settings left out of the profile, because the base preset has not got them or their value was refused |
 | profile_id | FK, nullable | The profile made |
 | created_by | FK, nullable | |
 

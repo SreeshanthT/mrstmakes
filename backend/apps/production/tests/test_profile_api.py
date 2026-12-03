@@ -59,11 +59,29 @@ class CreateAndEditTests(ProfileApiFixture):
         self.assertNotIn("settings", versions[0])
 
     def test_name_or_active_alone_and_the_same_overrides_make_no_version(self):
-        res = self.client.patch(f"{URL}{self.litho.pk}/", {"name": "Litho fine", "active": False}, format="json")
-        self.assertEqual((res.status_code, res.data["name"], res.data["active"]), (200, "Litho fine", False))
+        made = self.create().data
+        res = self.client.patch(f"{URL}{made['id']}/", {"name": "Honeycomb fine", "active": False}, format="json")
+        self.assertEqual((res.status_code, res.data["name"], res.data["active"]), (200, "Honeycomb fine", False))
         self.assertEqual(res.data["current"]["number"], 1)
-        res = self.client.patch(f"{URL}{self.litho.pk}/", {"overrides": {}}, format="json")
+        res = self.client.patch(f"{URL}{made['id']}/", {"overrides": made["current"]["overrides"]}, format="json")
         self.assertEqual(res.data["current"]["number"], 1)
+        self.assertEqual(self.client.patch(f"{URL}{made['id']}/", {"name": "PLA BASIC"}, format="json").status_code,
+                         400)
+
+    def test_a_profile_lithophanes_slice_with_is_never_renamed_or_made_inactive(self):
+        for body in ({"name": "Litho fine"}, {"active": False}):
+            with self.subTest(body):
+                res = self.client.patch(f"{URL}{self.litho.pk}/", body, format="json")
+                self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "profile_in_use"))
+        self.assertEqual(profiles.lithophane_profiles()["process"].profile_id, self.litho.pk)
+        res = self.client.patch(f"{URL}{self.litho.pk}/", {"overrides": {"wall_loops": 3}}, format="json")
+        self.assertEqual(res.status_code, 200)  # its settings can still change
+
+    def test_the_database_refuses_a_name_in_another_case(self):
+        from django.db import IntegrityError, transaction
+
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            SlicerProfile.objects.create(name="pla basic", kind="filament", base_preset="filament_pla.json")
 
     def test_no_delete_and_no_put(self):
         self.assertEqual(self.client.delete(f"{URL}{self.litho.pk}/").status_code, 405)
@@ -103,11 +121,18 @@ class OverrideCheckTests(ProfileApiFixture):
 
     def test_values_are_put_in_the_slicers_form(self):
         res = self.create(overrides={"outer_wall_speed": 70, "sparse_infill_density": "15", "layer_height": 0.2,
-                                     "detect_thin_wall": True, "bridge_flow": "0.9"})
+                                     "detect_thin_wall": True, "bridge_flow": 0.12345678,
+                                     "initial_layer_line_width": "110%"})
         self.assertEqual(res.status_code, 201, res.data)
         self.assertEqual(res.data["current"]["overrides"],
                          {"outer_wall_speed": ["70"], "sparse_infill_density": "15%", "layer_height": "0.2",
-                          "detect_thin_wall": "1", "bridge_flow": "0.9"})
+                          "detect_thin_wall": "1", "bridge_flow": "0.12345678", "initial_layer_line_width": "110%"})
+
+    def test_an_empty_base_list_takes_any_length(self):
+        res = self.create(name="A1 no zone", kind="machine", base_preset="machine_a1_0.4.json",
+                          overrides={"bed_exclude_area": ["0x0", "10x0", "10x10"]})
+        self.assertEqual(res.status_code, 201, res.data)
+        self.assertEqual(res.data["current"]["overrides"]["bed_exclude_area"], ["0x0", "10x0", "10x10"])
 
     def test_a_list_must_keep_its_length(self):
         self.assertIn("outer_wall_speed", self.bad({"outer_wall_speed": ["70", "80"]}))
@@ -150,23 +175,45 @@ class ImportTests(ProfileApiFixture):
         res = self.upload(preset)
         self.assertEqual((res.status_code, res.data["status"]), (202, "pending"))
         row = self.client.get(f"/api/v1/slicer-profile-imports/{res.data['id']}/").data
-        self.assertEqual((row["status"], row["dropped_keys"]), ("done", ["made_up_key"]), row)
+        self.assertEqual((row["status"], [d["key"] for d in row["dropped_keys"]]), ("done", ["made_up_key"]), row)
         profile = SlicerProfile.objects.get(pk=row["profile"])
         self.assertEqual((profile.name, profile.kind, profile.base_preset), ("Honeycomb", "process", PROCESS))
         self.assertEqual(profile.current.overrides, {"layer_height": "0.2", "wall_generator": "arachne"})
         self.assertEqual(profile.current.created_by, self.owner)
         self.assertIn("My honeycomb", profile.current.note)
 
-    def test_an_unknown_parent_or_bad_value_fails_with_a_reason(self):
-        res = self.upload({"name": "x", "inherits": "0.08mm Extra Fine @BBL X1C"})
-        row = SlicerProfileImport.objects.get(pk=res.data["id"])
-        self.assertEqual(row.status, "failed")
-        self.assertIn("0.08mm Extra Fine", row.failure_reason)
+    def test_an_unknown_or_odd_parent_fails_with_a_reason(self):
+        for name, inherits, reason in (("A", "0.08mm Extra Fine @BBL X1C", "0.08mm Extra Fine"),
+                                       ("B", ["0.20mm Standard @BBL A1"], "inherits")):
+            res = self.upload({"name": "x", "inherits": inherits}, name=name)
+            row = SlicerProfileImport.objects.get(pk=res.data["id"])
+            self.assertEqual(row.status, "failed")
+            self.assertIn(reason, row.failure_reason)
+        self.assertFalse(SlicerProfile.objects.filter(name__in=["A", "B"]).exists())
+
+    def test_a_bad_value_is_left_out_with_a_readable_reason(self):
         res = self.upload({"name": "y", "inherits": "0.20mm Standard @BBL A1", "wall_loops": "many"}, name="Other")
         row = SlicerProfileImport.objects.get(pk=res.data["id"])
+        self.assertEqual(row.status, "done")
+        self.assertEqual(row.dropped_keys, [{"key": "wall_loops", "reason": "wall_loops must be a whole number."}])
+        self.assertEqual(row.profile.current.overrides, {"layer_height": "0.2"})
+
+    def test_a_missing_system_preset_folder_says_so(self):
+        with override_settings(SLICER_SYSTEM_PRESETS_DIR="/no/such/folder"):
+            res = self.upload({"name": "x", "inherits": "0.20mm Standard @BBL A1"})
+        row = SlicerProfileImport.objects.get(pk=res.data["id"])
         self.assertEqual(row.status, "failed")
-        self.assertIn("wall_loops", row.failure_reason)
-        self.assertFalse(SlicerProfile.objects.filter(name__in=["Honeycomb", "Other"]).exists())
+        self.assertIn("not available on this worker", row.failure_reason)
+
+    def test_an_unexpected_error_fails_the_import_instead_of_leaving_it_pending(self):
+        from unittest import mock
+
+        with mock.patch.object(profiles, "flatten", side_effect=RuntimeError("boom")), \
+                self.assertLogs("apps.production.profiles", "ERROR"):
+            res = self.upload({"name": "x", "inherits": "0.20mm Standard @BBL A1"})
+        row = SlicerProfileImport.objects.get(pk=res.data["id"])
+        self.assertEqual(row.status, "failed")
+        self.assertIn("RuntimeError", row.failure_reason)
 
     def test_a_taken_name_or_a_non_object_is_refused_at_once(self):
         self.assertEqual(self.upload({"name": "x"}, name="PLA Basic").status_code, 400)

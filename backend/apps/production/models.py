@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.db import models
+from django.db.models.functions import Lower
 from django.utils import timezone
 
 from apps.core.models import TimeStamped
@@ -264,6 +265,7 @@ class SlicerProfile(TimeStamped):
         constraints = [
             models.CheckConstraint(condition=models.Q(kind__in=["machine", "process", "filament"]),
                                    name="slicer_profile_kind_valid"),
+            models.UniqueConstraint(Lower("name"), name="slicer_profile_name_unique_any_case"),
         ]
 
     def __str__(self):
@@ -332,7 +334,7 @@ class SlicerProfileImport(TimeStamped):
     preset = models.JSONField()  # the uploaded file as it was
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.PENDING)
     failure_reason = models.CharField(max_length=500, blank=True)
-    dropped_keys = models.JSONField(default=list, blank=True)  # keys the base preset does not have
+    dropped_keys = models.JSONField(default=list, blank=True)  # [{"key", "reason"}] left out of the profile
     profile = models.ForeignKey(SlicerProfile, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
                                    related_name="+")
