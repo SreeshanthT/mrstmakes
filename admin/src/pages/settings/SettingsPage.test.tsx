@@ -49,6 +49,36 @@ describe('settings', () => {
     expect(within(screen.getByRole('group', { name: 'Costs' })).getByText(/Changed by owner/)).toBeInTheDocument()
   })
 
+  it('picks the payment mode from a list and types the contacts as text', async () => {
+    const payment: Settings = {
+      ...SETTINGS,
+      store_payment_mode: { value: 'offline', default: 'offline', kind: 'choice', choices: ['offline', 'razorpay'],
+        updated_at: null, updated_by: null },
+      store_contact_instagram: { value: '', default: '', kind: 'text', max_length: 30,
+        format: 'letters, digits, dots and underscores, without the @', updated_at: null, updated_by: null },
+    }
+    const { calls } = mockApi({
+      'GET /me/': { body: OWNER }, 'GET /settings/': { body: payment }, 'GET /settings/tariffs/': { body: [] },
+      'PATCH /settings/': { body: payment },
+    })
+    const { user } = renderApp('/settings', { token: 't' })
+    const group = await screen.findByRole('group', { name: 'Store payments' })
+    const mode = within(group).getByLabelText('How customers pay')
+    expect(mode).toHaveValue('offline')
+    expect(within(group).getByRole('option', { name: 'Online (Razorpay)' })).toBeInTheDocument()
+    expect(within(group).getByText(/Default Offline \(WhatsApp \/ Instagram\)\./)).toBeInTheDocument()
+    const handle = within(group).getByLabelText('Instagram handle')
+    expect(handle).toHaveAttribute('maxLength', '30')
+    expect(within(group).getByText(/without the @, or leave it empty/)).toBeInTheDocument()
+    await user.selectOptions(mode, 'razorpay')
+    await user.type(handle, 'mrstmakes')
+    await user.click(screen.getByRole('button', { name: 'Save 2 changes' }))
+    expect(await screen.findByText('Saved 2 settings.')).toBeInTheDocument()
+    expect(calls.find((c) => c.method === 'PATCH')!.body).toEqual({
+      store_payment_mode: 'razorpay', store_contact_instagram: 'mrstmakes',
+    })
+  })
+
   it('treats 30 and 30.00 as the same value', async () => {
     const stored = { ...SETTINGS, profit_pct: row('30.00', { default: '30' }) }
     mockApi({ 'GET /me/': { body: OWNER }, 'GET /settings/': { body: stored } })

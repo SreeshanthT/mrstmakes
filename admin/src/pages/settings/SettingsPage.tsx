@@ -10,7 +10,7 @@ import { ErrorBanner } from '../../ui/ErrorBanner'
 import { Field } from '../../ui/Field'
 import { Loading } from '../../ui/Loading'
 import { PageHeader } from '../../ui/Panel'
-import { GROUPS, metaFor } from './settingsMeta'
+import { CHOICE_LABELS, GROUPS, metaFor } from './settingsMeta'
 import TariffPanel from './TariffPanel'
 
 /** Same value? Stored decimals carry 2 places ("30.00") while some defaults do not ("30"). */
@@ -21,8 +21,14 @@ function sameValue(a: string, b: string) {
   return x !== '' && y !== '' && Number.isFinite(Number(x)) && Number(x) === Number(y)
 }
 
+function limits(row: SettingRow) {
+  if (row.kind === 'choice') return `Default ${CHOICE_LABELS[row.default] ?? row.default}.`
+  if (row.kind === 'text') return row.format ? `Use ${row.format}, or leave it empty.` : 'May be left empty.'
+  return `Default ${row.default}, allowed ${row.min} to ${row.max}.`
+}
+
 function hint(row: SettingRow, extra?: string) {
-  const parts = [`Default ${row.default}, allowed ${row.min} to ${row.max}.`]
+  const parts = [limits(row)]
   if (row.updated_by || row.updated_at) {
     parts.push(`Changed${row.updated_by ? ` by ${row.updated_by}` : ''}${row.updated_at ? ` on ${formatDateTime(row.updated_at)}` : ''}.`)
   }
@@ -105,12 +111,23 @@ export default function SettingsPage() {
                       errors={error instanceof ApiError ? fieldErrors(error, key) : []}
                       hint={hint(row, meta.hint)}
                     >
-                      <input
-                        name={key}
-                        inputMode={row.kind === 'integer' ? 'numeric' : 'decimal'}
-                        value={value}
-                        onChange={(e) => set(key, e.target.value)}
-                      />
+                      {row.kind === 'choice' ? (
+                        <select name={key} value={value} onChange={(e) => set(key, e.target.value)}>
+                          {(row.choices ?? []).map((choice) => (
+                            <option key={choice} value={choice}>
+                              {CHOICE_LABELS[choice] ?? choice}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          name={key}
+                          inputMode={row.kind === 'text' ? 'text' : row.kind === 'integer' ? 'numeric' : 'decimal'}
+                          maxLength={row.kind === 'text' ? row.max_length : undefined}
+                          value={value}
+                          onChange={(e) => set(key, e.target.value)}
+                        />
+                      )}
                     </Field>
                   )
                 })}

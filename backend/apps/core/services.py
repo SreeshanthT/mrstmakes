@@ -1,3 +1,4 @@
+import re
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from django.db import transaction
@@ -29,7 +30,14 @@ DEFAULTS = {
     "lithophane_cost_per_kg": "900.00",  # filament price used for store quotes
     "store_pricing_printer": "0",  # printer id whose watts and wear price store quotes; 0 = not set
     "lithophane_turnaround_days": "7",  # days from payment to dispatch, shown in the store
+    # Store payments (docs/04 "Web order"): offline = collected outside the app (WhatsApp/Instagram)
+    "store_payment_mode": "offline",
+    "store_contact_whatsapp": "",  # digits with the country code, e.g. 919876543210
+    "store_contact_instagram": "",  # handle without the @
+    "store_offline_unpaid_days": "7",  # an offline order unpaid this long is cancelled; 0 = never
 }
+
+PAYMENT_MODES = ("offline", "razorpay")
 
 
 def get_setting(key: str, default=None) -> str:
@@ -66,7 +74,15 @@ SETTING_RULES = {
     "lithophane_cost_per_kg": ("decimal", Decimal("0"), Decimal("100000")),
     "store_pricing_printer": ("integer", 0, 1_000_000_000),
     "lithophane_turnaround_days": ("integer", 1, 90),
+    # ("choice", choices, None) and ("text", pattern, max length) are the non-numeric kinds
+    "store_payment_mode": ("choice", PAYMENT_MODES, None),
+    "store_contact_whatsapp": ("text", r"\d{10,15}", 15),
+    "store_contact_instagram": ("text", r"[A-Za-z0-9._]{1,30}", 30),
+    "store_offline_unpaid_days": ("integer", 0, 90),
 }
+NUMBER_KINDS = ("decimal", "integer", "precise")
+TEXT_HINTS = {"store_contact_whatsapp": "digits only, 10 to 15, with the country code",
+              "store_contact_instagram": "letters, digits, dots and underscores, without the @"}
 PRECISE_PLACES = Decimal("0.000001")  # "precise" settings (fitted coefficients) keep 6 decimal places
 
 
@@ -76,6 +92,19 @@ def parse_setting(key: str, raw) -> str:
     if key not in SETTING_RULES:
         raise ValueError("Unknown setting.")
     kind, low, high = SETTING_RULES[key]
+    if kind == "choice":
+        if not isinstance(raw, str) or raw.strip() not in low:
+            raise ValueError(f"Must be one of: {', '.join(low)}.")
+        return raw.strip()
+    if kind == "text":
+        if raw is None:
+            raw = ""
+        if not isinstance(raw, str):
+            raise ValueError("Text is required.")
+        value = raw.strip()
+        if value and not re.fullmatch(low, value):
+            raise ValueError(f"Use {TEXT_HINTS.get(key, 'a valid value')}, or leave it empty.")
+        return value
     if isinstance(raw, bool) or raw is None or str(raw).strip() == "":
         raise ValueError("A number is required.")
     try:
@@ -103,10 +132,16 @@ def all_settings() -> dict:
     for key, default in DEFAULTS.items():
         row = rows.get(key)
         kind, low, high = SETTING_RULES[key]
+        if kind == "choice":
+            limits = {"choices": list(low)}
+        elif kind == "text":
+            limits = {"max_length": high, "format": TEXT_HINTS.get(key, "")}
+        else:
+            limits = {"min": str(low), "max": str(high)}
         result[key] = {
             "value": row.value if row else default,
             "default": default,
-            "kind": kind, "min": str(low), "max": str(high),
+            "kind": kind, **limits,
             "updated_at": row.updated_at if row else None,
             "updated_by": row.updated_by.username if row and row.updated_by else None,
         }
@@ -126,6 +161,12 @@ def update_settings(*, actor, changes: dict) -> dict:
             parsed[key] = parse_setting(key, raw)
         except ValueError as exc:
             errors[key] = [str(exc)]
+    if parsed.get("store_payment_mode") == "razorpay":
+        from apps.sales.payments import gateway_ready
+
+        problem = gateway_ready()
+        if problem:
+            errors["store_payment_mode"] = [f"Razorpay is not configured: {problem}"]
     if errors:
         raise DomainError("validation_error", "Some settings are not valid", errors, status_code=400)
     for key in sorted(parsed):  # one lock order for every request, so two PATCHes cannot deadlock
@@ -143,3 +184,16 @@ def update_settings(*, actor, changes: dict) -> dict:
         row.save()
         audit.log(actor, "update", "core_setting", key, {"value": before}, {"value": value})
     return all_settings()
+
+
+def store_payment_mode() -> str:
+    """How website orders are paid now: "offline" (collected outside the app) or "razorpay". A bad stored
+    value falls back to offline, which never takes money by mistake."""
+    value = get_setting("store_payment_mode")
+    return value if value in PAYMENT_MODES else "offline"
+
+
+def store_payment_options() -> dict:
+    """What the store shows about paying (GET /store/payment/)."""
+    return {"mode": store_payment_mode(), "whatsapp": get_setting("store_contact_whatsapp") or "",
+            "instagram": get_setting("store_contact_instagram") or ""}
