@@ -37,7 +37,8 @@ const SUPPORT_PERMS = [
   'catalog.view_product', 'fulfilment.approve_lithophane', 'fulfilment.mark_return_shipment',
   'fulfilment.upload_lithophane', 'fulfilment.view_lithophaneunit', 'fulfilment.view_shipment',
   'inventory.view_stocklot', 'sales.add_customer', 'sales.add_salesorder', 'sales.cancel_salesorder',
-  'sales.change_customer', 'sales.confirm_salesorder', 'sales.view_channel', 'sales.view_customer',
+  'sales.change_customer', 'sales.confirm_salesorder', 'sales.record_payment_salesorder', 'sales.view_channel',
+  'sales.view_customer',
   'sales.view_salesorder',
 ]
 

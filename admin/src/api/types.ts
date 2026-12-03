@@ -507,6 +507,10 @@ export interface Order {
   gst_amount: string
   total: string
   payment_status: PaymentStatus
+  /** website orders: how it is to be paid, fixed when placed ("" for other channels) */
+  payment_mode?: '' | 'offline' | 'razorpay'
+  /** how it was paid: razorpay, or upi/bank/cash/other when recorded by staff ("" while unpaid) */
+  payment_method?: string
   placed_at: string
   created_at: string
   updated_at: string
@@ -539,6 +543,8 @@ export interface OrderDetail extends Order {
   paid_at?: string | null
   items: OrderItem[]
   shipments: ShipmentSummary[]
+  /** only in the answer to POST /orders/{id}/record-payment/ */
+  payment_result?: 'confirmed' | 'paid' | 'paid_not_confirmed'
 }
 
 /** One line of a 409 insufficient_stock answer to POST /orders/{id}/confirm/. */

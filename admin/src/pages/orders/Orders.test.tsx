@@ -246,4 +246,88 @@ describe('orders', () => {
     await screen.findByRole('heading', { name: 'MST-10003' })
     expect(screen.queryByText('Payment reference')).not.toBeInTheDocument()
   })
+
+  it('records a payment taken outside the app and shows the confirmed order', async () => {
+    const offline = { ...DETAIL, channel_code: 'website', payment_mode: 'offline' as const, payment_ref: '' }
+    const { calls } = mockApi({
+      'GET /me/': { body: SUPPORT },
+      'GET /orders/7/': { body: offline },
+      'POST /orders/7/record-payment/': { body: { ...offline, status: 'in_production', payment_status: 'paid',
+        payment_method: 'upi', payment_id: 'manual:4123987', paid_at: '2026-12-03T05:00:00Z', payment_result: 'confirmed' } },
+      'GET /lithophane/': { body: page([UNIT]) },
+    })
+    const { user } = renderApp('/orders/7', { token: 't' })
+    const panel = await screen.findByRole('region', { name: 'Record payment' })
+    expect(screen.getByText(/to be paid on WhatsApp or Instagram/)).toBeInTheDocument()
+    // a reference is needed except for cash
+    await user.click(within(panel).getByRole('button', { name: /Record .* paid/ }))
+    expect(await within(panel).findByText('Enter the UPI or bank reference.')).toBeInTheDocument()
+    expect(posts(calls)).toHaveLength(0)
+    await user.type(within(panel).getByLabelText('Reference'), ' 4123987 ')
+    await user.click(within(panel).getByRole('button', { name: /Record .* paid/ }))
+    expect(await screen.findByText('4123987')).toBeInTheDocument()
+    const call = posts(calls)[0]
+    expect(call.path).toBe('/orders/7/record-payment/')
+    expect(call.body).toEqual({ method: 'upi', reference: '4123987' }) // today: the server uses now
+    expect(call.headers['Idempotency-Key']).toMatch(/^[\w-]{16,}$/)
+    expect(screen.getByText(/Paid · UPI/)).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Record payment' })).not.toBeInTheDocument()
+  })
+
+  it('cash needs no reference, an earlier date is sent, and a failed confirm is shown', async () => {
+    const { calls } = mockApi({
+      'GET /me/': { body: SUPPORT },
+      'GET /orders/7/': { body: DETAIL },
+      'POST /orders/7/record-payment/': { body: { ...DETAIL, payment_status: 'paid', payment_method: 'cash',
+        payment_id: 'manual:cash', payment_result: 'paid_not_confirmed' } },
+    })
+    const { user } = renderApp('/orders/7', { token: 't' })
+    const panel = await screen.findByRole('region', { name: 'Record payment' })
+    await user.selectOptions(within(panel).getByLabelText('Paid by'), 'cash')
+    const date = within(panel).getByLabelText('Date paid')
+    await user.clear(date)
+    await user.type(date, '2026-11-28')
+    await user.click(within(panel).getByRole('button', { name: /Record .* paid/ }))
+    expect(await screen.findByText(/could not be confirmed/)).toBeInTheDocument()
+    expect(posts(calls)[0].body).toEqual({ method: 'cash', reference: '', paid_at: '2026-11-28T12:00:00+05:30' })
+  })
+
+  it('puts the server refusals under their fields', async () => {
+    mockApi({
+      'GET /me/': { body: SUPPORT },
+      'GET /orders/7/': { body: DETAIL },
+      'POST /orders/7/record-payment/': apiError(400, 'validation_error', 'The payment details are not valid', {
+        paid_at: ['The payment date is long before the order was placed; check the year.'] }),
+    })
+    const { user } = renderApp('/orders/7', { token: 't' })
+    const panel = await screen.findByRole('region', { name: 'Record payment' })
+    await user.type(within(panel).getByLabelText('Reference'), 'r1')
+    await user.click(within(panel).getByRole('button', { name: /Record .* paid/ }))
+    expect(await within(panel).findByText(/check the year/)).toBeInTheDocument()
+  })
+
+  it('offers no recording for a Razorpay order, a paid one, or without the permission', async () => {
+    for (const [user, detail] of [
+      [SUPPORT, { ...DETAIL, payment_ref: 'order_RZP1' }],
+      [SUPPORT, { ...DETAIL, payment_status: 'paid' as const }],
+      [{ ...SUPPORT, permissions: SUPPORT.permissions.filter((p) => p !== 'sales.record_payment_salesorder') }, DETAIL],
+      // may record but not confirm: a new order cannot be recorded (the server refuses it too)
+      [{ ...SUPPORT, permissions: SUPPORT.permissions.filter((p) => p !== 'sales.confirm_salesorder') }, DETAIL],
+    ] as const) {
+      mockApi({ 'GET /me/': { body: user }, 'GET /orders/7/': { body: detail }, 'GET /lithophane/': { body: page([]) } })
+      const { unmount } = renderApp('/orders/7', { token: 't' })
+      await screen.findByRole('heading', { name: 'MST-10003' })
+      expect(screen.queryByRole('region', { name: 'Record payment' })).not.toBeInTheDocument()
+      unmount()
+    }
+  })
+
+  it('lists unpaid offline orders as Pay offline', async () => {
+    mockApi({ 'GET /me/': { body: SUPPORT }, 'GET /orders/': { body: page([
+      { ...ORDER, payment_mode: 'offline' }, { ...ORDER, id: 8, order_no: 'MST-10004', payment_status: 'paid' },
+    ]) } })
+    renderApp('/orders', { token: 't' })
+    expect((await screen.findByText('MST-10003')).closest('tr')).toHaveTextContent('Pay offline')
+    expect(screen.getByText('MST-10004').closest('tr')).toHaveTextContent('Paid')
+  })
 })

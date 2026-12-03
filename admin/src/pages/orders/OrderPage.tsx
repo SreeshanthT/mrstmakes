@@ -13,7 +13,8 @@ import { Loading } from '../../ui/Loading'
 import { PageHeader } from '../../ui/Panel'
 import { StatusBadge } from '../../ui/StatusBadge'
 import { Table, type Column } from '../../ui/Table'
-import { CANCELLABLE, PAYMENT_LABELS } from './orderStatus'
+import { CANCELLABLE, METHOD_LABELS, PAYMENT_LABELS, canRecordPayment } from './orderStatus'
+import RecordPaymentPanel from './RecordPaymentPanel'
 
 function shortfalls(error: unknown): Shortfall[] {
   if (!(error instanceof ApiError) || error.code !== 'insufficient_stock') return []
@@ -77,9 +78,11 @@ export default function OrderPage() {
     [canViewUnits, id, o?.status],
   )
   const [confirmingCancel, setConfirmingCancel] = useState(false)
+  const [notConfirmed, setNotConfirmed] = useState(false)
   const done = (next: OrderDetail) => {
     setCurrent(next)
     setConfirmingCancel(false)
+    setNotConfirmed(next.payment_result === 'paid_not_confirmed')
   }
   const stale = () => {
     setCurrent(null)
@@ -144,7 +147,17 @@ export default function OrderPage() {
           <dt>Placed</dt>
           <dd>{formatDateTime(o.placed_at)}</dd>
           <dt>Payment</dt>
-          <dd>{PAYMENT_LABELS[o.payment_status] ?? o.payment_status}</dd>
+          <dd>
+            {PAYMENT_LABELS[o.payment_status] ?? o.payment_status}
+            {o.payment_method && ` · ${METHOD_LABELS[o.payment_method] ?? o.payment_method}`}
+            {o.payment_status === 'pending' && o.payment_mode === 'offline' && ' · to be paid on WhatsApp or Instagram'}
+            {o.payment_id?.startsWith('manual:') && o.payment_method !== 'cash' && (
+              <>
+                {' · '}
+                <code>{o.payment_id.slice('manual:'.length)}</code>
+              </>
+            )}
+          </dd>
           {o.payment_ref && (
             <>
               <dt>Payment reference</dt>
@@ -177,6 +190,16 @@ export default function OrderPage() {
           </dd>
         </dl>
       </div>
+
+      {notConfirmed && (
+        <div className="error-banner" role="alert">
+          <p>The payment is recorded, but the order could not be confirmed (for example, stock is short). Confirm
+            it by hand.</p>
+        </div>
+      )}
+      {canRecordPayment(o) && can(user, PERM.recordPayment) && (o.status !== 'new' || can(user, PERM.confirmOrder)) && (
+        <RecordPaymentPanel order={o} onDone={done} />
+      )}
 
       {(o.status === 'new' && can(user, PERM.confirmOrder)) || (CANCELLABLE.includes(o.status) && can(user, PERM.cancelOrder)) ? (
         <section className="panel" aria-label="Actions">
