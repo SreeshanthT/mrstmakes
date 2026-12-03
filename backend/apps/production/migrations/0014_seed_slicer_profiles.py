@@ -35,8 +35,9 @@ def unseed(apps, schema_editor):
     Version = apps.get_model("production", "SlicerProfileVersion")
     profiles = Profile.objects.filter(name__in=[name for name, _, _ in SEED])
     profiles.update(current=None)
-    Version.objects.filter(profile__in=profiles).delete()
-    profiles.delete()
+    # raw deletes: the cascade checks of historical models trip over the profile <-> version cycle
+    Version.objects.filter(profile__in=profiles)._raw_delete(schema_editor.connection.alias)
+    profiles._raw_delete(schema_editor.connection.alias)
 
 
 class Migration(migrations.Migration):

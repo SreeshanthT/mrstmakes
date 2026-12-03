@@ -151,3 +151,32 @@ At **0.4 mm per pixel** (the nozzle width, so no printable detail is lost in pra
 ## Print time note
 
 The predicted print times are long: 2–4 h for small panels, 4–15 h for 200×250. That is normal for standing lithophanes at 0.12 mm. The landing page and the store should show a turnaround that allows for it (#189).
+
+## Honeycomb (#243)
+
+`calibrate_honeycomb.py` builds honeycomb wall-art pieces with the production engine (`backend/apps/honeycomb/engine.py`, on the host with `backend/requirements-honeycomb.txt`), then slices every part in this container with the seeded **Honeycomb 0.20 mm** process and **Matte black PLA** filament profiles. Those profiles are the old app's printing guide as overrides on the flattened `process_standard_0.20.json` ("0.20mm Standard @BBL A1") and `filament_pla_matte.json` ("Bambu PLA Matte @BBL A1"). A two-panel piece counts its joiner twice.
+
+```bash
+python slicer/calibrate_honeycomb.py          # writes slicer/calibration_honeycomb.csv and prints the fit
+python slicer/calibrate_honeycomb.py --fit    # refit from the CSV
+```
+
+**The set:** 17 builds (`calibration_honeycomb.csv`), 21 parts sliced in 556 s (about 26 s a part):
+- all six default sizes, both orientations where allowed;
+- one- and two-panel pieces;
+- detail 1–5;
+- a drawn single portrait, a drawn two-person portrait, and the store's sample photo (cut out with rembg).
+
+The inputs are `engine.cell_stats`, which the browser computes the same way from its cells:
+- `lattice_mm2`: the cells' solid area inside the art;
+- `frame_mm2`: the frame ring;
+- `wall_mm`: the hole edges plus the outer outline.
+
+| Formula | Fitted | Mean error | Max error |
+|---|---|---|---|
+| `grams = k_l · lattice_mm2 · 2.5/1000 + k_f · frame_mm2 · 3.5/1000` | k_l 1.27046, k_f 0.97112 | **1.0 %** | 2.8 % |
+| `minutes = a + b · grams + c · wall_mm` (with the estimated grams) | a 6.0478, b 1.03571, c 0.013887 | **5.8 %** | 13.4 % |
+
+The lattice factor (1.27 g/cm³) is close to the matte PLA's 1.32 because the 2.5 mm lattice prints almost solid. The frame's 3.5 mm above it prints with 15 % gyroid inside 2 walls, hence 0.97.
+
+These are the defaults of the `honeycomb_*` estimate settings (Settings → Honeycomb). The worst minute error is the two-panel Large at detail 5 (790 min sliced). The final price always comes from the real slice (#247).

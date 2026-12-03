@@ -253,6 +253,50 @@ def make_cells(la: Image.Image, s: dict, spec: dict) -> list[Cell]:
     return cells
 
 
+def _inside(poly, x, y) -> bool:
+    """Point in polygon (ray casting); the browser port does the same."""
+    hit = False
+    n = len(poly)
+    for i in range(n):
+        x1, y1 = poly[i]
+        x2, y2 = poly[i - 1]
+        if (y1 > y) != (y2 > y) and x < (x2 - x1) * (y - y1) / (y2 - y1) + x1:
+            hit = not hit
+    return hit
+
+
+def _area(poly) -> float:
+    """Shoelace area of a polygon."""
+    return abs(sum(poly[i - 1][0] * poly[i][1] - poly[i][0] * poly[i - 1][1] for i in range(len(poly)))) / 2
+
+
+def _perimeter(poly) -> float:
+    return sum(math.hypot(poly[i][0] - poly[i - 1][0], poly[i][1] - poly[i - 1][1]) for i in range(len(poly)))
+
+
+HEX_AREA = 3 * R3 / 2  # area of a hexagon of circumradius 1
+
+
+def cell_stats(cells: list[Cell], spec: dict) -> dict:
+    """What the instant estimate needs (docs/honeycomb.md "Instant estimate"), from the cells and the frame
+    polygons only, so the browser computes exactly the same numbers from its own cells:
+    lattice_mm2: solid area of the cells whose centre is inside the art (hexagon minus hole);
+    frame_mm2: the frame ring (outer polygon minus art polygon);
+    wall_mm: the edges the printer traces: every hole's edge plus the outer outline."""
+    art = spec["art_poly"]
+    lattice = wall = 0.0
+    count = 0
+    for c in cells:
+        if not _inside(art, c.x, c.y):
+            continue
+        count += 1
+        lattice += HEX_AREA * (c.ro * c.ro - c.ri * c.ri)
+        wall += 6 * c.ri  # a hexagon's side equals its circumradius
+    return {"cells": count, "lattice_mm2": round(lattice, 1),
+            "frame_mm2": round(_area(spec["outer_poly"]) - _area(art), 1),
+            "wall_mm": round(wall + _perimeter(spec["outer_poly"]), 1)}
+
+
 def _hex(x, y, r):
     return [(x + r * math.cos(math.pi / 6 + math.pi / 3 * i), y + r * math.sin(math.pi / 6 + math.pi / 3 * i)) for i in range(6)]
 

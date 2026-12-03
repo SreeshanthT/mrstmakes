@@ -9,9 +9,18 @@ export interface SettingMeta {
   hint?: string
 }
 
-export const GROUPS = ['Store payments', 'Costs', 'Pricing', 'Stock', 'Printing', 'Lithophane', 'Other'] as const
+export const GROUPS = ['Store payments', 'Costs', 'Pricing', 'Stock', 'Printing', 'Lithophane', 'Honeycomb', 'Other'] as const
 
 export const SETTING_META: Record<string, SettingMeta> = {
+  honeycomb_grams_lattice: {
+    label: 'Estimate: grams per cm³ of lattice',
+    group: 'Honeycomb',
+    hint: 'Grams = lattice area × 2.5 mm × this + frame area × 3.5 mm × the frame factor. Fitted from real slices (slicer/README.md).',
+  },
+  honeycomb_grams_frame: { label: 'Estimate: grams per cm³ of frame', group: 'Honeycomb' },
+  honeycomb_minutes_a: { label: 'Estimate: base minutes (a)', group: 'Honeycomb', unit: 'minutes' },
+  honeycomb_minutes_b: { label: 'Estimate: minutes per gram (b)', group: 'Honeycomb' },
+  honeycomb_minutes_c: { label: 'Estimate: minutes per mm of wall (c)', group: 'Honeycomb' },
   store_payment_mode: {
     label: 'How customers pay',
     group: 'Store payments',

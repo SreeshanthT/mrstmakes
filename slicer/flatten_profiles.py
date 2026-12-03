@@ -33,6 +33,8 @@ PROFILES = [
             "name": "MSM lithophane 0.12mm @A1",
         },
     ),
+    ("process_standard_0.20.json", "process", "0.20mm Standard @BBL A1", {}),
+    ("filament_pla_matte.json", "filament", "Bambu PLA Matte @BBL A1", {}),
 ]
 
 

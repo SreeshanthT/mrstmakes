@@ -127,6 +127,31 @@ Placement works for any shape. It starts 42% of the art width either side of cen
 
 Constants passed to the browser: `detail_cell`, `defaults`, `limits`, `min_wall`, `bg_wall`, `gamma`, `dark_exp` (to be served by the store's honeycomb options endpoint, P2.10 "Quotes"). Any new rule must be coded in both `engine.py` and the browser port, and the parity test (P2.10 "Store page") keeps them together.
 
+## Print profiles (#243)
+
+Honeycomb pieces are sliced with two seeded print profiles, which are the honeycomb defaults (Print profiles page):
+- **Honeycomb 0.20 mm** (process, on "0.20mm Standard @BBL A1"): Arachne walls with thin-wall detection, gyroid infill, avoid crossing walls on, first-layer line width 0.42 mm, elephant foot 0.15 mm, outer and inner wall speed 70 and 120 mm/s, first layer 30 mm/s. The base already has 0.20 mm layers, 2 walls, 3 bottom layers and 15 % infill.
+- **Matte black PLA** (filament, on "Bambu PLA Matte @BBL A1"): nozzle 215 °C, bed 60 °C.
+
+The standard preset has no `brim_type`, so the brim stays on the slicer's automatic choice. The guide adds a brim only if corners lift. A test print by the owner confirms the profiles; tune them on the Print profiles page if needed.
+
+## Instant estimate inputs (#243)
+
+`engine.cell_stats(cells, spec)` gives what the instant estimate needs. It uses only the cells and the frame polygons, so the browser's port gives the same numbers:
+
+| Stat | Meaning |
+|---|---|
+| `lattice_mm2` | Solid area of the cells whose centre is inside the art: hexagon minus hole, `3√3/2 · (ro² − ri²)` |
+| `frame_mm2` | Frame ring: outer polygon minus art polygon (shoelace) |
+| `wall_mm` | What the nozzle traces: every hole's edge (`6 · ri`) plus the outer outline |
+
+```
+grams   = honeycomb_grams_lattice · lattice_mm2 · 2.5 / 1000 + honeycomb_grams_frame · frame_mm2 · 3.5 / 1000
+minutes = honeycomb_minutes_a + honeycomb_minutes_b · grams + honeycomb_minutes_c · wall_mm
+```
+
+These were fitted on 17 sliced builds: grams within 1.0 % on average (2.8 % at most), minutes within 5.8 % (13.4 % at most). See `slicer/README.md` "Honeycomb". The estimate endpoint itself comes with P2.10 "Instant estimate" (#246).
+
 ## Frame sizes
 
 > **Target, carried over from the old app's admin guide.** None of this exists here yet. The frame-size model, its API and the seeding of the six default sizes come with P2.10 "Frame sizes" (#244), and the admin panel page with #251. Three things change from the old app:

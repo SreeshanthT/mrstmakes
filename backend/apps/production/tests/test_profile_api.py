@@ -90,7 +90,8 @@ class CreateAndEditTests(ProfileApiFixture):
         data = self.client.get(f"{URL}fields/").data
         self.assertEqual(data["curated"]["process"]["wall_generator"]["choices"], ["classic", "arachne"])
         self.assertEqual({p["file"]: p["kind"] for p in data["base_presets"]},
-                         {"machine_a1_0.4.json": "machine", PROCESS: "process", "filament_pla.json": "filament"})
+                         {"machine_a1_0.4.json": "machine", PROCESS: "process", "filament_pla.json": "filament",
+                          "process_standard_0.20.json": "process", "filament_pla_matte.json": "filament"})
 
 
 class OverrideCheckTests(ProfileApiFixture):

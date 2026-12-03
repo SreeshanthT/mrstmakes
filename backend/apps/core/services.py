@@ -30,6 +30,12 @@ DEFAULTS = {
     "lithophane_cost_per_kg": "900.00",  # filament price used for store quotes
     "store_pricing_printer": "0",  # printer id whose watts and wear price store quotes; 0 = not set
     "lithophane_turnaround_days": "7",  # days from payment to dispatch, shown in the store
+    # Honeycomb instant estimate (docs/honeycomb.md "Instant estimate"; fitted in slicer/README.md, #243)
+    "honeycomb_grams_lattice": "1.270459",  # grams per cm3 of lattice (area x 2.5 mm)
+    "honeycomb_grams_frame": "0.971115",  # grams per cm3 of frame above the lattice (area x 3.5 mm)
+    "honeycomb_minutes_a": "6.047845",
+    "honeycomb_minutes_b": "1.035711",  # minutes per gram
+    "honeycomb_minutes_c": "0.013887",  # minutes per mm of wall
     # Store payments (docs/04 "Web order"): offline = collected outside the app (WhatsApp/Instagram)
     "store_payment_mode": "offline",
     "store_contact_whatsapp": "",  # digits with the country code, e.g. 919876543210
@@ -74,6 +80,11 @@ SETTING_RULES = {
     "lithophane_cost_per_kg": ("decimal", Decimal("0"), Decimal("100000")),
     "store_pricing_printer": ("integer", 0, 1_000_000_000),
     "lithophane_turnaround_days": ("integer", 1, 90),
+    "honeycomb_grams_lattice": ("precise", Decimal("0.1"), Decimal("3")),
+    "honeycomb_grams_frame": ("precise", Decimal("0.1"), Decimal("3")),
+    "honeycomb_minutes_a": ("precise", Decimal("-1000"), Decimal("1000")),
+    "honeycomb_minutes_b": ("precise", Decimal("-100"), Decimal("100")),
+    "honeycomb_minutes_c": ("precise", Decimal("-10"), Decimal("10")),
     # ("choice", choices, None) and ("text", pattern, max length) are the non-numeric kinds
     "store_payment_mode": ("choice", PAYMENT_MODES, None),
     "store_contact_whatsapp": ("text", r"[0-9]{10,15}", 15),
