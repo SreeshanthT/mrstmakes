@@ -46,7 +46,23 @@ class ResolutionTests(AssignmentFixture):
         chosen = profiles.lithophane_profiles(self.size)
         self.assertEqual((chosen["process"], chosen["filament"].profile), (self.fine.current, self.pla))
 
+    def test_the_honeycomb_defaults_are_the_seeded_profiles(self):
+        chosen = profiles.resolve("honeycomb")
+        self.assertEqual((chosen["process"].profile.name, chosen["filament"].profile.name),
+                         ("Honeycomb 0.20 mm", "Matte black PLA"))
+        self.assertEqual(chosen["process"].settings["wall_generator"], "arachne")
+        self.assertEqual(chosen["process"].settings["layer_height"], "0.2")
+        self.assertEqual(chosen["filament"].settings["nozzle_temperature"], ["215"])
+
+    def test_the_seeded_honeycomb_overrides_pass_the_edit_checks(self):
+        for name in ("Honeycomb 0.20 mm", "Matte black PLA"):
+            profile = SlicerProfile.objects.get(name=name)
+            base = profiles.base_settings(profile.base_preset)
+            self.assertEqual(profiles.check_overrides(base, profile.current.overrides, profile.kind),
+                             profile.current.overrides)
+
     def test_no_default_is_a_clear_error(self):
+        Setting.objects.filter(key__startswith="honeycomb_").delete()
         with self.assertRaises(Exception) as ctx:
             profiles.resolve("honeycomb")
         self.assertEqual(ctx.exception.code, "slicer_profile_missing")
@@ -66,7 +82,7 @@ class DefaultsApiTests(AssignmentFixture):
     def test_get_and_set_the_defaults(self):
         data = self.client.get(f"{URL}defaults/").data
         self.assertEqual(data["lithophane_process_profile"], self.litho.pk)
-        self.assertIsNone(data["honeycomb_process_profile"])
+        self.assertEqual(data["honeycomb_process_profile"], SlicerProfile.objects.get(name="Honeycomb 0.20 mm").pk)
         res = self.client.patch(f"{URL}defaults/", {"lithophane_process_profile": self.fine.pk,
                                                     "honeycomb_filament_profile": self.pla.pk}, format="json")
         self.assertEqual(res.status_code, 200, res.data)

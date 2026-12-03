@@ -33,6 +33,9 @@ PROFILES = [
             "name": "MSM lithophane 0.12mm @A1",
         },
     ),
+    # honeycomb wall art: the preset has no brim_type (the slicer would pick one); the guide wants none
+    ("process_standard_0.20.json", "process", "0.20mm Standard @BBL A1", {"brim_type": "no_brim"}),
+    ("filament_pla_matte.json", "filament", "Bambu PLA Matte @BBL A1", {}),
 ]
 
 
