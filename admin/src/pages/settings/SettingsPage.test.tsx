@@ -159,6 +159,29 @@ describe('settings', () => {
     expect(calls.some((c) => c.method === 'PATCH')).toBe(false)
   })
 
+  it('says when the print profiles changed since the estimate was calibrated', async () => {
+    const withEstimate = { ...SETTINGS, lithophane_density: row('1.240000', { kind: 'precise', max: '3' }) }
+    mockApi({
+      'GET /me/': { body: OWNER }, 'GET /settings/': { body: withEstimate }, 'GET /settings/tariffs/': { body: [] },
+      'GET /settings/calibration/': { body: { lithophane: { calibrated_at: null, stale: true } } },
+    })
+    renderApp('/settings', { token: 't' })
+    const group = (await screen.findByText('Lithophane', { selector: 'legend' })).closest('fieldset')!
+    expect(await within(group).findByRole('note')).toHaveTextContent('calibrate_estimate lithophane')
+  })
+
+  it('shows no calibration notice while the estimate matches the profiles', async () => {
+    const withEstimate = { ...SETTINGS, lithophane_density: row('1.240000', { kind: 'precise', max: '3' }) }
+    const { calls } = mockApi({
+      'GET /me/': { body: OWNER }, 'GET /settings/': { body: withEstimate }, 'GET /settings/tariffs/': { body: [] },
+      'GET /settings/calibration/': { body: { lithophane: { calibrated_at: '2026-12-03T10:00:00Z', stale: false } } },
+    })
+    renderApp('/settings', { token: 't' })
+    await screen.findByText('Lithophane', { selector: 'legend' })
+    await vi.waitFor(() => expect(calls.some((c) => c.path === '/settings/calibration/')).toBe(true))
+    expect(screen.queryByRole('note')).not.toBeInTheDocument()
+  })
+
   it('is read only without the change permission', async () => {
     const reader = { ...OWNER, permissions: OWNER.permissions.filter((p) => p !== 'core.change_setting') }
     mockApi({ 'GET /me/': { body: reader }, 'GET /settings/': { body: SETTINGS }, 'GET /settings/tariffs/': { body: [] } })

@@ -11,6 +11,7 @@ import { Field } from '../../ui/Field'
 import { Loading } from '../../ui/Loading'
 import { PageHeader } from '../../ui/Panel'
 import { CHOICE_LABELS, GROUPS, metaFor } from './settingsMeta'
+import CalibrationNotice from './CalibrationNotice'
 import TariffPanel from './TariffPanel'
 
 const NUMBER_KINDS: SettingRow['kind'][] = ['decimal', 'integer', 'precise']
@@ -104,6 +105,7 @@ export default function SettingsPage() {
             return (
               <fieldset key={group} className="panel" disabled={!canChange || busy}>
                 <legend>{group}</legend>
+                {group === 'Lithophane' && <CalibrationNotice />}
                 {inGroup.map((key) => {
                   const row = settings[key]
                   const meta = metaFor(key)
