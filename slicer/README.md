@@ -59,6 +59,9 @@ On the shop PC it also runs against the installed Bambu Studio:
 
 ## Calibration
 
+> **Recalibrating after a profile change (#241).** The fit below is now repeatable from the app:
+> `python manage.py calibrate_estimate lithophane` slices the calibration set (`backend/apps/production/calibration/`) with the current default print profiles, fits the estimate settings and saves them (`--dry-run` to only look). Run it where the slicer is, e.g. `docker compose run --rm slicer python manage.py calibrate_estimate lithophane` (about 10 slices, 20–30 min). The Settings page shows when the profiles changed since the last run. `calibrate.py` below stays as the record of the spike.
+
 23 slices across 12 real photos (scikit-image samples) and 3 synthetic edge cases (all white, all black, a gradient), at 5 sizes from 80×80 to 200×250 mm:
 - the model: thickness `0.8 + (1 − luma) × 2.2` mm, a 3 mm full-thickness border, 0.25 mm per pixel
 - printed **standing up** (picture height = print height), as lithophanes usually are for detail.

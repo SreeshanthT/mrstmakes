@@ -652,6 +652,15 @@ a.btn {
   color: var(--success);
 }
 
+.notice-warning {
+  border-color: var(--warning, var(--error));
+  color: inherit;
+}
+
+.notice-warning p {
+  margin: 0 0 var(--space-2);
+}
+
 .action-row {
   display: flex;
   flex-wrap: wrap;
