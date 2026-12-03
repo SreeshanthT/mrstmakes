@@ -60,7 +60,7 @@ Store quotes are sliced with a Bambu-family slicer CLI (`apps/production/slicer.
 
 The store's browser uploads quote photos straight to the bucket, so the bucket needs a CORS rule allowing `PUT` (with the `Content-Type` header) from the store's origins, the same ones as `STORE_ALLOWED_ORIGINS`. Without it the browser blocks the upload.
 
-Without a bucket, upload and download links point at `MEDIA_URL/<key>?token=...` on this server. The token is signed, names the key, the method (GET or PUT) and the upload Content-Type, and expires like a presigned URL.
+Without a bucket, upload and download links point at `MEDIA_URL/<key>?token=...` on this server. The token is signed, names the key, the method (GET or PUT) and the upload Content-Type, and expires like a presigned URL. An upload may be up to 20 MB (`MAX_UPLOAD_BYTES` in `apps/core/file_views.py`); larger ones get 413 `file_too_large`.
 
 Customer emails (order confirmations) use Django's mail settings:
 

@@ -13,11 +13,34 @@ from django.views.decorators.http import require_http_methods
 from . import storage
 from .exceptions import DomainError
 
-MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+MAX_UPLOAD_BYTES = 20 * 1024 * 1024  # the largest link upload is a 10 MB store photo
+CHUNK_BYTES = 64 * 1024
 
 
 def _error(status, code, message):
     return JsonResponse({"error": {"code": code, "message": message, "fields": {}}}, status=status)
+
+
+def _read_upload(request) -> bytes | None:
+    """The PUT body, or None when it is larger than MAX_UPLOAD_BYTES. Read from the stream rather than
+    request.body, whose DATA_UPLOAD_MAX_MEMORY_SIZE (2.5 MB, meant for form posts) would refuse photos."""
+    try:
+        declared = int(request.META.get("CONTENT_LENGTH") or 0)
+    except ValueError:
+        declared = 0
+    if declared > MAX_UPLOAD_BYTES:
+        return None  # refused before reading anything
+    return _read_chunks(request)
+
+
+def _read_chunks(request) -> bytes | None:
+    parts, total = [], 0
+    while chunk := request.read(CHUNK_BYTES):
+        total += len(chunk)
+        if total > MAX_UPLOAD_BYTES:
+            return None
+        parts.append(chunk)
+    return b"".join(parts)
 
 
 @csrf_exempt
@@ -39,9 +62,10 @@ def local_file_view(request, key):
         if action == "put":
             if request.content_type != payload.get("content_type"):
                 return _error(403, "bad_link", "Content-Type does not match the upload link")
-            if len(request.body) > MAX_UPLOAD_BYTES:
+            data = _read_upload(request)
+            if data is None:
                 return _error(413, "file_too_large", "File is too large")
-            backend.put_bytes(key, request.body, request.content_type)
+            backend.put_bytes(key, data, request.content_type)
             return HttpResponse(status=200)
         return HttpResponse(backend.read_bytes(key), content_type="application/octet-stream")
     except DomainError as exc:
