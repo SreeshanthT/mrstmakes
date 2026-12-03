@@ -30,7 +30,9 @@ export const PRODUCTION_PERMS = [
   'catalog.view_printer',
   'catalog.view_product', 'catalog.view_productpart', 'fulfilment.reject_lithophane',
   'fulfilment.view_lithophaneunit', 'inventory.view_partstocklot', 'inventory.view_stocklot',
-  'production.add_printbatch', 'production.qc_printbatch', 'production.run_printbatch', 'production.view_printbatch',
+  'production.add_printbatch', 'production.add_slicerprofile', 'production.change_slicerprofile',
+  'production.qc_printbatch', 'production.run_printbatch', 'production.view_printbatch',
+  'production.view_slicerprofile',
 ]
 /** Support (roles.py): orders, customers and lithophane approval, no production screens. */
 const SUPPORT_PERMS = [

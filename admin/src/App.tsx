@@ -13,6 +13,7 @@ import PlanBatchPage from './pages/batches/PlanBatchPage'
 import LithophanePage from './pages/lithophane/LithophanePage'
 import LithophaneUnitPage from './pages/lithophane/LithophaneUnitPage'
 import LithophaneSizesPage from './pages/lithophaneSizes/LithophaneSizesPage'
+import PrintProfilesPage from './pages/printProfiles/PrintProfilesPage'
 import NewOrderPage from './pages/orders/NewOrderPage'
 import OrderPage from './pages/orders/OrderPage'
 import OrdersPage from './pages/orders/OrdersPage'
@@ -143,6 +144,14 @@ export default function App() {
             element={
               <RequirePerm perm={PERM.viewSizes}>
                 <LithophaneSizesPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="print-profiles"
+            element={
+              <RequirePerm perm={PERM.viewProfiles}>
+                <PrintProfilesPage />
               </RequirePerm>
             }
           />

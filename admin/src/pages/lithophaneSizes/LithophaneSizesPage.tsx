@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { api, formErrorMessage } from '../../api/client'
-import type { LithophaneSize, Product } from '../../api/types'
+import type { LithophaneSize, Product, SlicerProfile } from '../../api/types'
 import { useUser } from '../../auth/AuthContext'
 import { can, PERM } from '../../auth/permissions'
 import { formatMoney } from '../../format'
@@ -18,6 +18,8 @@ interface SizesData {
   sizes: LithophaneSize[]
   /** unit-tracked lithophane products (inactive ones too, so a size's current product can still be shown) */
   products: Product[]
+  /** print profiles for the size's own process and filament choice; null without the right to see them */
+  profiles: SlicerProfile[] | null
 }
 
 /** "150.0" -> "150": sizes read better without a trailing .0 */
@@ -27,12 +29,24 @@ export default function LithophaneSizesPage() {
   const user = useUser()
   const mayAdd = can(user, PERM.addSize)
   const mayChange = can(user, PERM.changeSize)
+  const mayViewProfiles = can(user, PERM.viewProfiles)
   const { data, error, loading, reload } = useApiData(async (signal): Promise<SizesData> => {
     const sizes = api.getAll<LithophaneSize>('/lithophane-sizes/', { signal })
     // only someone who can add or change a size needs the product list
     const products = mayAdd || mayChange ? api.getAll<Product>('/products/', { signal }) : Promise.resolve([])
-    const [s, p] = await Promise.all([sizes, products])
-    return { sizes: s, products: p.filter((x) => x.category === 'lithophane' && x.tracking_level === 'unit') }
+    // the profile pickers are a bonus: if the profiles fail to load, the sizes still show (without pickers)
+    const profiles: Promise<SlicerProfile[] | null> = (mayAdd || mayChange) && mayViewProfiles
+      ? api.get<SlicerProfile[]>('/slicer-profiles/', { signal }).catch((err: unknown) => {
+          if (err instanceof DOMException && err.name === 'AbortError') throw err
+          return null
+        })
+      : Promise.resolve(null)
+    const [s, p, pr] = await Promise.all([sizes, products, profiles])
+    return {
+      sizes: s,
+      products: p.filter((x) => x.category === 'lithophane' && x.tracking_level === 'unit'),
+      profiles: pr,
+    }
   })
   const [editing, setEditing] = useState<Editing>(null)
 
@@ -85,6 +99,7 @@ export default function LithophaneSizesPage() {
           key={editing.mode === 'edit' ? editing.size.id : 'new'}
           size={editing.mode === 'edit' ? editing.size : undefined}
           products={data.products}
+          profiles={data.profiles ?? undefined}
           onSaved={saved}
           onCancel={() => setEditing(null)}
         />
