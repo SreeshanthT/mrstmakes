@@ -55,6 +55,7 @@ Store quotes are sliced with a Bambu-family slicer CLI (`apps/production/slicer.
 | Variable | Meaning |
 |---|---|
 | `SLICER_BIN` | Path of the OrcaSlicer or Bambu Studio executable (in the slicer image `/opt/orca/AppRun`). Empty: slicing fails with a clear reason |
+| `SLICER_SYSTEM_PRESETS_DIR` | The slicer's BBL system presets, which an imported Bambu Studio preset inherits from; default `/opt/orca/resources/profiles/BBL` (the slicer image) |
 | `SLICER_TIMEOUT_SECONDS` | Longest a slice may run, default 600 (a 200×250 mm panel takes about 4–5 min) |
 
 The store's browser uploads quote photos straight to the bucket, so the bucket needs a CORS rule allowing `PUT` (with the `Content-Type` header) from the store's origins, the same ones as `STORE_ALLOWED_ORIGINS`. Without it the browser blocks the upload.

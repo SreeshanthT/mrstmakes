@@ -93,6 +93,8 @@ STORAGE_LINK_SECONDS = int(os.environ.get("STORAGE_LINK_SECONDS", "600"))  # upl
 # Slicer for store quotes (production/slicer.py; slicer/README.md). OrcaSlicer or Bambu Studio CLI.
 SLICER_BIN = os.environ.get("SLICER_BIN", "")
 SLICER_TIMEOUT_SECONDS = int(os.environ.get("SLICER_TIMEOUT_SECONDS", "600"))
+# the slicer's own BBL system presets, which an imported Bambu Studio preset `inherits` from (slicer image)
+SLICER_SYSTEM_PRESETS_DIR = os.environ.get("SLICER_SYSTEM_PRESETS_DIR", "/opt/orca/resources/profiles/BBL")
 
 # Background jobs (mstmakes/celery.py). Without a broker, tasks run eagerly in the caller.
 CELERY_BROKER_URL = os.environ.get("CELERY_BROKER_URL", "")  # e.g. redis://localhost:6379/0
@@ -105,7 +107,8 @@ CELERY_TIMEZONE = TIME_ZONE
 # Slicing needs the slicer binary and up to 3 GB of RAM, so it runs on its own worker:
 # `celery -A mstmakes worker -Q slicer --concurrency 1` in the slicer image (backend/README.md).
 CELERY_TASK_ROUTES = {"apps.store.tasks.slice_quote": {"queue": "slicer"},
-                      "apps.store.tasks.slice_design": {"queue": "slicer"}}
+                      "apps.store.tasks.slice_design": {"queue": "slicer"},
+                      "apps.production.tasks.import_slicer_preset": {"queue": "slicer"}}
 CELERY_BEAT_SCHEDULE = {
     # times are IST (CELERY_TIMEZONE); later issues add their nightly jobs here
     "check-stock-ledger": {

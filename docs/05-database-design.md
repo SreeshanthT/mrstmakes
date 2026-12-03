@@ -251,7 +251,7 @@ Slicing settings are named, versioned presets like Bambu Studio's, so print qual
 
 | Column | Type | Notes |
 |---|---|---|
-| name | text, unique | For example `Lithophane 0.12 mm` |
+| name | text, unique in any case | For example `Lithophane 0.12 mm`. The three lithophanes slice with are never renamed or made inactive |
 | kind | text | `machine`, `process`, `filament` |
 | base_preset | text | The flattened preset it starts from: a file in `backend/apps/production/slicer_profiles/` (a copy of `slicer/profiles/`, kept identical by a test) |
 | active | boolean, default true | An inactive profile is never sliced with: slicing fails with `slicer_profile_missing` |
@@ -270,6 +270,19 @@ Slicing settings are named, versioned presets like Bambu Studio's, so print qual
 | created_at | timestamptz | |
 
 An edit saves the next version (overrides always apply to the base preset, not to the previous version) and moves `current_id`; it is audited as an `update` of the profile. Quotes, design slices and lithophane units record the versions in `slice_profiles`, so an edit never changes a price already quoted or a print file already made. The migration seeds the presets used before (`Bambu Lab A1 0.4 nozzle`, `Lithophane 0.12 mm`, `PLA Basic`) as version 1 with no overrides, so lithophane prices did not change. Lithophanes slice with those three until per-product and per-size choices come (#239).
+
+**slicer_profile_import** (#238): a Bambu Studio user preset uploaded to become a profile.
+
+| Column | Type | Notes |
+|---|---|---|
+| name, kind | text | The profile to make (`process` or `filament`) |
+| preset | jsonb | The uploaded file as it was |
+| status | text | `pending`, `done`, `failed` (`failure_reason`) |
+| dropped_keys | jsonb | `[{"key", "reason"}]`: settings left out of the profile, because the base preset has not got them or their value was refused |
+| profile_id | FK, nullable | The profile made |
+| created_by | FK, nullable | |
+
+The slicer worker resolves the preset's `inherits` chain against the slicer's own system presets, keeps only the settings that differ from the bundled base preset of its kind, and saves those as version 1's overrides.
 
 ## Inventory and stock ledger
 

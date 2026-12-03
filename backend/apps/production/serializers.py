@@ -159,3 +159,61 @@ class AssignSerializer(serializers.Serializer):
         if len(slots) != len(set(slots)):
             raise serializers.ValidationError("Each filament number can be given once.")
         return rows
+
+
+# ---- slicer profiles (docs/06 "/slicer-profiles/"; #238) -------------------------------------------------------
+
+class SlicerVersionSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    number = serializers.IntegerField()
+    overrides = serializers.JSONField()
+    note = serializers.CharField()
+    created_by = serializers.CharField(source="created_by.username", default=None)
+    created_at = serializers.DateTimeField()
+
+
+class SlicerProfileSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    name = serializers.CharField()
+    kind = serializers.CharField()
+    base_preset = serializers.CharField()
+    active = serializers.BooleanField()
+    current = SlicerVersionSerializer(allow_null=True)
+    updated_at = serializers.DateTimeField()
+
+
+class SlicerProfileCreateSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=100)
+    kind = serializers.ChoiceField(["machine", "process", "filament"])
+    base_preset = serializers.CharField(max_length=100)
+    overrides = serializers.JSONField(required=False, default=dict)
+    note = serializers.CharField(max_length=300, required=False, allow_blank=True, default="")
+
+
+class SlicerProfileEditSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=100, required=False)
+    active = serializers.BooleanField(required=False)
+    overrides = serializers.JSONField(required=False)
+    note = serializers.CharField(max_length=300, required=False, allow_blank=True, default="")
+
+
+class SlicerImportCreateSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=100)
+    kind = serializers.ChoiceField(["process", "filament"])
+    preset = serializers.JSONField()
+
+    def validate_preset(self, value):
+        if not isinstance(value, dict):
+            raise serializers.ValidationError("Must be the preset file's JSON object.")
+        return value
+
+
+class SlicerImportSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    name = serializers.CharField()
+    kind = serializers.CharField()
+    status = serializers.CharField()
+    failure_reason = serializers.CharField()
+    dropped_keys = serializers.JSONField()
+    profile = serializers.IntegerField(source="profile_id", allow_null=True)
+    created_at = serializers.DateTimeField()

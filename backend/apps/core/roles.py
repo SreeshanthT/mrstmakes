@@ -24,6 +24,7 @@ DEFAULT_ROLES = {
         "production.qc_printbatch",
         "inventory.view_stocklot", "inventory.view_partstocklot",
         "fulfilment.view_lithophaneunit", "fulfilment.reject_lithophane",
+        "production.view_slicerprofile", "production.add_slicerprofile", "production.change_slicerprofile",
     ),
     PACKING: (
         "catalog.view_product", "sales.view_salesorder", "sales.ship_salesorder",
