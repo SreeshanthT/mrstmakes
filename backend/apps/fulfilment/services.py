@@ -333,13 +333,14 @@ def _from_quote(unit, quote, order) -> None:
         raise
     unit.quote = quote
     unit.params = dict(quote.params or {})
+    unit.slice_profiles = dict(quote.slice_profiles or {})
     unit.size = quote.size.name
     unit.consent_at = quote.consent_at or timezone.now()
     unit.approved_at = order.paid_at or timezone.now()
     unit.status = LithophaneUnit.Status.APPROVED
     unit.photo_key, unit.preview_key, unit.print_file_key = photo, preview, print_file
-    unit.save(update_fields=["quote", "params", "size", "consent_at", "approved_at", "status", "photo_key",
-                             "preview_key", "print_file_key", "updated_at"])
+    unit.save(update_fields=["quote", "params", "slice_profiles", "size", "consent_at", "approved_at", "status",
+                             "photo_key", "preview_key", "print_file_key", "updated_at"])
 
 
 def _hand_over_quote_images(quote) -> None:

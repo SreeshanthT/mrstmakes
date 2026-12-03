@@ -6,7 +6,7 @@ Can the server slice a customer's lithophane headless, how long does it take, an
 |---|---|
 | `Dockerfile` | Ubuntu 24.04 + OrcaSlicer **v2.4.2** Linux AppImage (pinned by version and SHA-256), extracted, CLI as entrypoint |
 | `flatten_profiles.py` | Turns the OrcaSlicer system presets into self-contained JSON in `profiles/` |
-| `profiles/` | `machine_a1_0.4.json` (Bambu Lab A1, 0.4 nozzle), `filament_pla.json` (Bambu PLA Basic @BBL A1), `process_lithophane.json` (0.12 mm Fine @BBL A1 + 100 % infill, zig-zag, no supports, 5 mm brim) |
+| `profiles/` | The base presets (copied into `backend/apps/production/slicer_profiles/`; a test keeps the two identical). What slicing uses lives in the database as versioned slicer profiles (docs/05 "Slicer profiles"), seeded from: `machine_a1_0.4.json` (Bambu Lab A1, 0.4 nozzle), `filament_pla.json` (Bambu PLA Basic @BBL A1), `process_lithophane.json` (0.12 mm Fine @BBL A1 + 100 % infill, zig-zag, no supports, 5 mm brim) |
 | `calibrate.py` | Builds sample lithophanes, slices them in the container, fits the estimate |
 | `calibration.csv` | The 23 calibration slices |
 
@@ -34,7 +34,7 @@ The `.3mf` carries `Metadata/slice_info.config` with `prediction` (seconds) and 
 
 ```bash
 docker run --rm -v "$PWD:/repo:ro" -w /repo/backend \
-  -e SLICER_BIN=/opt/orca/AppRun -e SLICER_PROFILES_DIR=/repo/slicer/profiles -e PYTHONDONTWRITEBYTECODE=1 \
+  -e SLICER_BIN=/opt/orca/AppRun -e PYTHONDONTWRITEBYTECODE=1 \
   --entrypoint sh msm-slicer -c 'python3 -m venv /tmp/v && /tmp/v/bin/pip install -q -r requirements.txt \
     && /tmp/v/bin/python manage.py test apps.production.tests.test_slicer'
 ```

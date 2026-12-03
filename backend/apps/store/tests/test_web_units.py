@@ -30,6 +30,7 @@ class WebUnitFixture(HookFixture):
             storage.put_bytes(key, data)
         LithophaneQuote.objects.filter(pk=self.quote.pk).update(
             photo_key=self.PHOTO, preview_key=self.PREVIEW, stl_key=self.MODEL, sliced_3mf_key=self.SLICED,
+            slice_profiles={"machine": 1, "process": 2, "filament": 3},
             params={"crop": [0, 0, 600, 900], "brightness": 0.1, "contrast": 1.2, "thickness": BUILT_WITH})
 
     def pay(self):
@@ -47,6 +48,7 @@ class WebUnitTests(WebUnitFixture):
                                        "thickness": BUILT_WITH})
         self.assertEqual(unit.print_file_key, f"lithophane/{unit.unit_code}/{unit.unit_code}.gcode.3mf")
         self.assertEqual(storage.read_bytes(unit.print_file_key), b"sliced")
+        self.assertEqual(unit.slice_profiles, {"machine": 1, "process": 2, "filament": 3})  # the quote's (#237)
         self.assertEqual(int(unit.approved_at.timestamp()), PAID_TS)  # approved when paid
         self.assertIsNotNone(unit.consent_at)
         # the unit's own copies; the quote let go of its images and keeps what the printer needs

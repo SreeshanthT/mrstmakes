@@ -2,6 +2,7 @@
 from unittest import mock
 
 from apps.core.tests.factories import make_user
+from apps.production.profiles import lithophane_profiles
 from apps.production.slicer import SliceResult
 from apps.store.models import LithophaneQuote
 from apps.store.tests.test_quotes import QuoteFixture
@@ -24,6 +25,7 @@ class TestSliceTests(QuoteFixture):
         self.assertEqual(res.status_code, 202)
         quote = LithophaneQuote.objects.get(token=res.data["token"])
         self.assertEqual((quote.is_test, quote.status), (True, "ready"))
+        self.assertEqual(quote.slice_profiles, {k: v.pk for k, v in lithophane_profiles().items()})  # #237
         last = self.client.get(self.url()).data["last_test"]
         self.assertEqual((last["status"], last["final_minutes"], last["final_grams"]), ("ready", 260, "40.00"))
         self.assertEqual(last["final_price"], str(quote.final_price))

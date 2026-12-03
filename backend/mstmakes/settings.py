@@ -92,7 +92,6 @@ STORAGE_LINK_SECONDS = int(os.environ.get("STORAGE_LINK_SECONDS", "600"))  # upl
 
 # Slicer for store quotes (production/slicer.py; slicer/README.md). OrcaSlicer or Bambu Studio CLI.
 SLICER_BIN = os.environ.get("SLICER_BIN", "")
-SLICER_PROFILES_DIR = os.environ.get("SLICER_PROFILES_DIR", str(BASE_DIR.parent / "slicer" / "profiles"))
 SLICER_TIMEOUT_SECONDS = int(os.environ.get("SLICER_TIMEOUT_SECONDS", "600"))
 
 # Background jobs (mstmakes/celery.py). Without a broker, tasks run eagerly in the caller.

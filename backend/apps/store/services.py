@@ -399,6 +399,7 @@ def run_quote_slice(quote_id) -> str:
 def _slice_and_price(quote) -> dict:
     from apps.core import storage
     from apps.production import lithophane_geometry as geo
+    from apps.production.profiles import lithophane_profiles, version_ids
     from apps.production.slicer import slice_stl
     from apps.sales.services import quote_price
 
@@ -413,7 +414,8 @@ def _slice_and_price(quote) -> dict:
         contrast=float(quote.params.get("contrast", 1)))
     hm = geo.heightmap(storage.read_bytes(quote.photo_key), params, geo.DEFAULT_MM_PER_PX)
     stl = geo.to_stl(hm, params, standing=True)
-    sliced = slice_stl(stl)
+    profiles = lithophane_profiles()
+    sliced = slice_stl(stl, profiles=profiles)
     price = quote_price(grams=sliced.grams, minutes=sliced.minutes, extras=quote.size.addon_price)["suggested_price"]
     # the files are written last, so a failure before this leaves nothing made from the photo behind
     folder = f"store/quotes/{quote.token}/checked"
@@ -422,7 +424,7 @@ def _slice_and_price(quote) -> dict:
     built_with = {"min_mm": str(quote.size.min_thickness_mm), "max_mm": str(quote.size.max_thickness_mm),
                   "border_mm": str(quote.size.border_mm)}
     return {"stl_key": stl_key, "sliced_3mf_key": sliced_key, "final_grams": Decimal(str(sliced.grams)),
-            "final_minutes": sliced.minutes, "final_price": price,
+            "final_minutes": sliced.minutes, "final_price": price, "slice_profiles": version_ids(profiles),
             "params": {**(quote.params or {}), "thickness": built_with}}
 
 
@@ -1124,6 +1126,7 @@ def run_design_slice(slice_id, request=None) -> str:
     from apps.core import storage
     from apps.production import lithophane_geometry as geo
     from apps.production.lithophane_geometry import GeometryError
+    from apps.production.profiles import lithophane_profiles, version_ids
     from apps.production.slicer import SliceFailed, slice_stl
     from apps.sales.services import quote_price
 
@@ -1145,12 +1148,13 @@ def run_design_slice(slice_id, request=None) -> str:
         try:
             params = geometry_params(size)
             hm = geo.heightmap(storage.read_bytes(product.design_image_key), params, geo.DEFAULT_MM_PER_PX)
-            sliced = slice_stl(geo.to_stl(hm, params, standing=True))
+            profiles = lithophane_profiles()
+            sliced = slice_stl(geo.to_stl(hm, params, standing=True), profiles=profiles)
             price = quote_price(grams=sliced.grams, minutes=sliced.minutes, extras=size.addon_price)["suggested_price"]
             key = storage.put_bytes(f"catalog/designs/{product.pk}/slices/{size.pk}-{request}.gcode.3mf",
                                     sliced.gcode_3mf, THREE_MF)
             result = {"grams": Decimal(str(sliced.grams)), "minutes": sliced.minutes, "suggested_price": price,
-                      "sliced_3mf_key": key,
+                      "sliced_3mf_key": key, "slice_profiles": version_ids(profiles),
                       "params": {"thickness": {"min_mm": str(size.min_thickness_mm),
                                                "max_mm": str(size.max_thickness_mm),
                                                "border_mm": str(size.border_mm)},
@@ -1287,7 +1291,7 @@ def create_design_quote(*, design_id, size_id):
                 est_grams=row.grams, est_minutes=row.minutes, est_price=row.price,
                 final_grams=row.grams, final_minutes=row.minutes, final_price=row.price,
                 status=LithophaneQuote.Status.READY, price_accepted_at=now,
-                photo_key=written[0], sliced_3mf_key=written[1],
+                photo_key=written[0], sliced_3mf_key=written[1], slice_profiles=dict(row.slice_profiles or {}),
                 expires_at=now + datetime.timedelta(days=QUOTE_DAYS))
     except Exception:
         for key in written:

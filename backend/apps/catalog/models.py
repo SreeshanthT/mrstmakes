@@ -280,6 +280,8 @@ class DesignSlice(TimeStamped):
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.SLICING)
     failure_reason = models.CharField(max_length=500, blank=True)
     slice_started_at = models.DateTimeField(null=True, blank=True)
+    # the slicer profile versions it was sliced with: {"machine": id, "process": id, "filament": id}
+    slice_profiles = models.JSONField(default=dict, blank=True)
     # each request to slice counts up; a worker saves only the result of the latest one (an older run is dropped)
     slice_request = models.PositiveIntegerField(default=0)
 

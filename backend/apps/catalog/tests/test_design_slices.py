@@ -11,6 +11,7 @@ from apps.catalog.models import DesignSlice, Product
 from apps.core import storage
 from apps.core.models import Setting
 from apps.core.tests.factories import make_printer, make_user
+from apps.production.profiles import lithophane_profiles
 from apps.production.slicer import SliceFailed, SliceResult
 from apps.store.services import SAMPLE_PHOTO
 
@@ -63,6 +64,7 @@ class SliceTests(DesignSliceFixture):
             self.assertGreater(row.suggested_price, 0)
             self.assertEqual(storage.read_bytes(row.sliced_3mf_key), b"3mf bytes")
             self.assertEqual(row.params["thickness"]["max_mm"], "3.00")
+            self.assertEqual(row.slice_profiles, {kind: v.pk for kind, v in lithophane_profiles().items()})
         listed = self.client.get(URL.format(self.design.pk) + "design-slices/").data
         self.assertEqual([r["size"]["name"] for r in listed], ["10 x 15 cm", "15 x 20 cm"])
         self.assertEqual(listed[0]["price"], listed[0]["suggested_price"])
@@ -179,7 +181,7 @@ class RaceAndRecoveryTests(DesignSliceFixture):
         row = DesignSlice.objects.get(size=self.small)
         request = row.slice_request
 
-        def newer_request_meanwhile(stl):
+        def newer_request_meanwhile(stl, profiles):
             DesignSlice.objects.filter(pk=row.pk).update(slice_request=request + 1)
             return sliced()
         with mock.patch("apps.production.slicer.slice_stl", side_effect=newer_request_meanwhile):
