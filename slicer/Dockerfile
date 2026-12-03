@@ -46,7 +46,7 @@ RUN python3 -m venv /venv && /venv/bin/pip install -r requirements.txt packaging
 COPY --from=backend manage.py .
 COPY --from=backend mstmakes/ mstmakes/
 COPY --from=backend apps/ apps/
-ENV PATH=/venv/bin:$PATH SLICER_BIN=/opt/orca/AppRun SLICER_PROFILES_DIR=/opt/profiles MEDIA_ROOT=/data/media
+ENV PATH=/venv/bin:$PATH SLICER_BIN=/opt/orca/AppRun MEDIA_ROOT=/data/media
 ENTRYPOINT []
 CMD ["celery", "-A", "mstmakes", "worker", "-Q", "slicer", "--concurrency", "1", "-l", "info"]
 

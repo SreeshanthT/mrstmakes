@@ -43,7 +43,8 @@ class DesignFixture(OrderFixture):
         storage.put_bytes(key, b"print file")
         fields = dict(product=design, size=size or self.size, status="ready", grams=Decimal("42.00"), minutes=160,
                       suggested_price=Decimal("399.00"), sliced_3mf_key=key,
-                      params={"thickness": {"min_mm": "0.80", "max_mm": "3.00", "border_mm": "3.0"}})
+                      params={"thickness": {"min_mm": "0.80", "max_mm": "3.00", "border_mm": "3.0"}},
+                      slice_profiles={"machine": 1, "process": 2, "filament": 3})
         fields.update(kw)
         return DesignSlice.objects.create(**fields)
 
@@ -125,6 +126,7 @@ class DesignOrderTests(DesignFixture):
         self.assertEqual((unit.status, unit.order_item.product), ("approved", self.design))
         self.assertEqual(storage.read_bytes(unit.photo_key), b"artwork")
         self.assertEqual(storage.read_bytes(unit.print_file_key), b"print file")
+        self.assertEqual(unit.slice_profiles, {"machine": 1, "process": 2, "filament": 3})  # the slice's (#237)
         self.assertTrue(storage.exists(self.design.design_image_key))  # the design keeps its own artwork
 
 

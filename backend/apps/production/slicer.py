@@ -1,11 +1,12 @@
 """Slice an STL headless with a Bambu-family slicer CLI (OrcaSlicer or Bambu Studio; slicer/README.md).
 
-Used by the store's quote worker. The slicer binary and its profiles live in the slicer image; settings:
-SLICER_BIN, SLICER_PROFILES_DIR, SLICER_TIMEOUT_SECONDS.
+Used by the store's quote worker. The slicer binary lives in the slicer image (SLICER_BIN,
+SLICER_TIMEOUT_SECONDS); the settings come from slicer profile versions in the database (production/profiles.py).
 """
 from __future__ import annotations
 
 import io
+import json
 import os
 import re
 import signal
@@ -20,9 +21,7 @@ from django.conf import settings
 
 from .slice_info import read_estimate
 
-MACHINE = "machine_a1_0.4.json"
-PROCESS = "process_lithophane.json"
-FILAMENT = "filament_pla.json"
+KINDS = ("machine", "process", "filament")
 OUTPUT = "sliced.3mf"
 LAYERS = re.compile(rb"^; total layer number: (\d+)", re.MULTILINE)
 
@@ -44,21 +43,28 @@ class SliceFailed(Exception):
         self.reason = reason
 
 
-def slice_stl(stl_bytes: bytes) -> SliceResult:
-    """Slice one model on its own plate. Raises SliceFailed with a reason for staff and logs."""
+def slice_stl(stl_bytes: bytes, *, profiles: dict) -> SliceResult:
+    """Slice one model on its own plate with `profiles`: {"machine", "process", "filament"} → a slicer profile
+    version (anything with a `settings` dict). Raises SliceFailed with a reason for staff and logs."""
     binary = settings.SLICER_BIN
     if not binary:
         raise SliceFailed("No slicer is configured (SLICER_BIN).")
-    profiles = Path(settings.SLICER_PROFILES_DIR)
+    missing = [kind for kind in KINDS if kind not in profiles]
+    if missing:
+        raise SliceFailed(f"No {', '.join(missing)} profile was given.")
     with tempfile.TemporaryDirectory(prefix="msm-slice-") as tmp:
         work = Path(tmp)
         model = work / "model.stl"
         model.write_bytes(stl_bytes)
+        files = {}
+        for kind in KINDS:
+            files[kind] = work / f"{kind}.json"
+            files[kind].write_text(json.dumps(profiles[kind].settings, indent=2), encoding="utf-8")
         out_dir = work / "out"
         cmd = [
             binary, "--slice", "0", "--arrange", "1", "--orient", "0",
-            "--load-settings", f"{profiles / MACHINE};{profiles / PROCESS}",
-            "--load-filaments", str(profiles / FILAMENT),
+            "--load-settings", f"{files['machine']};{files['process']}",
+            "--load-filaments", str(files["filament"]),
             "--outputdir", str(out_dir), "--export-3mf", OUTPUT, str(model),
         ]
         try:

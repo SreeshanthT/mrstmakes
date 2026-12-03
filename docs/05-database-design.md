@@ -87,6 +87,7 @@ Check constraints: `is_design` only on a `lithophane` product with `unit` tracki
 | price_override | numeric(12,2), nullable | The Owner's own price (above 0); kept when the design is sliced again |
 | status | text | `slicing`, `ready`, `failed` (`failure_reason` for staff) |
 | slice_started_at | timestamptz | When the slicer worker began |
+| slice_profiles | jsonb | The `slicer_profile_version` ids it was sliced with: `{"machine", "process", "filament"}` (#237) |
 | slice_request | integer | Counts each request to slice; a worker saves only the latest request's result, an older run drops its file |
 
 The price a design sells at is `price_override`, else `suggested_price`. New artwork slices the design again at every active size (slices of inactive sizes are failed). A slice still `slicing` 30 minutes after it began, or not begun after 6 hours, is `failed` when the slices are read, and the Owner is alerted.
@@ -241,6 +242,34 @@ One print on one printer for one batch: started by the bridge's report or by han
 | received_at | timestamptz | When the Ops core stored it; the printer is shown offline when this is more than `PRINTER_ONLINE_SECONDS` (60) old |
 
 A run moves to `qc_done` only when, for every line, `qty_good + qty_rejected` equals the pieces printed minus the pieces skipped; QC moves no stock. A batch is closed only when none of its runs is printing, waiting for review or waiting for QC. Closing creates the product's stock lot from the complete products and puts the good leftover parts into parts stock (next section). A batch can be cancelled only while none of its runs is printing, printed or QC'd (409 `has_runs`); after that it is closed, and what was printed is counted there. The dashboard's reject rate per printer counts pieces: rejected / (good + rejected) over `print_run_line`, grouped by the run's printer. A lithophane batch is checked unit by unit instead: its runs are not QC'd one by one (they stay `printed`), its units move to `printing` when its first run starts, and unit QC (`/batches/{id}/qc/` with `rejected_units`) marks each unit `qc_done` or `rejected`, takes the two counts from them, moves the batch's runs to `qc_done` and closes the batch. **No stock lot is created** (made-to-order units are never stock).
+
+### Slicer profiles (P2.9)
+
+Slicing settings are named, versioned presets like Bambu Studio's, so print quality can be tuned without a deploy and every price and print file says which settings made it.
+
+**slicer_profile** (#237)
+
+| Column | Type | Notes |
+|---|---|---|
+| name | text, unique | For example `Lithophane 0.12 mm` |
+| kind | text | `machine`, `process`, `filament` |
+| base_preset | text | The flattened preset it starts from: a file in `backend/apps/production/slicer_profiles/` (a copy of `slicer/profiles/`, kept identical by a test) |
+| active | boolean, default true | |
+| current_id | FK, nullable | Its latest `slicer_profile_version`: what new slices use |
+
+**slicer_profile_version** (#237): one saved state of a profile; never changed or deleted.
+
+| Column | Type | Notes |
+|---|---|---|
+| profile_id | FK | |
+| number | integer ≥ 1 | 1, 2, … per profile (unique together with `profile_id`) |
+| overrides | jsonb | Only the keys changed from the base preset |
+| settings | jsonb | The base preset with the overrides on top: the file the slicer CLI loads |
+| note | text | Why it changed |
+| created_by | FK, nullable | |
+| created_at | timestamptz | |
+
+An edit saves the next version (overrides always apply to the base preset, not to the previous version) and moves `current_id`; it is audited as an `update` of the profile. Quotes, design slices and lithophane units record the versions in `slice_profiles`, so an edit never changes a price already quoted or a print file already made. The migration seeds the presets used before (`Bambu Lab A1 0.4 nozzle`, `Lithophane 0.12 mm`, `PLA Basic`) as version 1 with no overrides, so lithophane prices did not change. Lithophanes slice with those three until per-product and per-size choices come (#239).
 
 ## Inventory and stock ledger
 
@@ -426,6 +455,7 @@ On confirm, a custom (unit-tracked) item gets one `lithophane_unit` per qty, sta
 | quote_id | FK, nullable | The `lithophane_quote` of a website order: its model and sliced file |
 | params | jsonb | A copy of the quote's params as the customer set them on the website (crop, brightness, contrast) and the `thickness` the model was built with (recorded at the slice); empty for WhatsApp orders |
 | print_file_key | text | A web unit's own copy of the sliced print file, `lithophane/<unit_code>/<unit_code>.gcode.3mf` (no quote token in its link); deleted with the photo |
+| slice_profiles | jsonb | The `slicer_profile_version` ids its print file was sliced with, from the quote (or the design slice); empty for WhatsApp orders |
 
 Customer photos are personal data (DPDP Act 2023): they are kept only as long as the order needs them. A nightly job (`purge_lithophane_photos`, 04:00 IST; also a management command) deletes the photo **and the preview made from it** and stamps `photo_deleted_at`: for a cancelled order right away; for a delivered order (even one returned later) `lithophane_return_window_days` (setting, default 7) after the delivery; for an order that was never delivered because every parcel came back or was lost (RTO or lost, whether recorded by staff or only by the carrier webhook), one window after the last parcel reached that state. A setting that is not a whole number of days raises an Owner alert and the default is used, so photos are never kept by mistake. A file that cannot be deleted raises an Owner alert and is retried the next night.
 
@@ -447,6 +477,7 @@ Customer photos are personal data (DPDP Act 2023): they are kept only as long as
 | consent_at | timestamptz | The customer agreed to us using the photo for this order |
 | price_accepted_at | timestamptz | The customer accepted the final price (needed when it is more than 10 % above the estimate) |
 | slice_started_at | timestamptz | When the slicer worker began, so time in the queue is not taken for a stuck slice |
+| slice_profiles | jsonb | The `slicer_profile_version` ids of the exact slice: `{"machine", "process", "filament"}`; a design quote copies its design slice's |
 | expires_at | timestamptz | 7 days after the quote; index with `status` for the purge job |
 
 A quote with `is_test` is a **staff test slice** of a size (`POST /lithophane-sizes/{id}/test-slice/`): it uses the bundled sample photo, no customer, and `consent_at` is simply its creation time. Customer endpoints answer 404 for its token; it expires and is purged like any quote.

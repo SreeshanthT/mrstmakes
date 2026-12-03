@@ -14,6 +14,7 @@ from django.utils import timezone
 
 from apps.core import storage
 from apps.core.models import Setting
+from apps.production.profiles import lithophane_profiles
 from apps.production.slicer import SliceFailed, SliceResult
 from apps.sales import services as sales
 from apps.store import services
@@ -72,6 +73,10 @@ class SliceQuoteTests(QuoteFixture):
         self.assertEqual((self.quote.stl_key, self.quote.sliced_3mf_key),
                          (f"{folder}/model.stl", f"{folder}/sliced.gcode.3mf"))
         self.assertEqual(storage.read_bytes(self.quote.sliced_3mf_key), FAKE_3MF)
+        # sliced with the current lithophane profile versions, and the quote records which (#237)
+        used = lithophane_profiles()
+        self.assertEqual(slicer.call_args.kwargs["profiles"], used)
+        self.assertEqual(self.quote.slice_profiles, {kind: v.pk for kind, v in used.items()})
         self.assertGreater(storage.size(self.quote.stl_key), 84)  # a binary STL: header and triangle count, then triangles
         slicer.assert_called_once()
 
@@ -155,7 +160,7 @@ class SliceQuoteTests(QuoteFixture):
         self.assertIsNotNone(self.quote.price_accepted_at)
 
     def test_no_files_are_left_when_the_quote_moved_on_meanwhile(self):
-        def slice_then_expire(stl):
+        def slice_then_expire(stl, profiles):
             LithophaneQuote.objects.filter(pk=self.quote.pk).update(status="expired")
             return self.sliced(30.0, 200)
 

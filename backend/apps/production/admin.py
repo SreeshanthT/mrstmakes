@@ -4,7 +4,7 @@ from apps.core.admin_base import ReadOnlyAdmin
 
 from .models import (
     Bridge, PrintBatch, PrinterAssignment, PrinterLiveStatus, PrintRun, PrintRunLine,
-    PrintRunSpoolUsage,
+    PrintRunSpoolUsage, SlicerProfile, SlicerProfileVersion,
 )
 
 
@@ -52,3 +52,16 @@ class PrintRunLineAdmin(ReadOnlyAdmin):
 @admin.register(PrintRunSpoolUsage)
 class PrintRunSpoolUsageAdmin(ReadOnlyAdmin):
     list_display = ["run", "spool", "grams_used"]
+
+
+@admin.register(SlicerProfile)
+class SlicerProfileAdmin(ReadOnlyAdmin):
+    # edited in the admin panel (versions are never changed), so read-only here
+    list_display = ["name", "kind", "base_preset", "active", "current"]
+    list_filter = ["kind", "active"]
+
+
+@admin.register(SlicerProfileVersion)
+class SlicerProfileVersionAdmin(ReadOnlyAdmin):
+    list_display = ["profile", "number", "note", "created_by", "created_at"]
+    list_filter = ["profile"]

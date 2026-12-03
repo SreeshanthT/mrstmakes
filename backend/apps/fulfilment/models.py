@@ -68,6 +68,8 @@ class LithophaneUnit(TimeStamped):
     params = models.JSONField(default=dict, blank=True)
     # a web unit's own copy of the sliced print file, named after the unit; deleted with the photo
     print_file_key = models.CharField(max_length=300, blank=True)
+    # the slicer profile versions its print file was sliced with (from the quote)
+    slice_profiles = models.JSONField(default=dict, blank=True)
 
     class Meta:
         permissions = [("upload_lithophane", "Can upload lithophane photos and previews"),

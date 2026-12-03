@@ -46,6 +46,8 @@ class LithophaneQuote(TimeStamped):
     consent_at = models.DateTimeField(null=True, blank=True)  # the customer agreed to us using the photo
     price_accepted_at = models.DateTimeField(null=True, blank=True)
     slice_started_at = models.DateTimeField(null=True, blank=True)  # the slicer worker began (not just queued)
+    # the slicer profile versions of the exact slice: {"machine": id, "process": id, "filament": id}
+    slice_profiles = models.JSONField(default=dict, blank=True)
     expires_at = models.DateTimeField()
 
     class Meta:
