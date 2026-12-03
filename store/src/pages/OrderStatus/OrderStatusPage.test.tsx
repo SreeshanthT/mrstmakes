@@ -72,4 +72,28 @@ describe('pages by path', () => {
     expect(screen.getByRole('heading', { name: 'Privacy and terms' })).toBeInTheDocument()
     expect(screen.getByText(/deleted once the\s+return window/)).toBeInTheDocument()
   })
+
+  it('an unpaid offline order says how to pay and does not keep asking', async () => {
+    const offline = order({ payment_mode: 'offline', unpaid_days: 7,
+      contact: { whatsapp: '919876543210', instagram: 'mrstmakes' } })
+    const { calls } = mockApi({ [`GET /store/orders/${TOKEN}/`]: { body: offline } })
+    render(<OrderStatusPage token={TOKEN} />)
+    expect(await screen.findByText(/We'll message you on WhatsApp to collect payment/)).toBeInTheDocument()
+    expect(screen.queryByText(/Confirming your payment/)).not.toBeInTheDocument()
+    const wa = screen.getByRole('link', { name: 'Message us on WhatsApp' })
+    expect(wa.getAttribute('href')).toContain('https://wa.me/919876543210?text=')
+    expect(decodeURIComponent(wa.getAttribute('href')!)).toContain('order MST-10001 (Rs 349.00)')
+    expect(screen.getByRole('link', { name: 'Instagram @mrstmakes' })).toHaveAttribute('href', 'https://instagram.com/mrstmakes')
+    expect(screen.getByText('An order not paid within 7 days is cancelled.')).toBeInTheDocument()
+    await act(() => vi.advanceTimersByTimeAsync(ORDER_POLL_MS * 5))
+    expect(calls).toHaveLength(1)
+  })
+
+  it('an offline order without contacts set still says it was received', async () => {
+    mockApi({ [`GET /store/orders/${TOKEN}/`]: { body: order({ payment_mode: 'offline', contact: null, unpaid_days: 0 }) } })
+    render(<OrderStatusPage token={TOKEN} />)
+    expect(await screen.findByText(/Order received/)).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /WhatsApp/ })).not.toBeInTheDocument()
+    expect(screen.queryByText(/is cancelled/)).not.toBeInTheDocument()
+  })
 })

@@ -17,6 +17,7 @@ const QUOTE = '6c7d3e2a-1f4b-4e0a-9d6f-8a1b2c3d4e5f'
 const ORDER_TOKEN = '0b9f2c1e-3d4a-4b5c-8d6e-7f8091a2b3c4'
 const CHECKOUT: Checkout = {
   order_no: 'MST-10001', public_token: ORDER_TOKEN, status: 'new', payment_status: 'pending', total: '349.00',
+  payment_mode: 'razorpay', contact: { whatsapp: '', instagram: '' },
   razorpay_order_id: 'order_RZP1', key_id: 'rzp_test_abc', amount: 34900, currency: 'INR',
   prefill: { name: 'Anu Thomas', email: 'anu@example.com', contact: '9847012345' },
 }
@@ -62,7 +63,7 @@ describe('checkout form', () => {
     expect(screen.getByText('Please choose your state.')).toBeInTheDocument()
     expect(screen.getByText(/Please agree so we can use your photo/)).toBeInTheDocument()
     expect(screen.getByLabelText('Full name')).toHaveAttribute('aria-invalid', 'true')
-    expect(calls).toHaveLength(0)
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0)
   })
 
   it('places the order, opens the payment window and goes to the order page once paid', async () => {
@@ -74,7 +75,7 @@ describe('checkout form', () => {
     await user.click(screen.getByRole('checkbox'))
     await user.click(screen.getByRole('button', { name: 'Pay ₹349' }))
     await waitFor(() => expect(window.location.pathname).toBe(`/orders/${ORDER_TOKEN}`))
-    expect(calls[0].body).toEqual({
+    expect(calls.find((c) => c.method === 'POST')!.body).toEqual({
       quote: QUOTE, name: 'Anu Thomas', phone: '9847012345', email: 'anu@example.com',
       address: { line1: '12 MG Road', line2: '', city: 'Kochi', state: 'Kerala', pin: '682011' },
       photo_consent: true, turnstile_token: 'test-pass',
@@ -266,5 +267,23 @@ describe('checkout checks', () => {
   it('needs every required field', () => {
     expect(Object.keys(validate(EMPTY)).sort()).toEqual(
       ['city', 'consent', 'email', 'line1', 'name', 'phone', 'pin', 'state'])
+  })
+
+  it('in offline mode places the order and goes to the order page, with no payment window', async () => {
+    mockApi({
+      'GET /store/payment/': { body: { mode: 'offline', whatsapp: '919876543210', instagram: 'mrstmakes' } },
+      'POST /store/orders/': { status: 201, body: { ...CHECKOUT, payment_mode: 'offline', razorpay_order_id: '',
+        key_id: '', contact: { whatsapp: '919876543210', instagram: 'mrstmakes' } } },
+    })
+    saveQuote({ token: QUOTE, size: 2 } as never)
+    const user = renderForm()
+    const button = await screen.findByRole('button', { name: 'Place order: ₹349' })
+    expect(screen.getByText(/we message you on WhatsApp with the UPI or bank details/)).toBeInTheDocument()
+    await fill(user)
+    await user.click(screen.getByRole('checkbox'))
+    await user.click(button)
+    await waitFor(() => expect(window.location.pathname).toBe(`/orders/${ORDER_TOKEN}`))
+    expect(payMock).not.toHaveBeenCalled()
+    expect(readPlaced(QUOTE)).toBeNull()
   })
 })

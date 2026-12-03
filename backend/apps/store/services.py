@@ -801,12 +801,20 @@ def _website_customer(*, name, phone, email, address):
                                  source_channel=Channel.objects.get(code=WEBSITE))
 
 
+def _contact() -> dict:
+    from apps.core.services import store_contact
+
+    return store_contact()
+
+
 def _checkout_view(order) -> dict:
     customer = order.customer
-    gateway_key = settings.RAZORPAY_KEY_ID if settings.PAYMENT_GATEWAY == "razorpay" else ""
+    online = order.payment_mode != "offline"
+    gateway_key = settings.RAZORPAY_KEY_ID if online and settings.PAYMENT_GATEWAY == "razorpay" else ""
     return {
         "order_no": order.order_no, "public_token": order.public_token, "status": order.status,
         "payment_status": order.payment_status, "total": order.total,
+        "payment_mode": order.payment_mode or "razorpay", "contact": _contact(),
         "razorpay_order_id": order.payment_ref, "key_id": gateway_key,
         "amount": int(order.total * 100), "currency": "INR",
         "prefill": {"name": customer.name, "email": customer.email, "contact": customer.phone},
@@ -866,9 +874,9 @@ def place_store_order(*, quote_token, name, phone, email, address: dict) -> tupl
     from django.db import transaction
     from django.utils import timezone
 
-    from apps.core.services import get_decimal
+    from apps.core.services import get_decimal, store_payment_mode
     from apps.sales import services as sales
-    from apps.sales.models import Channel
+    from apps.sales.models import Channel, SalesOrder
 
     from .models import LithophaneQuote
 
@@ -880,6 +888,14 @@ def place_store_order(*, quote_token, name, phone, email, address: dict) -> tupl
         quote = _locked_quote(quote_token)
         if quote.status == S.ORDERED:
             order = _existing_order(quote, details)
+            if (order.payment_mode != SalesOrder.Mode.OFFLINE and not order.payment_ref
+                    and store_payment_mode() == SalesOrder.Mode.OFFLINE):
+                # Razorpay never opened for it (gateway down) and the shop now takes payments by hand: no money
+                # can have been taken online, so it becomes an offline order instead of failing again
+                order = SalesOrder.objects.select_for_update().get(pk=order.pk)
+                order.payment_mode = SalesOrder.Mode.OFFLINE
+                order.save(update_fields=["payment_mode", "updated_at"])
+                transaction.on_commit(lambda pk=order.pk: _queue_order_received(pk))
         else:
             if quote.status == S.EXPIRED:
                 raise DomainError("quote_expired", "This quote has expired; start a new one",
@@ -907,11 +923,30 @@ def place_store_order(*, quote_token, name, phone, email, address: dict) -> tupl
                 actor=None, channel=channel, customer=customer, channel_order_ref=order_ref(quote),
                 shipping_fee=0, items=[{"product": quote.design or quote.size.product, "qty": 1, "unit_price": net,
                                         "gst_rate": gst_pct, "store_quote": quote}])
+            # how it is to be paid is fixed now: a later switch of store_payment_mode never changes it
+            order.payment_mode = store_payment_mode()
+            order.save(update_fields=["payment_mode", "updated_at"])
             quote.status = S.ORDERED
             quote.consent_at = quote.consent_at or timezone.now()
             quote.save(update_fields=["status", "consent_at", "updated_at"])
             created = True
+            if order.payment_mode == SalesOrder.Mode.OFFLINE:
+                transaction.on_commit(lambda pk=order.pk: _queue_order_received(pk))
+    if order.payment_mode == SalesOrder.Mode.OFFLINE:
+        return _checkout_view(SalesOrder.objects.select_related("customer").get(pk=order.pk)), created
     return _checkout_view(_open_payment(order.pk)), created
+
+
+def _queue_order_received(order_pk) -> None:
+    """After an offline order commits: tell the customer how payment works. Never fails the order."""
+    from .tasks import send_order_received
+
+    try:
+        send_order_received.delay(order_pk)
+    except Exception as exc:  # noqa: BLE001
+        logging.getLogger("apps.core.alerts").error(
+            "Owner alert: the order-received email of order id %s could not be queued (%s); tell the customer",
+            order_pk, type(exc).__name__)
 
 
 def store_order_status(public_token) -> dict:
@@ -922,8 +957,14 @@ def store_order_status(public_token) -> dict:
     order = SalesOrder.objects.filter(public_token=public_token, channel__code=WEBSITE).first()
     if order is None:
         raise NotFound("Order not found.")
+    offline_unpaid = (order.payment_mode == SalesOrder.Mode.OFFLINE
+                      and order.payment_status == SalesOrder.Payment.PENDING
+                      and order.status != SalesOrder.Status.CANCELLED)
     return {"order_no": order.order_no, "status": order.status, "payment_status": order.payment_status,
-            "total": order.total, "placed_at": order.placed_at}
+            "total": order.total, "placed_at": order.placed_at, "payment_mode": order.payment_mode or "razorpay",
+            # how to pay, only while it is still to be paid by hand
+            "contact": _contact() if offline_unpaid else None,
+            "unpaid_days": _offline_unpaid_days() if offline_unpaid else None}
 
 
 def _offline_unpaid_days() -> int:
@@ -999,18 +1040,31 @@ def cancel_unpaid_store_orders(now=None) -> dict:
 
 # ---- order confirmation email (docs/04 "Web lithophane order") -------------------------------------------------
 
+ORDER_EMAILS = {
+    # kind: (template, subject, what it is called in logs)
+    "confirmation": ("order_confirmation", "Order {} is confirmed - Mr. ST Makes", "confirmation"),
+    "received": ("order_received", "Order {} received: how to pay - Mr. ST Makes", "order-received email"),
+}
+
+
 def order_confirmation(order) -> dict | None:
-    """The confirmation email of a paid website order: {"to", "subject", "text", "html"}, or None (and logged)
-    when there is nobody to send it to."""
+    """The confirmation email of a paid website order."""
+    return order_email(order, "confirmation")
+
+
+def order_email(order, kind) -> dict | None:
+    """A website order's email: {"to", "subject", "text", "html"}, or None (and logged) when there is nobody to
+    send it to. `confirmation` once it is paid; `received` when an offline order is placed (how to pay)."""
     from django.template.loader import render_to_string
 
+    template, subject, label = ORDER_EMAILS[kind]
     email = (order.customer.email or "").strip()
     if not email:
-        log.warning("Order %s is paid but its customer has no email; no confirmation sent", order.order_no)
+        log.warning("Order %s has no customer email; no %s sent", order.order_no, label)
         return None
     if not settings.STORE_PUBLIC_URL:
         logging.getLogger("apps.core.alerts").error(
-            "Owner alert: STORE_PUBLIC_URL is not set, so the confirmation of order %s was not sent", order.order_no)
+            "Owner alert: STORE_PUBLIC_URL is not set, so the %s of order %s was not sent", label, order.order_no)
         return None
     items = []
     for item in order.items.select_related("store_quote__size", "product"):
@@ -1024,13 +1078,20 @@ def order_confirmation(order) -> dict | None:
         "turnaround_days": _turnaround_days(),
         "status_url": f"{settings.STORE_PUBLIC_URL}/orders/{order.public_token}",
     }
-    return {"to": email, "subject": f"Order {order.order_no} is confirmed - Mr. ST Makes",
-            "text": render_to_string("store/email/order_confirmation.txt", context),
-            "html": render_to_string("store/email/order_confirmation.html", context)}
+    if kind == "received":  # how to pay: only the offline order's email needs it
+        context.update(_contact(), unpaid_days=_offline_unpaid_days())
+    return {"to": email, "subject": subject.format(order.order_no),
+            "text": render_to_string(f"store/email/{template}.txt", context),
+            "html": render_to_string(f"store/email/{template}.html", context)}
 
 
 def send_order_confirmation(order_id) -> str:
-    """Send it. A mail server error propagates, so the task retries it."""
+    """Send the paid confirmation. A mail server error propagates, so the task retries it."""
+    return send_order_email(order_id, "confirmation")
+
+
+def send_order_email(order_id, kind) -> str:
+    """Send one of the ORDER_EMAILS. A mail server error propagates, so the task retries it."""
     from django.core.mail import EmailMultiAlternatives
 
     from apps.sales.models import SalesOrder
@@ -1038,7 +1099,9 @@ def send_order_confirmation(order_id) -> str:
     order = SalesOrder.objects.select_related("customer").filter(pk=order_id, channel__code=WEBSITE).first()
     if order is None:
         return "missing"
-    mail = order_confirmation(order)
+    if kind == "received" and order.payment_status != SalesOrder.Payment.PENDING:
+        return "skipped"  # paid before the mail went out: the confirmation says it all
+    mail = order_email(order, kind)
     if mail is None:
         return "not_sent"
     message = EmailMultiAlternatives(mail["subject"], mail["text"], to=[mail["to"]])

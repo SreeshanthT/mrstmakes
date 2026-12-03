@@ -1,5 +1,6 @@
 /** Website orders (docs/06 "POST /store/orders/"): place an order from a quote, follow its status. */
 import { api } from './client'
+import type { Contact, PaymentMode } from './payment'
 
 export interface Address {
   line1: string
@@ -25,6 +26,9 @@ export interface Checkout {
   status: string
   payment_status: string
   total: string
+  /** offline: no payment window; the shop collects the payment on WhatsApp or Instagram */
+  payment_mode: PaymentMode
+  contact: Contact
   razorpay_order_id: string
   /** empty with the development gateway: no payment window then */
   key_id: string
@@ -41,6 +45,11 @@ export interface OrderStatus {
   payment_status: PaymentStatus
   total: string
   placed_at: string
+  payment_mode?: PaymentMode
+  /** how to pay, while an offline order is unpaid */
+  contact?: Contact | null
+  /** an unpaid offline order is cancelled after this many days (0: never) */
+  unpaid_days?: number | null
 }
 
 export const orders = {

@@ -177,12 +177,19 @@ class CheckoutPrefillSerializer(serializers.Serializer):
     contact = serializers.CharField()
 
 
+class ContactSerializer(serializers.Serializer):
+    whatsapp = serializers.CharField(allow_blank=True)
+    instagram = serializers.CharField(allow_blank=True)
+
+
 class StoreCheckoutSerializer(serializers.Serializer):
     order_no = serializers.CharField()
     public_token = serializers.UUIDField()
     status = serializers.CharField()
     payment_status = serializers.CharField()
     total = serializers.DecimalField(max_digits=12, decimal_places=2)
+    payment_mode = serializers.CharField()
+    contact = ContactSerializer()
     razorpay_order_id = serializers.CharField()
     key_id = serializers.CharField(allow_blank=True)
     amount = serializers.IntegerField()
@@ -196,6 +203,9 @@ class StoreOrderStatusSerializer(serializers.Serializer):
     payment_status = serializers.CharField()
     total = serializers.DecimalField(max_digits=12, decimal_places=2)
     placed_at = serializers.DateTimeField()
+    payment_mode = serializers.CharField()
+    contact = ContactSerializer(allow_null=True)
+    unpaid_days = serializers.IntegerField(allow_null=True)
 
 
 class DesignQuoteCreateSerializer(serializers.Serializer):

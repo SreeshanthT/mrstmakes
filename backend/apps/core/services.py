@@ -206,7 +206,12 @@ def store_payment_mode() -> str:
     return value
 
 
+def store_contact() -> dict:
+    """Where customers arrange an offline payment: {"whatsapp", "instagram"}, each possibly empty."""
+    return {"whatsapp": get_setting("store_contact_whatsapp") or "",
+            "instagram": get_setting("store_contact_instagram") or ""}
+
+
 def store_payment_options() -> dict:
     """What the store shows about paying (GET /store/payment/)."""
-    return {"mode": store_payment_mode(), "whatsapp": get_setting("store_contact_whatsapp") or "",
-            "instagram": get_setting("store_contact_instagram") or ""}
+    return {"mode": store_payment_mode(), **store_contact()}

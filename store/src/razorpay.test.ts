@@ -4,7 +4,8 @@ import { PAYMENT_TIMEOUT_S, pay } from './razorpay'
 
 const CHECKOUT: Checkout = {
   order_no: 'MST-10001', public_token: '0b9f2c1e-3d4a-4b5c-8d6e-7f8091a2b3c4', status: 'new',
-  payment_status: 'pending', total: '349.00', razorpay_order_id: 'order_RZP1', key_id: 'rzp_test_abc',
+  payment_status: 'pending', total: '349.00', payment_mode: 'razorpay', contact: { whatsapp: '', instagram: '' },
+  razorpay_order_id: 'order_RZP1', key_id: 'rzp_test_abc',
   amount: 34900, currency: 'INR', prefill: { name: 'Anu', email: 'anu@example.com', contact: '9847012345' },
 }
 

@@ -26,24 +26,35 @@ def cancel_unpaid_store_orders() -> dict:
 RETRY_SECONDS = (60, 300, 900)
 
 
+def _send_with_retries(task, order_id: int, kind: str) -> str:
+    """A failure is retried 3 times, then the Owner is told."""
+    import logging
+
+    label = services.ORDER_EMAILS[kind][2]
+    try:
+        return services.send_order_email(order_id, kind)
+    except Exception as exc:  # noqa: BLE001 - SMTP, network, DNS: try again later
+        # without a broker (eager) there is nobody to retry later: a retry would raise into the caller
+        if task.request.is_eager or task.request.retries >= task.max_retries:
+            logging.getLogger("apps.core.alerts").error(
+                "Owner alert: the %s of order id %s could not be sent (%s); tell the customer",
+                label, order_id, type(exc).__name__)  # the class only: an SMTP refusal names the address
+            return "failed"
+        logging.getLogger(__name__).warning("The %s of order id %s failed, retrying: %s", label, order_id, exc)
+        raise task.retry(exc=exc, countdown=RETRY_SECONDS[task.request.retries]) from exc
+
+
 @shared_task(bind=True, max_retries=len(RETRY_SECONDS))
 def send_order_confirmation(self, order_id: int) -> str:
     """Email the customer once a website order is paid (queued after the payment commits, so the webhook
-    never waits on the mail server). A failure is retried 3 times, then the Owner is told."""
-    import logging
+    never waits on the mail server)."""
+    return _send_with_retries(self, order_id, "confirmation")
 
-    try:
-        return services.send_order_confirmation(order_id)
-    except Exception as exc:  # noqa: BLE001 - SMTP, network, DNS: try again later
-        # without a broker (eager) there is nobody to retry later: a retry would raise into the webhook
-        if self.request.is_eager or self.request.retries >= self.max_retries:
-            logging.getLogger("apps.core.alerts").error(
-                "Owner alert: the confirmation email of order id %s could not be sent (%s); tell the customer",
-                order_id, type(exc).__name__)  # the class only: an SMTP refusal names the address
-            return "failed"
-        logging.getLogger(__name__).warning("Confirmation email for order id %s failed, retrying: %s",
-                                            order_id, exc)
-        raise self.retry(exc=exc, countdown=RETRY_SECONDS[self.request.retries]) from exc
+
+@shared_task(bind=True, max_retries=len(RETRY_SECONDS))
+def send_order_received(self, order_id: int) -> str:
+    """Email the customer that an offline order was placed and how payment works (queued after it commits)."""
+    return _send_with_retries(self, order_id, "received")
 
 
 @shared_task

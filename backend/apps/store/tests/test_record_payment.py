@@ -20,6 +20,8 @@ from .test_orders import OrderFixture
 class OfflineOrderFixture(OrderFixture):
     """A website order placed for offline payment: no Razorpay order, mode offline."""
 
+    payment_mode = "offline"
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()  # confirming copies the quote's photo to the unit
         self.addCleanup(tmp.cleanup)
@@ -30,7 +32,7 @@ class OfflineOrderFixture(OrderFixture):
         storage.put_bytes(self.quote.photo_key, b"photo")
         placed = self.order().data
         self.sales_order = SalesOrder.objects.get(order_no=placed["order_no"])
-        SalesOrder.objects.filter(pk=self.sales_order.pk).update(payment_ref="", payment_mode="offline")
+        assert (self.sales_order.payment_mode, self.sales_order.payment_ref) == ("offline", "")
         self.owner = make_user("owner", "Owner")
         self.client.force_authenticate(self.owner)
 
