@@ -7,6 +7,20 @@ import { ErrorBanner } from '../../ui/ErrorBanner'
 
 const POLL_MS = 3000
 
+const hours = (minutes: number | null) => `${Math.floor((minutes ?? 0) / 60)} h ${(minutes ?? 0) % 60} min`
+
+/** "Lithophane 0.12 mm v1 → v2" for each profile the earlier test used another version of */
+function changedProfiles(test: SizeTest): string {
+  const before = new Map((test.previous?.slice_profiles ?? []).map((p) => [p.kind, p]))
+  return (test.slice_profiles ?? [])
+    .flatMap((p) => {
+      const old = before.get(p.kind)
+      if (!old || (old.profile === p.profile && old.number === p.number)) return []
+      return [old.profile === p.profile ? `${p.name} v${old.number} → v${p.number}` : `${old.name} → ${p.name}`]
+    })
+    .join(', ')
+}
+
 /** Words for a cost step key, e.g. printer_wear -> Printer wear */
 const label = (key: string) => key.charAt(0).toUpperCase() + key.slice(1).replace(/_/g, ' ')
 
@@ -81,11 +95,25 @@ export default function TestSlice({ size, dirty = false }: { size: LithophaneSiz
           <dt>Price</dt>
           <dd>{formatMoney(test.final_price ?? '0')}</dd>
           <dt>Print time</dt>
-          <dd>
-            {Math.floor((test.final_minutes ?? 0) / 60)} h {(test.final_minutes ?? 0) % 60} min
-          </dd>
+          <dd>{hours(test.final_minutes)}</dd>
           <dt>Filament used</dt>
           <dd>{test.final_grams} g</dd>
+          {test.slice_profiles && test.slice_profiles.length > 0 && (
+            <>
+              <dt>Profiles</dt>
+              <dd>{test.slice_profiles.map((p) => `${p.name} v${p.number}`).join(', ')}</dd>
+            </>
+          )}
+          {test.previous?.status === 'ready' && (
+            <>
+              <dt>Before</dt>
+              <dd>
+                {formatMoney(test.previous.final_price ?? '0')} · {hours(test.previous.final_minutes)} ·{' '}
+                {test.previous.final_grams} g
+                {changedProfiles(test) && <span className="muted"> ({changedProfiles(test)})</span>}
+              </dd>
+            </>
+          )}
           {test.sliced_3mf_url && (
             <>
               <dt>Sliced file</dt>

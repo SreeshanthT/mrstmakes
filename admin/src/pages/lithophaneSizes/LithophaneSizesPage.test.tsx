@@ -1,6 +1,6 @@
 import { screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import type { LithophaneSize, Product } from '../../api/types'
+import type { LithophaneSize, Product, SlicerProfile } from '../../api/types'
 import { apiError, mockApi, page } from '../../test/api'
 import { OWNER, PRODUCTION, renderApp, SUPPORT } from '../../test/render'
 
@@ -219,6 +219,66 @@ describe('lithophane sizes page', () => {
     expect(within(panel).getByText('₹37.08')).toBeInTheDocument()
     expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1)
   }, 10000)
+
+  it('chooses a print profile for the size, offering active profiles of that kind', async () => {
+    const profile = (id: number, name: string, kind: SlicerProfile['kind'], active = true): SlicerProfile => ({
+      id, name, kind, base_preset: `${kind}.json`, active, current: null, updated_at: '2026-12-03T10:00:00Z',
+    })
+    const { calls } = mockApi(
+      routes(OWNER, {
+        'GET /slicer-profiles/': {
+          body: [profile(2, 'Lithophane 0.12 mm', 'process'), profile(4, 'Lithophane 0.08 mm', 'process'),
+            profile(5, 'Old fine', 'process', false), profile(3, 'PLA Basic', 'filament')],
+        },
+        'PATCH /lithophane-sizes/1/': { body: { ...A5, process_profile: 4 } },
+      }),
+    )
+    const { user } = renderApp('/lithophane-sizes', { token: 't' })
+    await user.click(await screen.findByRole('button', { name: 'Edit size 15 x 20 cm' }))
+    const form = screen.getByRole('region', { name: 'Edit size 15 x 20 cm' })
+    const picker = within(form).getByLabelText('Process profile')
+    expect(within(picker).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      'Lithophane default', 'Lithophane 0.12 mm', 'Lithophane 0.08 mm',
+    ])
+    await user.selectOptions(picker, '4')
+    await user.click(within(form).getByRole('button', { name: 'Save size' }))
+    await screen.findByRole('button', { name: 'Add size' })
+    expect(calls.find((c) => c.method === 'PATCH')!.body).toEqual({ process_profile: 4 })
+  })
+
+  it('hides the profile pickers from someone who cannot see profiles', async () => {
+    const owner = { ...OWNER, permissions: OWNER.permissions.filter((p) => !p.includes('slicerprofile')) }
+    mockApi(routes(owner))
+    const { user } = renderApp('/lithophane-sizes', { token: 't' })
+    await user.click(await screen.findByRole('button', { name: 'Edit size 15 x 20 cm' }))
+    expect(screen.queryByLabelText('Process profile')).not.toBeInTheDocument()
+  })
+
+  it('shows the profile versions of a test slice and the test before it', async () => {
+    const used = (number: number) => [
+      { kind: 'process' as const, profile: 2, name: 'Lithophane 0.12 mm', number },
+      { kind: 'filament' as const, profile: 3, name: 'PLA Basic', number: 1 },
+    ]
+    const tested: LithophaneSize = {
+      ...A5,
+      last_test: {
+        token: 't-3', status: 'ready', est_price: '899.00', final_grams: '44.00', final_minutes: 290,
+        final_price: '999.00', sliced_3mf_url: null, failure_reason: '', created_at: '2026-12-02T10:00:00Z',
+        slice_profiles: used(2),
+        previous: {
+          status: 'ready', final_grams: '40.00', final_minutes: 260, final_price: '949.00', slice_profiles: used(1),
+          created_at: '2026-12-01T10:00:00Z',
+        },
+      },
+    }
+    mockApi(routes(OWNER, { 'GET /lithophane-sizes/': { body: page([SMALL, tested]) }, 'GET /slicer-profiles/': { body: [] } }))
+    const { user } = renderApp('/lithophane-sizes', { token: 't' })
+    await user.click(await screen.findByRole('button', { name: 'Edit size 15 x 20 cm' }))
+    const panel = screen.getByRole('region', { name: 'Test slice' })
+    expect(within(panel).getByText('Lithophane 0.12 mm v2, PLA Basic v1')).toBeInTheDocument()
+    const before = within(panel).getByText('Before').nextElementSibling!
+    expect(before).toHaveTextContent('₹949.00 · 4 h 20 min · 40.00 g (Lithophane 0.12 mm v1 → v2)')
+  })
 
   it('shows why a test slice failed', async () => {
     const failed: LithophaneSize = {

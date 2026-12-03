@@ -298,6 +298,87 @@ export interface SizeTest {
   created_at: string
   /** only with core.view_costs */
   price_steps?: Record<string, string> | null
+  /** the slicer profile versions it was sliced with */
+  slice_profiles?: SliceProfileUsed[]
+  /** the test slice before it, for a before/after comparison */
+  previous?: PreviousTest | null
+}
+
+export interface SliceProfileUsed {
+  kind: ProfileKind
+  profile: number
+  name: string
+  number: number
+}
+
+export interface PreviousTest {
+  status: SizeTest['status']
+  final_grams: string | null
+  final_minutes: number | null
+  final_price: string | null
+  slice_profiles: SliceProfileUsed[]
+  created_at: string
+}
+
+export type ProfileKind = 'machine' | 'process' | 'filament'
+/** A slicer value as the slicer stores it: text, or a list of text for per-extruder settings. */
+export type SlicerValue = string | string[]
+
+export interface SlicerVersion {
+  id: number
+  number: number
+  overrides: Record<string, SlicerValue>
+  note: string
+  created_by: string | null
+  created_at: string
+}
+
+/** A versioned slicer preset (GET /slicer-profiles/). */
+export interface SlicerProfile {
+  id: number
+  name: string
+  kind: ProfileKind
+  base_preset: string
+  active: boolean
+  current: SlicerVersion | null
+  updated_at: string
+}
+
+/** A common setting the panel shows as its own input (GET /slicer-profiles/fields/). */
+export interface CuratedField {
+  label: string
+  type: 'number' | 'int' | 'percent' | 'choice' | 'bool'
+  min?: number
+  max?: number
+  unit?: string
+  choices?: string[]
+  percent_ok?: boolean
+}
+
+export interface ProfileFields {
+  curated: Record<ProfileKind, Record<string, CuratedField>>
+  base_presets: { file: string; kind: ProfileKind; name: string }[]
+}
+
+/** The default profile per product type: a profile id, or null when none is chosen. */
+export type ProfileDefaults = Record<
+  | 'slicer_machine_profile'
+  | 'lithophane_process_profile'
+  | 'lithophane_filament_profile'
+  | 'honeycomb_process_profile'
+  | 'honeycomb_filament_profile',
+  number | null
+>
+
+export interface SlicerImport {
+  id: number
+  name: string
+  kind: ProfileKind
+  status: 'pending' | 'done' | 'failed'
+  failure_reason: string
+  dropped_keys: { key: string; reason: string }[]
+  profile: number | null
+  created_at: string
 }
 
 /** A flat lithophane size the store offers (GET /lithophane-sizes/). Decimals come as strings. */
@@ -317,6 +398,9 @@ export interface LithophaneSize {
   product_sku: string
   active: boolean
   sort_order: number
+  /** a slicer profile for this size instead of the lithophane default */
+  process_profile?: number | null
+  filament_profile?: number | null
   last_test?: SizeTest | null
 }
 

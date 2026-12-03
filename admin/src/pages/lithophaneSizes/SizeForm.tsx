@@ -1,6 +1,6 @@
 import { useState, type ChangeEvent, type FormEvent } from 'react'
 import { api, fieldErrors, formErrorMessage } from '../../api/client'
-import type { LithophaneSize, Product } from '../../api/types'
+import type { LithophaneSize, Product, SlicerProfile } from '../../api/types'
 import { Button } from '../../ui/Button'
 import { ErrorBanner } from '../../ui/ErrorBanner'
 import { Field } from '../../ui/Field'
@@ -9,7 +9,7 @@ import TestSlice from './TestSlice'
 
 const TEXT_FIELDS = [
   'name', 'width_mm', 'height_mm', 'min_thickness_mm', 'max_thickness_mm', 'border_mm', 'addon_name', 'addon_price',
-  'product', 'sort_order',
+  'product', 'sort_order', 'process_profile', 'filament_profile',
 ] as const
 type Name = (typeof TEXT_FIELDS)[number]
 type Values = Record<Name, string> & { active: boolean }
@@ -27,6 +27,8 @@ function initial(s?: LithophaneSize): Values {
     addon_price: s?.addon_price ?? '0.00',
     product: s ? String(s.product) : '',
     sort_order: String(s?.sort_order ?? 0),
+    process_profile: s?.process_profile ? String(s.process_profile) : '',
+    filament_profile: s?.filament_profile ? String(s.filament_profile) : '',
     active: s?.active ?? true,
   }
 }
@@ -55,11 +57,14 @@ function localErrors(v: Values): Partial<Record<Name, string[]>> {
 export default function SizeForm({
   size,
   products,
+  profiles,
   onSaved,
   onCancel,
 }: {
   size?: LithophaneSize
   products: Product[]
+  /** print profiles to choose from; undefined hides the pickers (no right to see profiles) */
+  profiles?: SlicerProfile[]
   onSaved: () => void
   onCancel: () => void
 }) {
@@ -87,8 +92,13 @@ export default function SizeForm({
     }
     // an edit sends only what changed, so it never writes back someone else's change made meanwhile
     const before = initial(size)
-    const keys = (Object.keys(tidy) as (keyof Values)[]).filter((k) => !size || tidy[k] !== before[k])
-    const body = Object.fromEntries(keys.map((k) => [k, k === 'product' ? Number(tidy[k]) : tidy[k]]))
+    // a new size sends a profile only when one is chosen: none means the lithophane default
+    const keys = (Object.keys(tidy) as (keyof Values)[]).filter((k) =>
+      size ? tidy[k] !== before[k] : !(k === 'process_profile' || k === 'filament_profile') || tidy[k] !== '',
+    )
+    const asId = (v: string) => (v === '' ? null : Number(v))
+    const ids: (keyof Values)[] = ['product', 'process_profile', 'filament_profile']
+    const body = Object.fromEntries(keys.map((k) => [k, ids.includes(k) ? asId(tidy[k] as string) : tidy[k]]))
     try {
       if (size) {
         if (keys.length) await api.patch(`/lithophane-sizes/${size.id}/`, body)
@@ -144,6 +154,30 @@ export default function SizeForm({
                 ))}
             </select>
           </Field>
+          {profiles &&
+            (['process', 'filament'] as const).map((kind) => {
+              const name = `${kind}_profile` as const
+              return (
+                <Field
+                  key={name}
+                  label={kind === 'process' ? 'Process profile' : 'Filament profile'}
+                  errors={errors(name)}
+                  hint="Print profiles; empty uses the lithophane default"
+                >
+                  <select value={values[name]} onChange={set(name)}>
+                    <option value="">Lithophane default</option>
+                    {profiles
+                      .filter((p) => p.kind === kind && (p.active || String(p.id) === values[name]))
+                      .map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                          {p.active ? '' : ' (inactive)'}
+                        </option>
+                      ))}
+                  </select>
+                </Field>
+              )
+            })}
           <Field label="Order in the store" errors={errors('sort_order')} hint="Lower numbers come first">
             <input inputMode="numeric" value={values.sort_order} onChange={set('sort_order')} />
           </Field>
