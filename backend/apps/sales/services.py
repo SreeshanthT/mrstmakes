@@ -679,6 +679,7 @@ def _after_payment(order, actor=None) -> str:
 
 
 MANUAL_METHODS = ("upi", "bank", "cash", "other")
+MAX_REFERENCE = 57  # payment_id holds 64: "manual:" + the reference, never cut
 # a payment taken a little before the order was entered by hand is normal; years before is a typo
 PAID_BEFORE_PLACED = datetime.timedelta(days=30)
 
@@ -695,8 +696,8 @@ def record_manual_payment(*, actor, order_id, method, reference="", paid_at=None
     reference = (reference or "").strip()
     if method != "cash" and not reference:
         errors["reference"] = ["Enter the UPI or bank reference (or what identifies the payment)."]
-    if len(reference) > 60:
-        errors["reference"] = ["At most 60 characters."]
+    if len(reference) > MAX_REFERENCE:
+        errors["reference"] = [f"At most {MAX_REFERENCE} characters."]
     paid_at = paid_at or timezone.now()
     if paid_at > timezone.now() + datetime.timedelta(minutes=5):
         errors["paid_at"] = ["The payment date cannot be in the future."]
@@ -712,5 +713,5 @@ def record_manual_payment(*, actor, order_id, method, reference="", paid_at=None
     if order.payment_ref:
         raise DomainError("paid_online", "This order is paid online through Razorpay; its payment is recorded "
                           "when Razorpay reports it", {"payment_ref": order.payment_ref})
-    _mark_paid(actor, order, method=method, payment_id=f"manual:{reference or method}"[:64], paid_at=paid_at)
+    _mark_paid(actor, order, method=method, payment_id=f"manual:{reference or method}", paid_at=paid_at)
     return order, _after_payment(order, actor)

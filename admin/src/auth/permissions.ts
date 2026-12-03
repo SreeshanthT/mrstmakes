@@ -35,6 +35,7 @@ export const PERM = {
   addOrder: 'sales.add_salesorder',
   confirmOrder: 'sales.confirm_salesorder',
   cancelOrder: 'sales.cancel_salesorder',
+  recordPayment: 'sales.record_payment_salesorder',
   viewCustomers: 'sales.view_customer',
   addCustomer: 'sales.add_customer',
   viewChannels: 'sales.view_channel',
