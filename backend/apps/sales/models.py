@@ -131,6 +131,7 @@ class SalesOrder(TimeStamped):
             ),
             models.UniqueConstraint(fields=["payment_ref"], condition=~models.Q(payment_ref=""),
                                     name="order_payment_ref_unique"),
+            # the same lists as Method and Mode (tested: test_record_payment)
             models.CheckConstraint(
                 condition=models.Q(payment_method__in=["", "razorpay", "upi", "bank", "cash", "other"]),
                 name="order_payment_method_valid",

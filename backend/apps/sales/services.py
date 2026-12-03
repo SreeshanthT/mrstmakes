@@ -679,6 +679,8 @@ def _after_payment(order, actor=None) -> str:
 
 
 MANUAL_METHODS = ("upi", "bank", "cash", "other")
+# a payment taken a little before the order was entered by hand is normal; years before is a typo
+PAID_BEFORE_PLACED = datetime.timedelta(days=30)
 
 
 @transaction.atomic
@@ -698,6 +700,8 @@ def record_manual_payment(*, actor, order_id, method, reference="", paid_at=None
     paid_at = paid_at or timezone.now()
     if paid_at > timezone.now() + datetime.timedelta(minutes=5):
         errors["paid_at"] = ["The payment date cannot be in the future."]
+    elif paid_at < order.placed_at - PAID_BEFORE_PLACED:
+        errors["paid_at"] = ["The payment date is long before the order was placed; check the year."]
     if errors:
         raise DomainError("validation_error", "The payment details are not valid", errors, status_code=400)
     if order.status == SalesOrder.Status.CANCELLED:

@@ -192,11 +192,18 @@ class OrderViewSet(
     def record_payment(self, request, pk=None):
         from .serializers import RecordPaymentSerializer
 
-        self.get_object()
+        from rest_framework.exceptions import PermissionDenied
+
+        order = self.get_object()
+        # recording the payment of a new order confirms it: that needs the confirm permission as well
+        if order.status == SalesOrder.Status.NEW and not request.user.has_perm("sales.confirm_salesorder"):
+            raise PermissionDenied("Recording this payment confirms the order, which your role cannot do.")
         data = RecordPaymentSerializer(data=request.data)
         data.is_valid(raise_exception=True)
-        order, _ = services.record_manual_payment(actor=request.user, order_id=pk, **data.validated_data)
-        return self._detail(order)
+        order, result = services.record_manual_payment(actor=request.user, order_id=pk, **data.validated_data)
+        response = self._detail(order)
+        response.data["payment_result"] = result  # "confirmed", "paid" (was confirmed already), "paid_not_confirmed"
+        return response
 
     @action(detail=True, methods=["post"])
     @idempotent

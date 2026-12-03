@@ -56,6 +56,7 @@ class RecordPaymentTests(OfflineOrderFixture):
                                       after_json__payment_method="upi").get()
         self.assertEqual((row.actor, row.after_json["payment_status"]), (self.owner, "paid"))
         self.assertEqual((res.data["payment_method"], res.data["payment_mode"]), ("upi", "offline"))
+        self.assertEqual(res.data["payment_result"], "confirmed")
 
     def test_cash_needs_no_reference_and_defaults_to_now(self, send):
         res = self.record({"method": "cash"})
@@ -66,10 +67,12 @@ class RecordPaymentTests(OfflineOrderFixture):
 
     def test_bad_details_refused_and_nothing_changes(self, send):
         future = (timezone.now() + datetime.timedelta(days=1)).isoformat()
+        typo = (timezone.now() - datetime.timedelta(days=3650)).isoformat()
         for body, field in (({"method": "card", "reference": "x"}, "method"),
                             ({"method": "upi", "reference": ""}, "reference"),
                             ({"method": "bank", "reference": "x" * 61}, "reference"),
-                            ({"method": "upi", "reference": "r", "paid_at": future}, "paid_at")):
+                            ({"method": "upi", "reference": "r", "paid_at": future}, "paid_at"),
+                            ({"method": "upi", "reference": "r", "paid_at": typo}, "paid_at")):
             res = self.record(body)
             self.assertEqual((res.status_code, res.data["error"]["code"]), (400, "validation_error"), body)
             self.assertIn(field, res.data["error"]["fields"], body)
@@ -94,7 +97,7 @@ class RecordPaymentTests(OfflineOrderFixture):
         with mock.patch("apps.sales.services.confirm_order", side_effect=RuntimeError("boom")), \
                 self.assertLogs("apps.core.alerts", "ERROR"):
             res = self.record()
-        self.assertEqual(res.status_code, 200)
+        self.assertEqual((res.status_code, res.data["payment_result"]), (200, "paid_not_confirmed"))
         order = SalesOrder.objects.get(pk=self.sales_order.pk)
         self.assertEqual((order.payment_status, order.status), ("paid", "new"))
 
@@ -104,9 +107,31 @@ class RecordPaymentTests(OfflineOrderFixture):
             res = self.client.post(f"/api/v1/orders/{self.sales_order.pk}/record-payment/",
                                    {"method": "nope"}, format="json")
             self.assertEqual(res.status_code, 400 if allowed else 403, role)
+        # a custom group that may record payments but not confirm orders: refused for a new order
+        from django.contrib.auth.models import Group, Permission
+
+        clerk = make_user("clerk", "Support")
+        group = Group.objects.create(name="Payments clerk")
+        group.permissions.add(Permission.objects.get(codename="record_payment_salesorder"))
+        clerk.groups.set([group])
+        self.client.force_authenticate(clerk)
+        res = self.client.post(f"/api/v1/orders/{self.sales_order.pk}/record-payment/",
+                               {"method": "cash"}, format="json")
+        self.assertEqual(res.status_code, 403)
         self.client.force_authenticate(None)
         self.assertEqual(self.client.post(f"/api/v1/orders/{self.sales_order.pk}/record-payment/", {}).status_code,
                          401)
+
+
+class ChoicesTests(OfflineOrderFixture):
+    def test_constraints_match_the_choices(self):
+        from apps.sales.services import MANUAL_METHODS
+
+        checks = {c.name: c.condition.children[0][1] for c in SalesOrder._meta.constraints
+                  if c.name in ("order_payment_method_valid", "order_payment_mode_valid")}
+        self.assertEqual(sorted(checks["order_payment_method_valid"]), sorted(SalesOrder.Method.values))
+        self.assertEqual(sorted(checks["order_payment_mode_valid"]), sorted(SalesOrder.Mode.values))
+        self.assertTrue(set(MANUAL_METHODS) < set(SalesOrder.Method.values))
 
 
 class UnpaidWindowTests(OfflineOrderFixture):
@@ -124,6 +149,13 @@ class UnpaidWindowTests(OfflineOrderFixture):
         Setting.objects.create(key="store_offline_unpaid_days", value="0")
         self.age(self.sales_order, days=60)
         self.assertEqual(store.cancel_unpaid_store_orders()["cancelled"], 0)
+
+    def test_orders_placed_before_payment_modes_keep_24_hours(self):
+        SalesOrder.objects.filter(pk=self.sales_order.pk).update(payment_mode="")
+        self.age(self.sales_order, hours=23)
+        self.assertEqual(store.cancel_unpaid_store_orders()["cancelled"], 0)
+        self.age(self.sales_order, hours=25)
+        self.assertEqual(store.cancel_unpaid_store_orders()["cancelled"], 1)
 
     def test_online_orders_keep_24_hours(self):
         SalesOrder.objects.filter(pk=self.sales_order.pk).update(payment_mode="razorpay", payment_ref="order_FAKE9")

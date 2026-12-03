@@ -944,6 +944,7 @@ def cancel_unpaid_store_orders(now=None) -> dict:
     import datetime
 
     from django.db import transaction
+    from django.db.models import Q
     from django.utils import timezone
 
     from apps.core import audit
@@ -951,8 +952,6 @@ def cancel_unpaid_store_orders(now=None) -> dict:
     from apps.sales.models import SalesOrder
 
     from .models import LithophaneQuote
-
-    from django.db.models import Q
 
     now = now or timezone.now()
     P, St = SalesOrder.Payment, SalesOrder.Status
