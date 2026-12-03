@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ApiError, errorMessage } from '../../api/client'
 import { orders, type Checkout } from '../../api/orders'
+import { payment, type PaymentMode } from '../../api/payment'
 import { formatPrice } from '../../format'
 import { goTo } from '../../navigate'
 import { pay } from '../../razorpay'
@@ -69,9 +70,17 @@ export default function CheckoutForm({ quoteToken, price, sizeName, onStartAgain
   const [deadQuote, setDeadQuote] = useState(false)
   const [placed, setPlaced] = useState<Checkout | null>(saved?.checkout ?? null)
   const [unpaid, setUnpaid] = useState(Boolean(saved))
+  // until the shop's answer arrives (or if it fails) the button reads as before; the order's answer decides
+  const [mode, setMode] = useState<PaymentMode>('razorpay')
   const box = useRef<HTMLDivElement>(null)
   const form = useRef<HTMLFormElement>(null)
   const [focusFirstError, setFocusFirstError] = useState(0)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    payment.options(controller.signal).then((o) => setMode(o.mode)).catch(() => undefined)
+    return () => controller.abort()
+  }, [])
 
   useEffect(() => {
     if (!focusFirstError) return
@@ -85,6 +94,13 @@ export default function CheckoutForm({ quoteToken, price, sizeName, onStartAgain
   }
 
   async function openPayment(checkout: Checkout) {
+    if (checkout.payment_mode === 'offline') {
+      // paid outside the app: the order page says how
+      saveQuote(null)
+      savePlaced(null)
+      goTo(`/orders/${checkout.public_token}`)
+      return
+    }
     if (!checkout.key_id) {
       if (import.meta.env.DEV) {
         // the development gateway takes no money: there is no window to open
@@ -272,7 +288,7 @@ export default function CheckoutForm({ quoteToken, price, sizeName, onStartAgain
       )}
       <div ref={box} className="turnstile" />
       <button type="submit" className="btn btn-primary" disabled={busy}>
-        Pay {formatPrice(price)}
+        {mode === 'offline' ? `Place order: ${formatPrice(price)}` : `Pay ${formatPrice(price)}`}
       </button>
       {busy && <p role="status">{STEP_TEXT[step]}</p>}
       {problem && <p className="problem" role="alert">{problem}</p>}
@@ -282,7 +298,11 @@ export default function CheckoutForm({ quoteToken, price, sizeName, onStartAgain
           Message us on WhatsApp
         </a>
       )}
-      <p className="muted">Free shipping in India. Payment by Razorpay: UPI, cards or net banking.</p>
+      <p className="muted">
+        {mode === 'offline'
+          ? 'Free shipping in India. You pay after placing the order: we message you on WhatsApp with the UPI or bank details.'
+          : 'Free shipping in India. Payment by Razorpay: UPI, cards or net banking.'}
+      </p>
     </form>
   )
 }

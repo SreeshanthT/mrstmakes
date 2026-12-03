@@ -37,9 +37,14 @@ def make_quote(size, **over):
 @override_settings(TURNSTILE_ALLOW_FAKE=True, TURNSTILE_SECRET="", PAYMENT_GATEWAY="fake", PAYMENT_ALLOW_FAKE=True,
                    PAYMENT_FAKE_FAIL=False)
 class OrderFixture(APITestCase):
+    """Online checkout (store_payment_mode razorpay, fake gateway); offline orders: test_offline_checkout."""
+
+    payment_mode = "razorpay"
+
     def setUp(self):
         cache.clear()
         Setting.objects.update_or_create(key="store_gst_pct", defaults={"value": "18"})
+        Setting.objects.update_or_create(key="store_payment_mode", defaults={"value": self.payment_mode})
         self.size = make_size()
         self.quote = make_quote(self.size)
 
@@ -80,7 +85,8 @@ class PlaceOrderTests(OrderFixture):
         self.assertEqual(res.data["prefill"], {"name": "Anu Thomas", "email": "anu@example.com",
                                                "contact": "9847012345"})
 
-    @override_settings(PAYMENT_GATEWAY="razorpay", RAZORPAY_KEY_ID="rzp_test_abc", RAZORPAY_KEY_SECRET="s")
+    @override_settings(PAYMENT_GATEWAY="razorpay", RAZORPAY_KEY_ID="rzp_test_abc", RAZORPAY_KEY_SECRET="s",
+                       RAZORPAY_WEBHOOK_SECRET="w")
     def test_the_razorpay_key_id_is_handed_to_the_checkout(self):
         from apps.sales.payments import GatewayOrder
         with mock.patch("apps.sales.payments.razorpay.RazorpayGateway.create_order",
