@@ -34,7 +34,7 @@ Set by the roles migration and by `manage.py create_roles` (which `--reset` puts
 | Owner | Everything. The owner's own login is a superuser; the group is for a second owner login |
 | Production Manager | The production module only: view, add and change products and their parts (P1.8); view lithophane sizes (P2.2; the Owner adds and changes them); view printers; view, add and change spools; view and plan batches, `run_printbatch`, `qc_printbatch`; view stock and lots, and parts stock (P1.8); view lithophane units and `reject_lithophane`. No orders, shipments, customers, channels, listings, settings, audit or costs |
 | Packing | View products, orders, shipments, stock and lots; `ship_salesorder`, `mark_return_shipment`, `restock_shipment` |
-| Support | View products, orders and shipments; view channels (for the order form); create orders, `confirm_salesorder`, `cancel_salesorder`; view, add and change customers; `mark_return_shipment`; view lithophane units, `upload_lithophane`, `approve_lithophane`; view stock and lots |
+| Support | View products, orders and shipments; view channels (for the order form); create orders, `confirm_salesorder`, `cancel_salesorder`, `record_payment_salesorder` (record a payment taken outside the app); view, add and change customers; `mark_return_shipment`; view lithophane units, `upload_lithophane`, `approve_lithophane`; view stock and lots |
 
 ## Managing users
 

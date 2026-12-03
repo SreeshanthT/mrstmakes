@@ -145,6 +145,7 @@ class OrderViewSet(
     perms_by_action = {
         **crud_perms("sales", "salesorder", read_only=True), "create": "sales.add_salesorder",
         "confirm": "sales.confirm_salesorder", "cancel": "sales.cancel_salesorder", "ship": "sales.ship_salesorder",
+        "record_payment": "sales.record_payment_salesorder",
     }
 
     def get_serializer_class(self):
@@ -185,6 +186,17 @@ class OrderViewSet(
     def cancel(self, request, pk=None):
         self.get_object()
         return self._detail(services.cancel_order(actor=request.user, order_id=pk))
+
+    @action(detail=True, methods=["post"], url_path="record-payment")
+    @idempotent
+    def record_payment(self, request, pk=None):
+        from .serializers import RecordPaymentSerializer
+
+        self.get_object()
+        data = RecordPaymentSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        order, _ = services.record_manual_payment(actor=request.user, order_id=pk, **data.validated_data)
+        return self._detail(order)
 
     @action(detail=True, methods=["post"])
     @idempotent

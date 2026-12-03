@@ -74,6 +74,21 @@ class SalesOrder(TimeStamped):
         REFUNDED = "refunded"
         COD = "cod"
 
+    class Method(models.TextChoices):
+        """How a paid order was paid: online, or recorded by staff after collecting it outside the app."""
+        NONE = "", "Not recorded"
+        RAZORPAY = "razorpay"
+        UPI = "upi"
+        BANK = "bank"
+        CASH = "cash"
+        OTHER = "other"
+
+    class Mode(models.TextChoices):
+        """How a website order is to be paid, fixed when it is placed (store_payment_mode at that moment)."""
+        NONE = "", "Not a website order"
+        OFFLINE = "offline"
+        RAZORPAY = "razorpay"
+
     order_no = models.CharField(max_length=30, unique=True)
     channel = models.ForeignKey(Channel, on_delete=models.PROTECT, related_name="orders")
     channel_order_ref = models.CharField(max_length=120)
@@ -89,12 +104,15 @@ class SalesOrder(TimeStamped):
     payment_ref = models.CharField(max_length=64, blank=True)
     payment_id = models.CharField(max_length=64, blank=True)
     paid_at = models.DateTimeField(null=True, blank=True)
+    payment_method = models.CharField(max_length=10, choices=Method.choices, default="", blank=True)
+    payment_mode = models.CharField(max_length=10, choices=Mode.choices, default="", blank=True)
     # the customer's link to the order status page; never the order number, which is guessable
     public_token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
 
     class Meta:
         permissions = [("confirm_salesorder", "Can confirm sales orders"), ("cancel_salesorder", "Can cancel sales orders"),
-                       ("ship_salesorder", "Can ship sales orders")]
+                       ("ship_salesorder", "Can ship sales orders"),
+                       ("record_payment_salesorder", "Can record a payment taken outside the app")]
         indexes = [models.Index(fields=["status", "placed_at"])]
         constraints = [
             models.UniqueConstraint(fields=["channel", "channel_order_ref"], name="order_unique_channel_ref"),
@@ -113,6 +131,12 @@ class SalesOrder(TimeStamped):
             ),
             models.UniqueConstraint(fields=["payment_ref"], condition=~models.Q(payment_ref=""),
                                     name="order_payment_ref_unique"),
+            models.CheckConstraint(
+                condition=models.Q(payment_method__in=["", "razorpay", "upi", "bank", "cash", "other"]),
+                name="order_payment_method_valid",
+            ),
+            models.CheckConstraint(condition=models.Q(payment_mode__in=["", "offline", "razorpay"]),
+                                   name="order_payment_mode_valid"),
         ]
 
     def __str__(self):

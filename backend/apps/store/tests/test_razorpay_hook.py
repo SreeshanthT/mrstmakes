@@ -84,6 +84,7 @@ class PaidTests(HookFixture):
         order = self.the_order()
         # made to order: confirmed, then in production at once
         self.assertEqual((order.payment_status, order.payment_id, order.status), ("paid", "pay_1", "in_production"))
+        self.assertEqual(order.payment_method, "razorpay")
         self.assertEqual(int(order.paid_at.timestamp()), PAID_TS)  # the payment's time, not the hook's
 
     def test_paid_at_falls_back_to_the_event_time(self):
