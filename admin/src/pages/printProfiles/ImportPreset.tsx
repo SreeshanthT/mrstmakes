@@ -40,13 +40,18 @@ export default function ImportPreset({ onDone, onCancel }: { onDone: () => void;
       try {
         const fresh = await api.get<SlicerImport>(`/slicer-profile-imports/${job.id}/`)
         if (stopped) return
+        setError(null)
         if (fresh.status === 'pending') timer.current = setTimeout(poll, POLL_MS)
         else {
           setJob(fresh)
           if (fresh.status === 'done') onDone()
         }
       } catch (err) {
-        if (!stopped) setError(err)
+        // a failed check is not a failed import: say so and keep checking (the worker may still finish)
+        if (!stopped) {
+          setError(err)
+          timer.current = setTimeout(poll, POLL_MS * 2)
+        }
       }
     }
     timer.current = setTimeout(poll, POLL_MS)
@@ -126,7 +131,11 @@ export default function ImportPreset({ onDone, onCancel }: { onDone: () => void;
         </div>
       </form>
       {waiting && <p role="status">Importing on the slicer worker…</p>}
-      {job?.status === 'failed' && <p className="field-error">The import failed: {job.failure_reason}</p>}
+      {job?.status === 'failed' && (
+        <p className="field-error" role="alert">
+          The import failed: {job.failure_reason}
+        </p>
+      )}
       {job?.status === 'done' && (
         <div role="status">
           <p>Imported as {job.name}.</p>

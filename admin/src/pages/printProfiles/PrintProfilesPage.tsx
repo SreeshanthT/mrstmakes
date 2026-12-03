@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useState } from 'react'
 import { api, formErrorMessage } from '../../api/client'
 import type { ProfileDefaults, ProfileFields, SlicerProfile } from '../../api/types'
 import { useUser } from '../../auth/AuthContext'
@@ -42,7 +42,7 @@ export default function PrintProfilesPage() {
   const mayChange = can(user, PERM.changeProfile)
   const { data, error, loading, reload } = useApiData(loadProfiles)
   const [editing, setEditing] = useState<Editing>(null)
-  const imported = useCallback(() => reload(), [reload])
+  const [defaultsSaved, setDefaultsSaved] = useState(false)
 
   const columns: Column<SlicerProfile>[] = [
     {
@@ -92,7 +92,7 @@ export default function PrintProfilesPage() {
         )}
       </PageHeader>
       <ErrorBanner message={error ? formErrorMessage(error) : null} onRetry={reload} />
-      {data && editing?.mode === 'import' && <ImportPreset onDone={imported} onCancel={() => setEditing(null)} />}
+      {data && editing?.mode === 'import' && <ImportPreset onDone={reload} onCancel={() => setEditing(null)} />}
       {data && (editing?.mode === 'add' || editing?.mode === 'edit') && (
         <ProfileForm
           key={editing.mode === 'edit' ? editing.profile.id : 'new'}
@@ -110,10 +110,17 @@ export default function PrintProfilesPage() {
           <>
             <Table caption="Print profiles" columns={columns} rows={data.profiles} rowKey={(p) => p.id} empty="No profiles yet." />
             <DefaultsPanel
+              // a reload with someone else's change starts the pickers over from the stored defaults
+              key={JSON.stringify(data.defaults)}
               defaults={data.defaults}
               profiles={data.profiles}
               mayChange={mayChange}
-              onSaved={reload}
+              saved={defaultsSaved}
+              onChange={() => setDefaultsSaved(false)}
+              onSaved={() => {
+                setDefaultsSaved(true)
+                reload()
+              }}
             />
           </>
         )

@@ -83,8 +83,14 @@ export default function ProfileForm({
   async function submit(event: FormEvent) {
     event.preventDefault()
     const { values: extra, bad } = parseAdvanced(advanced)
-    if (bad.length) {
-      setError(new ApiError(400, 'validation_error', '', { overrides: { _advanced: [`Write each as key = value: ${bad.join(', ')}`] } }))
+    // a common setting has its own input: typed in Advanced too, one of the two would be silently lost
+    const twice = Object.keys(extra).filter((key) => key in curated)
+    if (bad.length || twice.length) {
+      const problems = [
+        ...(bad.length ? [`Write each as key = value: ${bad.join(', ')}`] : []),
+        ...twice.map((key) => `Use the ${curated[key].label} field for ${key}.`),
+      ]
+      setError(new ApiError(400, 'validation_error', '', { overrides: { _advanced: problems } }))
       return
     }
     const chosen: Record<string, SlicerValue> = { ...extra }

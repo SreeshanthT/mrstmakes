@@ -21,11 +21,16 @@ export default function DefaultsPanel({
   defaults,
   profiles,
   mayChange,
+  saved,
+  onChange,
   onSaved,
 }: {
   defaults: ProfileDefaults
   profiles: SlicerProfile[]
   mayChange: boolean
+  /** the last save worked (kept by the page: this panel starts over after each reload) */
+  saved: boolean
+  onChange: () => void
   onSaved: () => void
 }) {
   const [values, setValues] = useState<Record<Key, string>>(
@@ -33,7 +38,6 @@ export default function DefaultsPanel({
   )
   const [error, setError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
-  const [saved, setSaved] = useState(false)
 
   const changed = ROWS.filter((r) => values[r.key] !== (defaults[r.key] === null ? '' : String(defaults[r.key])))
 
@@ -42,10 +46,8 @@ export default function DefaultsPanel({
     if (!changed.length) return
     setBusy(true)
     setError(null)
-    setSaved(false)
     try {
       await api.patch('/slicer-profiles/defaults/', Object.fromEntries(changed.map((r) => [r.key, values[r.key] ? Number(values[r.key]) : null])))
-      setSaved(true)
       onSaved()
     } catch (err) {
       setError(err)
@@ -69,7 +71,7 @@ export default function DefaultsPanel({
                   value={current}
                   disabled={!mayChange}
                   onChange={(e) => {
-                    setSaved(false)
+                    onChange()
                     setValues((v) => ({ ...v, [row.key]: e.target.value }))
                   }}
                 >

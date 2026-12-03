@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { ProfileDefaults, ProfileFields, SlicerImport, SlicerProfile } from '../../api/types'
 import { apiError, mockApi } from '../../test/api'
 import { OWNER, PRODUCTION, renderApp, SUPPORT } from '../../test/render'
-import { parseAdvanced } from './profileValues'
+import { advancedText, parseAdvanced } from './profileValues'
 
 const version = (number: number, overrides = {}) => ({
   id: number * 10, number, overrides, note: number === 1 ? 'Seeded' : 'stronger', created_by: 'owner',
@@ -83,6 +83,34 @@ describe('print profiles page', () => {
     await user.click(within(defaults).getByRole('button', { name: 'Save defaults' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true))
     expect(calls.find((c) => c.method === 'PATCH')!.body).toEqual({ lithophane_process_profile: 4 })
+    expect(await screen.findByText('Defaults saved.')).toBeInTheDocument()
+  })
+
+  it('shows a profile read-only to someone who may not change it', async () => {
+    const viewer = { ...PRODUCTION, permissions: PRODUCTION.permissions.filter((p) => !/(add|change)_slicerprofile/.test(p)) }
+    mockApi(routes(viewer))
+    const { user } = renderApp('/print-profiles', { token: 't' })
+    const row = within(await screen.findByRole('table')).getAllByText('Lithophane 0.12 mm')[0].closest('tr')!
+    expect(screen.queryByRole('button', { name: 'Add profile' })).not.toBeInTheDocument()
+    await user.click(within(row).getByRole('button', { name: /View/ }))
+    const form = screen.getByRole('region', { name: 'Edit profile Lithophane 0.12 mm' })
+    expect(within(form).queryByRole('button', { name: 'Save profile' })).not.toBeInTheDocument()
+    expect(within(form).getByLabelText('Wall loops')).toHaveAttribute('readonly')
+    expect(within(screen.getByRole('region', { name: 'Defaults' })).queryByRole('button', { name: 'Save defaults' }))
+      .not.toBeInTheDocument()
+  })
+
+  it('refuses a common setting typed in Advanced instead of losing one of the two', async () => {
+    const { calls } = mockApi(routes(OWNER))
+    const { user } = renderApp('/print-profiles', { token: 't' })
+    const row = within(await screen.findByRole('table')).getAllByText('Lithophane 0.12 mm')[0].closest('tr')!
+    await user.click(within(row).getByRole('button', { name: /Edit/ }))
+    const form = screen.getByRole('region', { name: 'Edit profile Lithophane 0.12 mm' })
+    await user.click(within(form).getByLabelText('Advanced'))
+    await user.paste('\nwall_loops = 5')
+    await user.click(within(form).getByRole('button', { name: 'Save profile' }))
+    expect(await within(form).findByText('Use the Wall loops field for wall_loops.')).toBeInTheDocument()
+    expect(calls.some((c) => c.method === 'PATCH')).toBe(false)
   })
 
   it('adds a profile with common and advanced settings', async () => {
@@ -159,6 +187,13 @@ describe('print profiles page', () => {
 })
 
 describe('advanced box', () => {
+  it('keeps multi-line G-code and odd text through a round trip', () => {
+    const overrides = { machine_start_gcode: 'G28\n;layer_num={layer_num}\nM104 S200', note: ' x ', speeds: ['70'] }
+    const text = advancedText(overrides, {})
+    expect(text.split('\n')).toHaveLength(3)
+    expect(parseAdvanced(text)).toEqual({ values: overrides, bad: [] })
+  })
+
   it('reads key = value lines, lists as JSON, and reports lines without a key', () => {
     expect(parseAdvanced('a = 1\n# note\n\nb = ["70", "80"]\nnonsense\n c = x = y ')).toEqual({
       values: { a: '1', b: ['70', '80'], c: 'x = y' },
