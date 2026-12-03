@@ -640,28 +640,77 @@ def apply_payment_event(payload: dict) -> str:
             return "second_payment"
         return "already_settled"  # payment.captured and order.paid both come for one payment
 
-    before = {"payment_status": order.payment_status, "payment_id": order.payment_id}
-    order.payment_status = SalesOrder.Payment.PAID
-    order.payment_id = payment_id
-    order.paid_at = _paid_at(payment, payload)
-    order.save(update_fields=["payment_status", "payment_id", "paid_at", "updated_at"])
-    audit.log(None, "update", "sales_salesorder", order.pk, before,
-              {"payment_status": order.payment_status, "payment_id": payment_id})
-
-    if order.status != SalesOrder.Status.CANCELLED and order.channel.code == WEBSITE_CHANNEL:
-        transaction.on_commit(lambda pk=order.pk: _queue_confirmation(pk))
+    _mark_paid(None, order, method=SalesOrder.Method.RAZORPAY, payment_id=payment_id,
+               paid_at=_paid_at(payment, payload))
     if order.status == SalesOrder.Status.CANCELLED:
         photo = _keep_quote_photo(order)
         alerts.error("Owner alert: order %s was paid (%s) after it was cancelled; refund it in Razorpay or "
                      "remake the order (%s)", order.order_no, payment_id, photo)
         return "paid_after_cancel"
+    return _after_payment(order)
+
+
+def _mark_paid(actor, order, *, method, payment_id, paid_at) -> None:
+    before = {"payment_status": order.payment_status, "payment_id": order.payment_id,
+              "payment_method": order.payment_method}
+    order.payment_status = SalesOrder.Payment.PAID
+    order.payment_id, order.payment_method, order.paid_at = payment_id, method, paid_at
+    order.save(update_fields=["payment_status", "payment_id", "payment_method", "paid_at", "updated_at"])
+    audit.log(actor, "update", "sales_salesorder", order.pk, before,
+              {"payment_status": order.payment_status, "payment_id": payment_id, "payment_method": method})
+
+
+def _after_payment(order, actor=None) -> str:
+    """What follows a payment of an order that is not cancelled, online or recorded by staff: the website
+    confirmation email after commit, then confirm_order (units for made-to-order items) in a savepoint, so a
+    failed confirm keeps the payment on record and tells the Owner."""
+    if order.channel.code == WEBSITE_CHANNEL:
+        transaction.on_commit(lambda pk=order.pk: _queue_confirmation(pk))
     if order.status != SalesOrder.Status.NEW:
         return "paid"
     try:
-        with transaction.atomic():  # savepoint: a failed confirm keeps the payment recorded
-            confirm_order(actor=None, order_id=order.pk)
+        with transaction.atomic():
+            confirm_order(actor=actor, order_id=order.pk)
     except Exception:  # noqa: BLE001 - whatever went wrong, the payment stays on record
-        alerts.exception("Owner alert: order %s is paid but could not be confirmed; confirm it by hand",
-                         order.order_no)
+        logging.getLogger("apps.core.alerts").exception(
+            "Owner alert: order %s is paid but could not be confirmed; confirm it by hand", order.order_no)
         return "paid_not_confirmed"
     return "confirmed"
+
+
+MANUAL_METHODS = ("upi", "bank", "cash", "other")
+# a payment taken a little before the order was entered by hand is normal; years before is a typo
+PAID_BEFORE_PLACED = datetime.timedelta(days=30)
+
+
+@transaction.atomic
+def record_manual_payment(*, actor, order_id, method, reference="", paid_at=None) -> tuple[SalesOrder, str]:
+    """Staff collected the money outside the app (WhatsApp/Instagram, UPI, bank, cash): mark the order paid
+    and continue exactly as after an online payment (confirm, units, confirmation email). Returns the order and
+    what happened ("confirmed", "paid" when it was already confirmed, "paid_not_confirmed")."""
+    order = _lock_order(order_id)
+    errors = {}
+    if method not in MANUAL_METHODS:
+        errors["method"] = [f"Must be one of: {', '.join(MANUAL_METHODS)}."]
+    reference = (reference or "").strip()
+    if method != "cash" and not reference:
+        errors["reference"] = ["Enter the UPI or bank reference (or what identifies the payment)."]
+    if len(reference) > 60:
+        errors["reference"] = ["At most 60 characters."]
+    paid_at = paid_at or timezone.now()
+    if paid_at > timezone.now() + datetime.timedelta(minutes=5):
+        errors["paid_at"] = ["The payment date cannot be in the future."]
+    elif paid_at < order.placed_at - PAID_BEFORE_PLACED:
+        errors["paid_at"] = ["The payment date is long before the order was placed; check the year."]
+    if errors:
+        raise DomainError("validation_error", "The payment details are not valid", errors, status_code=400)
+    if order.status == SalesOrder.Status.CANCELLED:
+        raise DomainError("order_cancelled", "This order is cancelled; remake it instead", {"status": order.status})
+    if order.payment_status != SalesOrder.Payment.PENDING:
+        raise DomainError("not_pending", f"This order is already {order.payment_status}",
+                          {"payment_status": order.payment_status})
+    if order.payment_ref:
+        raise DomainError("paid_online", "This order is paid online through Razorpay; its payment is recorded "
+                          "when Razorpay reports it", {"payment_ref": order.payment_ref})
+    _mark_paid(actor, order, method=method, payment_id=f"manual:{reference or method}"[:64], paid_at=paid_at)
+    return order, _after_payment(order, actor)

@@ -926,14 +926,25 @@ def store_order_status(public_token) -> dict:
             "total": order.total, "placed_at": order.placed_at}
 
 
+def _offline_unpaid_days() -> int:
+    from apps.core.services import DEFAULTS, get_setting, parse_setting
+
+    try:
+        return int(parse_setting("store_offline_unpaid_days", get_setting("store_offline_unpaid_days")))
+    except ValueError:
+        return int(DEFAULTS["store_offline_unpaid_days"])
+
+
 def cancel_unpaid_store_orders(now=None) -> dict:
-    """Nightly: a website order still new and unpaid UNPAID_HOURS after it was placed is cancelled. The quote
+    """Nightly: a website order still new and unpaid UNPAID_HOURS after it was placed (an offline one:
+    store_offline_unpaid_days, 0 = never) is cancelled. The quote
     of a cancelled website order that never got lithophane units (unpaid, or refunded before production) is
     let go: `expired`, with RELEASE_GRACE_DAYS more before the quote purge deletes its photo and files, so
     staff can still make a late-paid order. Each order has its own transaction; safe to run again."""
     import datetime
 
     from django.db import transaction
+    from django.db.models import Q
     from django.utils import timezone
 
     from apps.core import audit
@@ -944,9 +955,14 @@ def cancel_unpaid_store_orders(now=None) -> dict:
 
     now = now or timezone.now()
     P, St = SalesOrder.Payment, SalesOrder.Status
-    stale = list(SalesOrder.objects.filter(
-        channel__code=WEBSITE, status=St.NEW, payment_status=P.PENDING,
-        placed_at__lte=now - datetime.timedelta(hours=UNPAID_HOURS)).order_by("id").values_list("pk", flat=True))
+    # online orders get UNPAID_HOURS; offline ones (paid by hand) store_offline_unpaid_days, 0 = never
+    due = Q(placed_at__lte=now - datetime.timedelta(hours=UNPAID_HOURS)) & ~Q(payment_mode=SalesOrder.Mode.OFFLINE)
+    offline_days = _offline_unpaid_days()
+    if offline_days:
+        due |= Q(payment_mode=SalesOrder.Mode.OFFLINE,
+                 placed_at__lte=now - datetime.timedelta(days=offline_days))
+    stale = list(SalesOrder.objects.filter(due, channel__code=WEBSITE, status=St.NEW, payment_status=P.PENDING)
+                 .order_by("id").values_list("pk", flat=True))
     cancelled, failed = 0, []
     for order_id in stale:
         try:

@@ -4,6 +4,7 @@ from apps.catalog.models import Product
 from apps.core.permissions import can_see_costs
 
 from .models import Channel, ChannelListing, Customer, OrderItem, SalesOrder
+from .services import MANUAL_METHODS
 
 
 class ChannelSerializer(serializers.ModelSerializer):
@@ -127,10 +128,17 @@ class OrderSerializer(serializers.ModelSerializer):
         model = SalesOrder
         fields = [
             "id", "order_no", "channel", "channel_code", "channel_order_ref", "customer", "customer_name",
-            "status", "subtotal", "shipping_fee", "gst_amount", "total", "payment_status", "placed_at", "paid_at",
-            "created_at", "updated_at",
+            "status", "subtotal", "shipping_fee", "gst_amount", "total", "payment_status", "payment_mode",
+            "payment_method", "placed_at", "paid_at", "created_at", "updated_at",
         ]
         read_only_fields = fields
+
+
+class RecordPaymentSerializer(serializers.Serializer):
+    """POST /orders/{id}/record-payment/: a payment staff collected outside the app."""
+    method = serializers.ChoiceField(choices=MANUAL_METHODS)
+    reference = serializers.CharField(max_length=60, required=False, allow_blank=True, default="")
+    paid_at = serializers.DateTimeField(required=False, allow_null=True, default=None)
 
 
 class OrderDetailSerializer(OrderSerializer):
