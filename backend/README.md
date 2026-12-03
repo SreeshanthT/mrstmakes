@@ -11,7 +11,7 @@ python manage.py migrate
 python manage.py create_roles
 python manage.py createsuperuser                   # superuser counts as Owner
 python manage.py runserver
-python manage.py test --parallel auto        # one process per core; ~1.5 min instead of ~8
+python manage.py test --parallel auto        # one process per core; DJANGO_TEST_PROCESSES=1 for one by one
 ```
 
 SQLite is used unless `POSTGRES_DB` is set (also `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_HOST`, `POSTGRES_PORT`).
