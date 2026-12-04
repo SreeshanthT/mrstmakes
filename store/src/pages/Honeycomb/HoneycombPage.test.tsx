@@ -37,7 +37,12 @@ const ENGINE: EngineNumbers = {
   lattice_t: 2.5,
   frame_t: 6,
 }
-const orient = (spec: Spec, o: 'portrait' | 'landscape') => ({ ...spec, orient: o, outer_mm: spec.outer })
+/** An orientation with exactly the fields GET /store/honeycomb/options/ sends (services.orientations), no more:
+ * the fixture spec has extra keys, and a field the API left out once blanked the page in the real store. */
+const orient = (spec: Spec, o: 'portrait' | 'landscape') => ({
+  orient: o, outer_mm: spec.outer, panels: spec.panels, split: spec.split, origin: spec.origin,
+  art_poly: spec.art_poly, outer_poly: spec.outer_poly, art: spec.art, outer: spec.outer,
+})
 const SMALL: Frame = {
   id: 1, name: 'Small', shape: 'rect', addon_name: '', addon_price: '0.00', from_price: '1499.00',
   orientations: [orient(specOf('rect portrait detail 1'), 'portrait'), orient(specOf('rect landscape zoom and pan'), 'landscape')],
