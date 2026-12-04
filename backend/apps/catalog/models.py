@@ -15,6 +15,7 @@ class Product(TimeStamped):
         GADGET = "gadget"
         TOY = "toy"
         LITHOPHANE = "lithophane"
+        HONEYCOMB = "honeycomb"  # honeycomb wall art (apps.honeycomb), one unit per piece
 
     class Tracking(models.TextChoices):
         BATCH = "batch"
@@ -51,7 +52,7 @@ class Product(TimeStamped):
                 name="product_published_is_design",
             ),
             models.CheckConstraint(
-                condition=models.Q(category__in=["brain-toy", "decor", "gadget", "toy", "lithophane"]),
+                condition=models.Q(category__in=["brain-toy", "decor", "gadget", "toy", "lithophane", "honeycomb"]),
                 name="product_category_valid",
             ),
             models.CheckConstraint(

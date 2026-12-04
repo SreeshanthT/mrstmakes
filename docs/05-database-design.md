@@ -58,7 +58,7 @@ Every table also has `id`, `created_at` and `updated_at` (see conventions). Only
 |---|---|---|
 | sku | text, unique | Short code, for example `DSK-001` |
 | name | text | |
-| category | text | brain-toy, decor, gadget, toy, lithophane |
+| category | text | brain-toy, decor, gadget, toy, lithophane, honeycomb (P2.10: honeycomb wall art, unit-tracked) |
 | tracking_level | text | `batch` or `unit`; lithophane and custom items use `unit` |
 | base_price | numeric(12,2) | Default selling price before channel overrides |
 | stl_key | text | S3 key of the print file |
@@ -111,6 +111,21 @@ A product without parts is printed as a whole and counts as one part, qty 1, wit
 | part_id | FK | |
 | product_id | FK | Copied from the part, so the database can keep an alias unique per product |
 | alias | text | An object name from the sliced file that means this part, saved when a person resolves a run; unique per product, ignoring case |
+
+**frame_size** (P2.10, `honeycomb` app; #244): the honeycomb wall-art frames the store offers ([honeycomb.md](honeycomb.md)). Sizes are data, made inactive, never deleted.
+
+| Column | Type | Notes |
+|---|---|---|
+| name, shape | text | Name shown to customers (e.g. `Medium`); shape `rect`, `hexagon` or `circle`. Name unique per shape, ignoring case |
+| art_width_mm, art_height_mm | numeric(5,1) | The picture area inside the frame, entered as a portrait (landscape swaps them); 60–480 |
+| frame_width_mm | numeric(4,1) | Default 12; 9–30 (9 mm or more leaves room for the keyholes) |
+| allow_portrait, allow_landscape | bool | At least one; an equal-sided size is one piece (portrait only) |
+| addon_name, addon_price | text, numeric(10,2) | Optional extra added to every quote (e.g. a hanging kit). There is no fixed price: each piece is priced from its photo |
+| product_id | FK | A unit-tracked `honeycomb` product (checked when chosen) |
+| process_profile_id, filament_profile_id | FK, nullable | `slicer_profile` for this size instead of the honeycomb default; an active profile of that kind |
+| active, sort_order | bool, int | The store lists active sizes by `sort_order` |
+
+A size must fit the A1: printed shorter side at most 254 mm, longer side at most 508 mm (two panels above 254 mm). The check is the engine's `spec_problem`, and the API refuses with its reason. A migration seeds the `HONEYCOMB` product and the old app's six sizes: Small, Medium and Large rectangles; Medium hexagon; Medium circle; Medium oval. All have a 12 mm frame.
 
 **lithophane_size** (P2.2): the flat lithophane sizes the store offers. They are data, so a new size needs no code; made inactive, never deleted.
 
@@ -270,7 +285,7 @@ Slicing settings are named, versioned presets like Bambu Studio's, so print qual
 | created_by | FK, nullable | |
 | created_at | timestamptz | |
 
-An edit saves the next version (overrides always apply to the base preset, not to the previous version) and moves `current_id`; it is audited as an `update` of the profile. Quotes, design slices and lithophane units record the versions in `slice_profiles`, so an edit never changes a price already quoted or a print file already made. The migration seeds the presets used before (`Bambu Lab A1 0.4 nozzle`, `Lithophane 0.12 mm`, `PLA Basic`) as version 1 with no overrides, so lithophane prices did not change. **Which profiles slice what (#239):** a product type's defaults are system `setting` rows holding a profile id: `slicer_machine_profile` (one machine for now), `lithophane_process_profile`, `lithophane_filament_profile`, `honeycomb_process_profile`, `honeycomb_filament_profile`. They are read and changed through `/slicer-profiles/defaults/`, not the Settings page. A size's own `process_profile_id` / `filament_profile_id` wins over the default. A migration points the machine and lithophane defaults at the seeded profiles; the honeycomb ones stay empty until its profiles exist. A missing or inactive profile fails the slice with `slicer_profile_missing`, and a profile a default or a size uses cannot be made inactive (`profile_in_use`). Only the exact slice (the final price, design slices, test slices) follows the profiles. The instant estimate and the "from" prices come from the fitted `lithophane_*` settings ("Lithophane estimate" below), so after a profile change that moves grams or minutes, re-fit them (`calibrate_estimate`, #241). A quote already priced keeps its price and its recorded versions.
+An edit saves the next version (overrides always apply to the base preset, not to the previous version) and moves `current_id`; it is audited as an `update` of the profile. Quotes, design slices and lithophane units record the versions in `slice_profiles`, so an edit never changes a price already quoted or a print file already made. The migration seeds the presets used before (`Bambu Lab A1 0.4 nozzle`, `Lithophane 0.12 mm`, `PLA Basic`) as version 1 with no overrides, so lithophane prices did not change. **Which profiles slice what (#239):** a product type's defaults are system `setting` rows holding a profile id: `slicer_machine_profile` (one machine for now), `lithophane_process_profile`, `lithophane_filament_profile`, `honeycomb_process_profile`, `honeycomb_filament_profile`. They are read and changed through `/slicer-profiles/defaults/`, not the Settings page. A size's own `process_profile_id` / `filament_profile_id` wins over the default. A migration points the machine and lithophane defaults at the seeded profiles; the honeycomb ones stay empty until its profiles exist. A missing or inactive profile fails the slice with `slicer_profile_missing`, and a profile a default, a lithophane size or a honeycomb frame size uses cannot be made inactive (`profile_in_use`). Only the exact slice (the final price, design slices, test slices) follows the profiles. The instant estimate and the "from" prices come from the fitted `lithophane_*` settings ("Lithophane estimate" below), so after a profile change that moves grams or minutes, re-fit them (`calibrate_estimate`, #241). A quote already priced keeps its price and its recorded versions.
 
 **slicer_profile_import** (#238): a Bambu Studio user preset uploaded to become a profile.
 
