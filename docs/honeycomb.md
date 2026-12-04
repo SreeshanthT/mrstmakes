@@ -163,7 +163,9 @@ grams   = honeycomb_grams_lattice · lattice_mm2 · 2.5 / 1000 + honeycomb_grams
 minutes = honeycomb_minutes_a + honeycomb_minutes_b · grams + honeycomb_minutes_c · wall_mm
 ```
 
-These were fitted on 17 sliced builds: grams within 1.0 % on average (2.8 % at most), minutes within 5.8 % (13.4 % at most). `honeycomb_grams_frame` is a fitted factor for the whole 6 mm frame ring, not a density: `frame_mm2 · 3.5 mm` is only its scale. See `slicer/README.md` "Honeycomb". The estimate endpoint itself comes with P2.10 "Instant estimate" (#246).
+These were fitted on 17 sliced builds: grams within 1.0 % on average (2.8 % at most), minutes within 5.8 % (13.4 % at most). `honeycomb_grams_frame` is a fitted factor for the whole 6 mm frame ring, not a density: `frame_mm2 · 3.5 mm` is only its scale. See `slicer/README.md` "Honeycomb". **The estimate (#246):** `POST /store/honeycomb/estimate/` takes the browser's `lattice_mm2` and `wall_mm` for a frame and orientation. It adds the frame area from the frame's own spec and prices the grams and minutes with `quote_price`, add-on included, on the same channel, printer and rounding as lithophanes. Stats that cannot come from that frame are refused (`bad_estimate`). Like lithophanes, the price never goes below the frame's floor: the grams and minutes of its cheapest possible lattice, which is the background grid only at the coarsest detail. The store options are cached whole under the frames' versions and the store price fingerprint.
+
+**"From" price:** each frame in the store options carries the estimate for a reference portrait (`apps/honeycomb/reference/prepared.png`, the store's sample photo prepared once with rembg) at the default settings, the lowest over its orientations. It is cached per version of the frame and of the store's price inputs.
 
 ## Frame sizes
 

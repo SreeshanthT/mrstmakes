@@ -8,6 +8,7 @@ router.register("honeycomb/frame-sizes", views.FrameSizeViewSet, basename="honey
 
 urlpatterns = [
     path("store/honeycomb/options/", store_views.OptionsView.as_view(), name="store-honeycomb-options"),
+    path("store/honeycomb/estimate/", store_views.EstimateView.as_view(), name="store-honeycomb-estimate"),
     path("store/honeycomb/quotes/", store_views.QuoteCreateView.as_view(), name="store-honeycomb-quote-create"),
     path("store/honeycomb/quotes/<uuid:token>/", store_views.QuoteView.as_view(), name="store-honeycomb-quote"),
     path("store/honeycomb/quotes/<uuid:token>/submit/", store_views.QuoteSubmitView.as_view(),

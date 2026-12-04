@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import unicodedata
 from decimal import Decimal
+from pathlib import Path
 
 from django.db import IntegrityError, transaction
 from rest_framework.exceptions import NotFound
@@ -160,9 +161,29 @@ def _keep_hours() -> int:
     return int(getattr(settings, "HONEYCOMB_QUOTE_KEEP_HOURS", 48))
 
 
+OPTIONS_CACHE_SECONDS = 600
+
+
 def store_options() -> dict:
-    """The active frames with the drawing of each offered orientation, and the engine numbers the browser needs
-    to draw the same cells the print will have (docs/honeycomb.md). The "from" prices come with #246."""
+    """The active frames with a "from" price and the drawing of each offered orientation, and the engine numbers
+    the browser needs to draw the same cells the print will have (docs/honeycomb.md). Cached whole, under the
+    frames' versions and the store's price fingerprint, so any change shows at once."""
+    from django.core.cache import cache
+    from django.db.models import Count, Max
+
+    from apps.store.services import _fingerprint
+
+    agg = FrameSize.objects.aggregate(n=Count("pk"), at=Max("updated_at"))
+    fingerprint = _fingerprint()
+    key = f"honeycomb:options:{agg['n']}@{agg['at'].timestamp() if agg['at'] else 0}:{fingerprint}"
+    answer = cache.get(key)
+    if answer is None:
+        answer = _build_options(fingerprint)
+        cache.set(key, answer, OPTIONS_CACHE_SECONDS)
+    return answer
+
+
+def _build_options(fingerprint: str) -> dict:
     from apps.store.services import _turnaround_days
 
     frames = []
@@ -170,7 +191,9 @@ def store_options() -> dict:
         if problem(size):
             continue  # a size the printer cannot make is never offered
         frames.append({"id": size.pk, "name": size.name, "shape": size.shape, "addon_name": size.addon_name,
-                       "addon_price": size.addon_price, "orientations": orientations(size)})
+                       "addon_price": str(size.addon_price),
+                       "from_price": _money(from_price(size, fingerprint=fingerprint)),
+                       "orientations": orientations(size)})
     return {
         "frames": frames,
         "engine": {"detail_cell": {str(k): v for k, v in engine.DETAIL_CELL.items()}, "defaults": engine.DEFAULTS,
@@ -179,6 +202,10 @@ def store_options() -> dict:
                    "lattice_t": engine.LATTICE_T, "frame_t": engine.FRAME_T},
         "eta_days": _turnaround_days(), "currency": "INR",
     }
+
+
+def _money(value) -> str | None:
+    return None if value is None else str(value)
 
 
 def _quote_key(quote, name) -> str:
@@ -446,3 +473,127 @@ def purge_quotes(now=None) -> dict:
         logging.getLogger("apps.core.alerts").error(
             "Owner alert: %d expired honeycomb quote(s) could not be deleted: %s", len(failed), "; ".join(failed))
     return {"purged": purged, "failed": len(failed)}
+
+
+# ---- instant estimate (docs/honeycomb.md "Instant estimate"; docs/06 "POST /store/honeycomb/estimate/") ----------
+
+REFERENCE = Path(__file__).resolve().parent / "reference" / "prepared.png"  # the store sample, prepared once
+LATTICE_SHARE = (Decimal("0.10"), Decimal("1.05"))  # possible lattice area as a share of the art area
+WALL_PER_MM2 = Decimal("2")  # at most this much wall per mm2 of art (the finest detail gives about 1.05)
+WALL_SLACK = Decimal("0.5")  # the browser rounds wall_mm: an all-solid picture's wall is the outline, rounded
+
+
+def _setting(key) -> Decimal:
+    from apps.production.services import _rule_setting
+
+    return _rule_setting(key)
+
+
+def offered_frame(frame_id, orient) -> FrameSize:
+    size = FrameSize.objects.filter(pk=frame_id, active=True).first()
+    if size is None or orient not in size.orientations() or problem(size):
+        raise NotFound("This frame is not offered in that orientation.")
+    return size
+
+
+def grams_minutes(*, lattice_mm2: Decimal, frame_mm2: Decimal, wall_mm: Decimal) -> tuple[Decimal, int]:
+    """The fitted formula (#243): grams from the lattice and frame volumes, minutes from grams and wall."""
+    from decimal import ROUND_HALF_UP
+
+    lattice_cm3 = lattice_mm2 * Decimal(str(engine.LATTICE_T)) / 1000
+    frame_cm3 = frame_mm2 * Decimal(str(engine.FRAME_T - engine.LATTICE_T)) / 1000
+    grams = _setting("honeycomb_grams_lattice") * lattice_cm3 + _setting("honeycomb_grams_frame") * frame_cm3
+    minutes = (_setting("honeycomb_minutes_a") + _setting("honeycomb_minutes_b") * grams
+               + _setting("honeycomb_minutes_c") * wall_mm)
+    return (grams.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+            max(1, int(minutes.to_integral_value(rounding=ROUND_HALF_UP))))
+
+
+def checked_estimate(size: FrameSize, orient: str, *, lattice_mm2: Decimal, wall_mm: Decimal) -> dict:
+    """Grams, minutes and price from the browser's cell stats, which must be possible for this frame
+    (400 bad_estimate). The frame area is the server's own: it does not depend on the photo."""
+    from apps.sales.services import quote_price
+
+    spec = size.spec(orient)
+    art = Decimal(str(engine._area(spec["art_poly"])))
+    outline = Decimal(str(engine._perimeter(spec["outer_poly"])))
+    errors = {}
+    if not (LATTICE_SHARE[0] * art <= lattice_mm2 <= LATTICE_SHARE[1] * art):
+        errors["lattice_mm2"] = [f"Not possible for {size.name}."]
+    if not (outline - WALL_SLACK <= wall_mm <= outline + WALL_PER_MM2 * art):
+        errors["wall_mm"] = [f"Not possible for {size.name}."]
+    if errors:
+        raise DomainError("bad_estimate", "These figures do not fit this frame; reload the page and try again",
+                          errors, status_code=400)
+    frame_mm2 = Decimal(str(engine._area(spec["outer_poly"]))) - art
+    grams, minutes = grams_minutes(lattice_mm2=lattice_mm2, frame_mm2=frame_mm2, wall_mm=wall_mm)
+    # never below the least any picture can need (each figure on its own may pass the bounds in a pair no
+    # photo makes, and negative coefficients are allowed): the frame's floor, as lithophanes have
+    least = floor(size, orient, frame_mm2)
+    grams, minutes = max(grams, least["grams"]), max(minutes, least["minutes"])
+    price = quote_price(grams=grams, minutes=minutes, extras=size.addon_price)["suggested_price"]
+    return {"grams": grams, "minutes": minutes, "price": price}
+
+
+def floor(size: FrameSize, orient: str, frame_mm2: Decimal) -> dict:
+    """Grams and minutes of the cheapest lattice the frame can have: no subject at all (only the background
+    grid, its thinnest walls), coarsest detail. Cached per version of the frame."""
+    from django.core.cache import cache
+    from PIL import Image
+
+    key = f"honeycomb:floor:{size.pk}:{orient}:{size.updated_at.timestamp() if size.updated_at else 0}"
+    stats = cache.get(key)
+    if stats is None:
+        spec = size.spec(orient)
+        empty = Image.new("LA", (64, 64), (255, 0))  # white, and no subject anywhere
+        stats = engine.cell_stats(engine.make_cells(empty, engine.clean_settings({"detail": 1}), spec), spec)
+        cache.set(key, stats, 24 * 3600)
+    grams, minutes = grams_minutes(lattice_mm2=Decimal(str(stats["lattice_mm2"])), frame_mm2=frame_mm2,
+                                   wall_mm=Decimal(str(stats["wall_mm"])))
+    return {"grams": grams, "minutes": minutes}
+
+
+def estimate_price(*, frame_id, orient, lattice_mm2: Decimal, wall_mm: Decimal) -> dict:
+    from apps.store.services import _turnaround_days
+
+    size = offered_frame(frame_id, orient)
+    estimate = checked_estimate(size, orient, lattice_mm2=lattice_mm2, wall_mm=wall_mm)
+    return {"price": estimate["price"], "eta_days": _turnaround_days(), "currency": "INR"}
+
+
+def _reference_stats(size: FrameSize, orient: str) -> dict:
+    from PIL import Image
+
+    spec = size.spec(orient)
+    with Image.open(REFERENCE) as image:
+        cells = engine.make_cells(image.copy(), engine.clean_settings({}), spec)
+    return engine.cell_stats(cells, spec)
+
+
+def from_price(size: FrameSize, fingerprint: str | None = None) -> Decimal | None:
+    """The price of the reference portrait at the default settings, the lowest over the frame's orientations:
+    "from ₹X". Cached per version of the frame and of the store's price inputs; None while the store cannot price
+    (no pricing printer or Website channel, a bad setting) or anything else goes wrong for this one frame."""
+    import logging
+
+    from django.core.cache import cache
+
+    from apps.store.services import _fingerprint
+
+    fingerprint = fingerprint or _fingerprint()
+    key = f"honeycomb:from:{size.pk}:{size.updated_at.timestamp() if size.updated_at else 0}:{fingerprint}"
+    cached = cache.get(key)
+    if cached is not None:
+        return cached or None
+    try:
+        prices = []
+        for orient in size.orientations():
+            stats = _reference_stats(size, orient)
+            prices.append(checked_estimate(size, orient, lattice_mm2=Decimal(str(stats["lattice_mm2"])),
+                                           wall_mm=Decimal(str(stats["wall_mm"])))["price"])
+        price = min(prices) if prices else None
+    except Exception:  # noqa: BLE001 - one frame without a price must not take the whole list down
+        logging.getLogger(__name__).warning("No honeycomb from-price for frame %s", size.pk, exc_info=True)
+        price = None
+    cache.set(key, price or "", 24 * 3600)
+    return price
