@@ -10,7 +10,9 @@ import { canvasPng, loadPrepared } from '../../honeycomb/loadPrepared'
 import { rememberHoneycombQuote, savedHoneycombQuote } from '../../honeycomb/session'
 import { useApi } from '../../useApi'
 import CheckoutForm from '../Checkout/CheckoutForm'
+import './honeycomb.css'
 import PhotoUpload, { POLL_MS } from './PhotoUpload'
+import { Busy, Card, EmptyWall, HowItIsMade, ShapeIcon, Studio } from './Studio'
 
 const SHAPES: { shape: Frame['shape']; label: string }[] = [
   { shape: 'rect', label: 'Rectangle' },
@@ -32,8 +34,8 @@ const SLIDERS: { key: keyof Settings; label: string; step: number; text: (v: num
   { key: 'brightness', label: 'Brightness', step: 0.05, text: (v) => `Brightness ${v > 0 ? '+' : ''}${v.toFixed(2)}` },
   { key: 'contrast', label: 'Contrast', step: 0.05, text: (v) => `Contrast ${v.toFixed(2)}` },
   { key: 'zoom', label: 'Zoom', step: 0.05, text: (v) => `Zoom ${v.toFixed(2)} times` },
-  { key: 'panx', label: 'Move sideways', step: 0.05, text: (v) => `${Math.round(Math.abs(v) * 100)} % ${v < 0 ? 'left' : 'right'}` },
-  { key: 'pany', label: 'Move up or down', step: 0.05, text: (v) => `${Math.round(Math.abs(v) * 100)} % ${v < 0 ? 'up' : 'down'}` },
+  { key: 'panx', label: 'Sideways', step: 0.05, text: (v) => `${Math.round(Math.abs(v) * 100)} % ${v < 0 ? 'left' : 'right'}` },
+  { key: 'pany', label: 'Up or down', step: 0.05, text: (v) => `${Math.round(Math.abs(v) * 100)} % ${v < 0 ? 'up' : 'down'}` },
 ]
 
 /** Poll the quote while it is in `waiting`, riding out a few failed checks in a row; null if unmounted. */
@@ -64,6 +66,10 @@ export default function HoneycombPage() {
   const [opening, setOpening] = useState<'loading' | { problem: string } | null>(null)
   // a quote from before a reload: where it was (frame, settings, its price, an order not paid yet)
   const [resume, setResume] = useState<HcQuote | null>(null)
+  const [uploadBusy, setUploadBusy] = useState<string | null>(null)
+  const [designLocked, setDesignLocked] = useState(false)
+  // card 1 is drawn anew when the designer opens: the tick is kept here so it survives
+  const [consent, setConsent] = useState(false)
 
   useEffect(() => {
     const saved = savedHoneycombQuote()
@@ -73,6 +79,7 @@ export default function HoneycombPage() {
   }, [])
 
   async function open(quoteToken: string, url?: string, resuming = false) {
+    setUploadBusy(null) // card 1 is drawn again under the designer: its last word must not stay on the wall
     setToken(quoteToken)
     rememberHoneycombQuote(quoteToken)
     setOpening('loading')
@@ -109,49 +116,71 @@ export default function HoneycombPage() {
     setResume(null)
   }
 
+  const busy = uploadBusy ?? (opening === 'loading' ? 'Loading your picture…' : null)
+  const openingProblem = token && opening && opening !== 'loading' ? opening.problem : null
+
+  const uploadCard = openingProblem && token ? (
+    <Card n={1} title="Upload a photo">
+      <div className="hc-problem" role="alert">
+        <p>{openingProblem}</p>
+        <div className="hc-inline">
+          <button type="button" className="hc-btn hc-primary" onClick={() => void open(token)}>
+            Try again
+          </button>
+          <button type="button" className="hc-btn hc-ghost" onClick={startAgain}>
+            Use another photo
+          </button>
+        </div>
+      </div>
+    </Card>
+  ) : (
+    <PhotoUpload onReady={(t, url) => void open(t, url)} onBusy={setUploadBusy} hasPicture={!!prepared}
+      locked={designLocked} consent={consent} onConsent={setConsent} />
+  )
+
   return (
-    <>
-      <h1>Your portrait as honeycomb wall art</h1>
-      <p className="lead">
-        A black honeycomb lattice that draws your photo on a white wall. Upload a portrait, shape it, and see the
-        price before you order.
-      </p>
+    <div className="hc">
+      <section className="hc-hero">
+        <h1>Your portrait as honeycomb wall art</h1>
+        <p className="hc-lede">
+          Upload a photo and watch it turn into a black honeycomb lattice that hangs straight on your wall. Adjust it
+          until you love it, then see the exact price and order.
+        </p>
+      </section>
       {error ? (
-        <div className="banner" role="alert">
+        <div className="hc-problem" role="alert">
           <p>{errorMessage(error)}</p>
-          <button type="button" className="btn btn-secondary" onClick={reload}>
+          <button type="button" className="hc-btn" onClick={reload}>
             Try again
           </button>
         </div>
       ) : loading && !data ? (
-        <p role="status">Loading frames…</p>
+        <p role="status" className="hc-hint">Loading frames…</p>
       ) : data && data.frames.length === 0 ? (
-        <p>New frames are coming soon. Please check back.</p>
+        <p className="hc-lede">New frames are coming soon. Please check back.</p>
       ) : data && prepared && token ? (
         <Designer frames={data.frames} engine={data.engine} etaDays={data.eta_days} prepared={prepared} token={token}
-          resume={resume} onStartAgain={startAgain} />
-      ) : token && opening ? (
-        opening === 'loading' ? (
-          <p role="status">Loading your picture…</p>
-        ) : (
-          <div className="banner" role="alert">
-            <p>{opening.problem}</p>
-            <button type="button" className="btn btn-secondary" onClick={() => void open(token)}>
-              Try again
-            </button>
-            <button type="button" className="link-button" onClick={startAgain}>
-              Use another photo
-            </button>
-          </div>
-        )
-      ) : (
-        <PhotoUpload onReady={(t, url) => void open(t, url)} />
-      )}
-    </>
+          resume={resume} onStartAgain={startAgain} uploadCard={uploadCard} busy={busy}
+          onLockedChange={setDesignLocked} />
+      ) : data ? (
+        <Studio wall={<EmptyWall busy={busy} />}
+          hint="Shown on a white wall. Drag the picture to move your face in the frame.">
+          {uploadCard}
+          <Card n={2} title="Make it yours" disabled>
+            <p className="hc-meta">Choose a shape, size and orientation, and adjust the picture once your photo is in.</p>
+          </Card>
+          <Card n={3} title="Price and order" disabled>
+            <p className="hc-meta">See the price as you go, then the exact price before you order.</p>
+          </Card>
+        </Studio>
+      ) : null}
+      <HowItIsMade />
+    </div>
   )
 }
 
-function Designer({ frames, engine, etaDays, prepared, token, resume, onStartAgain }: {
+function Designer({ frames, engine, etaDays, prepared, token, resume, onStartAgain, uploadCard, busy,
+  onLockedChange }: {
   frames: Frame[]
   engine: EngineNumbers
   etaDays: number
@@ -160,6 +189,12 @@ function Designer({ frames, engine, etaDays, prepared, token, resume, onStartAga
   /** the quote as it was before a reload: its frame, settings and price come back */
   resume: HcQuote | null
   onStartAgain: () => void
+  /** card 1, drawn above this piece's steps */
+  uploadCard: React.ReactNode
+  /** what card 1 is doing (a new photo on its way), shown over the wall */
+  busy: string | null
+  /** pricing or ordered: card 1 must not take a new photo */
+  onLockedChange: (locked: boolean) => void
 }) {
   const shapes = SHAPES.filter((s) => frames.some((f) => f.shape === s.shape))
   const resumedFrame = resume?.frame ? frames.find((f) => f.id === resume.frame!.id) : undefined
@@ -198,6 +233,7 @@ function Designer({ frames, engine, etaDays, prepared, token, resume, onStartAga
   // an order placed for this piece: nothing may change it any more (the checkout shows Pay now)
   const ordered = price.state === 'priced' && price.quote.status === 'ordered'
   const locked = pricing || ordered
+  useEffect(() => onLockedChange(locked), [locked, onLockedChange])
 
   // a price being worked out when the page was reloaded: follow it
   useEffect(() => {
@@ -353,123 +389,146 @@ function Designer({ frames, engine, etaDays, prepared, token, resume, onStartAga
 
   const sizes = frames.filter((f) => f.shape === frame.shape)
   const [ow, oh] = spec.outer
+  const meta = `${Math.round(ow)} × ${Math.round(oh)} mm · ${stats.cells.toLocaleString('en-IN')} cells` +
+    (spec.panels === 2 ? ' · printed in two panels' : '')
   return (
-    <div className="honeycomb">
-      <div className="honeycomb-stage">
-        <canvas ref={canvas} className="honeycomb-canvas" aria-label="Preview of your honeycomb wall art"
-          onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={() => (drag.current = null)}
-          onPointerCancel={() => (drag.current = null)} />
-        <p className="muted">
-          {Math.round(ow)} × {Math.round(oh)} mm · {stats.cells.toLocaleString('en-IN')} cells
-          {spec.panels === 2 ? ' · printed in two panels, joined at the back' : ' · drag the picture to move it'}
-        </p>
-      </div>
-      <div className="honeycomb-controls">
+    <Studio
+      wall={
+        <>
+          <canvas ref={canvas} className="hc-canvas" aria-label="Preview of your honeycomb wall art"
+            onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={() => (drag.current = null)}
+            onPointerCancel={() => (drag.current = null)} />
+          <Busy text={busy} />
+        </>
+      }
+      hint={spec.panels === 2
+        ? 'Shown on a white wall. Printed in two panels, joined at the back. Drag the picture to move your face.'
+        : 'Shown on a white wall. Drag the picture to move your face in the frame.'}
+    >
+      {uploadCard}
+      <Card n={2} title="Make it yours">
         {shapes.length > 1 && (
-          <fieldset disabled={locked}>
-            <legend>Shape</legend>
-            {shapes.map((s) => (
-              <label key={s.shape} className="choice">
-                <input type="radio" name="shape" checked={frame.shape === s.shape} onChange={() => pickShape(s.shape)} />
-                {s.label}
-              </label>
+          <div className="hc-pick" role="radiogroup" aria-label="Frame shape">
+            {shapes.map((sh) => (
+              <button key={sh.shape} type="button" role="radio" className="hc-shp" disabled={locked}
+                aria-checked={frame.shape === sh.shape} onClick={() => pickShape(sh.shape)}>
+                <ShapeIcon shape={sh.shape} />
+                {sh.label}
+              </button>
             ))}
-          </fieldset>
+          </div>
         )}
-        <fieldset disabled={locked}>
-          <legend>Size</legend>
+        <div className="hc-sizes" role="radiogroup" aria-label="Size">
           {sizes.map((f) => {
             const o = f.orientations.find((x) => x.orient === settings.orient) ?? f.orientations[0]
             return (
-              <label key={f.id} className="choice">
-                <input type="radio" name="size" checked={f.id === frame.id} onChange={() => pickFrame(f)} />
-                {f.name} · {Math.round(o.outer_mm[0])} × {Math.round(o.outer_mm[1])} mm
-                {o.panels === 2 ? ' · 2 panels' : ''}
-                {f.from_price ? ` · from ${formatPrice(f.from_price)}` : ''}
-              </label>
+              <button key={f.id} type="button" role="radio" className="hc-size" disabled={locked}
+                aria-checked={f.id === frame.id} onClick={() => pickFrame(f)}
+                aria-label={`${f.name} · ${Math.round(o.outer_mm[0])} × ${Math.round(o.outer_mm[1])} mm` +
+                  (o.panels === 2 ? ' · 2 panels' : '') + (f.from_price ? ` · from ${formatPrice(f.from_price)}` : '')}>
+                <b>{f.name}</b>
+                <span>{Math.round(o.outer_mm[0])} × {Math.round(o.outer_mm[1])} mm</span>
+                {o.panels === 2 && <span>2 panels</span>}
+                {f.from_price && <em>from {formatPrice(f.from_price)}</em>}
+              </button>
             )
           })}
-        </fieldset>
+        </div>
         {frame.orientations.length > 1 && (
-          <fieldset disabled={locked}>
-            <legend>Orientation</legend>
+          <div className="hc-orient" role="radiogroup" aria-label="Orientation">
             {frame.orientations.map((o) => (
-              <label key={o.orient} className="choice">
-                <input type="radio" name="orient" checked={settings.orient === o.orient}
-                  onChange={() => set('orient', o.orient)} />
+              <button key={o.orient} type="button" role="radio" className="hc-ori" disabled={locked}
+                aria-checked={settings.orient === o.orient} onClick={() => set('orient', o.orient)}>
+                {o.orient === 'portrait' ? (
+                  <svg viewBox="0 0 20 24" aria-hidden="true"><rect x="2" y="2" width="16" height="20" rx="1.5" /></svg>
+                ) : (
+                  <svg viewBox="0 0 24 20" aria-hidden="true"><rect x="2" y="2" width="20" height="16" rx="1.5" /></svg>
+                )}
                 {o.orient === 'portrait' ? 'Portrait' : 'Landscape'}
-              </label>
+              </button>
             ))}
-          </fieldset>
+          </div>
         )}
-        <fieldset className="sliders" disabled={locked}>
-          <legend>The picture</legend>
-          {SLIDERS.map(({ key, label, step, text }) => {
-            const [low, high] = engine.limits[key] ?? [-1, 1]
-            const value = settings[key] as number
-            return (
-              <label key={key}>
-                {label}
-                <input type="range" min={low} max={high} step={step} value={value} aria-valuetext={text(value)}
-                  onChange={(e) => set(key, Number(e.target.value) as never)} />
-              </label>
-            )
-          })}
-          <button type="button" className="link-button"
+        {SLIDERS.map(({ key, label, step, text }) => {
+          const [low, high] = engine.limits[key] ?? [-1, 1]
+          const value = settings[key] as number
+          const id = `hc-${key}`
+          const input = (
+            <input id={id} type="range" min={low} max={high} step={step} value={value} aria-valuetext={text(value)}
+              disabled={locked} onChange={(e) => set(key, Number(e.target.value) as never)} />
+          )
+          return (
+            <div key={key} className="hc-row">
+              <label htmlFor={id}>{label}</label>
+              {key === 'detail' ? (
+                <div className="hc-rng"><span>Bolder</span>{input}<span>Finer</span></div>
+              ) : input}
+            </div>
+          )
+        })}
+        <div className="hc-inline">
+          <button type="button" className="hc-btn hc-ghost" disabled={locked}
             onClick={() => setSettings({ ...engine.defaults, orient: settings.orient })}>
-            Reset the picture
+            Reset adjustments
           </button>
-        </fieldset>
-        <section aria-label="Price" className="honeycomb-price" aria-live="polite">
+          <span className="hc-meta">{meta}</span>
+        </div>
+      </Card>
+      <Card n={3} title="Price and order">
+        <div className="hc-price" aria-live="polite">
           {estimate === null ? (
-            <p className="muted">Updating the price…</p>
+            <p className="hc-meta">Updating the price…</p>
           ) : 'price' in estimate ? (
             <p>
-              About <strong>{formatPrice(estimate.price)}</strong> · ready to ship in about {etaDays} days
+              About <strong>{formatPrice(estimate.price)}</strong>
+              <span className="hc-meta"> · ready to ship in about {etaDays} days</span>
             </p>
           ) : (
-            <p className="muted">{estimate.problem}</p>
+            <p className="hc-meta">{estimate.problem}</p>
           )}
-          {price.state === 'idle' && (
-            <button type="button" className="btn btn-primary" onClick={() => void finalPrice()}>
-              Get the final price
+        </div>
+        {price.state === 'idle' && (
+          <button type="button" className="hc-btn hc-primary hc-wide" onClick={() => void finalPrice()}>
+            Get the final price
+          </button>
+        )}
+        {pricing && (
+          <p role="status" className="hc-working">
+            <span className="hc-spin" aria-hidden="true" />
+            Working out the exact print time and filament… this takes a minute or two.
+          </p>
+        )}
+        {price.state === 'problem' && (
+          <>
+            <p className="hc-err" role="alert">
+              {price.message}
+            </p>
+            <button type="button" className="hc-btn hc-wide" onClick={() => void finalPrice()}>
+              Try again
             </button>
-          )}
-          {pricing && <p role="status">Working out the exact print time and filament… this takes a minute or two.</p>}
-          {price.state === 'problem' && (
-            <>
-              <p className="problem" role="alert">
-                {price.message}
-              </p>
-              <button type="button" className="btn btn-secondary" onClick={() => void finalPrice()}>
-                Try again
-              </button>
-            </>
-          )}
-          {price.state === 'priced' && price.quote.final_price && (
-            <div role="status">
-              <p>
-                Final price: <strong>{formatPrice(price.quote.final_price)}</strong>
-              </p>
-              {price.quote.needs_acceptance && !ordered ? (
-                <>
-                  <p className="muted">This is more than the estimate, because of the detail in your picture.</p>
-                  <button type="button" className="btn btn-primary" onClick={() => void accept()}>
-                    Accept {formatPrice(price.quote.final_price)}
-                  </button>
-                </>
-              ) : (
-                <CheckoutForm quoteToken={token} price={price.quote.final_price} productName="Honeycomb wall art"
-                  sizeName={`${frame.name} ${SHAPES.find((s) => s.shape === frame.shape)?.label.toLowerCase() ?? ''}`}
-                  onStartAgain={onStartAgain} clearSession={() => rememberHoneycombQuote(null)} />
-              )}
-            </div>
-          )}
-        </section>
-        <button type="button" className="link-button" onClick={onStartAgain} disabled={pricing}>
-          Use another photo
-        </button>
-      </div>
-    </div>
+          </>
+        )}
+        {price.state === 'priced' && price.quote.final_price && (
+          <div role="status" className="hc-final">
+            <p>
+              Final price: <strong>{formatPrice(price.quote.final_price)}</strong>
+            </p>
+            {price.quote.needs_acceptance && !ordered ? (
+              <>
+                <p className="hc-meta">This is more than the estimate, because of the detail in your picture.</p>
+                <button type="button" className="hc-btn hc-primary hc-wide" onClick={() => void accept()}>
+                  Accept {formatPrice(price.quote.final_price)}
+                </button>
+              </>
+            ) : (
+              <CheckoutForm quoteToken={token} price={price.quote.final_price} productName="Honeycomb wall art"
+                sizeName={`${frame.name} ${SHAPES.find((sh) => sh.shape === frame.shape)?.label.toLowerCase() ?? ''}`}
+                onStartAgain={onStartAgain} clearSession={() => rememberHoneycombQuote(null)} />
+            )}
+          </div>
+        )}
+        <p className="hc-fine">Nothing is printed until your order is paid. We message you on WhatsApp if anything needs a look.</p>
+      </Card>
+    </Studio>
   )
 }
