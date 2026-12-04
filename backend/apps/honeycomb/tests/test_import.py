@@ -9,7 +9,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from django.core.management import CommandError, call_command
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from apps.core import storage
@@ -79,14 +79,27 @@ class OldApp:
         shutil.rmtree(self.dir, ignore_errors=True)
 
 
-class ImportTests(TestCase):
+class OwnStorage(TestCase):
+    """Its own MEDIA_ROOT: parallel test processes each issue HC-0001, and the import clears that unit's folder."""
+
     def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        override = override_settings(MEDIA_ROOT=tmp.name, AWS_STORAGE_BUCKET="")
+        override.enable()
+        self.addCleanup(override.disable)
         self.old = OldApp()
         self.addCleanup(self.old.close)
 
+
+class ImportTests(OwnStorage):
+
     def run_import(self, *args):
         out = io.StringIO()
-        call_command("import_honeycomb", str(self.old.dir), *args, stdout=out)
+        try:
+            call_command("import_honeycomb", str(self.old.dir), *args, stdout=out)
+        except CommandError as exc:
+            raise CommandError(f"{exc}\n{out.getvalue()}") from exc  # the summary says why
         return out.getvalue()
 
     def test_every_status_maps_with_its_files_and_a_second_run_adds_nothing(self):
@@ -252,10 +265,7 @@ class ImportTests(TestCase):
             call_command("import_honeycomb", str(self.old.dir / "nowhere"), stdout=io.StringIO())
 
 
-class ImportedPhotoRetentionTests(TestCase):
-    def setUp(self):
-        self.old = OldApp()
-        self.addCleanup(self.old.close)
+class ImportedPhotoRetentionTests(OwnStorage):
 
     def test_a_delivered_import_is_purged_once_the_window_from_the_import_is_over(self):
         from apps.fulfilment.services import _retention_window
