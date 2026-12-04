@@ -88,5 +88,7 @@ export function errorMessage(error: unknown): string {
     if (error.status === 429) return 'Too many tries in a short time. Please wait a minute and try again.'
     return error.message
   }
+  // the store's own plain errors carry a sentence for the customer; browser errors (TypeError...) do not
+  if (error instanceof Error && error.constructor === Error && error.message) return error.message
   return 'Something went wrong. Please try again.'
 }

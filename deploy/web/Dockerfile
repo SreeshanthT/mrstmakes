@@ -23,4 +23,5 @@ COPY --from=admin /src/admin/dist /srv/admin
 COPY --from=store /src/store/dist /srv/store
 COPY website/ /srv/website
 COPY deploy/web/proxy_headers.inc /etc/nginx/conf.d/proxy_headers.inc
+COPY deploy/web/spa_cache.inc /etc/nginx/conf.d/spa_cache.inc
 COPY deploy/web/default.conf.template /etc/nginx/templates/default.conf.template

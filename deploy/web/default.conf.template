@@ -21,6 +21,8 @@ server {
     location /api/   { proxy_pass http://django; include /etc/nginx/conf.d/proxy_headers.inc; }
     location /media/ { proxy_pass http://django; include /etc/nginx/conf.d/proxy_headers.inc; }
     # Plain static files: /lithophane gets a 301 to /lithophane/, so its relative CSS and JS resolve.
+    # Their names carry no hash, so the browser checks for a newer copy each time (a 304 when unchanged).
+    location / { add_header Cache-Control "no-cache"; }
 }
 
 # --- Admin panel (staff) + Django admin ---
@@ -34,6 +36,7 @@ server {
     location /admin/ { proxy_pass http://django; include /etc/nginx/conf.d/proxy_headers.inc; }
     location /static/ { alias /srv/django-static/; }
     location / { try_files $uri /index.html; }
+    include /etc/nginx/conf.d/spa_cache.inc;
 }
 
 # --- Store (customers) ---
@@ -46,4 +49,5 @@ server {
     location /media/ { proxy_pass http://django; include /etc/nginx/conf.d/proxy_headers.inc; }
     # SPA fallback: /orders/..., /designs and /privacy are store routes, not files.
     location / { try_files $uri /index.html; }
+    include /etc/nginx/conf.d/spa_cache.inc;
 }

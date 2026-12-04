@@ -16,6 +16,14 @@ describe('store API client', () => {
     expect(errorMessage(err)).toBe('These figures do not fit this size')
   })
 
+  it("shows the store's own messages, but not a browser error's", () => {
+    expect(errorMessage(new Error('Online payment is not set up yet. Please contact us to order.')))
+      .toBe('Online payment is not set up yet. Please contact us to order.')
+    expect(errorMessage(new TypeError("Cannot read properties of undefined (reading 'x')")))
+      .toBe('Something went wrong. Please try again.')
+    expect(errorMessage(new Error(''))).toBe('Something went wrong. Please try again.')
+  })
+
   it('reports an unreachable shop plainly', async () => {
     vi.stubGlobal(
       'fetch',

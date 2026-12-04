@@ -122,7 +122,8 @@ docker compose exec api python manage.py create_bridge shop-pc   # token for the
 
 - Each address also serves the API at `/api/v1`. Run the printer bridge on the host with `api_url = "http://127.0.0.1:8081/api/v1"`.
 - The stack has its own database and file store (Docker volumes `pgdata` and `media`). It does not use `backend/db.sqlite3` or `backend/media/`.
-- `DJANGO_DEBUG=1` (the default) uses the fake payment gateway, the fake carrier and the fake Turnstile token, and prints emails to the log (`docker compose logs worker`). Change the ports and secrets in `.env`.
+- `DJANGO_DEBUG=1` (the default) uses the fake payment gateway, the fake carrier and the fake Turnstile token, and prints emails to the log (`docker compose logs worker`). Change the ports and secrets in `.env`. Leave `VITE_TURNSTILE_SITEKEY` and `TURNSTILE_SECRET` empty locally: the store then sends the development token, which only a `DEBUG` API with no secret accepts. To try the real widget, use Cloudflare's test keys (site key `1x00000000000000000000AA`, secret `1x0000000000000000000000000000000AA`) and rebuild `web`.
+- The site sends `Cache-Control: no-cache` on `index.html` and the website's files, so a rebuild shows at once; the hashed `/assets/` are cached for a year.
 - `migrate` runs at every start, before the API and the workers.
 - Honeycomb photos are prepared and built by the `honeycomb` service (`docker compose logs honeycomb`). It needs about 1 GB of RAM; without it, honeycomb quotes stay at "preparing".
 - `docker compose down` stops everything; `docker compose down -v` also deletes the data.
