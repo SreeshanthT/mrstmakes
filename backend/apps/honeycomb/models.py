@@ -1,4 +1,5 @@
-"""Honeycomb wall art (docs/honeycomb.md, docs/05 "frame_size")."""
+"""Honeycomb wall art (docs/honeycomb.md, docs/05 "frame_size", "honeycomb_quote")."""
+import uuid
 from decimal import Decimal
 
 from django.db import models
@@ -66,3 +67,59 @@ class FrameSize(TimeStamped):
 
     def __str__(self):
         return f"{self.name} ({self.get_shape_display().lower()})"
+
+
+class HoneycombQuote(TimeStamped):
+    """One customer's honeycomb piece from photo upload to order (docs/05 "honeycomb_quote"). `token` is the only
+    id a customer ever sees. A quote never ordered is purged with every file made from the photo once it expires
+    (HONEYCOMB_QUOTE_KEEP_HOURS); an ordered quote's files belong to its unit."""
+
+    class Status(models.TextChoices):
+        AWAITING_UPLOAD = "awaiting_upload"
+        PREPARING = "preparing"  # the person is cut out on the honeycomb worker
+        READY = "ready"  # the prepared image is there: the customer designs the piece
+        PRICING = "pricing"  # the parts are built and sliced for the exact price (#247)
+        PRICED = "priced"
+        ORDERED = "ordered"
+        FAILED = "failed"
+        EXPIRED = "expired"
+
+    token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.AWAITING_UPLOAD)
+    consent_at = models.DateTimeField(null=True, blank=True)  # the customer agreed to us using the photo
+    # storage keys: never returned, links only
+    photo_key = models.CharField(max_length=300, blank=True)
+    prepared_key = models.CharField(max_length=300, blank=True)  # LA PNG: tone and subject mask
+    client_preview_key = models.CharField(max_length=300, blank=True)  # the canvas the customer saw (#247)
+    stl_zip_key = models.CharField(max_length=300, blank=True)
+    sliced_keys = models.JSONField(default=dict, blank=True)  # {part file name: sliced .3mf key}
+    # the piece as priced: frame, its spec snapshot, the cleaned settings (#246, #247)
+    frame = models.ForeignKey(FrameSize, null=True, blank=True, on_delete=models.PROTECT, related_name="quotes")
+    frame_spec = models.JSONField(default=dict, blank=True)
+    settings = models.JSONField(default=dict, blank=True)
+    est_grams = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    est_minutes = models.PositiveIntegerField(null=True, blank=True)
+    est_price = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    final_grams = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    final_minutes = models.PositiveIntegerField(null=True, blank=True)
+    final_price = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    price_accepted_at = models.DateTimeField(null=True, blank=True)
+    slice_profiles = models.JSONField(default=dict, blank=True)
+    failure_reason = models.CharField(max_length=500, blank=True)  # for staff and logs only
+    prepare_started_at = models.DateTimeField(null=True, blank=True)  # the worker began (not just queued)
+    expires_at = models.DateTimeField()
+
+    class Meta:
+        indexes = [models.Index(fields=["status", "expires_at"], name="hc_quote_status_expiry")]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(status__in=["awaiting_upload", "preparing", "ready", "pricing", "priced",
+                                               "ordered", "failed", "expired"]),
+                name="hc_quote_status_valid"),
+            models.CheckConstraint(
+                condition=~models.Q(status="priced") | models.Q(final_price__isnull=False),
+                name="hc_quote_priced_has_price"),
+        ]
+
+    def __str__(self):
+        return f"Honeycomb quote {self.token} ({self.status})"
