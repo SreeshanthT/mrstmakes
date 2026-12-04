@@ -125,3 +125,45 @@ class HoneycombQuote(TimeStamped):
 
     def __str__(self):
         return f"Honeycomb quote {self.token} ({self.status})"
+
+
+class HoneycombUnit(TimeStamped):
+    """One honeycomb piece to print (docs/05 "honeycomb_unit"): its own copies of the photo, previews and print
+    files under honeycomb/<unit_code>/, so each follows one retention rule. A web unit is `built` at once (it takes
+    over its quote's parts and sliced files); without print files it waits for a build."""
+
+    class Status(models.TextChoices):
+        AWAITING_BUILD = "awaiting_build"
+        BUILT = "built"
+        PRINTING = "printing"
+        DONE = "done"
+        CANCELLED = "cancelled"
+
+    order_item = models.ForeignKey("sales.OrderItem", on_delete=models.PROTECT, related_name="honeycomb_units")
+    unit_code = models.CharField(max_length=20, unique=True)
+    quote = models.ForeignKey(HoneycombQuote, null=True, blank=True, on_delete=models.SET_NULL, related_name="units")
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.AWAITING_BUILD)
+    frame_spec = models.JSONField(default=dict, blank=True)
+    settings = models.JSONField(default=dict, blank=True)
+    build_stats = models.JSONField(default=dict, blank=True)
+    slice_profiles = models.JSONField(default=dict, blank=True)
+    consent_at = models.DateTimeField(null=True, blank=True)
+    # storage keys: never returned, links only
+    photo_key = models.CharField(max_length=300, blank=True)
+    prepared_key = models.CharField(max_length=300, blank=True)
+    client_preview_key = models.CharField(max_length=300, blank=True)
+    final_preview_key = models.CharField(max_length=300, blank=True)
+    stl_zip_key = models.CharField(max_length=300, blank=True)
+    sliced_keys = models.JSONField(default=dict, blank=True)
+    photo_deleted_at = models.DateTimeField(null=True, blank=True)
+    legacy_number = models.CharField(max_length=30, null=True, blank=True, unique=True)  # the old app's HC-… (#252)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(status__in=["awaiting_build", "built", "printing", "done", "cancelled"]),
+                name="hc_unit_status_valid"),
+        ]
+
+    def __str__(self):
+        return self.unit_code

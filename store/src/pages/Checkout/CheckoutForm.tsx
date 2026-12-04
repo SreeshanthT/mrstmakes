@@ -52,10 +52,15 @@ function serverErrors(err: ApiError): CheckoutErrors {
  * Razorpay's payment window. Paying goes to the order's status page, which waits for Razorpay's word to the
  * shop. Closing the window keeps the order: Pay now opens it again.
  */
-export default function CheckoutForm({ quoteToken, price, sizeName, onStartAgain, design = null }: {
+export default function CheckoutForm({ quoteToken, price, sizeName, onStartAgain, design = null,
+  productName = 'Lithophane', clearSession = () => saveQuote(null) }: {
   quoteToken: string
   price: string
   sizeName: string
+  /** what the payment window, the consent and the WhatsApp text call it: a lithophane or a honeycomb piece */
+  productName?: string
+  /** forget the quote being followed in this tab, once it is ordered (each product keeps its own) */
+  clearSession?: () => void
   onStartAgain?: () => void
   /** a ready-made design: there is no photo of theirs, so the consent is to the terms only */
   design?: string | null
@@ -96,7 +101,7 @@ export default function CheckoutForm({ quoteToken, price, sizeName, onStartAgain
   async function openPayment(checkout: Checkout) {
     if (checkout.payment_mode === 'offline') {
       // paid outside the app: the order page says how
-      saveQuote(null)
+      clearSession()
       savePlaced(null)
       goTo(`/orders/${checkout.public_token}`)
       return
@@ -104,16 +109,16 @@ export default function CheckoutForm({ quoteToken, price, sizeName, onStartAgain
     if (!checkout.key_id) {
       if (import.meta.env.DEV) {
         // the development gateway takes no money: there is no window to open
-        saveQuote(null)
+        clearSession()
         goTo(`/orders/${checkout.public_token}`)
         return
       }
       throw new Error('Online payment is not set up yet. Please contact us to order.')
     }
     setStep('paying')
-    const outcome = await pay(checkout, `Lithophane ${sizeName}`)
+    const outcome = await pay(checkout, `${productName} ${sizeName}`)
     if (outcome === 'paid') {
-      saveQuote(null)
+      clearSession()
       savePlaced(null)
       goTo(`/orders/${checkout.public_token}`)
       return
@@ -157,7 +162,7 @@ export default function CheckoutForm({ quoteToken, price, sizeName, onStartAgain
       if (err instanceof ApiError && err.code === 'already_paid') {
         const token = (err.fields as { public_token?: string }).public_token
         if (token) {
-          saveQuote(null)
+          clearSession()
           savePlaced(null)
           goTo(`/orders/${token}`)
           return
@@ -183,7 +188,7 @@ export default function CheckoutForm({ quoteToken, price, sizeName, onStartAgain
       setStep('checking')
       const now = await orders.get(placed.public_token)
       if (now.payment_status !== 'pending') {
-        saveQuote(null)
+        clearSession()
         savePlaced(null)
         goTo(`/orders/${placed.public_token}`)
         return
@@ -276,7 +281,7 @@ export default function CheckoutForm({ quoteToken, price, sizeName, onStartAgain
           </span>
         ) : (
           <span>
-            You may use my photo to make this lithophane. It is deleted after delivery and the return window
+            You may use my photo to make this {productName.toLowerCase()}. It is deleted after delivery and the return window
             (<a href="/privacy" target="_blank" rel="noopener">privacy note</a>).
           </span>
         )}
@@ -294,7 +299,7 @@ export default function CheckoutForm({ quoteToken, price, sizeName, onStartAgain
       {problem && <p className="problem" role="alert">{problem}</p>}
       {startAgain}
       {contactUs && number && (
-        <a className="btn btn-secondary" href={`https://wa.me/${number}?text=${encodeURIComponent(`Lithophane order, quote ${quoteToken}`)}`}>
+        <a className="btn btn-secondary" href={`https://wa.me/${number}?text=${encodeURIComponent(`${productName} order, quote ${quoteToken}`)}`}>
           Message us on WhatsApp
         </a>
       )}

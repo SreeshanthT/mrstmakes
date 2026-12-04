@@ -7,8 +7,9 @@ import {
   cellStats, draw, makeCells, panBy, type EngineNumbers, type Prepared, type Settings, type Spec,
 } from '../../honeycomb/cells'
 import { canvasPng, loadPrepared } from '../../honeycomb/loadPrepared'
-import { rememberHoneycombQuote } from '../../honeycomb/session'
+import { rememberHoneycombQuote, savedHoneycombQuote } from '../../honeycomb/session'
 import { useApi } from '../../useApi'
+import CheckoutForm from '../Checkout/CheckoutForm'
 import PhotoUpload, { POLL_MS } from './PhotoUpload'
 
 const SHAPES: { shape: Frame['shape']; label: string }[] = [
@@ -61,18 +62,40 @@ export default function HoneycombPage() {
   const [token, setToken] = useState<string | null>(null)
   const [prepared, setPrepared] = useState<Prepared | null>(null)
   const [opening, setOpening] = useState<'loading' | { problem: string } | null>(null)
+  // a quote from before a reload: where it was (frame, settings, its price, an order not paid yet)
+  const [resume, setResume] = useState<HcQuote | null>(null)
 
-  async function open(quoteToken: string, url?: string) {
+  useEffect(() => {
+    const saved = savedHoneycombQuote()
+    if (saved) void open(saved, undefined, true)
+    // only once, on arrival
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  async function open(quoteToken: string, url?: string, resuming = false) {
     setToken(quoteToken)
     rememberHoneycombQuote(quoteToken)
     setOpening('loading')
     try {
-      // a retry asks for a fresh link: the first one lasts only minutes
-      const link = url ?? (await honeycomb.get(quoteToken)).prepared_url
+      // a retry or a reload asks for a fresh link: the first one lasts only minutes
+      let link = url
+      if (!link) {
+        const quote = await honeycomb.get(quoteToken)
+        if (resuming && !quote.prepared_url) { // paid, expired or gone: start afresh, quietly
+          startAgain()
+          return
+        }
+        link = quote.prepared_url ?? undefined
+        setResume(quote)
+      }
       if (!link) throw new Error('This photo is no longer available. Please upload it again.')
       setPrepared(await loadPrepared(link))
       setOpening(null)
     } catch (err) {
+      if (resuming && err instanceof ApiError && err.status === 404) {
+        startAgain()
+        return
+      }
       // loadPrepared's own errors are already plain sentences
       setOpening({ problem: err instanceof Error && !(err instanceof ApiError) ? err.message : errorMessage(err) })
     }
@@ -83,6 +106,7 @@ export default function HoneycombPage() {
     setPrepared(null)
     setToken(null)
     setOpening(null)
+    setResume(null)
   }
 
   return (
@@ -105,7 +129,7 @@ export default function HoneycombPage() {
         <p>New frames are coming soon. Please check back.</p>
       ) : data && prepared && token ? (
         <Designer frames={data.frames} engine={data.engine} etaDays={data.eta_days} prepared={prepared} token={token}
-          onStartAgain={startAgain} />
+          resume={resume} onStartAgain={startAgain} />
       ) : token && opening ? (
         opening === 'loading' ? (
           <p role="status">Loading your picture…</p>
@@ -127,24 +151,32 @@ export default function HoneycombPage() {
   )
 }
 
-function Designer({ frames, engine, etaDays, prepared, token, onStartAgain }: {
+function Designer({ frames, engine, etaDays, prepared, token, resume, onStartAgain }: {
   frames: Frame[]
   engine: EngineNumbers
   etaDays: number
   prepared: Prepared
   token: string
+  /** the quote as it was before a reload: its frame, settings and price come back */
+  resume: HcQuote | null
   onStartAgain: () => void
 }) {
   const shapes = SHAPES.filter((s) => frames.some((f) => f.shape === s.shape))
-  const [frameId, setFrameId] = useState(frames[0].id)
+  const resumedFrame = resume?.frame ? frames.find((f) => f.id === resume.frame!.id) : undefined
+  const [frameId, setFrameId] = useState((resumedFrame ?? frames[0]).id)
   const frame = frames.find((f) => f.id === frameId) ?? frames[0]
-  const [settings, setSettings] = useState<Settings>({ ...engine.defaults, orient: frame.orientations[0].orient })
+  const [settings, setSettings] = useState<Settings>(() => resumedFrame && resume?.settings
+    ? { ...engine.defaults, ...resume.settings }
+    : { ...engine.defaults, orient: frame.orientations[0].orient })
   const orientation = frame.orientations.find((o) => o.orient === settings.orient) ?? frame.orientations[0]
   const spec: Spec = orientation
   const cells = useMemo(() => makeCells(prepared, settings, engine, spec), [prepared, settings, engine, spec])
   const stats = useMemo(() => cellStats(cells, spec), [cells, spec])
   const [estimate, setEstimate] = useState<{ price: string } | { problem: string } | null>(null)
-  const [price, setPrice] = useState<Price>({ state: 'idle' })
+  const [price, setPrice] = useState<Price>(() =>
+    resumedFrame && resume && (resume.status === 'priced' || resume.status === 'ordered') && resume.final_price
+      ? { state: 'priced', quote: resume }
+      : { state: 'idle' })
   const [width, setWidth] = useState(0)
   const canvas = useRef<HTMLCanvasElement>(null)
   const drag = useRef<{ x: number; y: number; panx: number; pany: number } | null>(null)
@@ -162,7 +194,17 @@ function Designer({ frames, engine, etaDays, prepared, token, onStartAgain }: {
   const pieceKey = `${frame.id}|${JSON.stringify(settings)}`
   const currentKey = useRef(pieceKey)
   currentKey.current = pieceKey
-  const pricedKey = useRef<string | null>(null)
+  const pricedKey = useRef<string | null>(price.state === 'priced' ? pieceKey : null)
+  // an order placed for this piece: nothing may change it any more (the checkout shows Pay now)
+  const ordered = price.state === 'priced' && price.quote.status === 'ordered'
+  const locked = pricing || ordered
+
+  // a price being worked out when the page was reloaded: follow it
+  useEffect(() => {
+    if (resumedFrame && resume?.status === 'pricing') void finalPrice()
+    // only once, on arrival
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   useEffect(() => {
     if (pricedKey.current && pricedKey.current !== pieceKey) {
       pricedKey.current = null
@@ -240,14 +282,14 @@ function Designer({ frames, engine, etaDays, prepared, token, onStartAgain }: {
   }
 
   function onPointerDown(e: React.PointerEvent<HTMLCanvasElement>) {
-    if (pricing) return
+    if (locked) return
     drag.current = { x: e.clientX, y: e.clientY, panx: settings.panx, pany: settings.pany }
     e.currentTarget.setPointerCapture?.(e.pointerId)
   }
 
   function onPointerMove(e: React.PointerEvent<HTMLCanvasElement>) {
     const start = drag.current
-    if (!start || pricing) return
+    if (!start || locked) return
     const rect = e.currentTarget.getBoundingClientRect()
     const mmX = spec.outer[0] / (rect.width || 1)
     const mmY = spec.outer[1] / (rect.height || 1)
@@ -324,7 +366,7 @@ function Designer({ frames, engine, etaDays, prepared, token, onStartAgain }: {
       </div>
       <div className="honeycomb-controls">
         {shapes.length > 1 && (
-          <fieldset disabled={pricing}>
+          <fieldset disabled={locked}>
             <legend>Shape</legend>
             {shapes.map((s) => (
               <label key={s.shape} className="choice">
@@ -334,7 +376,7 @@ function Designer({ frames, engine, etaDays, prepared, token, onStartAgain }: {
             ))}
           </fieldset>
         )}
-        <fieldset disabled={pricing}>
+        <fieldset disabled={locked}>
           <legend>Size</legend>
           {sizes.map((f) => {
             const o = f.orientations.find((x) => x.orient === settings.orient) ?? f.orientations[0]
@@ -349,7 +391,7 @@ function Designer({ frames, engine, etaDays, prepared, token, onStartAgain }: {
           })}
         </fieldset>
         {frame.orientations.length > 1 && (
-          <fieldset disabled={pricing}>
+          <fieldset disabled={locked}>
             <legend>Orientation</legend>
             {frame.orientations.map((o) => (
               <label key={o.orient} className="choice">
@@ -360,7 +402,7 @@ function Designer({ frames, engine, etaDays, prepared, token, onStartAgain }: {
             ))}
           </fieldset>
         )}
-        <fieldset className="sliders" disabled={pricing}>
+        <fieldset className="sliders" disabled={locked}>
           <legend>The picture</legend>
           {SLIDERS.map(({ key, label, step, text }) => {
             const [low, high] = engine.limits[key] ?? [-1, 1]
@@ -409,7 +451,7 @@ function Designer({ frames, engine, etaDays, prepared, token, onStartAgain }: {
               <p>
                 Final price: <strong>{formatPrice(price.quote.final_price)}</strong>
               </p>
-              {price.quote.needs_acceptance ? (
+              {price.quote.needs_acceptance && !ordered ? (
                 <>
                   <p className="muted">This is more than the estimate, because of the detail in your picture.</p>
                   <button type="button" className="btn btn-primary" onClick={() => void accept()}>
@@ -417,7 +459,9 @@ function Designer({ frames, engine, etaDays, prepared, token, onStartAgain }: {
                   </button>
                 </>
               ) : (
-                <p className="muted">Ordering opens soon: your design is saved in this tab.</p>
+                <CheckoutForm quoteToken={token} price={price.quote.final_price} productName="Honeycomb wall art"
+                  sizeName={`${frame.name} ${SHAPES.find((s) => s.shape === frame.shape)?.label.toLowerCase() ?? ''}`}
+                  onStartAgain={onStartAgain} clearSession={() => rememberHoneycombQuote(null)} />
               )}
             </div>
           )}

@@ -255,6 +255,7 @@ def create_quote(*, photo_content_type: str):
 
 
 def _content_type(key) -> str:
+    """By the key's extension (or a bare extension)."""
     ext = key.rsplit(".", 1)[-1]
     return next((t for t, e in UPLOAD_TYPES.items() if e == ext), "application/octet-stream")
 
@@ -447,7 +448,8 @@ def read_quote(token) -> dict:
 
     quote = refresh_quote(token)
     S = HoneycombQuote.Status
-    show = quote.status in (S.READY, S.PRICING, S.PRICED) and quote.prepared_key
+    # an ordered quote keeps its files until it is paid (the unit takes them over then): a reload can resume it
+    show = quote.status in (S.READY, S.PRICING, S.PRICED, S.ORDERED) and quote.prepared_key
     message = ""
     if quote.status == S.FAILED:
         message = OUR_FAULT_MESSAGE if quote.failure_reason.startswith("[ours]") else FAILED_MESSAGE
@@ -931,3 +933,147 @@ def last_test(size: FrameSize) -> dict | None:
               "zip_url": storage.download_url(quote.stl_zip_key, 300) if quote.stl_zip_key else None,
               "failure_reason": quote.failure_reason.removeprefix(PRICE_FAILED), "created_at": quote.created_at}
     return answer
+
+
+# ---- units: a paid honeycomb item becomes pieces to print (docs/05 "honeycomb_unit"; #249) -----------------------
+
+UNIT_PREFIX = "HC-"
+
+
+def next_unit_code() -> str:
+    """HC-0001 and up: one more than the highest code so far (re-read on every retry, so no gaps)."""
+    from django.db.models import IntegerField, Max
+    from django.db.models.functions import Cast, Substr
+
+    from .models import HoneycombUnit
+
+    highest = (HoneycombUnit.objects.filter(unit_code__regex=r"^HC-[0-9]+$")
+               .annotate(n=Cast(Substr("unit_code", len(UNIT_PREFIX) + 1), IntegerField()))
+               .aggregate(m=Max("n"))["m"])
+    return f"{UNIT_PREFIX}{(highest or 0) + 1:04d}"
+
+
+def _unit_copy(unit, name: str, key: str, content_type: str) -> str:
+    from apps.core import storage
+
+    return storage.put_bytes(f"honeycomb/{unit.unit_code}/{name}", storage.read_bytes(key), content_type)
+
+
+@transaction.atomic
+def create_units(*, actor, order_item, retries=5) -> list:
+    """One unit per qty. A web item's unit (`honeycomb_quote` set) gets its own copies of the photo, the prepared
+    image and the client preview, and takes over the quote's parts and sliced files, so a paid order is `built`
+    and ready to print. The quote's own files are deleted once this commits (a rollback keeps them)."""
+    from django.utils import timezone
+
+    from apps.core import storage
+
+    from .models import HoneycombUnit
+
+    quote = order_item.honeycomb_quote
+    units, written = [], []
+    try:
+        for _ in range(order_item.qty):
+            for _attempt in range(retries):
+                try:
+                    with transaction.atomic():  # savepoint: a clash rolls back only this attempt
+                        unit = HoneycombUnit.objects.create(order_item=order_item, unit_code=next_unit_code())
+                    break
+                except IntegrityError:
+                    continue
+            else:
+                raise DomainError("unit_code_unavailable", "Could not issue a honeycomb unit code, please retry")
+            if quote is not None:
+                # a code issued again after a rolled-back confirm may have left that attempt's copies: never mix
+                # another customer's files into this unit's folder
+                storage.delete_folder(f"honeycomb/{unit.unit_code}")
+                if not quote.photo_key or not quote.prepared_key:
+                    raise DomainError("quote_photo_missing",
+                                      f"The photo of honeycomb quote {quote.token} is gone; ask the customer again",
+                                      {"quote": str(quote.token)})
+                unit.quote, unit.consent_at = quote, quote.consent_at or timezone.now()
+                unit.frame_spec, unit.settings = dict(quote.frame_spec or {}), dict(quote.settings or {})
+                unit.slice_profiles = dict(quote.slice_profiles or {})
+                ext = quote.photo_key.rsplit(".", 1)[-1].lower()
+                written.append(unit_photo := _unit_copy(unit, f"photo.{ext}", quote.photo_key, _content_type(ext)))
+                unit.photo_key = unit_photo
+                written.append(prepared_key := _unit_copy(unit, "prepared.png", quote.prepared_key, "image/png"))
+                unit.prepared_key = prepared_key
+                if quote.client_preview_key and storage.exists(quote.client_preview_key):
+                    written.append(client := _unit_copy(unit, "client-preview.png", quote.client_preview_key,
+                                                        "image/png"))
+                    unit.client_preview_key = client
+                if quote.stl_zip_key:
+                    written.append(zip_key := _unit_copy(unit, f"{unit.unit_code}.zip", quote.stl_zip_key,
+                                                         "application/zip"))
+                    unit.stl_zip_key = zip_key
+                    sliced = {}
+                    for name, key in (quote.sliced_keys or {}).items():
+                        written.append(part := _unit_copy(unit, f"sliced/{name[:-4]}.gcode.3mf", key, "model/3mf"))
+                        sliced[name] = part
+                    unit.sliced_keys = sliced
+                    unit.status = HoneycombUnit.Status.BUILT
+                unit.save()
+            units.append(unit)
+    except Exception:
+        for key in written:  # no row will point at them: never leave a customer's photo behind
+            try:
+                storage.delete(key)
+            except Exception:  # noqa: BLE001
+                pass
+        raise
+    if quote is not None:
+        _hand_over(quote)
+    for unit in units:
+        after = {"unit_code": unit.unit_code, "order_item": order_item.pk, "status": unit.status}
+        if quote is not None:
+            after |= {"via": "store", "quote": str(quote.token)}
+        audit.log(actor, "create", "honeycomb_honeycombunit", unit.pk, after=after)
+    return units
+
+
+def _hand_over(quote) -> None:
+    """The units hold copies of everything now: the quote lets go of its files (deleted after commit)."""
+    import logging
+
+    from apps.core import storage
+
+    folder = _quote_folder(quote)
+    for field in QUOTE_KEY_FIELDS:
+        setattr(quote, field, "")
+    quote.sliced_keys = {}
+    quote.save(update_fields=[*QUOTE_KEY_FIELDS, "sliced_keys", "updated_at"])
+
+    def delete():
+        try:
+            storage.delete_folder(folder)
+        except Exception:  # noqa: BLE001 - the purge finds nothing to do then; tell the Owner
+            logging.getLogger("apps.core.alerts").exception(
+                "Owner alert: could not delete honeycomb quote files under %s", folder)
+    transaction.on_commit(delete)
+
+
+# ---- checkout (store.services.place_store_order; #249) -----------------------------------------------------------
+
+def lock_for_order(token):
+    """The customer's quote, locked for checkout (404 for an unknown or staff test token)."""
+    return _customer_quote(token, lock=True)
+
+
+def seal_client_preview(quote) -> None:
+    """The canvas the customer saw, PUT to its link at pricing: kept with the order if it is a real PNG of at most
+    3 MB (read capped, as the photo), dropped otherwise. The caller holds the quote's lock."""
+    from apps.core import storage
+
+    key = quote.client_preview_key
+    if not key or not storage.exists(key):
+        quote.client_preview_key = ""
+    else:
+        data = storage.read_head(key, MAX_PREVIEW_BYTES + 1)
+        storage.delete_after_commit(key)
+        if data[:8] == b"\x89PNG\r\n\x1a\n" and len(data) <= MAX_PREVIEW_BYTES:
+            quote.client_preview_key = storage.put_bytes(_quote_key(quote, "checked/client-preview.png"), data,
+                                                         "image/png")
+        else:
+            quote.client_preview_key = ""
+    quote.save(update_fields=["client_preview_key", "updated_at"])

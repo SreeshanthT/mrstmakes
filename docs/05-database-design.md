@@ -127,6 +127,22 @@ A product without parts is printed as a whole and counts as one part, qty 1, wit
 
 A size must fit the A1: printed shorter side at most 254 mm, longer side at most 508 mm (two panels above 254 mm). The check is the engine's `spec_problem`, and the API refuses with its reason. A migration seeds the `HONEYCOMB` product and the old app's six sizes: Small, Medium and Large rectangles; Medium hexagon; Medium circle; Medium oval. All have a 12 mm frame.
 
+**honeycomb_unit** (P2.10; #249): one honeycomb piece to print.
+
+| Column | Type | Notes |
+|---|---|---|
+| order_item_id, quote_id | FK, FK nullable | The order item; the quote it came from (website) |
+| unit_code | text, unique | `HC-0001` and up |
+| status | text | `awaiting_build` (no print files yet), `built` (zip and sliced files ready), `printing`, `done`, `cancelled` |
+| frame_spec, settings, slice_profiles, build_stats | jsonb | Copied from the quote: the frame as priced, the customer's settings, the profile versions of the slice |
+| consent_at | timestamptz | |
+| photo_key, prepared_key, client_preview_key, final_preview_key, stl_zip_key | text | The unit's own copies under `honeycomb/<unit_code>/`; never returned, links only |
+| sliced_keys | jsonb | `{part file name: sliced .3mf key}`, the unit's own copies |
+| photo_deleted_at | timestamptz | |
+| legacy_number | text, unique, nullable | The old app's `HC-…` order number, for imported orders (#252) |
+
+After payment, `sales.confirm_order` sends an item in the `honeycomb` category to `honeycomb.services.create_units`; it no longer goes to the lithophane units. The unit takes copies of the quote's photo, prepared image and client preview, and takes over its parts zip and sliced files, so a paid order is `built` with no manual step. The quote's own folder is then deleted, once the transaction commits. Cancelling an order cancels its honeycomb units, unless one is `printing` or `done` (409 `units_in_production`). An unpaid website order cancelled by the nightly job lets its honeycomb quote go, as it does lithophane quotes.
+
 **honeycomb_quote** (P2.10, `honeycomb` app; #245): one customer's honeycomb piece, from the photo upload to the order.
 
 | Column | Type | Notes |
@@ -461,6 +477,7 @@ Customers are separate from staff logins. A store account, if added in phase 2, 
 | gst_rate | numeric(5,2) | Snapshot |
 | unit_cost | numeric(12,2) | Snapshot at ship time, for margin reports: from the lot for stock items; for made-to-order (lithophane) items, the average cost per good unit of the batches that printed their units. A failed print that was reprinted stays a cost of its own batch, not of the shipped unit |
 | store_quote_id | FK, nullable | The `lithophane_quote` the item was bought from (website); kept while the order exists |
+| honeycomb_quote_id | FK, nullable | (P2.10) The `honeycomb_quote` the item was bought from; an item has at most one of the two quotes |
 
 Order numbers are `MST-<n>`, sequential from `MST-10001`. A WhatsApp order entered without a reference uses its order number as `channel_order_ref`.
 

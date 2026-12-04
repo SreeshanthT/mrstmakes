@@ -73,7 +73,7 @@ The store page `/honeycomb`:
 3. The customer picks a shape, size and orientation and adjusts detail, brightness, contrast and zoom. Dragging the picture moves the face. The live preview draws the same cells the print will have (`store/src/honeycomb/cells.ts`, kept equal to the engine by a parity test).
 4. An instant price follows each change (debounced).
 5. "Get the final price" builds and slices the real parts (a minute or two). A price more than 10 % above the estimate needs the customer's yes. Any change afterwards asks for a new final price.
-6. Checkout comes with #249. Until then the page says ordering opens soon and keeps the quote in the tab.
+6. Order: the shop's checkout (the same form and payment mode as lithophanes) places the order `H<quote id>`. Once paid, on Razorpay or recorded by staff, the order is confirmed and a honeycomb unit is made with its print files ready.
 
 A photo that cannot be prepared, or a price that cannot be worked out, shows a plain message, and the customer can try again.
 

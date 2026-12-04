@@ -13,7 +13,7 @@ A portrait turned into a black honeycomb lattice that hangs on a white wall. It 
 3. The honeycomb worker cuts the person out (`prepare_photo`, rembg). The store polls `GET .../quotes/{token}/` until `ready`, then downloads the prepared image and draws the live preview.
 4. While the customer adjusts the picture, the store asks for the instant estimate (#246).
 5. "Get final price" (`POST .../price/`): the honeycomb worker builds every part, and the slicer worker slices each part on its own plate with the frame's print profiles (the joiner counts twice). The final price comes from those minutes and grams (#247). If it is more than 10 % above the estimate, the customer accepts it. Changing the settings needs a new final price.
-6. The order follows (#249).
+6. Order (#249): the shop's checkout takes the honeycomb quote's token (`H<id>` order). Once paid, a honeycomb unit is made with copies of the photos and the print files: ready to print.
 
 **Store page and parity (#248).** `store/src/pages/Honeycomb/` is the page. `store/src/honeycomb/cells.ts` is the TypeScript copy of `make_cells`, `cell_stats` and the canvas drawing. `backend/apps/honeycomb/tests/fixtures/cells.json` holds 8 cases (detail 1 and 5, landscape with zoom and pan, hexagon, circle, two panels, extreme tone) built from the committed reference portrait:
 - a backend test checks the engine still gives that file;
