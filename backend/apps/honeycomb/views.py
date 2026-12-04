@@ -1,3 +1,4 @@
+from rest_framework import mixins, serializers, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
@@ -5,7 +6,7 @@ from apps.core.permissions import crud_perms
 from apps.core.viewsets import NoDeleteViewSet
 
 from . import services
-from .models import FrameSize
+from .models import FrameSize, HoneycombUnit
 from .serializers import FrameSizeSerializer
 
 
@@ -34,3 +35,68 @@ class FrameSizeViewSet(NoDeleteViewSet):
         data.is_valid(raise_exception=True)
         size = services.update_size(actor=request.user, size_id=size.pk, **data.validated_data)
         return Response(self.get_serializer(self.get_queryset().get(pk=size.pk)).data)
+
+
+class UnitStatusSerializer(serializers.Serializer):
+    status = serializers.ChoiceField(choices=["built", "printing", "done"])
+
+
+def _unit_row(unit) -> dict:
+    order = unit.order_item.order
+    spec = unit.frame_spec or {}
+    return {"id": unit.pk, "unit_code": unit.unit_code, "status": unit.status, "legacy_number": unit.legacy_number,
+            "order": {"id": order.pk, "order_no": order.order_no, "status": order.status},
+            "frame": {"name": spec.get("label") or (unit.quote.frame.name if unit.quote and unit.quote.frame else ""),
+                      "shape": spec.get("shape"), "orient": spec.get("orient"), "outer_mm": spec.get("outer")},
+            "photo_deleted_at": unit.photo_deleted_at, "created_at": unit.created_at}
+
+
+def _unit_detail(unit) -> dict:
+    from apps.production.models import SlicerProfileVersion
+
+    ids = [pk for pk in (unit.slice_profiles or {}).values() if isinstance(pk, int)]
+    found = SlicerProfileVersion.objects.select_related("profile").in_bulk(ids)
+    return {**_unit_row(unit), "settings": unit.settings, "frame_spec": unit.frame_spec,
+            "build_stats": unit.build_stats,
+            "slice_profiles": [{"kind": k, "name": found[pk].profile.name, "number": found[pk].number}
+                               for k, pk in (unit.slice_profiles or {}).items() if pk in found],
+            "files": services.unit_files(unit)}
+
+
+class UnitViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
+    """/honeycomb/units/: the honeycomb pieces to print (docs/06): files, status, rebuild."""
+
+    queryset = (HoneycombUnit.objects.select_related("order_item__order", "quote__frame").order_by("-id"))
+    perms_by_action = {"list": "honeycomb.view_honeycombunit", "retrieve": "honeycomb.view_honeycombunit",
+                       "set_status": "honeycomb.change_honeycombunit", "rebuild": "honeycomb.change_honeycombunit"}
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        status = self.request.query_params.get("status")
+        order = self.request.query_params.get("order")
+        if status:
+            qs = qs.filter(status=status)
+        if order and order.isdigit():
+            qs = qs.filter(order_item__order_id=int(order))
+        return qs
+
+    def list(self, request, *args, **kwargs):
+        page = self.paginate_queryset(self.get_queryset())
+        rows = [_unit_row(u) for u in (page if page is not None else self.get_queryset())]
+        return self.get_paginated_response(rows) if page is not None else Response(rows)
+
+    def retrieve(self, request, *args, **kwargs):
+        return Response(_unit_detail(self.get_object()))
+
+    @action(detail=True, methods=["post"], url_path="status")
+    def set_status(self, request, pk=None):
+        data = UnitStatusSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        unit = services.set_unit_status(actor=request.user, unit_id=self.get_object().pk,
+                                        status=data.validated_data["status"])
+        return Response(_unit_detail(self.get_queryset().get(pk=unit.pk)))
+
+    @action(detail=True, methods=["post"])
+    def rebuild(self, request, pk=None):
+        unit = services.start_rebuild(actor=request.user, unit_id=self.get_object().pk)
+        return Response(_unit_detail(self.get_queryset().get(pk=unit.pk)), status=202)

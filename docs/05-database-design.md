@@ -143,6 +143,12 @@ A size must fit the A1: printed shorter side at most 254 mm, longer side at most
 
 After payment, `sales.confirm_order` sends an item in the `honeycomb` category to `honeycomb.services.create_units`; it no longer goes to the lithophane units. The unit takes copies of the quote's photo, prepared image and client preview, and takes over its parts zip and sliced files, so a paid order is `built` with no manual step. The quote's own folder is then deleted, once the transaction commits. Cancelling an order cancels its honeycomb units, unless one is `printing` or `done` (409 `units_in_production`). An unpaid website order cancelled by the nightly job lets its honeycomb quote go, as it does lithophane quotes.
 
+**Status steps (#250):** staff move a unit `built` → `printing` → `done`, and `printing` → `built` to undo a mistake; any other step is 409 `wrong_status`. `cancelled` comes only from cancelling the order. Each step is audited. A honeycomb order item is done when as many of its units as its `qty` are `done`, so a paid honeycomb order goes `in_production` → `ready` the same way lithophane orders do.
+
+**Rebuild (#250):** while a unit is `awaiting_build` or `built`, and its photo is still kept, staff can rebuild it. The task `apps.honeycomb.tasks.build_unit` runs on the `honeycomb` queue and builds the parts from the unit's own prepared image, settings and frame spec. It stores the zip and the print preview (`final_preview_key`), sets `build_stats` and the status `built`, and drops `sliced_keys`, since those files belong to the old build (deleted after commit). A failed build leaves the status and the files as they were, puts the reason in `build_stats.error`, and raises an Owner alert.
+
+**Photo retention (#250):** `purge_honeycomb_photos` runs nightly at 04:25 IST (also a management command). It uses the lithophane rule: `fulfilment.photo_clock` plus `lithophane_return_window_days`, with cancelled orders at once. The unit's whole folder (photo, prepared image, previews, zip, sliced files) is deleted, every key is blanked, `photo_deleted_at` is set and an audit `delete` on `honeycomb_unit_files` is written. A storage failure is alerted and retried the next night. After that a unit cannot be rebuilt (409 `photo_deleted`).
+
 **honeycomb_quote** (P2.10, `honeycomb` app; #245): one customer's honeycomb piece, from the photo upload to the order.
 
 | Column | Type | Notes |

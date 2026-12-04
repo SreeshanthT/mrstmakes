@@ -116,6 +116,7 @@ CELERY_TASK_ROUTES = {"apps.store.tasks.slice_quote": {"queue": "slicer"},
                       # `celery -A mstmakes worker -Q honeycomb --concurrency 1` (docs/honeycomb.md)
                       "apps.honeycomb.tasks.prepare_photo": {"queue": "honeycomb"},
                       "apps.honeycomb.tasks.build_quote": {"queue": "honeycomb"},
+                      "apps.honeycomb.tasks.build_unit": {"queue": "honeycomb"},
                       "apps.honeycomb.tasks.slice_quote_parts": {"queue": "slicer"}}
 CELERY_BEAT_SCHEDULE = {
     # times are IST (CELERY_TIMEZONE); later issues add their nightly jobs here
@@ -142,6 +143,10 @@ CELERY_BEAT_SCHEDULE = {
     "purge-honeycomb-quotes": {
         "task": "apps.honeycomb.tasks.purge_honeycomb_quotes",
         "schedule": crontab(hour=4, minute=20),
+    },
+    "purge-honeycomb-photos": {
+        "task": "apps.honeycomb.tasks.purge_honeycomb_photos",
+        "schedule": crontab(hour=4, minute=25),
     },
     # cancels website orders unpaid after 24 h; their photos go RELEASE_GRACE_DAYS later (store/services.py)
     "cancel-unpaid-store-orders": {
