@@ -431,59 +431,6 @@ a.btn {
 }
 
 
-/* honeycomb wall art (pages/Honeycomb) */
-.honeycomb {
-  display: grid;
-  gap: 1.5rem;
-  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
-  align-items: start;
-}
-
-@media (max-width: 800px) {
-  .honeycomb {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-.honeycomb-stage {
-  background: #f6f5f1;
-  border-radius: 12px;
-  padding: 1.25rem;
-  display: grid;
-  justify-items: center;
-  gap: 0.5rem;
-}
-
-.honeycomb-canvas {
-  max-width: 100%;
-  height: auto; /* the inline size keeps the shape; a narrower box scales both sides */
-  touch-action: none;
-  cursor: grab;
-}
-
-.honeycomb-controls fieldset {
-  border: 0;
-  padding: 0;
-  margin: 0 0 1rem;
-  display: grid;
-  gap: 0.35rem;
-}
-
-.honeycomb-controls legend {
-  font-weight: 600;
-  margin-bottom: 0.35rem;
-}
-
-.honeycomb-controls .choice {
-  display: flex;
-  gap: 0.5rem;
-  align-items: center;
-}
-
-.honeycomb-price {
-  margin: 1rem 0;
-}
-
 /* ==================================================================================================
    Premium store (P2.11): warm canvas, a quiet sticky header, a black footer, cards with soft depth.
    Placed last so it refines the base rules above; every page shares these looks.
