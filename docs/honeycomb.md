@@ -6,6 +6,15 @@ A portrait turned into a black honeycomb lattice that hangs on a white wall. It 
 
 **Price.** Unlike the old app there is no fixed price per size: an instant estimate from the cells, then the exact price from slicing the real parts with the honeycomb print profile (P2.10 "Instant estimate" and "Exact price").
 
+## Customer flow (store)
+
+1. `GET /store/honeycomb/options/`: the frames on offer and the engine numbers.
+2. `POST /store/honeycomb/quotes/` (consent, Turnstile), then PUT the photo to the link and `POST .../submit/`.
+3. The honeycomb worker cuts the person out (`prepare_photo`, rembg). The store polls `GET .../quotes/{token}/` until `ready`, then downloads the prepared image and draws the live preview.
+4. The estimate (#246), the exact price (#247) and the order (#249) follow.
+
+Quotes never ordered are deleted with their files after `HONEYCOMB_QUOTE_KEEP_HOURS` (48). docs/05 "honeycomb_quote" has the details.
+
 ## Engine
 
 All logic is in `backend/apps/honeycomb/engine.py` (copied from the old app's `studio/engine.py`). The live-preview half is mirrored in the browser (the old `honeycomb.js`; the store's TypeScript port comes with the store page).

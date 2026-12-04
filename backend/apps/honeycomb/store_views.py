@@ -1,0 +1,67 @@
+"""Public honeycomb store endpoints (docs/06 "/store/honeycomb/"): no login, throttled, Turnstile on create."""
+from rest_framework import serializers
+from rest_framework.response import Response
+
+from apps.store import services as store
+from apps.store.views import PublicStoreView, client_ip
+
+from . import services
+
+
+class QuoteCreateSerializer(serializers.Serializer):
+    photo_content_type = serializers.ChoiceField(choices=list(services.UPLOAD_TYPES))
+    consent = serializers.BooleanField()
+    turnstile_token = serializers.CharField(max_length=2048, allow_blank=True)
+
+    def validate_consent(self, value):
+        if not value:
+            raise serializers.ValidationError("We need your consent to use the photo for this order.")
+        return value
+
+
+class OptionsView(PublicStoreView):
+    """GET /store/honeycomb/options/: the frames on offer and the engine numbers for the live preview."""
+
+    def get(self, request):
+        return Response(services.store_options())
+
+
+class QuoteCreateView(PublicStoreView):
+    """POST /store/honeycomb/quotes/: a quote and a link to upload the photo to."""
+
+    throttle_scope = "store_quote"
+
+    def post(self, request):
+        data = QuoteCreateSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        v = data.validated_data
+        store.verify_turnstile(v["turnstile_token"], client_ip(request))  # before any work is done
+        quote, photo_url = services.create_quote(photo_content_type=v["photo_content_type"])
+        return Response({"token": quote.token, "photo_upload_url": photo_url, "expires_at": quote.expires_at},
+                        status=201)
+
+
+class QuoteView(PublicStoreView):
+    """GET /store/honeycomb/quotes/<token>/: the state, and a short link to the prepared image when ready."""
+
+    def get(self, request, token):
+        return Response(services.read_quote(token))
+
+
+class QuoteSubmitView(PublicStoreView):
+    """POST /store/honeycomb/quotes/<token>/submit/: the photo is uploaded; prepare it."""
+
+    throttle_scope = "store_quote_submit"
+
+    def post(self, request, token):
+        quote = services.submit_quote(token)
+        return Response({"token": quote.token, "status": quote.status}, status=202)
+
+
+class QuoteUploadLinkView(PublicStoreView):
+    """POST /store/honeycomb/quotes/<token>/upload-links/: a fresh upload link while the quote waits."""
+
+    throttle_scope = "store_quote_submit"
+
+    def post(self, request, token):
+        return Response(services.new_upload_link(token))

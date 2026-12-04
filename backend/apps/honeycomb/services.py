@@ -138,3 +138,292 @@ def update_size(*, actor, size_id, **changes) -> FrameSize:
         audit.log(actor, "update", "honeycomb_framesize", size.pk, {k: before[k] for k in changed},
                   {k: after[k] for k in changed})
     return size
+
+
+# ---- the store: options and quotes (docs/06 "/store/honeycomb/") ---------------------------------------------
+
+UPLOAD_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
+MAX_PHOTO_BYTES = 10 * 1024 * 1024
+MAX_PHOTO_PIXELS = 40_000_000  # refuse bigger photos before decoding them fully
+PREPARE_STUCK_MINUTES = 20  # preparing this long after the worker began: it died
+PREPARE_QUEUE_HOURS = 6  # never begun this long after submit: no worker is running
+PREPARED_LINK_SECONDS = 600
+FAILED_MESSAGE = "We could not prepare this photo. Try another one: a clear, well-lit portrait works best."
+PREPARE_ATTEMPTS = 2  # one retry covers a passing storage hiccup; a bad photo fails twice
+
+
+def _keep_hours() -> int:
+    from django.conf import settings
+
+    return int(getattr(settings, "HONEYCOMB_QUOTE_KEEP_HOURS", 48))
+
+
+def store_options() -> dict:
+    """The active frames with the drawing of each offered orientation, and the engine numbers the browser needs
+    to draw the same cells the print will have (docs/honeycomb.md). The "from" prices come with #246."""
+    from apps.store.services import _turnaround_days
+
+    frames = []
+    for size in FrameSize.objects.filter(active=True).order_by("sort_order", "id"):
+        if problem(size):
+            continue  # a size the printer cannot make is never offered
+        frames.append({"id": size.pk, "name": size.name, "shape": size.shape, "addon_name": size.addon_name,
+                       "addon_price": size.addon_price, "orientations": orientations(size)})
+    return {
+        "frames": frames,
+        "engine": {"detail_cell": {str(k): v for k, v in engine.DETAIL_CELL.items()}, "defaults": engine.DEFAULTS,
+                   "limits": {k: list(v) for k, v in engine.LIMITS.items()}, "min_wall": engine.MIN_WALL,
+                   "bg_wall": engine.BG_WALL, "gamma": engine.GAMMA, "dark_exp": engine.DARK_EXP,
+                   "lattice_t": engine.LATTICE_T, "frame_t": engine.FRAME_T},
+        "eta_days": _turnaround_days(), "currency": "INR",
+    }
+
+
+def _quote_key(quote, name) -> str:
+    return f"store/honeycomb/{quote.token}/{name}"
+
+
+def create_quote(*, photo_content_type: str):
+    """A new quote and a link to PUT the photo to. The caller has checked Turnstile and consent."""
+    import datetime
+
+    from django.utils import timezone
+
+    from apps.core import storage
+
+    from .models import HoneycombQuote
+
+    now = timezone.now()
+    with transaction.atomic():
+        quote = HoneycombQuote.objects.create(consent_at=now,
+                                              expires_at=now + datetime.timedelta(hours=_keep_hours()))
+        quote.photo_key = _quote_key(quote, f"photo.{UPLOAD_TYPES[photo_content_type]}")
+        quote.save(update_fields=["photo_key", "updated_at"])
+    return quote, storage.upload_url(quote.photo_key, photo_content_type)
+
+
+def _content_type(key) -> str:
+    ext = key.rsplit(".", 1)[-1]
+    return next((t for t, e in UPLOAD_TYPES.items() if e == ext), "application/octet-stream")
+
+
+def _waiting(token, *, lock=False):
+    """The quote, which must still wait for its photo (409 wrong_status otherwise)."""
+    from django.utils import timezone
+
+    from .models import HoneycombQuote
+
+    qs = HoneycombQuote.objects.select_for_update() if lock else HoneycombQuote.objects
+    quote = qs.filter(token=token).first()
+    if quote is None:
+        raise NotFound("Quote not found.")
+    S = HoneycombQuote.Status
+    if quote.status != S.AWAITING_UPLOAD or quote.expires_at <= timezone.now():
+        state = "expired" if quote.status == S.AWAITING_UPLOAD else quote.status
+        raise DomainError("wrong_status", f"This quote is {state}; start a new one if needed", {"status": state})
+    return quote
+
+
+def new_upload_link(token) -> dict:
+    """A fresh upload link while the quote still waits for its photo (the first one lasts only minutes)."""
+    from apps.core import storage
+
+    quote = _waiting(token)
+    return {"token": quote.token, "photo_upload_url": storage.upload_url(quote.photo_key,
+                                                                          _content_type(quote.photo_key))}
+
+
+def submit_quote(token):
+    """The photo is uploaded: check it, seal it where no upload link points, and queue its preparation.
+    409 wrong_status / photo_missing; 400 file_empty / file_too_large."""
+    from apps.core import storage
+
+    from . import tasks
+    from .models import HoneycombQuote
+
+    with transaction.atomic():
+        quote = _waiting(token, lock=True)
+        if not storage.exists(quote.photo_key):
+            raise DomainError("photo_missing", "The photo has not arrived; upload it again (ask for a new link)", {})
+        stored = storage.size(quote.photo_key)
+        if stored == 0:
+            raise DomainError("file_empty", "The photo is empty; upload it again", {"photo": ["Empty file."]},
+                              status_code=400)
+        if stored > MAX_PHOTO_BYTES:
+            raise DomainError("file_too_large", "The photo is larger than 10 MB", {"photo": ["At most 10 MB."]},
+                              status_code=400)
+        folder, name = quote.photo_key.rsplit("/", 1)
+        sealed = f"{folder}/checked/{name}"
+        storage.put_bytes(sealed, storage.read_bytes(quote.photo_key), _content_type(name))
+        storage.delete_after_commit(quote.photo_key)
+        quote.photo_key, quote.status = sealed, HoneycombQuote.Status.PREPARING
+        quote.save(update_fields=["photo_key", "status", "updated_at"])
+        transaction.on_commit(lambda: tasks.prepare_photo.delay(quote.pk))
+    return quote
+
+
+def _open_photo(data: bytes):
+    import io
+
+    from PIL import Image, UnidentifiedImageError
+
+    try:
+        with Image.open(io.BytesIO(data)) as probe:
+            width, height = probe.size
+        if width * height > MAX_PHOTO_PIXELS:
+            raise ValueError(f"The photo has {width * height} pixels (at most {MAX_PHOTO_PIXELS}).")
+        image = Image.open(io.BytesIO(data))
+        image.load()
+        return image
+    except (UnidentifiedImageError, Image.DecompressionBombError, OSError, SyntaxError) as exc:
+        raise ValueError(f"Not a readable image: {type(exc).__name__}: {exc}") from exc
+
+
+def run_prepare(quote_id) -> str:
+    """Cut the person out and store the prepared image (the task, on the honeycomb worker). One retry for a
+    passing storage hiccup; a photo that is not an image fails at once."""
+    import io
+    import logging
+
+    from django.utils import timezone
+
+    from apps.core import storage
+
+    from .models import HoneycombQuote
+
+    log = logging.getLogger(__name__)
+    S = HoneycombQuote.Status
+    with transaction.atomic():
+        quote = HoneycombQuote.objects.select_for_update().filter(pk=quote_id).first()
+        if quote is None or quote.status != S.PREPARING:
+            return "skipped"
+        quote.prepare_started_at = timezone.now()
+        quote.save(update_fields=["prepare_started_at", "updated_at"])
+    key, reason = "", ""
+    for attempt in range(1, PREPARE_ATTEMPTS + 1):
+        try:
+            prepared = engine.prepare(_open_photo(storage.read_bytes(quote.photo_key)))
+            buf = io.BytesIO()
+            prepared.save(buf, "PNG")
+            key = storage.put_bytes(_quote_key(quote, "checked/prepared.png"), buf.getvalue(), "image/png")
+            break
+        except Exception as exc:  # noqa: BLE001 - every failure ends on the quote
+            reason = f"{type(exc).__name__}: {exc}"
+            log.warning("Honeycomb quote %s, prepare attempt %s failed: %s", quote.token, attempt, reason)
+            if isinstance(exc, ValueError):
+                break  # the same photo fails the same way again
+    with transaction.atomic():
+        quote = HoneycombQuote.objects.select_for_update().get(pk=quote_id)
+        if quote.status != S.PREPARING:  # expired or purged meanwhile: drop what was made
+            if key:
+                storage.delete_after_commit(key)
+            return "skipped"
+        if not key:
+            quote.status, quote.failure_reason = S.FAILED, (reason or "Unknown error.")[:500]
+            quote.save(update_fields=["status", "failure_reason", "updated_at"])
+            return "failed"
+        quote.prepared_key, quote.status = key, S.READY
+        quote.save(update_fields=["prepared_key", "status", "updated_at"])
+    return "ready"
+
+
+def _state_change(quote):
+    """A quote stuck preparing (the worker died, or never ran) fails, so the browser stops waiting."""
+    import datetime
+
+    from django.utils import timezone
+
+    from .models import HoneycombQuote
+
+    if quote.status != HoneycombQuote.Status.PREPARING:
+        return None
+    now = timezone.now()
+    if quote.prepare_started_at and quote.prepare_started_at < now - datetime.timedelta(minutes=PREPARE_STUCK_MINUTES):
+        return "The photo was not prepared in time (the honeycomb worker stopped)."
+    if not quote.prepare_started_at and quote.updated_at < now - datetime.timedelta(hours=PREPARE_QUEUE_HOURS):
+        return "The honeycomb worker never started this quote."
+    return None
+
+
+def read_quote(token) -> dict:
+    """What a customer may see: state, a short link to the prepared image when ready, never keys or reasons."""
+    import logging
+
+    from apps.core import storage
+
+    from .models import HoneycombQuote
+
+    quote = HoneycombQuote.objects.filter(token=token).first()
+    if quote is None:
+        raise NotFound("Quote not found.")
+    if _state_change(quote):
+        with transaction.atomic():
+            quote = HoneycombQuote.objects.select_for_update().get(pk=quote.pk)
+            reason = _state_change(quote)  # again, under the lock
+            if reason:
+                quote.status, quote.failure_reason = HoneycombQuote.Status.FAILED, reason
+                quote.save(update_fields=["status", "failure_reason", "updated_at"])
+                token_ = quote.token
+                transaction.on_commit(lambda: logging.getLogger("apps.core.alerts").error(
+                    "Owner alert: honeycomb quote %s failed: %s Is the honeycomb worker running?", token_, reason))
+    S = HoneycombQuote.Status
+    show = quote.status in (S.READY, S.PRICING, S.PRICED) and quote.prepared_key
+    return {"token": quote.token, "status": quote.status, "expires_at": quote.expires_at,
+            "prepared_url": storage.download_url(quote.prepared_key, PREPARED_LINK_SECONDS) if show else None,
+            "message": FAILED_MESSAGE if quote.status == S.FAILED else ""}
+
+
+QUOTE_KEY_FIELDS = ("photo_key", "prepared_key", "client_preview_key", "stl_zip_key")
+
+
+def purge_quotes(now=None) -> dict:
+    """Nightly: a quote never ordered loses every file made from the photo once it has expired, and is set
+    `expired`. Ordered quotes are left alone (their files belong to the unit). Each quote has its own
+    transaction; a storage failure keeps the keys, is alerted, and is retried the next night. Safe to rerun."""
+    import datetime
+    import logging
+
+    from django.db.models import Q
+    from django.utils import timezone
+
+    from apps.core import storage
+
+    from .models import HoneycombQuote
+
+    S = HoneycombQuote.Status
+    now = now or timezone.now()
+    # a link handed out just before expiry still works for its lifetime: wait that long, so no file can be
+    # written after the purge
+    cutoff = now - datetime.timedelta(seconds=storage.link_lifetime())
+    has_files = ~Q(sliced_keys={})
+    for field in QUOTE_KEY_FIELDS:
+        has_files |= ~Q(**{field: ""})
+    candidates = (HoneycombQuote.objects.exclude(status=S.ORDERED).filter(expires_at__lte=cutoff)
+                  .filter(has_files | ~Q(status=S.EXPIRED)).order_by("id"))
+    purged, failed = 0, []
+    for quote in candidates:
+        try:
+            with transaction.atomic():
+                locked = HoneycombQuote.objects.select_for_update().get(pk=quote.pk)
+                if locked.status == S.ORDERED or locked.expires_at > cutoff:
+                    continue
+                keys = [getattr(locked, f) for f in QUOTE_KEY_FIELDS] + list((locked.sliced_keys or {}).values())
+                # the photo may still be at its upload key if it was never submitted
+                folder = f"store/honeycomb/{locked.token}/"
+                keys += [folder + f"photo.{ext}" for ext in UPLOAD_TYPES.values()]
+                for key in keys:
+                    if key:
+                        storage.delete(key)
+                for field in QUOTE_KEY_FIELDS:
+                    setattr(locked, field, "")
+                locked.sliced_keys, locked.status = {}, S.EXPIRED
+                locked.save(update_fields=[*QUOTE_KEY_FIELDS, "sliced_keys", "status", "updated_at"])
+                audit.log(None, "delete", "honeycomb_quote_files", locked.pk, {"status": quote.status},
+                          {"status": "expired"})
+                purged += 1
+        except Exception as exc:  # noqa: BLE001 - one quote's storage trouble must not stop the others
+            failed.append(f"{quote.token}: {type(exc).__name__}: {exc}")
+    if failed:
+        logging.getLogger("apps.core.alerts").error(
+            "Owner alert: %d expired honeycomb quote(s) could not be deleted: %s", len(failed), "; ".join(failed))
+    return {"purged": purged, "failed": len(failed)}

@@ -127,6 +127,26 @@ A product without parts is printed as a whole and counts as one part, qty 1, wit
 
 A size must fit the A1: printed shorter side at most 254 mm, longer side at most 508 mm (two panels above 254 mm). The check is the engine's `spec_problem`, and the API refuses with its reason. A migration seeds the `HONEYCOMB` product and the old app's six sizes: Small, Medium and Large rectangles; Medium hexagon; Medium circle; Medium oval. All have a 12 mm frame.
 
+**honeycomb_quote** (P2.10, `honeycomb` app; #245): one customer's honeycomb piece, from the photo upload to the order.
+
+| Column | Type | Notes |
+|---|---|---|
+| token | uuid, unique | The only id a customer ever sees |
+| status | text | `awaiting_upload` → `preparing` (the person is cut out on the honeycomb worker) → `ready` (the prepared image is there; the customer designs the piece) → `pricing` → `priced` (#247) → `ordered` (#249); or `failed`, `expired` |
+| consent_at | timestamptz | The customer agreed to us using the photo |
+| photo_key, prepared_key, client_preview_key, stl_zip_key | text | Storage keys under `store/honeycomb/<token>/`; never returned, links only. `prepared_key` is the LA PNG: tone and subject mask |
+| sliced_keys | jsonb | `{part file name: sliced .3mf key}` (#247) |
+| frame_id, frame_spec, settings | FK nullable, jsonb, jsonb | The piece as priced: the frame, a snapshot of its spec, the cleaned settings (#246, #247) |
+| est_grams, est_minutes, est_price; final_grams, final_minutes, final_price | numeric, int | The instant estimate and the exact figures from the slice; `priced` needs `final_price` |
+| price_accepted_at | timestamptz | |
+| slice_profiles | jsonb | The slicer profile versions of the exact slice |
+| failure_reason | text | For staff and logs only; the customer sees a generic message |
+| prepare_started_at, expires_at | timestamptz | `expires_at` = created + `HONEYCOMB_QUOTE_KEEP_HOURS` (env, default 48) |
+
+**Preparing:** the task `apps.honeycomb.tasks.prepare_photo` runs on the `honeycomb` queue. It refuses a file that is not an image or is over 40 MP, runs `engine.prepare` (rembg, `u2net_human_seg`) and stores `checked/prepared.png`. A passing error is retried once. A quote still `preparing` 20 minutes after the worker began, or never begun after 6 hours, is `failed` on the next read, with an Owner alert.
+
+**Purge:** `purge_honeycomb_quotes` runs nightly at 04:20 IST (also a management command). A quote never ordered loses every file made from the photo once it has expired, and is set `expired`. Ordered quotes are left alone, because their files belong to the unit. A storage failure keeps the keys, is alerted, and is retried the next night.
+
 **lithophane_size** (P2.2): the flat lithophane sizes the store offers. They are data, so a new size needs no code; made inactive, never deleted.
 
 | Column | Type | Notes |
