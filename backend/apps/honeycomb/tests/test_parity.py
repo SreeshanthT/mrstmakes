@@ -21,3 +21,6 @@ class ParityFixtureTests(SimpleTestCase):
                                  "change to store/src/honeycomb/cells.ts")
                 for key in ("x", "y", "ri"):
                     self.assertTrue(math.isclose(g["sums"][key], w["sums"][key], rel_tol=1e-9, abs_tol=1e-6))
+                # what the browser reads from the file: the spec and settings, and the listed cells exactly
+                self.assertEqual((g["spec"], g["settings"]), (w["spec"], w["settings"]))
+                self.assertEqual((g["first"], g["subject"]), (w["first"], w["subject"]))

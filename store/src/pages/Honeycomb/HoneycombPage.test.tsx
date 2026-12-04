@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -6,8 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../../App'
 import type { Frame, HcQuote, HoneycombOptions } from '../../api/honeycomb'
 import type { EngineNumbers, Prepared, Spec } from '../../honeycomb/cells'
+import { loadPrepared } from '../../honeycomb/loadPrepared'
 import { savedHoneycombQuote } from '../../honeycomb/session'
-import { apiError, mockApi, type Call } from '../../test/api'
+import { apiError, mockApi } from '../../test/api'
 import { POLL_MS } from './PhotoUpload'
 import { ESTIMATE_DEBOUNCE_MS } from './HoneycombPage'
 
@@ -52,19 +53,38 @@ const quote = (over: Partial<HcQuote> = {}): HcQuote => ({
   token: TOKEN, status: 'preparing', expires_at: '2026-12-06T10:00:00Z', prepared_url: null, frame: null, settings: null,
   est_price: null, final_price: null, needs_acceptance: false, message: '', ...over,
 })
+const READY = quote({ status: 'ready', prepared_url: '/media/prepared.png' })
 
-function routes(polls: HcQuote[], extra: Record<string, unknown> = {}) {
+/** The quote's answers to GET, one after another (the last one repeats); `next()` swaps them mid-test. */
+function polls(first: (HcQuote | 'error')[]) {
+  let list = first
   let n = 0
+  return {
+    reply: () => {
+      const item = list[Math.min(n++, list.length - 1)]
+      return item === 'error' ? { status: 503, body: { error: { code: 'down', message: 'Down', fields: {} } } }
+        : { body: item }
+    },
+    next: (more: (HcQuote | 'error')[]) => {
+      list = more
+      n = 0
+    },
+  }
+}
+
+function routes(get: ReturnType<typeof polls>, extra: Record<string, unknown> = {}) {
   return {
     'GET /store/honeycomb/options/': { body: OPTIONS },
     'POST /store/honeycomb/quotes/': {
       status: 201, body: { token: TOKEN, photo_upload_url: '/upload/photo', expires_at: '2026-12-06T10:00:00Z' },
     },
     'PUT /upload/photo': { body: {} },
-    'PUT /upload/preview': { body: {} },
     [`POST ${Q}/submit/`]: { status: 202, body: { token: TOKEN, status: 'preparing' } },
-    [`GET ${Q}/`]: () => ({ body: polls[Math.min(n++, polls.length - 1)] }),
+    [`GET ${Q}/`]: get.reply,
     'POST /store/honeycomb/estimate/': { body: { price: '1899.00', eta_days: 7, currency: 'INR' } },
+    [`POST ${Q}/price/`]: {
+      status: 202, body: { ...quote({ status: 'pricing', est_price: '1899.00' }), preview_upload_url: '/upload/preview' },
+    },
     ...extra,
   } as Parameters<typeof mockApi>[0]
 }
@@ -73,71 +93,63 @@ beforeEach(() => {
   window.sessionStorage.clear()
   window.history.pushState({}, '', '/honeycomb')
   vi.useFakeTimers({ shouldAdvanceTime: true })
+  vi.mocked(loadPrepared).mockImplementation(async () => prepared())
 })
 afterEach(() => vi.useRealTimers())
 
-async function uploadPhoto() {
+const tick = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+
+async function choosePhoto() {
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
   render(<App />)
   await screen.findByText('Choose a portrait')
   await user.click(screen.getByRole('checkbox'))
-  const file = new File(['jpeg'], 'me.jpg', { type: 'image/jpeg' })
-  await user.upload(screen.getByLabelText(/Choose a portrait/), file)
+  await user.upload(screen.getByLabelText(/Choose a portrait/), new File(['jpeg'], 'me.jpg', { type: 'image/jpeg' }))
+  return user
+}
+
+/** Consent, a photo, the cut-out polled to ready: the designer shows. */
+async function design() {
+  const user = await choosePhoto()
+  await tick(POLL_MS * 2 + 50)
+  await screen.findByLabelText('Preview of your honeycomb wall art')
   return user
 }
 
 describe('honeycomb page', () => {
-  it('is in the shop menu', async () => {
-    mockApi(routes([quote()]))
+  it('is in the shop menu, and the photo picker waits for consent', async () => {
+    const { calls } = mockApi(routes(polls([quote()])))
     render(<App />)
     expect(screen.getByRole('link', { name: 'Honeycomb wall art' })).toHaveAttribute('href', '/honeycomb')
-    expect(await screen.findByText('Choose a portrait')).toBeInTheDocument()
-  })
-
-  it('needs consent before a photo is sent', async () => {
-    const { calls } = mockApi(routes([quote()]))
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
-    render(<App />)
     await screen.findByText('Choose a portrait')
-    await user.upload(screen.getByLabelText(/Choose a portrait/), new File(['jpeg'], 'me.jpg', { type: 'image/jpeg' }))
-    expect(screen.getByRole('alert')).toHaveTextContent('tick the box')
+    expect(screen.getByLabelText(/Choose a portrait/)).toBeDisabled()
     expect(calls.some((c) => c.method === 'POST')).toBe(false)
   })
 
-  it('uploads, waits for the cut-out, then designs with a live estimate and gets the final price', async () => {
-    const { calls } = mockApi(routes(
-      [quote(), quote({ status: 'ready', prepared_url: '/media/prepared.png' })],
-      {
-        [`POST ${Q}/price/`]: {
-          status: 202, body: { ...quote({ status: 'pricing', est_price: '1899.00' }), preview_upload_url: '/upload/preview' },
-        },
-        [`POST ${Q}/accept/`]: { body: quote({ status: 'priced', final_price: '2499.00', needs_acceptance: false }) },
-      },
-    ))
-    const user = await uploadPhoto()
-    expect(await screen.findByRole('status')).toHaveTextContent('Cutting you out of the background')
-    await act(() => vi.advanceTimersByTimeAsync(POLL_MS * 2 + 50))
-    expect(await screen.findByLabelText('Preview of your honeycomb wall art')).toBeInTheDocument()
+  it('uploads, waits for the cut-out, shows a live estimate and gets an accepted final price', async () => {
+    const get = polls([quote(), READY])
+    const { calls } = mockApi(routes(get, {
+      [`POST ${Q}/accept/`]: { body: quote({ status: 'priced', final_price: '2499.00', needs_acceptance: false }) },
+    }))
+    const user = await design()
     expect(savedHoneycombQuote()).toBe(TOKEN)
     expect(calls.find((c) => c.path === '/store/honeycomb/quotes/')!.body).toMatchObject({
       photo_content_type: 'image/jpeg', consent: true, turnstile_token: 'test-pass',
     })
-    // the instant price, once the picture settles
-    await act(() => vi.advanceTimersByTimeAsync(ESTIMATE_DEBOUNCE_MS + 50))
+    await tick(ESTIMATE_DEBOUNCE_MS + 50)
     expect(await screen.findByText('₹1,899')).toBeInTheDocument()
-    const estimate = calls.filter((c) => c.path === '/store/honeycomb/estimate/').at(-1)!
-    expect(estimate.body).toMatchObject({ frame: 1, orient: 'portrait' })
-    expect((estimate.body as { lattice_mm2: number }).lattice_mm2).toBeGreaterThan(0)
-    // the final price: poll until priced, then accept a price above the estimate
-    mockApiPolls(calls, [quote({ status: 'pricing' }), quote({ status: 'priced', final_price: '2499.00', needs_acceptance: true })])
+    expect(calls.filter((c) => c.path === '/store/honeycomb/estimate/').at(-1)!.body).toMatchObject({
+      frame: 1, orient: 'portrait',
+    })
+    get.next([READY, quote({ status: 'pricing' }), quote({ status: 'priced', final_price: '2499.00', needs_acceptance: true })])
     await user.click(screen.getByRole('button', { name: 'Get the final price' }))
     expect(await screen.findByText(/Working out the exact print time/)).toBeInTheDocument()
-    await act(() => vi.advanceTimersByTimeAsync(POLL_MS * 2 + 50))
+    expect(screen.getByRole('slider', { name: 'Detail' })).toBeDisabled() // locked while pricing
+    await tick(POLL_MS * 2 + 50)
     const accept = await screen.findByRole('button', { name: 'Accept ₹2,499' })
     expect(calls.find((c) => c.path === `${Q}/price/`)!.body).toMatchObject({
       frame: 1, settings: { orient: 'portrait', detail: 4 },
     })
-    expect(calls.some((c) => c.method === 'PUT' && c.path === '/upload/preview')).toBe(false) // no canvas in jsdom
     await user.click(accept)
     expect(await screen.findByText(/Ordering opens soon/)).toBeInTheDocument()
     // a change after pricing needs a new final price
@@ -145,11 +157,65 @@ describe('honeycomb page', () => {
     expect(await screen.findByRole('button', { name: 'Get the final price' })).toBeInTheDocument()
   })
 
+  it('rides out a failed check while pricing', async () => {
+    const get = polls([quote(), READY])
+    const { calls } = mockApi(routes(get))
+    const user = await design()
+    get.next([READY, 'error', quote({ status: 'pricing' }), quote({ status: 'priced', final_price: '1799.00' })])
+    await user.click(screen.getByRole('button', { name: 'Get the final price' }))
+    await tick(POLL_MS * 6)
+    expect(await screen.findByText('₹1,799', { selector: 'strong' })).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(calls.filter((c) => c.path === `${Q}/price/`)).toHaveLength(1)
+  })
+
+  it('a retry while the server is still pricing follows it instead of asking again', async () => {
+    const get = polls([quote(), READY])
+    const { calls } = mockApi(routes(get, {
+      [`POST ${Q}/price/`]: apiError(503, 'down', 'The shop is busy'),
+    }))
+    const user = await design()
+    get.next([READY])
+    await user.click(screen.getByRole('button', { name: 'Get the final price' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('The shop is busy')
+    get.next([quote({ status: 'pricing' }), quote({ status: 'pricing' }), quote({ status: 'priced', final_price: '1999.00' })])
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+    await tick(POLL_MS * 3)
+    expect(await screen.findByText('₹1,999', { selector: 'strong' })).toBeInTheDocument()
+    expect(calls.filter((c) => c.path === `${Q}/price/`)).toHaveLength(1) // the retry did not ask again
+  })
+
+  it('a price that comes back for a piece already changed is not shown', async () => {
+    const get = polls([quote(), READY])
+    mockApi(routes(get))
+    const user = await design()
+    get.next([READY, quote({ status: 'pricing' }), quote({ status: 'priced', final_price: '2499.00' })])
+    await user.click(screen.getByRole('button', { name: 'Get the final price' }))
+    await screen.findByText(/Working out the exact print time/)
+    // the controls are locked; should anything still change the piece, the price must not be kept for it
+    const slider = screen.getByRole('slider', { name: 'Detail' })
+    slider.closest('fieldset')!.removeAttribute('disabled')
+    fireEvent.change(slider, { target: { value: '2' } })
+    await tick(POLL_MS * 3)
+    expect(screen.queryByText('₹2,499', { selector: 'strong' })).not.toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Get the final price' })).toBeInTheDocument()
+  })
+
+  it('quick changes send one estimate', async () => {
+    const { calls } = mockApi(routes(polls([quote(), READY])))
+    await design()
+    await tick(ESTIMATE_DEBOUNCE_MS + 50)
+    const before = calls.filter((c) => c.path === '/store/honeycomb/estimate/').length
+    const slider = screen.getByRole('slider', { name: 'Contrast' })
+    for (const value of ['1.6', '1.7', '1.8']) fireEvent.change(slider, { target: { value } })
+    expect(screen.getByText('Updating the price…')).toBeInTheDocument()
+    await tick(ESTIMATE_DEBOUNCE_MS + 50)
+    expect(calls.filter((c) => c.path === '/store/honeycomb/estimate/').length).toBe(before + 1)
+  })
+
   it('an equal-sided frame offers no orientation', async () => {
-    mockApi(routes([quote({ status: 'ready', prepared_url: '/media/prepared.png' })]))
-    const user = await uploadPhoto()
-    await act(() => vi.advanceTimersByTimeAsync(POLL_MS + 50))
-    await screen.findByLabelText('Preview of your honeycomb wall art')
+    mockApi(routes(polls([quote(), READY])))
+    const user = await design()
     expect(screen.getByRole('group', { name: 'Orientation' })).toBeInTheDocument()
     await user.click(screen.getByRole('radio', { name: 'Circle / oval' }))
     expect(screen.queryByRole('group', { name: 'Orientation' })).not.toBeInTheDocument()
@@ -158,50 +224,31 @@ describe('honeycomb page', () => {
   })
 
   it('a photo that cannot be prepared says so in plain words', async () => {
-    mockApi(routes([quote({ status: 'failed', message: 'We could not prepare this photo. Try another one.' })]))
-    await uploadPhoto()
-    await act(() => vi.advanceTimersByTimeAsync(POLL_MS + 50))
+    mockApi(routes(polls([quote({ status: 'failed', message: 'We could not prepare this photo. Try another one.' })])))
+    await choosePhoto()
+    await tick(POLL_MS + 50)
     expect(await screen.findByRole('alert')).toHaveTextContent('We could not prepare this photo')
   })
 
-  it('a price that could not be worked out can be tried again', async () => {
-    const { calls } = mockApi(routes(
-      [quote({ status: 'ready', prepared_url: '/media/prepared.png' })],
-      { [`POST ${Q}/price/`]: apiError(409, 'wrong_status', 'This quote is pricing; there is nothing to price now') },
-    ))
-    const user = await uploadPhoto()
-    await act(() => vi.advanceTimersByTimeAsync(POLL_MS + 50))
-    await user.click(await screen.findByRole('button', { name: 'Get the final price' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('nothing to price now')
-    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
-    expect(calls.filter((c) => c.path === `${Q}/price/`)).toHaveLength(1)
+  it('a prepared photo that fails to load can be tried again on the same quote', async () => {
+    const { calls } = mockApi(routes(polls([quote(), READY])))
+    vi.mocked(loadPrepared).mockRejectedValueOnce(new Error('Your prepared photo could not be loaded. Please try again.'))
+    const user = await choosePhoto()
+    await tick(POLL_MS * 2 + 50)
+    expect(await screen.findByRole('alert')).toHaveTextContent('could not be loaded')
+    expect(screen.queryByText('Choose a portrait')).not.toBeInTheDocument() // no second upload meanwhile
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByLabelText('Preview of your honeycomb wall art')).toBeInTheDocument()
+    expect(calls.filter((c) => c.path === '/store/honeycomb/quotes/')).toHaveLength(1)
   })
 
   it('a picture the estimate cannot price shows a short note and the page keeps working', async () => {
-    mockApi(routes(
-      [quote({ status: 'ready', prepared_url: '/media/prepared.png' })],
-      { 'POST /store/honeycomb/estimate/': apiError(400, 'bad_estimate', 'These figures do not fit this frame') },
-    ))
-    await uploadPhoto()
-    await act(() => vi.advanceTimersByTimeAsync(POLL_MS + ESTIMATE_DEBOUNCE_MS + 100))
+    mockApi(routes(polls([quote(), READY]), {
+      'POST /store/honeycomb/estimate/': apiError(400, 'bad_estimate', 'These figures do not fit this frame'),
+    }))
+    await design()
+    await tick(ESTIMATE_DEBOUNCE_MS + 100)
     expect(await screen.findByText(/could not be worked out for this picture/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Get the final price' })).toBeEnabled()
   })
 })
-
-/** Swap the quote poll's answers mid-test (the price step polls the same URL). */
-function mockApiPolls(_calls: Call[], polls: HcQuote[]) {
-  let n = 0
-  const original = globalThis.fetch as unknown as (url: string, init?: RequestInit) => Promise<Response>
-  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit = {}) => {
-    const path = String(url).replace(/^\/api\/v1/, '').split('?')[0]
-    if ((init.method ?? 'GET').toUpperCase() === 'GET' && path === `${Q}/`) {
-      _calls.push({ method: 'GET', path, body: undefined })
-      return new Response(JSON.stringify(polls[Math.min(n++, polls.length - 1)]), {
-        status: 200, headers: { 'Content-Type': 'application/json' },
-      })
-    }
-    return original(url, init)
-  }))
-  return waitFor(() => true)
-}

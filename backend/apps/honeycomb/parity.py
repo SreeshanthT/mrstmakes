@@ -41,6 +41,8 @@ def build() -> dict:
             "name": name, "settings": s, "spec": spec,
             "count": len(cells),
             "first": [[c.x, c.y, c.ro, c.ri] for c in cells[:FIRST]],
+            # the last cells are face cells (the subject grid comes second): they carry the tone rules
+            "subject": [[c.x, c.y, c.ro, c.ri] for c in cells[-FIRST:]],
             "sums": {"x": sum(c.x for c in cells), "y": sum(c.y for c in cells), "ri": sum(c.ri for c in cells),
                      "solid": sum(1 for c in cells if c.ri == 0)},
             "stats": engine.cell_stats(cells, spec),

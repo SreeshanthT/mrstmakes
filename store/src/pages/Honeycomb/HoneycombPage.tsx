@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError, errorMessage } from '../../api/client'
-import { honeycomb, type Frame, type HcQuote } from '../../api/honeycomb'
+import { honeycomb, type Frame, type HcQuote, type HcStatus } from '../../api/honeycomb'
 import { upload } from '../../api/quotes'
 import { formatPrice } from '../../format'
 import {
@@ -17,6 +17,7 @@ const SHAPES: { shape: Frame['shape']; label: string }[] = [
   { shape: 'circle', label: 'Circle / oval' },
 ]
 export const ESTIMATE_DEBOUNCE_MS = 400
+const POLL_ERRORS = 5 // a phone losing the network for a moment must not lose a price being worked out
 const WALL = '#f6f5f1'
 
 type Price =
@@ -24,6 +25,32 @@ type Price =
   | { state: 'pricing' }
   | { state: 'priced'; quote: HcQuote }
   | { state: 'problem'; message: string }
+
+const SLIDERS: { key: keyof Settings; label: string; step: number; text: (v: number) => string }[] = [
+  { key: 'detail', label: 'Detail', step: 1, text: (v) => `Detail ${v} of 5` },
+  { key: 'brightness', label: 'Brightness', step: 0.05, text: (v) => `Brightness ${v > 0 ? '+' : ''}${v.toFixed(2)}` },
+  { key: 'contrast', label: 'Contrast', step: 0.05, text: (v) => `Contrast ${v.toFixed(2)}` },
+  { key: 'zoom', label: 'Zoom', step: 0.05, text: (v) => `Zoom ${v.toFixed(2)} times` },
+  { key: 'panx', label: 'Move sideways', step: 0.05, text: (v) => `${Math.round(Math.abs(v) * 100)} % ${v < 0 ? 'left' : 'right'}` },
+  { key: 'pany', label: 'Move up or down', step: 0.05, text: (v) => `${Math.round(Math.abs(v) * 100)} % ${v < 0 ? 'up' : 'down'}` },
+]
+
+/** Poll the quote while it is in `waiting`, riding out a few failed checks in a row; null if unmounted. */
+async function pollQuote(token: string, waiting: HcStatus, alive: { current: boolean }): Promise<HcQuote | null> {
+  let errors = 0
+  for (;;) {
+    await new Promise((r) => setTimeout(r, POLL_MS * (1 + errors)))
+    if (!alive.current) return null
+    try {
+      const quote = await honeycomb.get(token)
+      errors = 0
+      if (quote.status !== waiting) return quote
+    } catch (err) {
+      errors += 1
+      if (errors >= POLL_ERRORS || (err instanceof ApiError && err.status >= 400 && err.status < 500)) throw err
+    }
+  }
+}
 
 /**
  * Honeycomb wall art: upload a portrait, pick the frame, adjust the picture on a live preview with an instant
@@ -33,17 +60,29 @@ export default function HoneycombPage() {
   const { data, error, loading, reload } = useApi((signal) => honeycomb.options(signal))
   const [token, setToken] = useState<string | null>(null)
   const [prepared, setPrepared] = useState<Prepared | null>(null)
-  const [loadProblem, setLoadProblem] = useState<string | null>(null)
+  const [opening, setOpening] = useState<'loading' | { problem: string } | null>(null)
 
-  async function ready(quoteToken: string, url: string) {
+  async function open(quoteToken: string, url?: string) {
+    setToken(quoteToken)
+    rememberHoneycombQuote(quoteToken)
+    setOpening('loading')
     try {
-      setPrepared(await loadPrepared(url))
-      setToken(quoteToken)
-      rememberHoneycombQuote(quoteToken)
-      setLoadProblem(null)
+      // a retry asks for a fresh link: the first one lasts only minutes
+      const link = url ?? (await honeycomb.get(quoteToken)).prepared_url
+      if (!link) throw new Error('This photo is no longer available. Please upload it again.')
+      setPrepared(await loadPrepared(link))
+      setOpening(null)
     } catch (err) {
-      setLoadProblem(errorMessage(err))
+      // loadPrepared's own errors are already plain sentences
+      setOpening({ problem: err instanceof Error && !(err instanceof ApiError) ? err.message : errorMessage(err) })
     }
+  }
+
+  function startAgain() {
+    rememberHoneycombQuote(null)
+    setPrepared(null)
+    setToken(null)
+    setOpening(null)
   }
 
   return (
@@ -66,20 +105,23 @@ export default function HoneycombPage() {
         <p>New frames are coming soon. Please check back.</p>
       ) : data && prepared && token ? (
         <Designer frames={data.frames} engine={data.engine} etaDays={data.eta_days} prepared={prepared} token={token}
-          onStartAgain={() => {
-            rememberHoneycombQuote(null)
-            setPrepared(null)
-            setToken(null)
-          }} />
+          onStartAgain={startAgain} />
+      ) : token && opening ? (
+        opening === 'loading' ? (
+          <p role="status">Loading your picture…</p>
+        ) : (
+          <div className="banner" role="alert">
+            <p>{opening.problem}</p>
+            <button type="button" className="btn btn-secondary" onClick={() => void open(token)}>
+              Try again
+            </button>
+            <button type="button" className="link-button" onClick={startAgain}>
+              Use another photo
+            </button>
+          </div>
+        )
       ) : (
-        <>
-          <PhotoUpload onReady={(t, url) => void ready(t, url)} />
-          {loadProblem && (
-            <p className="problem" role="alert">
-              {loadProblem}
-            </p>
-          )}
-        </>
+        <PhotoUpload onReady={(t, url) => void open(t, url)} />
       )}
     </>
   )
@@ -103,9 +145,11 @@ function Designer({ frames, engine, etaDays, prepared, token, onStartAgain }: {
   const stats = useMemo(() => cellStats(cells, spec), [cells, spec])
   const [estimate, setEstimate] = useState<{ price: string } | { problem: string } | null>(null)
   const [price, setPrice] = useState<Price>({ state: 'idle' })
+  const [width, setWidth] = useState(0)
   const canvas = useRef<HTMLCanvasElement>(null)
   const drag = useRef<{ x: number; y: number; panx: number; pany: number } | null>(null)
   const alive = useRef(true)
+  const pricing = price.state === 'pricing'
 
   useEffect(() => {
     alive.current = true
@@ -114,8 +158,10 @@ function Designer({ frames, engine, etaDays, prepared, token, onStartAgain }: {
     }
   }, [])
 
-  // a change after pricing needs a new final price
+  // the piece as set up now; a final price belongs to one piece only
   const pieceKey = `${frame.id}|${JSON.stringify(settings)}`
+  const currentKey = useRef(pieceKey)
+  currentKey.current = pieceKey
   const pricedKey = useRef<string | null>(null)
   useEffect(() => {
     if (pricedKey.current && pricedKey.current !== pieceKey) {
@@ -124,9 +170,10 @@ function Designer({ frames, engine, etaDays, prepared, token, onStartAgain }: {
     }
   }, [pieceKey])
 
-  // the instant price, once the picture settles
+  // the instant price, once the picture settles; the old one is not shown for the new picture
   useEffect(() => {
     const controller = new AbortController()
+    setEstimate(null)
     const timer = setTimeout(() => {
       honeycomb
         .estimate({ frame: frame.id, orient: orientation.orient, lattice_mm2: stats.lattice_mm2,
@@ -145,14 +192,27 @@ function Designer({ frames, engine, etaDays, prepared, token, onStartAgain }: {
     }
   }, [frame.id, orientation.orient, stats.lattice_mm2, stats.wall_mm])
 
+  // the stage's content width (its padding left out), again when the window changes
+  useEffect(() => {
+    const measure = () => {
+      const stage = canvas.current?.parentElement
+      if (!stage) return
+      const style = window.getComputedStyle(stage)
+      const inner = stage.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0)
+      setWidth(inner > 0 ? inner : 480)
+    }
+    measure()
+    window.addEventListener('resize', measure)
+    return () => window.removeEventListener('resize', measure)
+  }, [])
+
   // the live preview
   useEffect(() => {
     const el = canvas.current
     const ctx = el?.getContext('2d')
     if (!el || !ctx) return
     const [ow, oh] = spec.outer
-    const width = el.parentElement?.clientWidth || 480
-    const scale = Math.min(width / ow, 560 / oh)
+    const scale = Math.min((width || 480) / ow, 560 / oh)
     const dpr = Math.min(2, window.devicePixelRatio || 1)
     el.width = Math.round(ow * scale * dpr)
     el.height = Math.round(oh * scale * dpr)
@@ -160,7 +220,7 @@ function Designer({ frames, engine, etaDays, prepared, token, onStartAgain }: {
     el.style.height = `${oh * scale}px`
     ctx.clearRect(0, 0, el.width, el.height)
     draw(ctx, cells, spec, el.width / ow, { seam: true })
-  }, [cells, spec])
+  }, [cells, spec, width])
 
   function pickShape(shape: Frame['shape']) {
     const next = frames.find((f) => f.shape === shape && f.orientations.some((o) => o.orient === settings.orient))
@@ -180,17 +240,19 @@ function Designer({ frames, engine, etaDays, prepared, token, onStartAgain }: {
   }
 
   function onPointerDown(e: React.PointerEvent<HTMLCanvasElement>) {
+    if (pricing) return
     drag.current = { x: e.clientX, y: e.clientY, panx: settings.panx, pany: settings.pany }
     e.currentTarget.setPointerCapture?.(e.pointerId)
   }
 
   function onPointerMove(e: React.PointerEvent<HTMLCanvasElement>) {
     const start = drag.current
-    if (!start) return
-    const width = e.currentTarget.getBoundingClientRect().width || 1
-    const mmPerPx = spec.outer[0] / width
-    const next = panBy(prepared, spec, settings, start, (e.clientX - start.x) * mmPerPx, (e.clientY - start.y) * mmPerPx)
-    setSettings((s) => ({ ...s, ...next }))
+    if (!start || pricing) return
+    const rect = e.currentTarget.getBoundingClientRect()
+    const mmX = spec.outer[0] / (rect.width || 1)
+    const mmY = spec.outer[1] / (rect.height || 1)
+    const next = panBy(prepared, spec, settings, start, (e.clientX - start.x) * mmX, (e.clientY - start.y) * mmY)
+    if (next.panx !== settings.panx || next.pany !== settings.pany) setSettings((s) => ({ ...s, ...next }))
   }
 
   async function previewPng(): Promise<Blob | null> {
@@ -210,18 +272,24 @@ function Designer({ frames, engine, etaDays, prepared, token, onStartAgain }: {
     const key = pieceKey
     setPrice({ state: 'pricing' })
     try {
-      const asked = await honeycomb.price(token, { frame: frame.id, settings, lattice_mm2: stats.lattice_mm2,
-        wall_mm: stats.wall_mm })
-      const png = await previewPng()
-      if (png) await upload(asked.preview_upload_url, png, 'image/png').catch(() => undefined) // kept with the order
-      let quote: HcQuote = asked
-      while (quote.status === 'pricing') {
-        await new Promise((r) => setTimeout(r, POLL_MS))
-        if (!alive.current) return
-        quote = await honeycomb.get(token)
+      // a price still being worked out (the page lost track of it): follow it, do not ask again
+      let quote: HcQuote = await honeycomb.get(token)
+      if (quote.status !== 'pricing') {
+        const asked = await honeycomb.price(token, { frame: frame.id, settings, lattice_mm2: stats.lattice_mm2,
+          wall_mm: stats.wall_mm })
+        const png = await previewPng()
+        if (png) await upload(asked.preview_upload_url, png, 'image/png').catch(() => undefined) // kept with the order
+        quote = asked
+      }
+      if (quote.status === 'pricing') {
+        const done = await pollQuote(token, 'pricing', alive)
+        if (!done) return
+        quote = done
       }
       if (!alive.current) return
-      if (quote.status === 'priced') {
+      if (currentKey.current !== key) {
+        setPrice({ state: 'idle' }) // the piece changed meanwhile: this price is not for it
+      } else if (quote.status === 'priced') {
         pricedKey.current = key
         setPrice({ state: 'priced', quote })
       } else {
@@ -256,7 +324,7 @@ function Designer({ frames, engine, etaDays, prepared, token, onStartAgain }: {
       </div>
       <div className="honeycomb-controls">
         {shapes.length > 1 && (
-          <fieldset>
+          <fieldset disabled={pricing}>
             <legend>Shape</legend>
             {shapes.map((s) => (
               <label key={s.shape} className="choice">
@@ -266,7 +334,7 @@ function Designer({ frames, engine, etaDays, prepared, token, onStartAgain }: {
             ))}
           </fieldset>
         )}
-        <fieldset>
+        <fieldset disabled={pricing}>
           <legend>Size</legend>
           {sizes.map((f) => {
             const o = f.orientations.find((x) => x.orient === settings.orient) ?? f.orientations[0]
@@ -281,7 +349,7 @@ function Designer({ frames, engine, etaDays, prepared, token, onStartAgain }: {
           })}
         </fieldset>
         {frame.orientations.length > 1 && (
-          <fieldset>
+          <fieldset disabled={pricing}>
             <legend>Orientation</legend>
             {frame.orientations.map((o) => (
               <label key={o.orient} className="choice">
@@ -292,14 +360,16 @@ function Designer({ frames, engine, etaDays, prepared, token, onStartAgain }: {
             ))}
           </fieldset>
         )}
-        <div className="sliders">
-          {(['detail', 'brightness', 'contrast', 'zoom'] as const).map((key) => {
-            const [low, high] = engine.limits[key]
+        <fieldset className="sliders" disabled={pricing}>
+          <legend>The picture</legend>
+          {SLIDERS.map(({ key, label, step, text }) => {
+            const [low, high] = engine.limits[key] ?? [-1, 1]
+            const value = settings[key] as number
             return (
               <label key={key}>
-                {key === 'detail' ? 'Detail' : key[0].toUpperCase() + key.slice(1)}
-                <input type="range" min={low} max={high} step={key === 'detail' ? 1 : 0.05} value={settings[key]}
-                  onChange={(e) => set(key, Number(e.target.value))} />
+                {label}
+                <input type="range" min={low} max={high} step={step} value={value} aria-valuetext={text(value)}
+                  onChange={(e) => set(key, Number(e.target.value) as never)} />
               </label>
             )
           })}
@@ -307,22 +377,23 @@ function Designer({ frames, engine, etaDays, prepared, token, onStartAgain }: {
             onClick={() => setSettings({ ...engine.defaults, orient: settings.orient })}>
             Reset the picture
           </button>
-        </div>
-        <section aria-label="Price" className="honeycomb-price">
-          {estimate && 'price' in estimate && (
+        </fieldset>
+        <section aria-label="Price" className="honeycomb-price" aria-live="polite">
+          {estimate === null ? (
+            <p className="muted">Updating the price…</p>
+          ) : 'price' in estimate ? (
             <p>
               About <strong>{formatPrice(estimate.price)}</strong> · ready to ship in about {etaDays} days
             </p>
+          ) : (
+            <p className="muted">{estimate.problem}</p>
           )}
-          {estimate && 'problem' in estimate && <p className="muted">{estimate.problem}</p>}
           {price.state === 'idle' && (
             <button type="button" className="btn btn-primary" onClick={() => void finalPrice()}>
               Get the final price
             </button>
           )}
-          {price.state === 'pricing' && (
-            <p role="status">Working out the exact print time and filament… this takes a minute or two.</p>
-          )}
+          {pricing && <p role="status">Working out the exact print time and filament… this takes a minute or two.</p>}
           {price.state === 'problem' && (
             <>
               <p className="problem" role="alert">
@@ -351,7 +422,7 @@ function Designer({ frames, engine, etaDays, prepared, token, onStartAgain }: {
             </div>
           )}
         </section>
-        <button type="button" className="link-button" onClick={onStartAgain}>
+        <button type="button" className="link-button" onClick={onStartAgain} disabled={pricing}>
           Use another photo
         </button>
       </div>

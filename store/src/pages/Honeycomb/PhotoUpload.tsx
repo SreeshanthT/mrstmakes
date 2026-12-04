@@ -86,7 +86,7 @@ export default function PhotoUpload({ onReady }: { onReady: (token: string, prep
       <label className="file-pick">
         <span className="btn btn-primary">Choose a portrait</span>
         <input type="file" accept={ACCEPTED.join(',')} onChange={(e) => void choose(e)} className="visually-hidden"
-          disabled={busy !== null} />
+          disabled={busy !== null || !consent} />
       </label>
       <div ref={box} />
       {busy && (

@@ -21,6 +21,14 @@ A portrait turned into a black honeycomb lattice that hangs on a white wall. It 
 
 After a deliberate change to the cell rules, run `python manage.py export_honeycomb_fixtures` and port the change to `cells.ts`. Both tests fail until the two agree.
 
+**The prepared photo in the browser.** The page downloads the PNG with `fetch` and decodes it with `fast-png` (`honeycomb/loadPrepared.ts`), never through a canvas. A canvas premultiplies alpha, so the tone of every background pixel would read as black, while the engine keeps it, and the edge cells sample it. The parity test uses the same decoder. Downloading from the bucket needs its CORS rule to allow `GET` from the store's origins (`backend/README.md`).
+
+**On the page:**
+- The controls lock while a final price is worked out. A price that comes back for a piece already changed is dropped.
+- The price poll rides out a few failed checks, and "Try again" follows a price still being worked out instead of asking again.
+- A prepared photo that fails to load can be retried on the same quote.
+- Two sliders move the face, as dragging does, for keyboard users.
+
 Quotes never ordered lose their files and are set `expired` after `HONEYCOMB_QUOTE_KEEP_HOURS` (48). The row stays for the record. docs/05 "honeycomb_quote" has the details.
 
 ## Engine

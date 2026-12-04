@@ -67,18 +67,6 @@ export interface CellStats {
   wall_mm: number
 }
 
-/** The prepared PNG's pixels (RGBA, as a canvas or pngjs gives them) as tone and subject mask. */
-export function preparedFromRGBA(data: Uint8Array | Uint8ClampedArray, w: number, h: number): Prepared {
-  const n = w * h
-  const L = new Float32Array(n)
-  const A = new Uint8Array(n)
-  for (let i = 0; i < n; i++) {
-    L[i] = data[i * 4] / 255
-    A[i] = data[i * 4 + 3] > 127 ? 1 : 0
-  }
-  return { w, h, L, A }
-}
-
 function makeSampler(img: Prepared, aw: number, ah: number, s: Settings) {
   const k = Math.max(aw / img.w, ah / img.h) * s.zoom // mm per pixel
   const dw = img.w * k
@@ -270,8 +258,12 @@ export function panBy(img: Prepared, spec: Spec, s: Settings, start: { panx: num
   dyMm: number): { panx: number; pany: number } {
   const [aw, ah] = spec.art
   const k = Math.max(aw / img.w, ah / img.h) * s.zoom
-  const spanX = Math.max(1e-6, (img.w * k - aw) / 2)
-  const spanY = Math.max(1e-6, (img.h * k - ah) / 2)
+  const spanX = (img.w * k - aw) / 2
+  const spanY = (img.h * k - ah) / 2
   const clamp = (v: number) => Math.max(-1, Math.min(1, v))
-  return { panx: clamp(start.panx + dxMm / spanX), pany: clamp(start.pany + dyMm / spanY) }
+  // an axis with (almost) no overflow cannot move: leave it, so a jittery drag does not change the settings
+  return {
+    panx: spanX > 0.5 ? clamp(start.panx + dxMm / spanX) : start.panx,
+    pany: spanY > 0.5 ? clamp(start.pany + dyMm / spanY) : start.pany,
+  }
 }
