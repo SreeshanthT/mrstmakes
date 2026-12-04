@@ -7,6 +7,7 @@ import QuoteStatus from './pages/Create/QuoteStatus'
 import { readSavedQuote, saveQuote } from './pages/Create/quoteSession'
 import { orderToken, usePath } from './navigate'
 import DesignsPage from './pages/Designs/DesignsPage'
+import HoneycombPage from './pages/Honeycomb/HoneycombPage'
 import OrderStatusPage from './pages/OrderStatus/OrderStatusPage'
 import Privacy from './pages/Privacy'
 import { useApi } from './useApi'
@@ -19,6 +20,7 @@ export default function App() {
   if (token) page = <OrderStatusPage token={token} />
   else if (path.replace(/\/+$/, '') === '/privacy') page = <Privacy />
   else if (path.replace(/\/+$/, '') === '/designs') page = <DesignsPage />
+  else if (path.replace(/\/+$/, '') === '/honeycomb') page = <HoneycombPage />
   return (
     <div className="shell">
       <header className="shell-header">
@@ -29,6 +31,7 @@ export default function App() {
         <nav className="shell-nav" aria-label="Shop">
           <a href="/">Your photo</a>
           <a href="/designs">Shop designs</a>
+          <a href="/honeycomb">Honeycomb wall art</a>
         </nav>
       </header>
       <main className="shell-main">{page}</main>

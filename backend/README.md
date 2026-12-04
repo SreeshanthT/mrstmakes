@@ -61,7 +61,7 @@ Store quotes are sliced with a Bambu-family slicer CLI (`apps/production/slicer.
 | `SLICER_SYSTEM_PRESETS_DIR` | The slicer's BBL system presets, which an imported Bambu Studio preset inherits from; default `/opt/orca/resources/profiles/BBL` (the slicer image) |
 | `SLICER_TIMEOUT_SECONDS` | Longest a slice may run, default 600 (a 200×250 mm panel takes about 4–5 min) |
 
-The store's browser uploads quote photos straight to the bucket, so the bucket needs a CORS rule allowing `PUT` (with the `Content-Type` header) from the store's origins, the same ones as `STORE_ALLOWED_ORIGINS`. Without it the browser blocks the upload.
+The store's browser uploads quote photos straight to the bucket, and the honeycomb page downloads its prepared photo from it with `fetch`. So the bucket needs a CORS rule allowing `PUT` (with the `Content-Type` header) **and `GET`** from the store's origins, the same ones as `STORE_ALLOWED_ORIGINS`. Without it the browser blocks the upload, or the honeycomb page cannot read the prepared photo.
 
 Without a bucket, upload and download links point at `MEDIA_URL/<key>?token=...` on this server. The token is signed, names the key, the method (GET or PUT) and the upload Content-Type, and expires like a presigned URL. An upload may be up to 20 MB (`MAX_UPLOAD_BYTES` in `apps/core/file_views.py`); larger ones get 413 `file_too_large`, and a PUT without a Content-Length gets 411 `length_required`.
 

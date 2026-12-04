@@ -15,6 +15,20 @@ A portrait turned into a black honeycomb lattice that hangs on a white wall. It 
 5. "Get final price" (`POST .../price/`): the honeycomb worker builds every part, and the slicer worker slices each part on its own plate with the frame's print profiles (the joiner counts twice). The final price comes from those minutes and grams (#247). If it is more than 10 % above the estimate, the customer accepts it. Changing the settings needs a new final price.
 6. The order follows (#249).
 
+**Store page and parity (#248).** `store/src/pages/Honeycomb/` is the page. `store/src/honeycomb/cells.ts` is the TypeScript copy of `make_cells`, `cell_stats` and the canvas drawing. `backend/apps/honeycomb/tests/fixtures/cells.json` holds 8 cases (detail 1 and 5, landscape with zoom and pan, hexagon, circle, two panels, extreme tone) built from the committed reference portrait:
+- a backend test checks the engine still gives that file;
+- the store's `cells.parity.test.ts` checks the browser gives the same cells and stats.
+
+After a deliberate change to the cell rules, run `python manage.py export_honeycomb_fixtures` and port the change to `cells.ts`. Both tests fail until the two agree.
+
+**The prepared photo in the browser.** The page downloads the PNG with `fetch` and decodes it with `fast-png` (`honeycomb/loadPrepared.ts`), never through a canvas. A canvas premultiplies alpha, so the tone of every background pixel would read as black, while the engine keeps it, and the edge cells sample it. The parity test uses the same decoder. Downloading from the bucket needs its CORS rule to allow `GET` from the store's origins (`backend/README.md`).
+
+**On the page:**
+- The controls lock while a final price is worked out. A price that comes back for a piece already changed is dropped.
+- The price poll rides out a few failed checks, and "Try again" follows a price still being worked out instead of asking again.
+- A prepared photo that fails to load can be retried on the same quote.
+- Two sliders move the face, as dragging does, for keyboard users.
+
 Quotes never ordered lose their files and are set `expired` after `HONEYCOMB_QUOTE_KEEP_HOURS` (48). The row stays for the record. docs/05 "honeycomb_quote" has the details.
 
 ## Engine
