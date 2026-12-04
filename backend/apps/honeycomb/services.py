@@ -1186,7 +1186,7 @@ def run_build_unit(unit_id) -> str:
         _drop(written)
         with transaction.atomic():
             locked = _locked_unit(unit_id)
-            locked.build_stats = {**(locked.build_stats or {}), "error": reason}
+            locked.build_stats = {**(locked.build_stats or {}), "error": reason, "failed_at": timezone.now().isoformat()}
             locked.save(update_fields=["build_stats", "updated_at"])
         logging.getLogger("apps.core.alerts").error("Owner alert: honeycomb unit %s could not be built: %s",
                                                     unit.unit_code, reason)
@@ -1200,7 +1200,8 @@ def run_build_unit(unit_id) -> str:
                if k and k not in written]
         storage.delete_after_commit(*old)
         locked.stl_zip_key, locked.final_preview_key = zip_key, preview_key
-        locked.build_stats = {k: v for k, v in stats.items() if k != "settings"}
+        locked.build_stats = {**{k: v for k, v in stats.items() if k != "settings"},
+                              "built_at": timezone.now().isoformat()}
         locked.sliced_keys, locked.slice_profiles, locked.status = {}, {}, "built"
         locked.save(update_fields=["stl_zip_key", "final_preview_key", "build_stats", "sliced_keys",
                                    "slice_profiles", "status", "updated_at"])
