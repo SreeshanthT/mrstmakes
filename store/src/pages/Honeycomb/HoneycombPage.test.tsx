@@ -107,9 +107,9 @@ const tick = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
 async function choosePhoto() {
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
   render(<App />)
-  await screen.findByText('Choose a portrait')
+  await screen.findByText('Choose photo')
   await user.click(screen.getByRole('checkbox'))
-  await user.upload(screen.getByLabelText(/Choose a portrait/), new File(['jpeg'], 'me.jpg', { type: 'image/jpeg' }))
+  await user.upload(screen.getByLabelText(/Choose photo/), new File(['jpeg'], 'me.jpg', { type: 'image/jpeg' }))
   return user
 }
 
@@ -126,9 +126,13 @@ describe('honeycomb page', () => {
     const { calls } = mockApi(routes(polls([quote()])))
     render(<App />)
     expect(screen.getByRole('link', { name: 'Honeycomb wall art' })).toHaveAttribute('href', '/honeycomb')
-    await screen.findByText('Choose a portrait')
-    expect(screen.getByLabelText(/Choose a portrait/)).toBeDisabled()
+    await screen.findByText('Choose photo')
+    // as in the old studio: the picker is there at once, but a photo without the tick is refused
+    await userEvent.upload(screen.getByLabelText(/Choose photo/), new File(['jpeg'], 'me.jpg', { type: 'image/jpeg' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Please tick the box')
     expect(calls.some((c) => c.method === 'POST')).toBe(false)
+    // cards 2 and 3 wait, dimmed, for the photo
+    expect(screen.getByRole('region', { name: 'Make it yours' })).toHaveAttribute('aria-disabled', 'true')
   })
 
   it('uploads, waits for the cut-out, shows a live estimate and gets an accepted final price', async () => {
@@ -200,7 +204,8 @@ describe('honeycomb page', () => {
     await screen.findByText(/Working out the exact print time/)
     // the controls are locked; should anything still change the piece, the price must not be kept for it
     const slider = screen.getByRole('slider', { name: 'Detail' })
-    slider.closest('fieldset')!.removeAttribute('disabled')
+    expect(slider).toBeDisabled()
+    slider.removeAttribute('disabled')
     fireEvent.change(slider, { target: { value: '2' } })
     await tick(POLL_MS * 3)
     expect(screen.queryByText('₹2,499', { selector: 'strong' })).not.toBeInTheDocument()
@@ -238,7 +243,7 @@ describe('honeycomb page', () => {
     window.sessionStorage.setItem('msm.store.honeycomb', TOKEN)
     mockApi(routes(polls([quote({ status: 'ordered', prepared_url: null })])))
     render(<App />)
-    expect(await screen.findByText('Choose a portrait')).toBeInTheDocument()
+    expect(await screen.findByText('Choose photo')).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(savedHoneycombQuote()).toBeNull()
   })
@@ -246,10 +251,10 @@ describe('honeycomb page', () => {
   it('an equal-sided frame offers no orientation', async () => {
     mockApi(routes(polls([quote(), READY])))
     const user = await design()
-    expect(screen.getByRole('group', { name: 'Orientation' })).toBeInTheDocument()
+    expect(screen.getByRole('radiogroup', { name: 'Orientation' })).toBeInTheDocument()
     await user.click(screen.getByRole('radio', { name: 'Circle / oval' }))
-    expect(screen.queryByRole('group', { name: 'Orientation' })).not.toBeInTheDocument()
-    expect(within(screen.getByRole('group', { name: 'Size' })).getByRole('radio', { checked: true }))
+    expect(screen.queryByRole('radiogroup', { name: 'Orientation' })).not.toBeInTheDocument()
+    expect(within(screen.getByRole('radiogroup', { name: 'Size' })).getByRole('radio', { checked: true }))
       .toHaveAccessibleName(/Medium · 224 × 224 mm · from ₹2,199/)
   })
 
@@ -266,7 +271,7 @@ describe('honeycomb page', () => {
     const user = await choosePhoto()
     await tick(POLL_MS * 2 + 50)
     expect(await screen.findByRole('alert')).toHaveTextContent('could not be loaded')
-    expect(screen.queryByText('Choose a portrait')).not.toBeInTheDocument() // no second upload meanwhile
+    expect(screen.queryByText('Choose photo')).not.toBeInTheDocument() // no second upload meanwhile
     await user.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await screen.findByLabelText('Preview of your honeycomb wall art')).toBeInTheDocument()
     expect(calls.filter((c) => c.path === '/store/honeycomb/quotes/')).toHaveLength(1)
