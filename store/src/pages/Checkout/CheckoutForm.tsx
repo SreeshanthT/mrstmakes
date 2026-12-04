@@ -52,10 +52,13 @@ function serverErrors(err: ApiError): CheckoutErrors {
  * Razorpay's payment window. Paying goes to the order's status page, which waits for Razorpay's word to the
  * shop. Closing the window keeps the order: Pay now opens it again.
  */
-export default function CheckoutForm({ quoteToken, price, sizeName, onStartAgain, design = null }: {
+export default function CheckoutForm({ quoteToken, price, sizeName, onStartAgain, design = null,
+  productName = 'Lithophane' }: {
   quoteToken: string
   price: string
   sizeName: string
+  /** what the payment window calls it: a lithophane or a honeycomb piece */
+  productName?: string
   onStartAgain?: () => void
   /** a ready-made design: there is no photo of theirs, so the consent is to the terms only */
   design?: string | null
@@ -111,7 +114,7 @@ export default function CheckoutForm({ quoteToken, price, sizeName, onStartAgain
       throw new Error('Online payment is not set up yet. Please contact us to order.')
     }
     setStep('paying')
-    const outcome = await pay(checkout, `Lithophane ${sizeName}`)
+    const outcome = await pay(checkout, `${productName} ${sizeName}`)
     if (outcome === 'paid') {
       saveQuote(null)
       savePlaced(null)

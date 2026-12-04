@@ -154,6 +154,13 @@ class OrderItem(TimeStamped):
     # an item bought from a web quote (the own store): its photo, model and sliced file
     store_quote = models.ForeignKey("store.LithophaneQuote", null=True, blank=True, on_delete=models.PROTECT,
                                     related_name="order_items")
+    # an item bought from a honeycomb quote (P2.10): its photo, settings and print files
+    honeycomb_quote = models.ForeignKey("honeycomb.HoneycombQuote", null=True, blank=True,
+                                        on_delete=models.PROTECT, related_name="order_items")
 
     class Meta:
-        constraints = [models.CheckConstraint(condition=models.Q(qty__gt=0), name="order_item_qty_positive")]
+        constraints = [
+            models.CheckConstraint(condition=models.Q(qty__gt=0), name="order_item_qty_positive"),
+            models.CheckConstraint(condition=models.Q(store_quote__isnull=True) | models.Q(honeycomb_quote__isnull=True),
+                                   name="order_item_one_quote"),
+        ]

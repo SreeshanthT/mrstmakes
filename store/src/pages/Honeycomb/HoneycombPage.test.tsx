@@ -151,7 +151,8 @@ describe('honeycomb page', () => {
       frame: 1, settings: { orient: 'portrait', detail: 4 },
     })
     await user.click(accept)
-    expect(await screen.findByText(/Ordering opens soon/)).toBeInTheDocument()
+    // accepted: the shop's own checkout takes the honeycomb quote's token
+    expect(await screen.findByRole('form', { name: 'Checkout' })).toBeInTheDocument()
     // a change after pricing needs a new final price
     fireEvent.change(screen.getByRole('slider', { name: 'Detail' }), { target: { value: '3' } })
     expect(await screen.findByRole('button', { name: 'Get the final price' })).toBeInTheDocument()

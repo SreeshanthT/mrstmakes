@@ -146,6 +146,7 @@ def _priced_items(channel, items):
                 "unit_price": money(unit_price),
                 "gst_rate": Decimal(item.get("gst_rate") or 0),
                 "store_quote": item.get("store_quote"),  # set only by the website checkout
+                "honeycomb_quote": item.get("honeycomb_quote"),
             }
         )
     return priced
@@ -211,7 +212,8 @@ def create_order(
 
     OrderItem.objects.bulk_create(
         [OrderItem(order=order, product=i["product"], qty=i["qty"], unit_price=i["unit_price"],
-                   gst_rate=i["gst_rate"], store_quote=i["store_quote"]) for i in priced]
+                   gst_rate=i["gst_rate"], store_quote=i["store_quote"], honeycomb_quote=i["honeycomb_quote"])
+         for i in priced]
     )
     audit.log(
         actor, "create", "sales_salesorder", order.pk,
@@ -324,10 +326,16 @@ def confirm_order(*, actor, order_id) -> SalesOrder:
     for item in items:
         inventory.reserve(actor=actor, order_item=item)
     from apps.fulfilment.services import create_lithophane_units  # fulfilment imports sales, so import late
+    from apps.honeycomb.services import create_units as create_honeycomb_units
 
     for item in order.items.select_related("product"):
-        if item.product.tracking_level != Product.Tracking.BATCH:
-            create_lithophane_units(actor=actor, order_item=item)  # made to order: no stock is reserved
+        if item.product.tracking_level == Product.Tracking.BATCH:
+            continue
+        # made to order: no stock is reserved
+        if item.product.category == Product.Category.HONEYCOMB:
+            create_honeycomb_units(actor=actor, order_item=item)
+        else:
+            create_lithophane_units(actor=actor, order_item=item)
     _set_status(actor, order, SalesOrder.Status.CONFIRMED)
     return refresh_order_status(order, actor)
 
@@ -352,6 +360,20 @@ def cancel_order(*, actor, order_id) -> SalesOrder:
             "A custom unit of this order is on a print plate or already printed; cancel that batch first",
             {"units": started},
         )
+    from apps.honeycomb.models import HoneycombUnit
+
+    HU = HoneycombUnit.Status
+    honeycomb = list(HoneycombUnit.objects.select_for_update().filter(order_item__order=order).exclude(
+        status=HU.CANCELLED))
+    printing = [u.unit_code for u in honeycomb if u.status in (HU.PRINTING, HU.DONE)]
+    if printing:
+        raise DomainError("units_in_production", "A honeycomb piece of this order is printing or printed",
+                          {"units": len(printing)})
+    for unit in honeycomb:
+        unit.status = HU.CANCELLED
+        unit.save(update_fields=["status", "updated_at"])
+        audit.log(actor, "update", "honeycomb_honeycombunit", unit.pk, {"status": "built"},
+                  {"status": "cancelled", "reason": "order cancelled"})
     lock_order_lots(order)
     for item in order.items.all():
         inventory.release(actor=actor, order_item=item)
@@ -588,6 +610,20 @@ def _keep_quote_photo(order) -> str:
             quote.status = LithophaneQuote.Status.ORDERED
             quote.save(update_fields=["status", "updated_at"])
             audit.log(None, "update", "store_lithophanequote", quote.pk, {"status": before},
+                      {"status": quote.status, "reason": "order paid after cancel"})
+    from apps.honeycomb.models import HoneycombQuote
+
+    ids = set(OrderItem.objects.filter(order=order, honeycomb_quote__isnull=False)
+              .values_list("honeycomb_quote_id", flat=True))
+    for quote in HoneycombQuote.objects.select_for_update().filter(pk__in=ids).order_by("pk"):
+        if not quote.photo_key:
+            kept = False
+            continue
+        if quote.status != HoneycombQuote.Status.ORDERED:
+            before = quote.status
+            quote.status = HoneycombQuote.Status.ORDERED
+            quote.save(update_fields=["status", "updated_at"])
+            audit.log(None, "update", "honeycomb_honeycombquote", quote.pk, {"status": before},
                       {"status": quote.status, "reason": "order paid after cancel"})
     return "its photo is kept until you decide" if kept else "its photo was already deleted"
 

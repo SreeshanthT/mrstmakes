@@ -9,6 +9,7 @@ import {
 import { canvasPng, loadPrepared } from '../../honeycomb/loadPrepared'
 import { rememberHoneycombQuote } from '../../honeycomb/session'
 import { useApi } from '../../useApi'
+import CheckoutForm from '../Checkout/CheckoutForm'
 import PhotoUpload, { POLL_MS } from './PhotoUpload'
 
 const SHAPES: { shape: Frame['shape']; label: string }[] = [
@@ -417,7 +418,9 @@ function Designer({ frames, engine, etaDays, prepared, token, onStartAgain }: {
                   </button>
                 </>
               ) : (
-                <p className="muted">Ordering opens soon: your design is saved in this tab.</p>
+                <CheckoutForm quoteToken={token} price={price.quote.final_price} productName="Honeycomb wall art"
+                  sizeName={`${frame.name} ${SHAPES.find((s) => s.shape === frame.shape)?.label.toLowerCase() ?? ''}`}
+                  onStartAgain={onStartAgain} />
               )}
             </div>
           )}

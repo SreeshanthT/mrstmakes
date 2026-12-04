@@ -868,8 +868,11 @@ def _open_payment(order_id):
 
 def order_ref(quote) -> str:
     """A website order's channel_order_ref: one order per quote, without the token (the customer's secret),
-    which every staff role would otherwise see next to the order number."""
-    return f"Q{quote.pk}"
+    which every staff role would otherwise see next to the order number. Q<id> for a lithophane quote, H<id> for
+    a honeycomb quote."""
+    from apps.honeycomb.models import HoneycombQuote
+
+    return f"H{quote.pk}" if isinstance(quote, HoneycombQuote) else f"Q{quote.pk}"
 
 
 def _existing_order(quote, details: dict):
@@ -904,12 +907,21 @@ def place_store_order(*, quote_token, name, phone, email, address: dict) -> tupl
 
     from .models import LithophaneQuote
 
+    from apps.honeycomb import services as honeycomb
+    from apps.honeycomb.models import HoneycombQuote
+
     S = LithophaneQuote.Status
     details = {"name": name, "phone": phone, "email": email, "address": address}
-    _refresh_state(quote_token)  # an expiry is committed on its own, so the refusal below cannot undo it
+    # the quote kind is found by its token: a honeycomb piece or a lithophane; the order itself is the same
+    is_honeycomb = HoneycombQuote.objects.filter(token=quote_token, is_test=False).exists()
+    # an expiry is committed on its own, so the refusal below cannot undo it
+    if is_honeycomb:
+        honeycomb.refresh_quote(quote_token)
+    else:
+        _refresh_state(quote_token)
     created = False
     with transaction.atomic():
-        quote = _locked_quote(quote_token)
+        quote = honeycomb.lock_for_order(quote_token) if is_honeycomb else _locked_quote(quote_token)
         if quote.status == S.ORDERED:
             order = _existing_order(quote, details)
             if (order.payment_mode != SalesOrder.Mode.OFFLINE and not order.payment_ref
@@ -924,13 +936,14 @@ def place_store_order(*, quote_token, name, phone, email, address: dict) -> tupl
             if quote.status == S.EXPIRED:
                 raise DomainError("quote_expired", "This quote has expired; start a new one",
                                   {"status": quote.status})
-            if quote.status != S.READY:
+            orderable = HoneycombQuote.Status.PRICED if is_honeycomb else S.READY
+            if quote.status != orderable:
                 raise DomainError("quote_not_ready", f"This quote is {quote.status}; it has no final price yet",
                                   {"status": quote.status})
             if quote.price_accepted_at is None:
                 raise DomainError("price_not_accepted", "Accept the final price before ordering",
                                   {"final_price": str(quote.final_price)})
-            if quote.design_id and not _published_designs().filter(pk=quote.design_id).exists():
+            if not is_honeycomb and quote.design_id and not _published_designs().filter(pk=quote.design_id).exists():
                 raise DomainError("design_unavailable", "This design is no longer on sale.",
                                   {"design": quote.design_id})
             if quote.final_price < 1:  # below Rs 1 no gateway takes it: the size is priced wrong
@@ -943,16 +956,21 @@ def place_store_order(*, quote_token, name, phone, email, address: dict) -> tupl
             customer = _website_customer(**details)
             gst_pct = get_decimal("store_gst_pct")
             net, _gst = gst_split(quote.final_price, gst_pct)
+            if is_honeycomb:
+                item = {"product": quote.frame.product, "honeycomb_quote": quote}
+            else:
+                item = {"product": quote.design or quote.size.product, "store_quote": quote}
             order = sales.create_order(
                 actor=None, channel=channel, customer=customer, channel_order_ref=order_ref(quote),
-                shipping_fee=0, items=[{"product": quote.design or quote.size.product, "qty": 1, "unit_price": net,
-                                        "gst_rate": gst_pct, "store_quote": quote}])
+                shipping_fee=0, items=[{**item, "qty": 1, "unit_price": net, "gst_rate": gst_pct}])
             # how it is to be paid is fixed now: a later switch of store_payment_mode never changes it
             order.payment_mode = store_payment_mode()
             order.save(update_fields=["payment_mode", "updated_at"])
-            quote.status = S.ORDERED
+            quote.status = S.ORDERED  # the same word for both kinds
             quote.consent_at = quote.consent_at or timezone.now()
             quote.save(update_fields=["status", "consent_at", "updated_at"])
+            if is_honeycomb:
+                honeycomb.seal_client_preview(quote)
             created = True
             if order.payment_mode == SalesOrder.Mode.OFFLINE:
                 transaction.on_commit(lambda pk=order.pk: _queue_order_received(pk))
@@ -1039,7 +1057,25 @@ def cancel_unpaid_store_orders(now=None) -> dict:
             cancelled += 1
         except Exception as exc:  # noqa: BLE001 - one order must not stop the others
             failed.append(f"order {order_id}: {exc}")
+    from apps.honeycomb.models import HoneycombQuote
+
     released = 0
+    # a honeycomb quote of a cancelled order with no units made is let go the same way
+    for quote_id in HoneycombQuote.objects.filter(
+        status=HoneycombQuote.Status.ORDERED, order_items__order__channel__code=WEBSITE,
+        order_items__order__status=St.CANCELLED, order_items__order__payment_status__in=[P.PENDING, P.REFUNDED],
+        order_items__honeycomb_units__isnull=True,
+    ).distinct().values_list("pk", flat=True):
+        with transaction.atomic():
+            locked = HoneycombQuote.objects.select_for_update().get(pk=quote_id)
+            if locked.status != HoneycombQuote.Status.ORDERED:
+                continue
+            locked.status = HoneycombQuote.Status.EXPIRED
+            locked.expires_at = now + datetime.timedelta(days=RELEASE_GRACE_DAYS)
+            locked.save(update_fields=["status", "expires_at", "updated_at"])
+            audit.log(None, "update", "honeycomb_honeycombquote", locked.pk, {"status": "ordered"},
+                      {"status": "expired", "reason": "order cancelled before production"})
+        released += 1
     quotes = list(LithophaneQuote.objects.filter(
         status=LithophaneQuote.Status.ORDERED, order_items__order__channel__code=WEBSITE,
         order_items__order__status=St.CANCELLED, order_items__order__payment_status__in=[P.PENDING, P.REFUNDED],
