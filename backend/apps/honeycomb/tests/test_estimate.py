@@ -71,6 +71,22 @@ class EstimateTests(EstimateFixture):
         self.assertEqual(self.post().status_code, 404)
         self.assertEqual(self.post(frame=999999).status_code, 404)
 
+    def test_an_unpriceable_store_is_409(self):
+        Setting.objects.filter(key="store_pricing_printer").delete()
+        res = self.post()
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "store_not_configured"))
+
+    def test_an_all_solid_picture_rounded_by_the_browser_is_accepted(self):
+        self.assertEqual(self.post(lattice_mm2=str(int(self.art)), wall_mm=f"{self.outline - 0.05:.1f}").status_code,
+                         200)
+
+    def test_a_pair_no_photo_makes_is_never_priced_below_the_frames_floor(self):
+        cheapest = Decimal(self.post(lattice_mm2=str(int(self.art * 0.11)), wall_mm=f"{self.outline:.1f}")
+                           .data["price"])
+        least = services.floor(self.medium, "portrait", Decimal(str(self.frame_mm2)))
+        floor_price = sales.quote_price(grams=least["grams"], minutes=least["minutes"])["suggested_price"]
+        self.assertGreaterEqual(cheapest, floor_price)
+
     def test_the_estimate_is_throttled(self):
         from rest_framework.throttling import ScopedRateThrottle
 
@@ -96,13 +112,22 @@ class FromPriceTests(EstimateFixture):
         self.assertEqual(Decimal(medium["from_price"]), min(want, other))
         self.assertLess(Decimal(frames["Small", "rect"]["from_price"]), Decimal(frames["Large", "rect"]["from_price"]))
 
-    def test_cached_and_moved_by_a_setting(self):
-        first = self.options()["Medium", "rect"]["from_price"]
-        with mock.patch.object(services, "_reference_stats") as stats:
-            self.assertEqual(self.options()["Medium", "rect"]["from_price"], first)  # from the cache
-            stats.assert_not_called()
-        Setting.objects.update_or_create(key="honeycomb_grams_lattice", defaults={"value": "2.000000"})
-        self.assertGreater(Decimal(self.options()["Medium", "rect"]["from_price"]), Decimal(first))
+    def test_cached_and_moved_by_a_setting_or_a_frame_change(self):
+        from apps.honeycomb import services as hc
+
+        # the real fingerprint holds the half hour: fixed here, so a run across :00 or :30 cannot miss the cache
+        fingerprint = {"value": "fixed-1"}
+        with mock.patch("apps.store.services._fingerprint", side_effect=lambda: fingerprint["value"]):
+            first = self.options()["Medium", "rect"]["from_price"]
+            with mock.patch.object(services, "_reference_stats") as stats:
+                self.assertEqual(self.options()["Medium", "rect"]["from_price"], first)  # from the cache
+                stats.assert_not_called()
+            Setting.objects.update_or_create(key="honeycomb_grams_lattice", defaults={"value": "2.000000"})
+            fingerprint["value"] = "fixed-2"  # a setting changed: so does the real fingerprint
+            second = self.options()["Medium", "rect"]["from_price"]
+            self.assertGreater(Decimal(second), Decimal(first))
+            hc.update_size(actor=None, size_id=self.medium.pk, addon_price=Decimal("500"))
+            self.assertGreater(Decimal(self.options()["Medium", "rect"]["from_price"]), Decimal(second))
 
     def test_no_pricing_printer_means_no_from_price_but_the_list_still_shows(self):
         Setting.objects.filter(key="store_pricing_printer").delete()

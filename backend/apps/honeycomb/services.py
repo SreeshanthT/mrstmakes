@@ -161,9 +161,29 @@ def _keep_hours() -> int:
     return int(getattr(settings, "HONEYCOMB_QUOTE_KEEP_HOURS", 48))
 
 
+OPTIONS_CACHE_SECONDS = 600
+
+
 def store_options() -> dict:
     """The active frames with a "from" price and the drawing of each offered orientation, and the engine numbers
-    the browser needs to draw the same cells the print will have (docs/honeycomb.md)."""
+    the browser needs to draw the same cells the print will have (docs/honeycomb.md). Cached whole, under the
+    frames' versions and the store's price fingerprint, so any change shows at once."""
+    from django.core.cache import cache
+    from django.db.models import Count, Max
+
+    from apps.store.services import _fingerprint
+
+    agg = FrameSize.objects.aggregate(n=Count("pk"), at=Max("updated_at"))
+    fingerprint = _fingerprint()
+    key = f"honeycomb:options:{agg['n']}@{agg['at'].timestamp() if agg['at'] else 0}:{fingerprint}"
+    answer = cache.get(key)
+    if answer is None:
+        answer = _build_options(fingerprint)
+        cache.set(key, answer, OPTIONS_CACHE_SECONDS)
+    return answer
+
+
+def _build_options(fingerprint: str) -> dict:
     from apps.store.services import _turnaround_days
 
     frames = []
@@ -171,7 +191,8 @@ def store_options() -> dict:
         if problem(size):
             continue  # a size the printer cannot make is never offered
         frames.append({"id": size.pk, "name": size.name, "shape": size.shape, "addon_name": size.addon_name,
-                       "addon_price": str(size.addon_price), "from_price": _money(from_price(size)),
+                       "addon_price": str(size.addon_price),
+                       "from_price": _money(from_price(size, fingerprint=fingerprint)),
                        "orientations": orientations(size)})
     return {
         "frames": frames,
@@ -457,8 +478,9 @@ def purge_quotes(now=None) -> dict:
 # ---- instant estimate (docs/honeycomb.md "Instant estimate"; docs/06 "POST /store/honeycomb/estimate/") ----------
 
 REFERENCE = Path(__file__).resolve().parent / "reference" / "prepared.png"  # the store sample, prepared once
-LATTICE_SHARE = (Decimal("0.08"), Decimal("1.05"))  # possible lattice area as a share of the art area
-WALL_PER_MM2 = Decimal("2")  # at most this much wall per mm2 of art (the finest detail gives about 1.45)
+LATTICE_SHARE = (Decimal("0.10"), Decimal("1.05"))  # possible lattice area as a share of the art area
+WALL_PER_MM2 = Decimal("2")  # at most this much wall per mm2 of art (the finest detail gives about 1.05)
+WALL_SLACK = Decimal("0.5")  # the browser rounds wall_mm: an all-solid picture's wall is the outline, rounded
 
 
 def _setting(key) -> Decimal:
@@ -498,15 +520,37 @@ def checked_estimate(size: FrameSize, orient: str, *, lattice_mm2: Decimal, wall
     errors = {}
     if not (LATTICE_SHARE[0] * art <= lattice_mm2 <= LATTICE_SHARE[1] * art):
         errors["lattice_mm2"] = [f"Not possible for {size.name}."]
-    if not (outline <= wall_mm <= outline + WALL_PER_MM2 * art):
+    if not (outline - WALL_SLACK <= wall_mm <= outline + WALL_PER_MM2 * art):
         errors["wall_mm"] = [f"Not possible for {size.name}."]
     if errors:
         raise DomainError("bad_estimate", "These figures do not fit this frame; reload the page and try again",
                           errors, status_code=400)
     frame_mm2 = Decimal(str(engine._area(spec["outer_poly"]))) - art
     grams, minutes = grams_minutes(lattice_mm2=lattice_mm2, frame_mm2=frame_mm2, wall_mm=wall_mm)
+    # never below the least any picture can need (each figure on its own may pass the bounds in a pair no
+    # photo makes, and negative coefficients are allowed): the frame's floor, as lithophanes have
+    least = floor(size, orient, frame_mm2)
+    grams, minutes = max(grams, least["grams"]), max(minutes, least["minutes"])
     price = quote_price(grams=grams, minutes=minutes, extras=size.addon_price)["suggested_price"]
     return {"grams": grams, "minutes": minutes, "price": price}
+
+
+def floor(size: FrameSize, orient: str, frame_mm2: Decimal) -> dict:
+    """Grams and minutes of the cheapest lattice the frame can have: no subject at all (only the background
+    grid, its thinnest walls), coarsest detail. Cached per version of the frame."""
+    from django.core.cache import cache
+    from PIL import Image
+
+    key = f"honeycomb:floor:{size.pk}:{orient}:{size.updated_at.timestamp() if size.updated_at else 0}"
+    stats = cache.get(key)
+    if stats is None:
+        spec = size.spec(orient)
+        empty = Image.new("LA", (64, 64), (255, 0))  # white, and no subject anywhere
+        stats = engine.cell_stats(engine.make_cells(empty, engine.clean_settings({"detail": 1}), spec), spec)
+        cache.set(key, stats, 24 * 3600)
+    grams, minutes = grams_minutes(lattice_mm2=Decimal(str(stats["lattice_mm2"])), frame_mm2=frame_mm2,
+                                   wall_mm=Decimal(str(stats["wall_mm"])))
+    return {"grams": grams, "minutes": minutes}
 
 
 def estimate_price(*, frame_id, orient, lattice_mm2: Decimal, wall_mm: Decimal) -> dict:
@@ -526,7 +570,7 @@ def _reference_stats(size: FrameSize, orient: str) -> dict:
     return engine.cell_stats(cells, spec)
 
 
-def from_price(size: FrameSize) -> Decimal | None:
+def from_price(size: FrameSize, fingerprint: str | None = None) -> Decimal | None:
     """The price of the reference portrait at the default settings, the lowest over the frame's orientations:
     "from ₹X". Cached per version of the frame and of the store's price inputs; None while the store cannot price
     (no pricing printer or Website channel, a bad setting) or anything else goes wrong for this one frame."""
@@ -536,7 +580,8 @@ def from_price(size: FrameSize) -> Decimal | None:
 
     from apps.store.services import _fingerprint
 
-    key = f"honeycomb:from:{size.pk}:{size.updated_at.timestamp() if size.updated_at else 0}:{_fingerprint()}"
+    fingerprint = fingerprint or _fingerprint()
+    key = f"honeycomb:from:{size.pk}:{size.updated_at.timestamp() if size.updated_at else 0}:{fingerprint}"
     cached = cache.get(key)
     if cached is not None:
         return cached or None
