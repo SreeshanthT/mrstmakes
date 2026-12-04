@@ -144,10 +144,12 @@ class TurnstileTests(SimpleTestCase):
         m.assert_not_called()
 
     def test_fake_token_works_only_when_allowed_and_no_secret_is_set(self):
-        with mock.patch.object(services.urllib.request, "urlopen", return_value=siteverify({"success": False})):
+        with mock.patch.object(services.urllib.request, "urlopen") as m,                 self.assertLogs("apps.store.services", "ERROR") as logs:
             self.check_refused(services.FAKE_TOKEN)  # not allowed
             with override_settings(TURNSTILE_ALLOW_FAKE=True):
-                self.check_refused(services.FAKE_TOKEN)  # allowed, but a real secret is set: checked for real
+                self.check_refused(services.FAKE_TOKEN)  # allowed, but a real secret is set
+        m.assert_not_called()  # never sent to Cloudflare
+        self.assertIn("VITE_TURNSTILE_SITEKEY", logs.output[0])
         with override_settings(TURNSTILE_ALLOW_FAKE=True, TURNSTILE_SECRET=""), \
                 mock.patch.object(services.urllib.request, "urlopen") as m:
             services.verify_turnstile(services.FAKE_TOKEN, None)

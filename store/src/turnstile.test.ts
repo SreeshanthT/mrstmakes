@@ -32,9 +32,9 @@ describe('anti-bot check', () => {
     expect(await turnstileToken(null)).toBe(DEV_TOKEN)
   })
 
-  it('a production build without a site key refuses instead of sending the development token', async () => {
+  it('a production build without a site key (the local stack) also sends it: the server decides', async () => {
     vi.stubEnv('DEV', false)
-    await expect(turnstileToken(null)).rejects.toThrow('not set up')
+    expect(await turnstileToken(null)).toBe(DEV_TOKEN)
   })
 
   it('with a site key: the widget gives the token and is removed', async () => {

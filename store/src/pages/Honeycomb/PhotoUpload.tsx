@@ -3,18 +3,28 @@ import { ApiError, errorMessage } from '../../api/client'
 import { honeycomb } from '../../api/honeycomb'
 import { upload } from '../../api/quotes'
 import { turnstileToken } from '../../turnstile'
+import { Card } from './Studio'
 
 const ACCEPTED = ['image/jpeg', 'image/png', 'image/webp']
 const MAX_BYTES = 10 * 1024 * 1024
 export const POLL_MS = 2500
 
 /**
- * Consent, the photo, the anti-bot check, the upload straight to storage, then the cut-out on the server: polls
- * until the prepared photo is there and hands its quote token and link up.
+ * Card 1: consent, the photo, the anti-bot check, the upload straight to storage, then the cut-out on the server:
+ * polls until the prepared photo is there and hands its quote token and link up. `onBusy` tells the page what is
+ * happening, for the overlay on the wall.
  */
-export default function PhotoUpload({ onReady }: { onReady: (token: string, preparedUrl: string) => void }) {
-  const [consent, setConsent] = useState(false)
-  const [busy, setBusy] = useState<string | null>(null)
+export default function PhotoUpload({ onReady, onBusy, hasPicture = false, locked = false, consent, onConsent }: {
+  onReady: (token: string, preparedUrl: string) => void
+  onBusy?: (text: string | null) => void
+  /** a picture is on the wall already: the button offers another one */
+  hasPicture?: boolean
+  /** a price is being worked out or the piece is ordered: no new photo now */
+  locked?: boolean
+  consent: boolean
+  onConsent: (given: boolean) => void
+}) {
+  const [busy, setBusyText] = useState<string | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const box = useRef<HTMLDivElement>(null)
   const alive = useRef(true)
@@ -25,6 +35,11 @@ export default function PhotoUpload({ onReady }: { onReady: (token: string, prep
       alive.current = false
     }
   }, [])
+
+  function setBusy(text: string | null) {
+    setBusyText(text)
+    onBusy?.(text)
+  }
 
   async function waitUntilPrepared(token: string): Promise<string> {
     for (;;) {
@@ -77,29 +92,33 @@ export default function PhotoUpload({ onReady }: { onReady: (token: string, prep
     }
   }
 
+  const disabled = busy !== null || locked
   return (
-    <section className="photo-step" aria-label="Your photo">
-      <label className="consent">
-        <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} /> I have the right
-        to use this photo, and agree to it being used to make my order.
+    <Card n={1} title="Upload a photo">
+      <label className="hc-check">
+        <input type="checkbox" checked={consent} onChange={(e) => onConsent(e.target.checked)} />
+        <span>This is my photo, or I have permission from the person in it to use it.</span>
       </label>
-      <label className="file-pick">
-        <span className="btn btn-primary">Choose a portrait</span>
-        <input type="file" accept={ACCEPTED.join(',')} onChange={(e) => void choose(e)} className="visually-hidden"
-          disabled={busy !== null || !consent} />
+      <label className={`hc-btn hc-primary hc-file${disabled ? ' is-disabled' : ''}`}>
+        <input type="file" accept={ACCEPTED.join(',')} onChange={(e) => void choose(e)} disabled={disabled} />
+        <span>{busy ? 'Working…' : hasPicture ? 'Choose another photo' : 'Choose photo'}</span>
       </label>
       <div ref={box} />
       {busy && (
-        <p role="status" className="muted">
+        <p role="status" className="visually-hidden">
           {busy}
         </p>
       )}
       {problem && (
-        <p className="problem" role="alert">
+        <p className="hc-err" role="alert">
           {problem}
         </p>
       )}
-      <p className="muted">A clear, well-lit photo of faces works best. We cut the person out of the background.</p>
-    </section>
+      <ul className="hc-tips">
+        <li>Head and shoulders, face filling about half the photo</li>
+        <li>Soft, even light, no harsh shadows on the face</li>
+        <li>Original photo, not a screenshot (JPEG, PNG or WebP, max 10 MB)</li>
+      </ul>
+    </Card>
   )
 }

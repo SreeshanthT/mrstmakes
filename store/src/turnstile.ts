@@ -1,7 +1,7 @@
 /**
- * Cloudflare Turnstile, the anti-bot check on creating a quote (docs/06). In development (no site key) the
- * backend's development token is used; the server accepts it only while it has no real secret. A production
- * build without a site key fails clearly instead of sending that token.
+ * Cloudflare Turnstile, the anti-bot check on creating a quote (docs/06). Without a site key (the dev server,
+ * the local Docker stack) the backend's development token is sent. The server is the gate: it accepts that
+ * token only with TURNSTILE_ALLOW_FAKE (on with DEBUG) and no secret, so a live API refuses it.
  */
 const SCRIPT = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'
 export const DEV_TOKEN = 'test-pass'
@@ -43,11 +43,8 @@ function loadScript(): Promise<TurnstileApi> {
 /** A fresh token: the widget shows in `box` (usually it passes without a click). */
 export async function turnstileToken(box: HTMLElement | null): Promise<string> {
   const key = siteKey()
-  if (!key) {
-    if (import.meta.env.DEV) return DEV_TOKEN
-    throw new Error('The shop is not set up to take quotes yet. Please try again later.')
-  }
-  if (!box) throw new Error('No place for the anti-bot check.')
+  if (!key) return DEV_TOKEN
+  if (!box) throw new Error('The anti-bot check could not start. Please reload the page.')
   const turnstile = await loadScript()
   return new Promise((resolve, reject) => {
     box.replaceChildren()
