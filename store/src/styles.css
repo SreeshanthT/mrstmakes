@@ -483,3 +483,405 @@ a.btn {
 .honeycomb-price {
   margin: 1rem 0;
 }
+
+/* ==================================================================================================
+   Premium store (P2.11): warm canvas, a quiet sticky header, a black footer, cards with soft depth.
+   Placed last so it refines the base rules above; every page shares these looks.
+   ================================================================================================== */
+body {
+  background: var(--canvas);
+  color: #2a2927;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1 {
+  font-size: clamp(2rem, 4.4vw, 3.1rem);
+  line-height: 1.08;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  margin: 0 0 12px;
+  max-width: 18ch;
+  text-wrap: balance;
+}
+
+h2 {
+  color: var(--ink);
+}
+
+.eyebrow {
+  margin: 0 0 10px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: var(--grey);
+}
+
+.lead {
+  color: var(--grey);
+  font-size: 1.125rem;
+  max-width: 60ch;
+  margin: 0 0 28px;
+}
+
+.muted,
+.tagline {
+  color: var(--grey);
+}
+
+:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+a {
+  color: var(--ink);
+  text-underline-offset: 3px;
+}
+
+/* header: logo (it carries the tagline), quiet links with an underline for the page you are on */
+.shell-header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  align-items: center;
+  gap: 18px;
+  padding: 14px max(4vw, 16px);
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: saturate(1.4) blur(10px);
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.brand {
+  display: inline-flex;
+  line-height: 0;
+}
+
+.brand img {
+  width: 150px;
+  height: auto;
+}
+
+.tagline {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+}
+
+.shell-nav {
+  margin-left: auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 22px;
+}
+
+.shell-nav a {
+  position: relative;
+  padding: 6px 0;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.shell-nav a::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--ink);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 0.2s;
+}
+
+.shell-nav a:hover::after,
+.shell-nav a[aria-current='page']::after {
+  transform: none;
+}
+
+.shell-nav a[aria-current='page'] {
+  font-weight: 600;
+}
+
+@media (max-width: 640px) {
+  .tagline {
+    display: none;
+  }
+
+  .shell-nav {
+    width: 100%;
+    margin-left: 0;
+    gap: 4px 16px;
+  }
+}
+
+.shell-main {
+  max-width: 1200px;
+  padding: clamp(28px, 5vw, 56px) max(4vw, 16px) 72px;
+}
+
+/* footer: a black band */
+.shell-footer {
+  margin-top: 40px;
+  padding: 48px max(4vw, 16px) 28px;
+  background: var(--ink);
+  color: #cfcbc4;
+  border: 0;
+}
+
+.footer-inner {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 32px;
+  max-width: 1200px;
+  margin: 0 auto;
+}
+
+.footer-brand img {
+  width: 150px;
+  height: auto;
+}
+
+.footer-brand p {
+  max-width: 34ch;
+  margin: 14px 0 0;
+  font-size: 14px;
+  color: #a9a59d;
+}
+
+.footer-links {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+}
+
+.footer-links a {
+  color: #f4f2ee;
+  font-size: 14px;
+  text-decoration: none;
+}
+
+.footer-links a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.footer-legal {
+  max-width: 1200px;
+  margin: 36px auto 0;
+  padding-top: 18px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 12.5px;
+  color: #8f8b84;
+}
+
+/* buttons */
+.btn {
+  min-height: 48px;
+  padding: 12px 22px;
+  border-radius: 12px;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  transition: background 0.15s, border-color 0.15s, transform 0.05s;
+}
+
+.btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.btn-primary {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #ffffff;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: #2a2927;
+}
+
+.btn-secondary {
+  background: var(--paper);
+  border: 1px solid var(--line-soft);
+  color: var(--ink);
+}
+
+.btn-secondary:hover:not(:disabled) {
+  border-color: #c9c5bd;
+}
+
+.link-button {
+  color: var(--ink);
+  text-underline-offset: 3px;
+}
+
+/* size cards (the shop) and design cards: white cards that lift a little */
+.sizes {
+  gap: 16px;
+}
+
+.size-card,
+.design-card {
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-14);
+  background: var(--paper);
+  box-shadow: var(--shadow-1);
+  transition: transform 0.15s, box-shadow 0.15s, border-color 0.15s;
+}
+
+.size-card:hover,
+.design-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-2);
+  border-color: #d9d5cd;
+}
+
+.size-pick,
+.design-pick {
+  padding: 20px 22px;
+  border-radius: var(--radius-14);
+}
+
+.size-name {
+  font-family: var(--font-serif);
+  font-size: 1.3rem;
+  color: var(--ink);
+}
+
+.size-dims,
+.size-addon {
+  color: var(--grey);
+  font-size: 14px;
+}
+
+.size-price {
+  margin-top: 10px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.design-art {
+  border-radius: 10px;
+  background: var(--wall);
+}
+
+/* the photo studio: preview card on the left, steps on the right */
+.create-grid {
+  gap: 28px;
+}
+
+.preview,
+.create-side,
+.photo-step,
+.quote,
+.checkout,
+.estimate {
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-14);
+  background: var(--paper);
+  box-shadow: var(--shadow-1);
+  padding: 20px 22px;
+}
+
+.preview-stage,
+.preview-flat {
+  border-radius: 12px;
+}
+
+.create-side .estimate,
+.create-side .quote,
+.create-side .checkout {
+  box-shadow: none;
+  border-color: #efece7;
+}
+
+/* choice chips: size picker */
+.size-option {
+  border: 1.5px solid var(--line-soft);
+  border-radius: 12px;
+  background: var(--paper);
+}
+
+.size-option.is-chosen {
+  border-color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--ink);
+}
+
+/* sliders and checkboxes in ink */
+input[type='range'],
+input[type='checkbox'] {
+  accent-color: var(--ink);
+}
+
+/* price */
+.estimate-price {
+  font-family: var(--font-serif);
+  font-size: 2rem;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.estimate-label {
+  color: var(--grey);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+/* fields */
+.field label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.field input,
+.field select {
+  min-height: 46px;
+  padding: 10px 14px;
+  border: 1px solid var(--line-soft);
+  border-radius: 12px;
+  background: var(--paper);
+  font-size: 16px;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.field input:focus,
+.field select:focus {
+  outline: none;
+  border-color: var(--ink);
+  box-shadow: 0 0 0 3px rgba(17, 17, 17, 0.08);
+}
+
+.field-error,
+.problem {
+  color: var(--bad);
+}
+
+/* banners and problem boxes */
+.banner,
+.problem-box {
+  border: 1px solid #f1c9d0;
+  border-left: 4px solid var(--bad);
+  border-radius: 12px;
+  background: var(--bad-bg);
+}
+
+.offline-payment {
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-14);
+  background: var(--paper);
+  box-shadow: var(--shadow-1);
+  padding: 22px;
+}
+
+.prose {
+  max-width: 70ch;
+}
