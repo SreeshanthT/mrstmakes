@@ -114,6 +114,13 @@ class LocalStorage:
     def delete(self, key):
         self._path(key).unlink(missing_ok=True)
 
+    def delete_folder(self, prefix):
+        import shutil
+
+        path = self._path(prefix.rstrip("/"))
+        if path.is_dir():
+            shutil.rmtree(path)
+
 
 class S3Storage:
     def __init__(self, bucket=None, client=None):
@@ -201,6 +208,19 @@ class S3Storage:
     def delete(self, key):
         self.client.delete_object(Bucket=self.bucket, Key=validate_key(key))
 
+    def delete_folder(self, prefix):
+        prefix = validate_key(prefix.rstrip("/")) + "/"
+        token = None
+        while True:
+            page = self.client.list_objects_v2(Bucket=self.bucket, Prefix=prefix,
+                                               **({"ContinuationToken": token} if token else {}))
+            keys = [{"Key": o["Key"]} for o in page.get("Contents", [])]
+            if keys:
+                self.client.delete_objects(Bucket=self.bucket, Delete={"Objects": keys, "Quiet": True})
+            if not page.get("IsTruncated"):
+                return
+            token = page["NextContinuationToken"]
+
 
 _s3_cache: dict = {}
 
@@ -252,6 +272,11 @@ def size(key) -> int:
 
 def delete(key) -> None:
     get_storage().delete(key)
+
+
+def delete_folder(prefix) -> None:
+    """Delete every file under `prefix/` (nothing outside it), on either backend; nothing there is fine."""
+    get_storage().delete_folder(prefix)
 
 
 def delete_after_commit(*keys) -> None:

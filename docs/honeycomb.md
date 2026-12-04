@@ -11,7 +11,9 @@ A portrait turned into a black honeycomb lattice that hangs on a white wall. It 
 1. `GET /store/honeycomb/options/`: the frames on offer and the engine numbers.
 2. `POST /store/honeycomb/quotes/` (consent, Turnstile), then PUT the photo to the link and `POST .../submit/`.
 3. The honeycomb worker cuts the person out (`prepare_photo`, rembg). The store polls `GET .../quotes/{token}/` until `ready`, then downloads the prepared image and draws the live preview.
-4. The estimate (#246), the exact price (#247) and the order (#249) follow.
+4. While the customer adjusts the picture, the store asks for the instant estimate (#246).
+5. "Get final price" (`POST .../price/`): the honeycomb worker builds every part, and the slicer worker slices each part on its own plate with the frame's print profiles (the joiner counts twice). The final price comes from those minutes and grams (#247). If it is more than 10 % above the estimate, the customer accepts it. Changing the settings needs a new final price.
+6. The order follows (#249).
 
 Quotes never ordered lose their files and are set `expired` after `HONEYCOMB_QUOTE_KEEP_HOURS` (48). The row stays for the record. docs/05 "honeycomb_quote" has the details.
 

@@ -41,6 +41,36 @@ class EstimateView(PublicStoreView):
                          "currency": answer["currency"]})
 
 
+class PriceRequestSerializer(serializers.Serializer):
+    frame = serializers.IntegerField(min_value=1)
+    settings = serializers.DictField(required=False, default=dict)
+    lattice_mm2 = serializers.DecimalField(max_digits=12, decimal_places=3, min_value=0)
+    wall_mm = serializers.DecimalField(max_digits=12, decimal_places=3, min_value=0)
+
+
+class QuotePriceView(PublicStoreView):
+    """POST /store/honeycomb/quotes/<token>/price/: the final price of the piece as set up (built and sliced)."""
+
+    throttle_scope = "store_quote_submit"
+
+    def post(self, request, token):
+        data = PriceRequestSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        v = data.validated_data
+        quote, preview_url = services.request_price(token, frame_id=v["frame"], settings=v["settings"],
+                                                    lattice_mm2=v["lattice_mm2"], wall_mm=v["wall_mm"])
+        return Response({**services.read_quote(quote.token), "preview_upload_url": preview_url}, status=202)
+
+
+class QuoteAcceptView(PublicStoreView):
+    """POST /store/honeycomb/quotes/<token>/accept/: the customer accepts the final price."""
+
+    throttle_scope = "store_quote_submit"
+
+    def post(self, request, token):
+        return Response(services.accept_price(token))
+
+
 class OptionsView(PublicStoreView):
     """GET /store/honeycomb/options/: the frames on offer and the engine numbers for the live preview."""
 

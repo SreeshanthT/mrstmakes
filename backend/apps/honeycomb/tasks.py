@@ -14,3 +14,15 @@ def prepare_photo(quote_id: int) -> str:
 def purge_honeycomb_quotes() -> dict:
     """Nightly: delete expired, never-ordered honeycomb quotes' files (docs/05 "honeycomb_quote")."""
     return services.purge_quotes()
+
+
+@shared_task
+def build_quote(quote_id: int, started: str) -> str:
+    """Build every part of a priced piece (honeycomb queue: shapely, manifold3d, trimesh)."""
+    return services.run_build(quote_id, started)
+
+
+@shared_task
+def slice_quote_parts(quote_id: int, started: str) -> str:
+    """Slice the parts and fix the final price (slicer queue: the slicer binary)."""
+    return services.run_slice_parts(quote_id, started)

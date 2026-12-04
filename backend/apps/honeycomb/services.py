@@ -208,8 +208,31 @@ def _money(value) -> str | None:
     return None if value is None else str(value)
 
 
+def _quote_folder(quote) -> str:
+    return f"store/honeycomb/{quote.token}"
+
+
 def _quote_key(quote, name) -> str:
-    return f"store/honeycomb/{quote.token}/{name}"
+    return f"{_quote_folder(quote)}/{name}"
+
+
+def _run_key(quote, started: str, name) -> str:
+    """Each price run writes under its own folder, so a superseded run can only ever touch its own files."""
+    stamp = "".join(ch for ch in started if ch.isdigit())[:20]
+    return _quote_key(quote, f"checked/price-{stamp}/{name}")
+
+
+def _delete_quiet(*keys) -> None:
+    import logging
+
+    from apps.core import storage
+
+    for key in keys:
+        if key:
+            try:
+                storage.delete(key)
+            except Exception:  # noqa: BLE001 - cleanup must not hide the failure being handled
+                logging.getLogger(__name__).warning("Could not delete %s", key, exc_info=True)
 
 
 def create_quote(*, photo_content_type: str):
@@ -243,7 +266,7 @@ def _waiting(token, *, lock=False):
     from .models import HoneycombQuote
 
     qs = HoneycombQuote.objects.select_for_update() if lock else HoneycombQuote.objects
-    quote = qs.filter(token=token).first()
+    quote = qs.filter(token=token, is_test=False).first()
     if quote is None:
         raise NotFound("Quote not found.")
     S = HoneycombQuote.Status
@@ -361,7 +384,8 @@ def run_prepare(quote_id) -> str:
 
 def _state_change(quote):
     """(status, reason) when the quote must change on read: past its time it expires (no alert); stuck
-    preparing (the worker died, or never ran) it fails, so the browser stops waiting."""
+    preparing (the worker died, or never ran) it fails, and stuck pricing it goes back to `ready`, so the
+    browser stops waiting."""
     import datetime
 
     from django.utils import timezone
@@ -372,24 +396,29 @@ def _state_change(quote):
     now = timezone.now()
     if quote.status not in (S.ORDERED, S.EXPIRED, S.FAILED) and quote.expires_at <= now:
         return S.EXPIRED, ""
+    if quote.status == S.PRICING:
+        # building takes seconds and slicing minutes; this allows for a slicer queue busy with other quotes
+        if quote.price_started_at and quote.price_started_at < now - datetime.timedelta(minutes=PRICE_STUCK_MINUTES):
+            step = "sliced: is the slicer worker" if quote.stl_zip_key else "built: is the honeycomb worker"
+            return S.READY, f"{PRICE_FAILED}[ours] No price after 2 hours, the parts were not {step} running?"
+        return None
     if quote.status != S.PREPARING:
         return None
     if quote.prepare_started_at and quote.prepare_started_at < now - datetime.timedelta(minutes=PREPARE_STUCK_MINUTES):
-        return S.FAILED, "[ours] The photo was not prepared in time (the honeycomb worker stopped)."
+        return S.FAILED, "[ours] The photo was not prepared in time: is the honeycomb worker running?"
     if not quote.prepare_started_at and quote.updated_at < now - datetime.timedelta(hours=PREPARE_QUEUE_HOURS):
-        return S.FAILED, "[ours] The honeycomb worker never started this quote."
+        return S.FAILED, "[ours] The honeycomb worker never started this quote: is it running?"
     return None
 
 
-def read_quote(token) -> dict:
-    """What a customer may see: state, a short link to the prepared image when ready, never keys or reasons."""
+def refresh_quote(token, include_tests=False):
+    """Read the quote; when its state must change, change it under a lock in its own committed transaction (so a
+    later refusal cannot roll it back), with the Owner alert sent once it is saved."""
     import logging
-
-    from apps.core import storage
 
     from .models import HoneycombQuote
 
-    quote = HoneycombQuote.objects.filter(token=token).first()
+    quote = HoneycombQuote.objects.filter(token=token).filter(**({} if include_tests else {"is_test": False})).first()
     if quote is None:
         raise NotFound("Quote not found.")
     if _state_change(quote):
@@ -404,16 +433,34 @@ def read_quote(token) -> dict:
                     fields.append("failure_reason")
                     token_ = quote.token
                     transaction.on_commit(lambda: logging.getLogger("apps.core.alerts").error(
-                        "Owner alert: honeycomb quote %s failed: %s Is the honeycomb worker running?", token_,
-                        reason))
+                        "Owner alert: honeycomb quote %s: %s", token_, reason.removeprefix(PRICE_FAILED)))
                 quote.save(update_fields=fields)
+    return quote
+
+
+def read_quote(token) -> dict:
+    """What a customer may see: state, the piece as priced, the prices, a short link to the prepared image; never
+    keys, costs or reasons."""
+    from apps.core import storage
+
+    from .models import HoneycombQuote
+
+    quote = refresh_quote(token)
     S = HoneycombQuote.Status
     show = quote.status in (S.READY, S.PRICING, S.PRICED) and quote.prepared_key
     message = ""
     if quote.status == S.FAILED:
         message = OUR_FAULT_MESSAGE if quote.failure_reason.startswith("[ours]") else FAILED_MESSAGE
+    elif quote.status == S.READY and quote.failure_reason.startswith(PRICE_FAILED):
+        message = PRICE_FAILED_MESSAGE
+    priced = quote.status in (S.PRICED, S.ORDERED)
     return {"token": quote.token, "status": quote.status, "expires_at": quote.expires_at,
             "prepared_url": storage.download_url(quote.prepared_key, PREPARED_LINK_SECONDS) if show else None,
+            "frame": {"id": quote.frame_id, "name": quote.frame.name, "shape": quote.frame.shape}
+            if quote.frame_id else None,
+            "settings": quote.settings or None, "est_price": _money(quote.est_price),
+            "final_price": _money(quote.final_price) if priced else None,
+            "needs_acceptance": quote.status == S.PRICED and quote.price_accepted_at is None,
             "message": message}
 
 
@@ -451,15 +498,9 @@ def purge_quotes(now=None) -> dict:
                 locked = HoneycombQuote.objects.select_for_update().get(pk=quote.pk)
                 if locked.status == S.ORDERED or locked.expires_at > cutoff:
                     continue
-                keys = [getattr(locked, f) for f in QUOTE_KEY_FIELDS] + list((locked.sliced_keys or {}).values())
-                # the photo may still be at its upload key if it was never submitted, and a prepared image may
-                # have been written by a worker that died before saving its key
-                folder = f"store/honeycomb/{locked.token}/"
-                keys += [folder + f"photo.{ext}" for ext in UPLOAD_TYPES.values()]
-                keys += [folder + "checked/prepared.png"]
-                for key in keys:
-                    if key:
-                        storage.delete(key)
+                # the whole folder: stored keys, a never-submitted upload, and anything a worker wrote before
+                # it died and saved its key (a prepared image, parts, sliced files)
+                storage.delete_folder(_quote_folder(locked))
                 for field in QUOTE_KEY_FIELDS:
                     setattr(locked, field, "")
                 locked.sliced_keys, locked.status = {}, S.EXPIRED
@@ -597,3 +638,296 @@ def from_price(size: FrameSize, fingerprint: str | None = None) -> Decimal | Non
         price = None
     cache.set(key, price or "", 24 * 3600)
     return price
+
+
+# ---- the exact price (docs/honeycomb.md "Exact price"; #247) ------------------------------------------------------
+
+AUTO_ACCEPT = Decimal("0.10")  # a final price at most 10 % above the estimate needs no second yes
+PRICE_STUCK_MINUTES = 120  # no price this long after the request: a worker died or is far behind
+PRICE_ATTEMPTS = 2
+MAX_PREVIEW_BYTES = 3 * 1024 * 1024  # checked when the order seals the client preview (#249)
+PRICE_FAILED_MESSAGE = "We could not work out the price of this design right now. Please try again in a little while."
+PRICE_FAILED = "[price] "  # failure_reason prefix while a quote is back at `ready` after a failed price
+
+
+def _customer_quote(token, *, lock=False):
+    from .models import HoneycombQuote
+
+    qs = HoneycombQuote.objects.select_for_update() if lock else HoneycombQuote.objects
+    quote = qs.filter(token=token, is_test=False).first()
+    if quote is None:
+        raise NotFound("Quote not found.")
+    return quote
+
+
+def _start_pricing(quote, size: FrameSize, raw_settings: dict, *, lattice_mm2: Decimal, wall_mm: Decimal) -> None:
+    """Fix the piece (frame, spec snapshot, cleaned settings, estimate), drop any earlier price and its files, and
+    queue the build. The caller holds the quote's lock."""
+    from django.utils import timezone
+
+    from apps.core import storage
+
+    from . import tasks
+    from .models import HoneycombQuote
+
+    settings = engine.clean_settings({**(raw_settings or {}), "frame": size.pk})
+    orient = settings["orient"]
+    if orient not in size.orientations():
+        raise NotFound("This frame is not offered in that orientation.")
+    estimate = checked_estimate(size, orient, lattice_mm2=lattice_mm2, wall_mm=wall_mm)
+    storage.delete_after_commit(quote.stl_zip_key, *(quote.sliced_keys or {}).values())
+    quote.frame, quote.frame_spec, quote.settings = size, size.spec(orient), settings
+    quote.est_grams, quote.est_minutes, quote.est_price = estimate["grams"], estimate["minutes"], estimate["price"]
+    quote.final_grams = quote.final_minutes = quote.final_price = quote.price_accepted_at = None
+    quote.stl_zip_key, quote.sliced_keys, quote.slice_profiles, quote.failure_reason = "", {}, {}, ""
+    quote.client_preview_key = quote.client_preview_key or _quote_key(quote, "preview.png")
+    quote.status, quote.price_started_at = HoneycombQuote.Status.PRICING, timezone.now()
+    quote.save()
+    started = quote.price_started_at
+    transaction.on_commit(lambda: tasks.build_quote.delay(quote.pk, started.isoformat()))
+
+
+def request_price(token, *, frame_id, settings: dict, lattice_mm2: Decimal, wall_mm: Decimal) -> tuple:
+    """The customer asks for the final price of the piece as set up. Allowed while `ready` or `priced` (a new
+    price after the settings changed); 409 wrong_status otherwise. Returns (quote, link to PUT the preview)."""
+    from apps.core import storage
+
+    from .models import HoneycombQuote
+
+    S = HoneycombQuote.Status
+    refresh_quote(token)  # committed on its own, so a refusal below cannot undo an expiry
+    with transaction.atomic():
+        quote = _customer_quote(token, lock=True)
+        if quote.status not in (S.READY, S.PRICED):
+            raise DomainError("wrong_status", f"This quote is {quote.status}; there is nothing to price now",
+                              {"status": quote.status})
+        size = FrameSize.objects.filter(pk=frame_id, active=True).first()
+        if size is None or problem(size):
+            raise NotFound("This frame is not offered.")
+        _start_pricing(quote, size, settings, lattice_mm2=lattice_mm2, wall_mm=wall_mm)
+    return quote, storage.upload_url(quote.client_preview_key, "image/png")
+
+
+def _still_pricing(quote_id, started: str):
+    """The quote, locked, if it is still the same price request (not re-priced, expired or purged)."""
+    from .models import HoneycombQuote
+
+    quote = HoneycombQuote.objects.select_for_update().filter(pk=quote_id).first()
+    if (quote is None or quote.status != HoneycombQuote.Status.PRICING or quote.price_started_at is None
+            or quote.price_started_at.isoformat() != started):
+        return None
+    return quote
+
+
+def _price_failed(quote_id, started: str, reason: str) -> str:
+    """Back to `ready` (the photo stays usable), with the reason for staff and an Owner alert."""
+    import logging
+
+    from .models import HoneycombQuote
+
+    with transaction.atomic():
+        quote = _still_pricing(quote_id, started)
+        if quote is None:
+            return "skipped"
+        quote.status, quote.failure_reason = HoneycombQuote.Status.READY, (PRICE_FAILED + reason)[:500]
+        quote.save(update_fields=["status", "failure_reason", "updated_at"])
+        token = quote.token
+        transaction.on_commit(lambda: logging.getLogger("apps.core.alerts").error(
+            "Owner alert: honeycomb quote %s could not be priced: %s", token, reason))
+    return "failed"
+
+
+def run_build(quote_id, started: str) -> str:
+    """Step 1, on the honeycomb worker: build every part of the piece and store them as one zip, then queue the
+    slicing. One retry for a passing error."""
+    import io
+    import logging
+
+    from PIL import Image
+
+    from apps.core import storage
+
+    from . import tasks
+    from .models import HoneycombQuote
+
+    with transaction.atomic():
+        quote = _still_pricing(quote_id, started)
+        if quote is None:
+            return "skipped"
+    key, reason = "", ""
+    for attempt in range(1, PRICE_ATTEMPTS + 1):
+        try:
+            with Image.open(io.BytesIO(storage.read_bytes(quote.prepared_key))) as prepared:
+                parts, preview, stats = engine.build_parts(prepared.copy(), quote.settings, quote.frame_spec,
+                                                           f"HC-{str(quote.token)[:8]}")
+            key = storage.put_bytes(_run_key(quote, started, "parts.zip"),
+                                    engine.package(parts, preview, stats, quote.frame_spec), "application/zip")
+            break
+        except Exception as exc:  # noqa: BLE001 - every failure ends on the quote
+            reason = f"build: {type(exc).__name__}: {exc}"
+            logging.getLogger(__name__).warning("Honeycomb quote %s, build attempt %s failed: %s", quote.token,
+                                                attempt, reason)
+            if isinstance(exc, (ValueError, DomainError)):
+                break
+    if not key:
+        return _price_failed(quote_id, started, reason)
+    with transaction.atomic():
+        quote = _still_pricing(quote_id, started)
+        if quote is None:
+            storage.delete_after_commit(key)  # re-priced or gone meanwhile
+            return "skipped"
+        quote.stl_zip_key = key
+        quote.save(update_fields=["stl_zip_key", "updated_at"])
+        transaction.on_commit(lambda: tasks.slice_quote_parts.delay(quote_id, started))
+    return "built"
+
+
+def run_slice_parts(quote_id, started: str) -> str:
+    """Step 2, on the slicer worker: slice every part on its own plate with the frame's print profiles (the joiner
+    once, counted twice), add up minutes and grams, and fix the final price."""
+    import datetime
+    import io
+    import logging
+    import zipfile
+
+    from django.utils import timezone
+
+    from apps.core import storage
+    from apps.production.profiles import resolve, version_ids
+    from apps.production.slicer import SliceFailed, slice_stl
+    from apps.sales.services import quote_price
+
+    from .models import HoneycombQuote
+
+    with transaction.atomic():
+        quote = _still_pricing(quote_id, started)
+        if quote is None:
+            return "skipped"
+        size = quote.frame
+    result, reason, written = None, "", []
+    for attempt in range(1, PRICE_ATTEMPTS + 1):
+        written = []
+        try:
+            profiles = resolve("honeycomb", size)
+            minutes, grams, sliced = 0, Decimal("0"), {}
+            with zipfile.ZipFile(io.BytesIO(storage.read_bytes(quote.stl_zip_key))) as archive:
+                names = sorted(n for n in archive.namelist() if n.endswith(".stl"))
+                for name in names:
+                    part = slice_stl(archive.read(name), profiles=profiles)
+                    copies = 2 if name.endswith("_joiner_x2.stl") else 1
+                    minutes += part.minutes * copies
+                    grams += Decimal(str(part.grams)) * copies
+                    key = _run_key(quote, started, f"sliced/{name[:-4]}.gcode.3mf")
+                    written.append(storage.put_bytes(key, part.gcode_3mf, "model/3mf"))
+                    sliced[name] = key
+            if not names:
+                raise ValueError("The parts file holds no STL.")
+            price = quote_price(grams=grams, minutes=minutes, extras=size.addon_price)["suggested_price"]
+            result = {"final_grams": grams.quantize(Decimal("0.01")), "final_minutes": minutes, "final_price": price,
+                      "sliced_keys": sliced, "slice_profiles": version_ids(profiles)}
+            break
+        except Exception as exc:  # noqa: BLE001 - every failure ends on the quote
+            _delete_quiet(*written)
+            reason = getattr(exc, "reason", "") or f"{type(exc).__name__}: {exc}"
+            reason = f"slice: {reason}"
+            logging.getLogger(__name__).warning("Honeycomb quote %s, slice attempt %s failed: %s", quote.token,
+                                                attempt, reason)
+            if isinstance(exc, (ValueError, DomainError, SliceFailed)):
+                break
+    if result is None:
+        return _price_failed(quote_id, started, reason)
+    with transaction.atomic():
+        quote = _still_pricing(quote_id, started)
+        if quote is None:
+            storage.delete_after_commit(*result["sliced_keys"].values())
+            return "skipped"
+        for field, value in result.items():
+            setattr(quote, field, value)
+        quote.status = HoneycombQuote.Status.PRICED
+        now = timezone.now()
+        if quote.est_price and quote.final_price <= quote.est_price * (1 + AUTO_ACCEPT):
+            quote.price_accepted_at = now
+        # a fresh price gets the full time to order, as lithophane quotes do
+        quote.expires_at = max(quote.expires_at, now + datetime.timedelta(hours=_keep_hours()))
+        quote.save()
+    return "priced"
+
+
+def accept_price(token) -> dict:
+    """The customer accepts the final price (needed when it is more than 10 % above the estimate)."""
+    from django.utils import timezone
+
+    from .models import HoneycombQuote
+
+    refresh_quote(token)
+    with transaction.atomic():
+        quote = _customer_quote(token, lock=True)
+        if quote.status != HoneycombQuote.Status.PRICED:
+            raise DomainError("wrong_status", f"This quote is {quote.status}; there is no price to accept",
+                              {"status": quote.status})
+        if quote.price_accepted_at is None:
+            quote.price_accepted_at = timezone.now()
+            quote.save(update_fields=["price_accepted_at", "updated_at"])
+    return read_quote(token)
+
+
+# ---- staff test slice of a frame (docs/06 "POST /honeycomb/frame-sizes/{id}/test-slice/") -------------------------
+
+def start_test_slice(size: FrameSize):
+    """A staff-only quote of the reference portrait at the default settings, priced through the customer chain, so
+    the price can be checked before the frame goes on sale. No customer data is involved."""
+    import datetime
+
+    from django.utils import timezone
+
+    from apps.core import storage
+
+    from .models import HoneycombQuote
+
+    if problem(size) or not size.orientations():
+        raise DomainError("validation_error", "This frame cannot be printed", {"frame": [problem(size) or ""]},
+                          status_code=400)
+    orient = size.orientations()[0]
+    stats = _reference_stats(size, orient)
+    now = timezone.now()
+    folder = None
+    try:
+        with transaction.atomic():
+            quote = HoneycombQuote.objects.create(is_test=True, consent_at=now, status=HoneycombQuote.Status.READY,
+                                                  expires_at=now + datetime.timedelta(hours=_keep_hours()))
+            folder = _quote_folder(quote)
+            quote.prepared_key = storage.put_bytes(_quote_key(quote, "checked/prepared.png"),
+                                                   REFERENCE.read_bytes(), "image/png")
+            quote.save(update_fields=["prepared_key", "updated_at"])
+            _start_pricing(quote, size, {"orient": orient}, lattice_mm2=Decimal(str(stats["lattice_mm2"])),
+                           wall_mm=Decimal(str(stats["wall_mm"])))
+    except Exception:
+        if folder:  # the row rolled back: its file must not stay behind
+            storage.delete_folder(folder)
+        raise
+    return quote
+
+
+def last_test(size: FrameSize) -> dict | None:
+    """The frame's latest test slice for staff: state, figures, the profiles it used and a 5-minute link to the
+    parts zip."""
+    from apps.core import storage
+    from apps.production.models import SlicerProfileVersion
+
+    from .models import HoneycombQuote
+
+    quote = HoneycombQuote.objects.filter(frame=size, is_test=True).order_by("-id").first()
+    if quote is None:
+        return None
+    quote = refresh_quote(quote.token, include_tests=True)
+    ids = [pk for pk in (quote.slice_profiles or {}).values() if isinstance(pk, int)]
+    found = SlicerProfileVersion.objects.select_related("profile").in_bulk(ids)
+    text = lambda v: None if v is None else str(v)  # noqa: E731
+    answer = {"token": str(quote.token), "status": quote.status, "orient": (quote.settings or {}).get("orient"),
+              "est_price": text(quote.est_price), "final_price": text(quote.final_price),
+              "final_minutes": quote.final_minutes, "final_grams": text(quote.final_grams),
+              "slice_profiles": [{"kind": k, "name": found[pk].profile.name, "number": found[pk].number}
+                                 for k, pk in (quote.slice_profiles or {}).items() if pk in found],
+              "zip_url": storage.download_url(quote.stl_zip_key, 300) if quote.stl_zip_key else None,
+              "failure_reason": quote.failure_reason.removeprefix(PRICE_FAILED), "created_at": quote.created_at}
+    return answer
