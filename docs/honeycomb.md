@@ -158,12 +158,7 @@ These were fitted on 17 sliced builds: grams within 1.0 % on average (2.8 % at m
 
 ## Frame sizes
 
-> **Target, carried over from the old app's admin guide.** None of this exists here yet. The frame-size model, its API and the seeding of the six default sizes come with P2.10 "Frame sizes" (#244), and the admin panel page with #251. Three things change from the old app:
-> - there is no fixed price: the "Price" field becomes an optional add-on price;
-> - sizes are never deleted, only made inactive;
-> - the list and edit views described below are the old Django admin's. The panel page will offer the same information.
-
-Every size the store's honeycomb page offers comes from the frame sizes.
+Sizes are managed through `/honeycomb/frame-sizes/` (docs/06) by the Owner and the Production Manager, and in the admin panel with #251. There is no fixed price: each piece is priced from its photo, and the optional add-on price is added to every quote. Sizes are never deleted, only made inactive. The views described further down ("list page", "edit page") are the old Django admin's. The panel page will offer the same: the printed size and a drawing of each orientation, from the API's `orientations`.
 
 ### Fields
 
@@ -205,7 +200,7 @@ The A1 prints parts up to 256 × 256 mm; the app uses 254 mm to leave a margin.
 
 Sizes are checked as entered (portrait). Landscape is the same piece turned sideways, so it has the same limits.
 
-### Default sizes (to be seeded by #244)
+### Default sizes (seeded by a migration)
 
 | Name | Shape | Art (portrait) | Printed size | Pieces |
 |---|---|---|---|---|
