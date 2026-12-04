@@ -69,3 +69,16 @@ export const GROUPS: { title: string; items: Item[] }[] = [
     ],
   },
 ]
+
+/** Where a path sits in the menu: its group and item (the longest matching item), e.g. /lithophane-sizes ->
+ * Lithophane / Sizes; a page under an item (/batches/7) belongs to that item. */
+export function placeOf(path: string): { group: string; item: Item } | undefined {
+  let best: { group: string; item: Item } | undefined
+  for (const g of GROUPS) {
+    for (const item of g.items) {
+      const hit = item.to === '/' ? path === '/' : path === item.to || path.startsWith(`${item.to}/`)
+      if (hit && (!best || item.to.length > best.item.to.length)) best = { group: g.title, item }
+    }
+  }
+  return best
+}
