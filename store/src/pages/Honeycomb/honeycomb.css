@@ -1,24 +1,19 @@
-/* The honeycomb page, styled as the old honeycomb app (honeycomb_app/studio/static/studio/app.css):
-   ink black, paper white, the white-wall swatch and one warm grey; Archivo wide for titles.
-   Preview left, three numbered steps right; stacked on phones. Everything is scoped under .hc. */
+/* The honeycomb page: the old honeycomb app's studio layout (preview left, three numbered steps right;
+   stacked on phones) in the shared premium store style (branding/premium.css, the brand fonts).
+   Everything is scoped under .hc. */
 .hc {
-  --hc-ink: #111;
-  --hc-paper: #fff;
-  --hc-wall: #f6f5f1;
-  --hc-grey: #6b6964;
-  --hc-line: #e4e2dc;
-  --hc-err: #b3261e;
-  color: var(--hc-ink);
-  font: 16px/1.55 Archivo, system-ui, sans-serif;
+  --hc-ink: var(--ink);
+  --hc-paper: var(--paper);
+  --hc-wall: var(--wall);
+  --hc-grey: var(--grey);
+  --hc-line: var(--line-soft);
+  --hc-err: var(--bad);
+  color: #2a2927;
 }
 .hc *, .hc *::before, .hc *::after { box-sizing: border-box; min-width: 0; }
 
-.hc-hero { padding: clamp(8px, 2vw, 24px) 0 clamp(16px, 2vw, 28px); }
-.hc h1 {
-  font-family: Archivo, system-ui, sans-serif; font-size: clamp(32px, 5vw, 52px); line-height: 1.04;
-  font-stretch: 118%; font-weight: 800; margin: 0 0 12px; text-wrap: balance; max-width: 16ch; color: var(--hc-ink);
-}
-.hc-lede { color: var(--hc-grey); margin: 0; max-width: 62ch; font-size: 17px; }
+.hc-hero { padding: 0 0 8px; }
+.hc-lede { color: var(--hc-grey); margin: 0 0 28px; max-width: 60ch; font-size: 1.125rem; }
 
 .hc-studio { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 28px; align-items: start; }
 @media (max-width: 900px) { .hc-studio { grid-template-columns: minmax(0, 1fr); } }
@@ -26,7 +21,7 @@
 @media (max-width: 900px) { .hc-stage-col { position: static; } }
 
 .hc-wall {
-  position: relative; background: var(--hc-wall); border-radius: 18px; min-height: 420px; display: flex;
+  position: relative; background: var(--hc-wall); border-radius: var(--radius-20); border: 1px solid var(--hc-line); min-height: 420px; display: flex;
   align-items: center; justify-content: center; padding: 20px; overflow: hidden;
 }
 .hc-canvas {
@@ -53,12 +48,12 @@
 .hc-hint { font-size: 13px; color: var(--hc-grey); margin: 10px 4px 0; }
 
 .hc-card {
-  border: 1px solid var(--hc-line); border-radius: 16px; padding: 18px 20px; margin-bottom: 16px;
-  background: var(--hc-paper);
+  border: 1px solid var(--hc-line); border-radius: var(--radius-14); padding: 20px 22px; margin-bottom: 16px;
+  background: var(--hc-paper); box-shadow: var(--shadow-1);
 }
 .hc-card[aria-disabled='true'] { opacity: .45; }
 .hc-card h2 {
-  font-family: Archivo, system-ui, sans-serif; font-size: 19px; margin: 0 0 12px; display: flex; align-items: center;
+  font-family: var(--font-serif); font-size: 21px; margin: 0 0 12px; display: flex; align-items: center;
   gap: 10px; font-weight: 700; color: var(--hc-ink);
 }
 .hc-n {
@@ -157,5 +152,5 @@
   border-top: 1px solid var(--hc-line); margin-top: 24px;
 }
 @media (max-width: 700px) { .hc-how { grid-template-columns: minmax(0, 1fr); } }
-.hc-how h3 { font-family: Archivo, system-ui, sans-serif; font-size: 17px; margin: 0 0 6px; color: var(--hc-ink); }
+.hc-how h3 { font-family: var(--font-serif); font-size: 19px; margin: 0 0 6px; color: var(--hc-ink); }
 .hc-how p { margin: 0; color: var(--hc-grey); font-size: 15px; }
