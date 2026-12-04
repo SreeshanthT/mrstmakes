@@ -5,6 +5,7 @@ under `private/`. Frames are matched or created inactive; each old order becomes
 item and one honeycomb unit holding copies of its files. Running it again skips what is already imported
 (`HoneycombUnit.legacy_number` is unique). docs/honeycomb.md "Import from the old app".
 """
+import datetime
 import json
 import logging
 import sqlite3
@@ -50,6 +51,7 @@ class Summary:
     failed: list = field(default_factory=list)  # (old number, reason)
     to_check: list = field(default_factory=list)  # (old number, price, why)
     missing_files: list = field(default_factory=list)  # (old number, what, path)
+    notes: list = field(default_factory=list)  # (old number, {"notes", "admin_notes"}): no field here to hold them
 
     def lines(self) -> list[str]:
         head = "Dry run: nothing was written." if self.dry_run else "Import done."
@@ -64,6 +66,9 @@ class Summary:
         if self.to_check:
             out.append(f"Prices to check: {len(self.to_check)}")
             out += [f"  {number}: Rs {price} ({why})" for number, price, why in self.to_check]
+        if self.notes:
+            out.append(f"Orders with notes (kept in the audit log): {len(self.notes)}")
+            out += [f"  {number}: " + " | ".join(f"{k}: {v}" for k, v in n.items()) for number, n in self.notes]
         if self.missing_files:
             out.append(f"Files missing: {len(self.missing_files)}")
             out += [f"  {number}: {what} ({path})" for number, what, path in self.missing_files]
@@ -115,16 +120,17 @@ def _json(text) -> dict:
 
 
 def _when(text):
+    """The old app ran with USE_TZ = True, so its sqlite holds naive UTC times."""
     parsed = parse_datetime(str(text)) if text else None
     if parsed is not None and timezone.is_naive(parsed):
-        parsed = timezone.make_aware(parsed, timezone.get_default_timezone())
+        parsed = timezone.make_aware(parsed, datetime.timezone.utc)
     return parsed
 
 
 def _product():
     from apps.catalog.models import Product
 
-    product = (Product.objects.filter(sku=SKU, deleted_at__isnull=True).first()
+    product = (Product.objects.filter(sku=SKU, active=True, deleted_at__isnull=True).first()
                or Product.objects.filter(category="honeycomb", tracking_level="unit", active=True,
                                          deleted_at__isnull=True).order_by("id").first())
     if product is None:
@@ -147,9 +153,11 @@ def _match_frames(old: OldData, summary: Summary, *, dry_run: bool) -> dict:
         dims = (Decimal(str(row["art_width"])).quantize(Decimal("0.1")),
                 Decimal(str(row["art_height"])).quantize(Decimal("0.1")),
                 Decimal(str(row["frame_width"])).quantize(Decimal("0.1")))
+        # the same frame, under its own name or the "(old)" name an earlier run gave it
+        names = [row["name"].lower(), f"{row['name']} (old)"[:60].lower()]
         match = (FrameSize.objects.annotate(lname=Lower("name"))
-                 .filter(lname=row["name"].lower(), shape=row["shape"], art_width_mm=dims[0], art_height_mm=dims[1],
-                         frame_width_mm=dims[2]).first())
+                 .filter(lname__in=names, shape=row["shape"], art_width_mm=dims[0], art_height_mm=dims[1],
+                         frame_width_mm=dims[2]).order_by("id").first())
         label = f"{row['name']} ({row['shape']})"
         if match:
             found[row["id"]] = match
@@ -184,12 +192,16 @@ def _customer(row, channel):
 
     name = (row["name"] or "").strip()[:160] or "Imported customer"
     phone = (row["phone"] or "").strip()[:30]
-    existing = Customer.objects.filter(phone=phone, name__iexact=name, active=True).order_by("id").first()
-    if existing and phone:
-        return existing
-    address = (row["address"] or "").strip()
-    return sales.create_customer(actor=None, name=name, phone=phone, email=(row["email"] or "").strip(),
-                                 address_json={"line1": address} if address else {}, source_channel=channel)
+    email = (row["email"] or "").strip()
+    text = (row["address"] or "").strip()
+    address = {"line1": text} if text else {}
+    # reused only with exactly these details (as the store does): an order never takes another order's address
+    for customer in Customer.objects.filter(phone=phone, active=True).order_by("id") if phone else ():
+        if (customer.name == name and customer.email.lower() == email.lower()
+                and customer.address_json == address):
+            return customer
+    return sales.create_customer(actor=None, name=name, phone=phone, email=email, address_json=address,
+                                 source_channel=channel)
 
 
 def _files(old: OldData, row, cancelled: bool) -> tuple[dict, list]:
@@ -236,11 +248,21 @@ def _import_order(old: OldData, row, frames: dict, summary: Summary, *, channel,
     summary.to_check.append((number, gross, "old frame price" if old_price else "the frame had no price"))
     files, missing = _files(old, row, cancelled=order_status == "cancelled")
     summary.missing_files += [(number, what, rel) for what, rel in missing]
+    item_product = frame.product if frame is not None else product
+    notes = {k: (row[k] or "").strip() for k in ("notes", "admin_notes") if (row[k] or "").strip()}
+    if notes:
+        summary.notes.append((number, notes))
     if summary.dry_run:
+        # what create_order would refuse, without writing anything
+        from apps.sales.models import SalesOrder
+
+        if not item_product.active or item_product.deleted_at is not None:
+            raise DomainError("product_inactive", f"Product {item_product.sku} is not active")
+        if SalesOrder.objects.filter(channel=channel, channel_order_ref=number).exists():
+            raise DomainError("duplicate_order", f"Order {number} from {channel.code} is already recorded")
         summary.imported.append(number)
         return
 
-    item_product = frame.product if frame is not None else product
     net, _gst = gst_split(gross, gst_pct)
     placed = _when(row["created"]) or timezone.now()
     written = []
@@ -251,14 +273,12 @@ def _import_order(old: OldData, row, frames: dict, summary: Summary, *, channel,
                 actor=None, channel=channel, customer=customer, channel_order_ref=number, placed_at=placed,
                 items=[{"product": item_product, "qty": 1, "unit_price": net, "gst_rate": gst_pct}])
             item = order.items.get()
-            changes = {"status": order_status}
-            if payment_status == "paid":
-                changes.update(payment_status="paid", payment_method="other", payment_id=f"import:{number}"[:64])
-            for name, value in changes.items():
-                setattr(order, name, value)
-            order.save(update_fields=[*changes, "updated_at"])
-            audit.log(None, "update", "sales_salesorder", order.pk, {"status": "new", "payment_status": "pending"},
-                      {**changes, "via": VIA, "legacy_number": number})
+            if payment_status == "paid":  # the old app kept no payment time: the order time stands in
+                sales._mark_paid(None, order, method="other", payment_id=f"import:{number}"[:64], paid_at=placed)
+            order.status = order_status
+            order.save(update_fields=["status", "updated_at"])
+            audit.log(None, "update", "sales_salesorder", order.pk, {"status": "new"},
+                      {"status": order_status, "via": VIA, "legacy_number": number, **notes})
 
             unit = None
             for _attempt in range(5):
@@ -287,6 +307,8 @@ def _import_order(old: OldData, row, frames: dict, summary: Summary, *, channel,
             unit.save()
             audit.log(None, "create", "honeycomb_honeycombunit", unit.pk, None,
                       {"unit_code": unit.unit_code, "legacy_number": number, "status": unit.status, "via": VIA})
+            if order_status == "confirmed":
+                sales.refresh_order_status(order, None)  # paid with its unit: in production, as a native order
     except Exception:
         for key in written:
             try:

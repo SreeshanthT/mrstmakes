@@ -972,8 +972,12 @@ def create_units(*, actor, order_item, retries=5) -> list:
 
     quote = order_item.honeycomb_quote
     units, written = [], []
+    # an item that already has its units (an imported order paid or confirmed later, #252) gets no more
+    have = order_item.honeycomb_units.exclude(status=HoneycombUnit.Status.CANCELLED).count()
+    if have >= order_item.qty:
+        return []
     try:
-        for _ in range(order_item.qty):
+        for _ in range(order_item.qty - have):
             for _attempt in range(retries):
                 try:
                     with transaction.atomic():  # savepoint: a clash rolls back only this attempt

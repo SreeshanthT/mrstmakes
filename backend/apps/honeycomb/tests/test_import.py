@@ -55,7 +55,8 @@ class OldApp:
         path.write_bytes(data)
         return rel
 
-    def order(self, n, status, *, frame=1, files=True, consent=1, phone="9876543210", name="Asha"):
+    def order(self, n, status, *, frame=1, files=True, consent=1, phone="9876543210", name="Asha",
+              address="12 MG Road, Kochi", created=None, notes=""):
         upload = f"{n:032x}"
         number = f"HC-20260101-{n:03d}"
         original = self.file(f"uploads/{upload}/photo.jpg", b"\xff\xd8jpeg") if files else ""
@@ -64,8 +65,8 @@ class OldApp:
                         (upload, "2026-01-01 10:00:00", original, prepared, consent))
         self.db.execute(
             "INSERT INTO studio_order VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (n, number, f"2026-01-{n:02d} 10:00:00", status, upload, frame, json.dumps(SPEC),
-             json.dumps({"detail": 3, "orient": "portrait"}), name, phone, "", "12 MG Road, Kochi", "", "",
+            (n, number, created or f"2026-01-{n:02d} 10:00:00", status, upload, frame, json.dumps(SPEC),
+             json.dumps({"detail": 3, "orient": "portrait"}), name, phone, "", address, notes, "",
              self.file(f"orders/{number}/client.png") if files else "",
              self.file(f"orders/{number}/final.png") if files else "",
              self.file(f"orders/{number}/{number}.zip", b"PK\x03\x04zip") if files else "",
@@ -92,8 +93,8 @@ class ImportTests(TestCase):
         numbers = {status: self.old.order(i + 1, status) for i, status in enumerate(STATUSES)}
         out = self.run_import()
         self.assertIn("Orders imported: 7", out)
-        expected = {"new": ("new", "pending", "built"), "confirmed": ("confirmed", "pending", "built"),
-                    "paid": ("confirmed", "paid", "built"), "printing": ("in_production", "paid", "printing"),
+        expected = {"new": ("new", "pending", "built"), "confirmed": ("in_production", "pending", "built"),
+                    "paid": ("in_production", "paid", "built"), "printing": ("in_production", "paid", "printing"),
                     "shipped": ("shipped", "paid", "done"), "done": ("delivered", "paid", "done"),
                     "cancelled": ("cancelled", "pending", "cancelled")}
         for status, number in numbers.items():
@@ -105,7 +106,8 @@ class ImportTests(TestCase):
         order = paid.order_item.order
         self.assertEqual((order.payment_method, order.payment_id, order.total), ("other", f"import:{numbers['paid']}",
                                                                                Decimal("1499.00")))
-        self.assertEqual(order.placed_at.date().isoformat(), "2026-01-03")
+        self.assertEqual(timezone.localtime(order.placed_at).date().isoformat(), "2026-01-03")
+        self.assertEqual(order.paid_at, order.placed_at)
         self.assertEqual(storage.read_bytes(paid.photo_key), b"\xff\xd8jpeg")
         self.assertTrue(paid.photo_key.startswith(f"honeycomb/{paid.unit_code}/photo"))
         self.assertTrue(all(storage.exists(k) for k in (paid.prepared_key, paid.client_preview_key,
@@ -140,8 +142,11 @@ class ImportTests(TestCase):
         order = HoneycombUnit.objects.get().order_item.order
         self.assertEqual(order.total, Decimal("0.00"))
         self.assertIn("Rs 0 (the frame had no price)", out)
-        self.run_import()
+        out = self.run_import()
         self.assertEqual(FrameSize.objects.filter(name__startswith="Mini").count(), 1)  # matched the second time
+        self.assertEqual(FrameSize.objects.filter(name__startswith="Large").count(), 2)
+        self.assertIn("Large (rect)", out.split("Frames matched:")[1].split("\n")[0])
+        self.assertNotIn("Frame not created: Large", out)
 
     def test_prices_include_gst_when_the_store_charges_it(self):
         Setting.objects.update_or_create(key="store_gst_pct", defaults={"value": "18"})
@@ -158,6 +163,51 @@ class ImportTests(TestCase):
         unit = HoneycombUnit.objects.get()
         self.assertEqual((unit.frame_spec, unit.order_item.product.sku), (SPEC, "HONEYCOMB"))
         self.assertEqual(unit.order_item.order.total, Decimal("3999.00"))
+
+    def test_old_times_are_utc(self):
+        # 20:00 UTC on 2 Jan is 01:30 IST on 3 Jan, the day the customer ordered
+        self.old.order(1, "paid", created="2026-01-02 20:00:00")
+        self.run_import()
+        unit = HoneycombUnit.objects.get()
+        placed = timezone.localtime(unit.order_item.order.placed_at)
+        self.assertEqual((placed.date().isoformat(), placed.hour, placed.minute), ("2026-01-03", 1, 30))
+        self.assertEqual(unit.consent_at, unit.order_item.order.placed_at)
+
+    def test_paying_an_imported_new_order_makes_no_second_unit(self):
+        from apps.core.tests.factories import make_user
+        from apps.sales import services as sales
+
+        self.old.order(1, "new")
+        self.run_import()
+        order = HoneycombUnit.objects.get().order_item.order
+        with self.captureOnCommitCallbacks(execute=True):
+            sales.record_manual_payment(actor=make_user(), order_id=order.pk, method="cash")
+        self.assertEqual(HoneycombUnit.objects.count(), 1)
+        order.refresh_from_db()
+        self.assertEqual((order.status, order.payment_status), ("in_production", "paid"))
+
+    def test_a_customer_is_reused_only_with_the_same_details_and_notes_are_kept(self):
+        self.old.order(1, "done")
+        self.old.order(2, "paid", address="4 Beach Road, Kollam", notes="White background please")
+        out = self.run_import()
+        self.assertEqual(Customer.objects.filter(phone="9876543210").count(), 2)
+        second = HoneycombUnit.objects.get(legacy_number="HC-20260101-002").order_item.order
+        self.assertEqual(second.customer.address_json, {"line1": "4 Beach Road, Kollam"})
+        self.assertIn("HC-20260101-002: notes: White background please", out)
+        self.assertTrue(AuditLog.objects.filter(table_name="sales_salesorder", row_id=str(second.pk),
+                                                after_json__notes="White background please").exists())
+
+    def test_a_dry_run_reports_an_order_the_real_run_would_refuse(self):
+        from apps.sales.models import Channel
+        from apps.sales import services as sales
+
+        number = self.old.order(1, "paid")
+        customer = Customer.objects.create(name="Someone", phone="1")
+        product = FrameSize.objects.get(name="Medium", shape="rect").product
+        sales.create_order(actor=None, channel=Channel.objects.get(code="whatsapp"), customer=customer,
+                           channel_order_ref=number, items=[{"product": product, "qty": 1}])
+        summary = importer.run(self.old.dir, dry_run=True)
+        self.assertEqual([n for n, _ in summary.failed], [number])
 
     def test_a_missing_file_is_left_blank_and_listed(self):
         number = self.old.order(1, "paid")

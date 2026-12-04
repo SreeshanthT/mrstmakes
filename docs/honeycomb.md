@@ -48,20 +48,20 @@ A unit's photo and every file made from it are deleted by the lithophane photo r
 5. Running it again is safe: orders already imported (by their old number) are skipped.
 
 **What it does:**
-- **Frames:** an old frame matches one here with the same name (any case), shape, picture size and frame width. Otherwise it is created **inactive** ("<name> (old)" when the name is taken), so it never reaches the store before a test slice. A frame the A1 cannot print is not created and is listed; its orders still come in, with the frame as it was saved on each order. Old fixed prices are not carried to frames.
-- **Orders:** one per old order, oldest first, on the **WhatsApp** channel. `channel_order_ref` is the old `HC-…` number and the order date is kept. The customer is reused when the same name and phone exist. The one item is the frame's product at the old frame price (GST-inclusive; split with `store_gst_pct`), or 0 when the frame had no price. Every order's price is listed to check. Status:
+- **Frames:** an old frame matches one here with the same name (any case), shape, picture size and frame width. Otherwise it is created **inactive** ("<name> (old)" when the name is taken; a later run matches that name too), so it never reaches the store before a test slice. A frame the A1 cannot print is not created and is listed; its orders still come in, with the frame as it was saved on each order. Old fixed prices are not carried to frames.
+- **Orders:** one per old order, oldest first, on the **WhatsApp** channel. `channel_order_ref` is the old `HC-…` number and the order date is kept. Times are read as UTC (the old app ran with `USE_TZ`). A customer is reused only when name, phone, email and address all match, so an order never takes another order's address. The old client and staff notes have no field here: they are kept in the order's audit entry and listed in the summary. The one item is the frame's product at the old frame price (GST-inclusive; split with `store_gst_pct`), or 0 when the frame had no price. Every order's price is listed to check. Status:
 
   | Old | Order / payment | Unit |
   |---|---|---|
   | new | new / pending | `built` with a zip, else `awaiting_build` |
-  | confirmed | confirmed / pending | same |
-  | paid | confirmed / paid | same |
+  | confirmed | in_production / pending | same |
+  | paid | in_production / paid | same |
   | printing | in_production / paid | printing |
   | shipped | shipped / paid | done |
   | done | delivered / paid | done |
   | cancelled | cancelled / pending | cancelled |
 
-  Paid imports record `payment_method` `other` and `payment_id` `import:<old number>`. Each change is audited (`via: import_honeycomb`).
+  A confirmed order with its unit is `in_production`, as a native order would be. Paid imports record `payment_method` `other`, `payment_id` `import:<old number>`, and `paid_at` set to the order time (the old app kept no payment time). Paying or confirming an imported `new` order later makes no second unit: `create_units` only makes the units an item is still missing. Each change is audited (`via: import_honeycomb`).
 - **Units:** a new `HC-0001`-style code with `legacy_number` set, the frame spec, settings and build stats. The files (original photo, prepared image, client preview, final preview, STL zip) are copied under `honeycomb/<unit_code>/`. A missing file is left blank and listed. A path outside `private/` is never read. **Cancelled orders' photos are not copied** (`photo_deleted_at` is set): the retention rule would delete them at once.
 - Each order has its own transaction. One that fails is listed with its reason, its copied files are removed, and the others still come in. The command then ends with an error so it is noticed.
 
