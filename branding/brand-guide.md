@@ -39,6 +39,16 @@ Text pairs (ink-100, ink-200, muted on surface-100) all pass 4.5:1 contrast in b
 - Focus ring: 2px, offset 2px, colour focus.
 - Section spacing: 64px desktop, 48px mobile.
 
+## Premium UI (admin panel and store)
+
+Still black and white, made warmer and deeper: `premium.css` (imported after `colors.css`).
+
+- Surfaces: paper `#FFFFFF` for cards and inputs on a warm canvas `#F7F6F3`; `#F1EFEA` for raised neutral areas (the honeycomb wall, table heads). Borders `#E7E4DE`. Ink `#111111`, secondary text `#6B6964`.
+- Depth: rounded cards (10/14/20 px) with a very soft shadow; a stronger shadow only for drawers and pop-overs.
+- Status colours only in badges and alerts: ok `#1B6E3A`, warning `#8A5A00`, error `#B00020`, info `#2F4A6B`, each on its own light tint.
+- Admin: a black sidebar with the white logo and the menu grouped by tool (Overview, Sales, Production, Inventory, Printers, Lithophane, Honeycomb portrait, Reports, Admin); on a phone it slides in as a drawer.
+- Fonts stay Playfair Display (titles, wordmark) and Inter (everything else).
+
 ## Logo
 
 Layered serif wordmark MR. ST MAKES with a generic 3D-printer toolhead on a rail printing the last S, tagline beneath. Black logo on white, white logo on black. Keep clear space equal to the height of the letter M. Do not recolour, outline or stretch. Use the "ST" monogram for very small sizes.
