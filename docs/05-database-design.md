@@ -147,12 +147,12 @@ A size must fit the A1: printed shorter side at most 254 mm, longer side at most
 **Preparing:** the task `apps.honeycomb.tasks.prepare_photo` runs on the `honeycomb` queue. It refuses a file that is not an image or is over 40 MP, runs `engine.prepare` (rembg, `u2net_human_seg`) and stores `checked/prepared.png`. A passing error is retried once. A quote still `preparing` 20 minutes after the worker began, or never begun after 6 hours, is `failed` on the next read, with an Owner alert.
 
 **Exact price (#247):** asking for the price (`ready` or `priced`) fixes the frame, a snapshot of its spec and the cleaned settings, with the estimate, and drops any earlier price and its files. The status becomes `pricing`. Then two steps run:
-- `build_quote` (honeycomb queue) stores every part in `checked/parts.zip` (`stl_zip_key`);
-- `slice_quote_parts` (slicer queue) slices each part on its own plate with `profiles.resolve("honeycomb", frame)`. The joiner is sliced once and counted twice. It stores each sliced file under `checked/sliced/` and sets `final_*`, `slice_profiles` and `priced`.
+- `build_quote` (honeycomb queue) stores every part in a zip (`stl_zip_key`) under `checked/price-<request time>/`. Each price request writes into its own folder, so a superseded run can only touch its own files;
+- `slice_quote_parts` (slicer queue) slices each part on its own plate with `profiles.resolve("honeycomb", frame)`. The joiner is sliced once and counted twice. It stores each sliced file in the same folder, sets `final_*`, `slice_profiles` and `priced`, and extends `expires_at` to at least 48 hours from then, as lithophane quotes do.
 
 `price_accepted_at` is set at once when the final price is at most 10 % above the estimate. A failure, or no price 2 hours after the request, puts the quote back to `ready` (`failure_reason` starts with `[price]`), with an Owner alert. The customer can then try again with the same photo.
 
-**Purge:** `purge_honeycomb_quotes` runs nightly at 04:20 IST (also a management command). A quote never ordered loses every file made from the photo once it has expired, and is set `expired`. Ordered quotes are left alone, because their files belong to the unit. A storage failure keeps the keys, is alerted, and is retried the next night.
+**Purge:** `purge_honeycomb_quotes` runs nightly at 04:20 IST (also a management command). A quote never ordered loses every file made from the photo once it has expired, and is set `expired`. The whole folder `store/honeycomb/<token>/` is deleted (`storage.delete_folder`), so files a worker wrote before it died, without saving their keys, go too. Ordered quotes are left alone, because their files belong to the unit. A storage failure keeps the keys, is alerted, and is retried the next night.
 
 **lithophane_size** (P2.2): the flat lithophane sizes the store offers. They are data, so a new size needs no code; made inactive, never deleted.
 

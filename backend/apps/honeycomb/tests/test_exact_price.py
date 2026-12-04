@@ -128,12 +128,13 @@ class PriceTests(PriceFixture):
         self.price(quote)
         quote.refresh_from_db()
         old = [quote.stl_zip_key, *quote.sliced_keys.values()]
-        self.price(quote, detail=4)
+        self.assertTrue(all(storage.exists(k) for k in old))
+        self.price(quote, size=self.large)  # one panel to two: other parts, another run folder
         quote.refresh_from_db()
-        self.assertEqual((quote.status, quote.settings["detail"]), ("priced", 4))
-        # same names are written again for the new build: the old sliced files with other names are gone
-        self.assertTrue(storage.exists(quote.stl_zip_key))
-        self.assertEqual(set(old) - {quote.stl_zip_key, *quote.sliced_keys.values()}, set())
+        self.assertEqual((quote.status, quote.frame, len(quote.sliced_keys)), ("priced", self.large, 3))
+        self.assertFalse(any(storage.exists(k) for k in old))
+        self.assertTrue(all(storage.exists(k) for k in quote.sliced_keys.values()))
+        self.assertGreater(quote.expires_at, timezone.now() + datetime.timedelta(hours=47))  # a fresh price: 48 h
 
     def test_only_a_ready_or_priced_quote_can_be_priced(self):
         quote = self.uploaded()
@@ -209,9 +210,33 @@ class TestSliceTests(PriceFixture):
         self.assertEqual(self.client.get(f"{BASE}quotes/{res.data['token']}/").status_code, 404)
 
     def test_production_manager_may_and_packing_may_not_test_slice(self):
+        url = f"/api/v1/honeycomb/frame-sizes/{self.small.pk}/test-slice/"
+        self.client.force_authenticate(make_user("pm", "Production Manager"))
+        with mock.patch("apps.honeycomb.tasks.build_quote.delay"), self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(self.client.post(url).status_code, 202)
         self.client.force_authenticate(make_user("packer", "Packing"))
-        self.assertEqual(self.client.post(f"/api/v1/honeycomb/frame-sizes/{self.small.pk}/test-slice/").status_code,
-                         403)
+        self.assertEqual(self.client.post(url).status_code, 403)
+
+    def test_a_test_quote_is_404_on_every_customer_endpoint(self):
+        quote = HoneycombQuote.objects.create(is_test=True, status="priced", final_price=Decimal("1"),
+                                              expires_at=timezone.now() + datetime.timedelta(hours=1))
+        for action in ("submit/", "upload-links/", "accept/"):
+            with self.subTest(action):
+                self.assertEqual(self.client.post(f"{BASE}quotes/{quote.token}/{action}").status_code, 404)
+        body = {"frame": self.small.pk, "settings": {}, **self.stats(self.small)}
+        self.assertEqual(self.client.post(f"{BASE}quotes/{quote.token}/price/", body, format="json").status_code, 404)
+
+    def test_a_test_slice_that_cannot_be_priced_leaves_no_file(self):
+        Setting.objects.filter(key="store_pricing_printer").delete()
+        self.client.force_authenticate(make_user())
+        res = self.client.post(f"/api/v1/honeycomb/frame-sizes/{self.small.pk}/test-slice/")
+        self.assertEqual(res.status_code, 409)
+        self.assertFalse(HoneycombQuote.objects.exists())
+        import pathlib
+
+        from django.conf import settings
+
+        self.assertEqual(list(pathlib.Path(settings.MEDIA_ROOT).rglob("prepared.png")), [])
 
 
 @unittest.skipUnless(os.environ.get("SLICER_BIN"), "set SLICER_BIN to slice for real (slicer/README.md)")

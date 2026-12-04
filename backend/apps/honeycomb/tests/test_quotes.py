@@ -157,7 +157,7 @@ class LifecycleTests(QuoteFixture):
             data = self.poll(quote).data
         self.assertEqual(data["status"], "failed")
         quote.refresh_from_db()
-        self.assertEqual(quote.failure_reason, "[ours] The honeycomb worker never started this quote.")
+        self.assertEqual(quote.failure_reason, "[ours] The honeycomb worker never started this quote: is it running?")
 
     def test_a_late_upload_to_the_old_link_cannot_swap_the_sealed_photo(self):
         quote = self.uploaded()
@@ -283,7 +283,7 @@ class PurgeTests(QuoteFixture):
         quote = self.uploaded()
         self.submit(quote)
         self.expire(quote)
-        with mock.patch.object(storage, "delete", side_effect=OSError("down")), \
+        with mock.patch.object(storage, "delete_folder", side_effect=OSError("down")), \
                 self.assertLogs("apps.core.alerts", logging.ERROR):
             self.assertEqual(services.purge_quotes(), {"purged": 0, "failed": 1})
         quote.refresh_from_db()

@@ -22,7 +22,9 @@ class FrameSizeSerializer(serializers.ModelSerializer):
     last_test = serializers.SerializerMethodField()
 
     def get_last_test(self, size):
-        return services.last_test(size)
+        # one frame's answer only: on the list it would cost queries (and a state write) per row
+        view = self.context.get("view")
+        return services.last_test(size) if getattr(view, "action", None) != "list" else None
 
     class Meta:
         model = FrameSize
