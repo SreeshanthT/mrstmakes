@@ -729,6 +729,9 @@ export interface HoneycombUnitDetail extends HoneycombUnit {
     keyhole_spacing_mm?: number | null
     parts?: Record<string, HoneycombPartStats>
     error?: string
+    /** when the worker last built it, or failed to (ISO time) */
+    built_at?: string
+    failed_at?: string
   }
   slice_profiles: { kind: ProfileKind; name: string; number: number }[]
   /** 5-minute links; null when missing or deleted */

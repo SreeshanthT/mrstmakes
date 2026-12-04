@@ -6,8 +6,8 @@ import { Button } from '../../ui/Button'
 import { ErrorBanner } from '../../ui/ErrorBanner'
 
 const POLL_MS = 3000
-/** the test is still being built or sliced */
-const WORKING: FrameSizeTest['status'][] = ['awaiting_upload', 'preparing', 'ready', 'pricing']
+/** the test is still being built or sliced; a failed price goes back to `ready` with its reason */
+const WORKING: FrameSizeTest['status'][] = ['awaiting_upload', 'preparing', 'pricing']
 
 const hours = (minutes: number | null) => `${Math.floor((minutes ?? 0) / 60)} h ${(minutes ?? 0) % 60} min`
 
@@ -62,6 +62,19 @@ export default function FrameTestSlice({ size, dirty = false }: { size: FrameSiz
       if (timer.current) clearTimeout(timer.current)
     }
   }, [waiting, size.id])
+
+  // the zip link lasts only minutes: ask for a fresh one when staff actually download
+  async function downloadZip() {
+    setError(null)
+    try {
+      const fresh = await api.get<FrameSize>(`/honeycomb/frame-sizes/${size.id}/`)
+      const url = fresh.last_test?.zip_url
+      if (url) window.location.assign(url)
+      else setError(new Error('The zip of this test slice is no longer available.'))
+    } catch (err) {
+      setError(err)
+    }
+  }
 
   async function start() {
     setBusy(true)
@@ -119,13 +132,15 @@ export default function FrameTestSlice({ size, dirty = false }: { size: FrameSiz
             <>
               <dt>Parts</dt>
               <dd>
-                <a href={test.zip_url}>Download the STL zip</a>
+                <button type="button" className="link-button" onClick={() => void downloadZip()}>
+                  Download the STL zip
+                </button>
               </dd>
             </>
           )}
         </dl>
       )}
-      {!waiting && test && test.status === 'failed' && (
+      {!waiting && test && (test.status === 'failed' || (test.status === 'ready' && !!test.failure_reason)) && (
         <p className="field-error">The test slice failed: {test.failure_reason || 'no reason given'}</p>
       )}
       {!waiting && test && test.status === 'expired' && (

@@ -30,6 +30,9 @@ const SETTING_LABELS: Record<string, string> = {
   panx: 'Move left / right', pany: 'Move up / down',
 }
 
+/** When the unit's last build finished or failed (the worker stamps it), '' when never: a rebuild is done once it moves. */
+const lastBuild = (u: HoneycombUnitDetail) => String(u.build_stats?.built_at ?? u.build_stats?.failed_at ?? '')
+
 type FileName = 'photo' | 'prepared' | 'client_preview' | 'final_preview' | 'zip'
 
 function Picture({ label, url }: { label: string; url: string | null }) {
@@ -47,7 +50,8 @@ export default function HoneycombUnitPage() {
   const [current, setCurrent] = useState<HoneycombUnitDetail | null>(null)
   const [error, setError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
-  const [rebuilding, setRebuilding] = useState<string | null>(null) // the build_stats before, while waiting
+  // while waiting for a rebuild: when the last build finished before it was asked for ('' for never)
+  const [rebuilding, setRebuilding] = useState<string | null>(null)
   const [message, setMessage] = useState('')
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const u = current?.id === Number(id) ? current : loaded.data
@@ -61,10 +65,19 @@ export default function HoneycombUnitPage() {
         const fresh = await api.get<HoneycombUnitDetail>(`/honeycomb/units/${id}/`)
         if (stopped) return
         tries += 1
-        if (JSON.stringify(fresh.build_stats) !== rebuilding) {
+        const finished = lastBuild(fresh) !== rebuilding
+        // the worker leaves a unit alone that went printing, was cancelled or lost its photo meanwhile
+        const leftAlone = !(fresh.status === 'awaiting_build' || fresh.status === 'built') || !!fresh.photo_deleted_at
+        if (finished || leftAlone) {
           setCurrent(fresh)
           setRebuilding(null)
-          setMessage(fresh.build_stats.error ? '' : 'Rebuilt: the new parts are ready.')
+          setMessage(
+            finished && !fresh.build_stats.error
+              ? 'Rebuilt: the new parts are ready.'
+              : finished
+                ? ''
+                : 'The rebuild was not used: the piece changed meanwhile.',
+          )
         } else if (tries >= POLL_LIMIT) {
           setRebuilding(null)
           setMessage('The rebuild is taking long; reload the page later to see it.')
@@ -118,7 +131,7 @@ export default function HoneycombUnitPage() {
     try {
       const queued = await api.post<HoneycombUnitDetail>(`/honeycomb/units/${unit.id}/rebuild/`, {})
       setCurrent(queued)
-      setRebuilding(JSON.stringify(queued.build_stats))
+      setRebuilding(lastBuild(queued))
     } catch (err) {
       setError(err)
     } finally {
@@ -127,14 +140,15 @@ export default function HoneycombUnitPage() {
   }
 
   // the page's links last only minutes: ask for a fresh one when staff actually download
-  async function download(pick: (fresh: HoneycombUnitDetail) => string | null | undefined) {
+  // an image opens in a new tab (storage serves it inline); zip and .3mf files download
+  async function download(pick: (fresh: HoneycombUnitDetail) => string | null | undefined, inTab = false) {
     setError(null)
     setMessage('')
     try {
       const fresh = await api.get<HoneycombUnitDetail>(`/honeycomb/units/${unit.id}/`)
-      setCurrent(fresh)
       const url = pick(fresh)
-      if (url) window.location.assign(url)
+      if (url && inTab) window.open(url, '_blank', 'noopener')
+      else if (url) window.location.assign(url)
       else setMessage('That file is no longer available.')
     } catch (err) {
       setError(err)
@@ -302,8 +316,8 @@ export default function HoneycombUnitPage() {
             ))}
             {unit.files.prepared && (
               <li>
-                <button type="button" className="link-button" onClick={() => void download(file('prepared'))}>
-                  Download the prepared image
+                <button type="button" className="link-button" onClick={() => void download(file('prepared'), true)}>
+                  Open the prepared image
                 </button>
               </li>
             )}

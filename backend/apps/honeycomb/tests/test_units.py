@@ -57,6 +57,8 @@ class ListAndDetailTests(UnitFixture):
         self.assertEqual(self.client.get(URL, {"status": "printing"}).data["results"], [])
         self.assertEqual(len(self.client.get(URL, {"order": self.sales_order.pk}).data["results"]), 1)
         self.assertEqual(self.client.get(URL, {"order": self.sales_order.pk + 1}).data["results"], [])
+        HoneycombUnit.objects.filter(pk=self.unit.pk).update(client_preview_key="")
+        self.assertIsNone(self.client.get(URL).data["results"][0]["thumb_url"])
 
 
 class StatusTests(UnitFixture):
@@ -104,6 +106,7 @@ class RebuildTests(UnitFixture):
             self.assertEqual(len([n for n in z.namelist() if n.endswith(".stl")]), 1)
         self.assertTrue(storage.read_bytes(unit.final_preview_key).startswith(b"\x89PNG"))
         self.assertEqual(unit.build_stats["keyholes"], 2)
+        self.assertIn("built_at", unit.build_stats)
         self.assertFalse(any(storage.exists(k) for k in old_sliced))
 
     def test_a_failed_build_keeps_the_unit_and_says_why(self, *_):
@@ -112,6 +115,7 @@ class RebuildTests(UnitFixture):
         unit = HoneycombUnit.objects.get(pk=self.unit.pk)
         self.assertEqual((unit.status, unit.stl_zip_key), ("built", self.unit.stl_zip_key))
         self.assertIn("error", unit.build_stats)
+        self.assertIn("failed_at", unit.build_stats)
         self.assertTrue(storage.exists(unit.stl_zip_key))
 
     def test_a_build_that_finds_the_unit_printing_changes_nothing_and_leaves_no_files(self, *_):

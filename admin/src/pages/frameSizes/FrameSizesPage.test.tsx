@@ -1,5 +1,5 @@
 import { screen, within } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { FrameSize, FrameSizeTest, Product } from '../../api/types'
 import { apiError, mockApi, page } from '../../test/api'
 import { OWNER, PRODUCTION, renderApp, SUPPORT } from '../../test/render'
@@ -35,6 +35,8 @@ const PRICED: FrameSizeTest = {
   final_grams: '88.40', slice_profiles: [{ kind: 'process', name: 'Honeycomb', number: 2 }], zip_url: '/media/z.zip',
   failure_reason: '', created_at: '2026-12-04T10:00:00Z',
 }
+
+afterEach(() => vi.unstubAllGlobals())
 
 function routes(me: object, extra = {}) {
   return {
@@ -141,7 +143,25 @@ describe('frame sizes page', () => {
     expect(await within(panel).findByText('₹1,249.00', {}, { timeout: 6000 })).toBeInTheDocument()
     expect(within(panel).getByText('4 h 10 min')).toBeInTheDocument()
     expect(within(panel).getByText('Honeycomb v2')).toBeInTheDocument()
-    expect(within(panel).getByRole('link', { name: 'Download the STL zip' })).toHaveAttribute('href', '/media/z.zip')
+    const assign = vi.fn()
+    vi.stubGlobal('location', { ...window.location, assign })
+    await user.click(within(panel).getByRole('button', { name: 'Download the STL zip' }))
+    await vi.waitFor(() => expect(assign).toHaveBeenCalledWith('/media/z.zip'))
+  })
+
+  it('shows a test slice that failed to price (back to ready with a reason) and allows another', async () => {
+    mockApi(
+      routes(OWNER, {
+        'GET /honeycomb/frame-sizes/2/': {
+          body: { ...MEDIUM, last_test: { ...PRICED, status: 'ready', failure_reason: 'The slicer crashed' } },
+        },
+      }),
+    )
+    const { user } = renderApp('/frame-sizes', { token: 't' })
+    await user.click(await screen.findByRole('button', { name: 'Edit frame Medium' }))
+    const panel = screen.getByRole('region', { name: 'Test slice' })
+    expect(await within(panel).findByText('The test slice failed: The slicer crashed')).toBeInTheDocument()
+    expect(within(panel).getByRole('button', { name: 'Test slice' })).toBeEnabled()
   })
 
   it('lets Production add and edit frames', async () => {

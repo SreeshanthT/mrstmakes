@@ -116,8 +116,9 @@ describe('honeycomb units', () => {
         'GET /honeycomb/units/1/': () => ({ body: unit }),
         'POST /honeycomb/units/1/rebuild/': () => {
           const queued = unit
+          // the same figures as before: only the worker's time stamp tells the build is in
           unit = {
-            ...unit, build_stats: { ...unit.build_stats, cells: 900 }, slice_profiles: [],
+            ...unit, build_stats: { ...unit.build_stats, built_at: '2026-12-04T11:00:00Z' }, slice_profiles: [],
             files: { ...unit.files, final_preview: '/media/fp.png?token=2', sliced: [] },
           }
           return { status: 202, body: queued }
@@ -129,6 +130,25 @@ describe('honeycomb units', () => {
     expect(await screen.findByText('Rebuilt: the new parts are ready.', {}, { timeout: 6000 })).toBeInTheDocument()
     expect(screen.getByRole('img', { name: 'Print preview' })).toHaveAttribute('src', '/media/fp.png?token=2')
     expect(screen.queryByText(/Download sliced/)).not.toBeInTheDocument()
+  })
+
+  it('stops waiting when the worker leaves the piece alone (moved to printing meanwhile)', async () => {
+    let unit: HoneycombUnitDetail = DETAIL
+    mockApi(
+      routes(OWNER, {
+        'GET /honeycomb/units/1/': () => ({ body: unit }),
+        'POST /honeycomb/units/1/rebuild/': () => {
+          const queued = unit
+          unit = { ...unit, status: 'printing' }
+          return { status: 202, body: queued }
+        },
+      }),
+    )
+    const { user } = renderApp('/honeycomb/1', { token: 't' })
+    await user.click(await screen.findByRole('button', { name: 'Rebuild STL' }))
+    expect(await screen.findByText('The rebuild was not used: the piece changed meanwhile.', {}, { timeout: 6000 }))
+      .toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Mark done' })).toBeEnabled()
   })
 
   it('says why a rebuild is refused', async () => {
