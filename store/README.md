@@ -16,7 +16,7 @@ Settings, read at build time:
 | Variable | Meaning |
 |---|---|
 | `VITE_API_BASE` | Where the API is, default `/api/v1` (same origin) |
-| `VITE_TURNSTILE_SITEKEY` | Cloudflare Turnstile site key for creating a quote or an order. Empty (the dev server, the local Docker stack): the backend's development token is sent, which the server accepts only with `DEBUG` and no Turnstile secret, so a live API refuses it (400 `captcha_failed`, logged as "Turnstile is not configured") |
+| `VITE_TURNSTILE_SITEKEY` | Cloudflare Turnstile site key for creating a quote or an order. Empty (the dev server, the local Docker stack): the backend's development token is sent, which the server accepts only with `TURNSTILE_ALLOW_FAKE` (on by default with `DJANGO_DEBUG`) and no Turnstile secret. A live API refuses it (400 `captcha_failed`) and logs that the store was built without this key |
 | `VITE_WHATSAPP_NUMBER` | Number for "Order on WhatsApp instead" when a quote fails, and for "Message us" when a quote is already ordered with other details, e.g. `919876543210`; the links are hidden when empty |
 
 | Script | What it does |

@@ -44,7 +44,7 @@ function loadScript(): Promise<TurnstileApi> {
 export async function turnstileToken(box: HTMLElement | null): Promise<string> {
   const key = siteKey()
   if (!key) return DEV_TOKEN
-  if (!box) throw new Error('No place for the anti-bot check.')
+  if (!box) throw new Error('The anti-bot check could not start. Please reload the page.')
   const turnstile = await loadScript()
   return new Promise((resolve, reject) => {
     box.replaceChildren()
