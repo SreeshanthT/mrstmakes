@@ -67,9 +67,11 @@ flowchart LR
 
 ## Web honeycomb order (P2.10)
 
+Customers reach it from the website's "Honeycomb wall art" card (category 06), which links to the store.
+
 The store page `/honeycomb`:
 1. The customer ticks consent and chooses a portrait. Turnstile runs, then the photo is sent straight to storage and submitted.
-2. The honeycomb worker cuts the person out. The page polls until the prepared photo is there.
+2. The honeycomb worker (the `honeycomb` service) cuts the person out. The page polls until the prepared photo is there.
 3. The customer picks a shape, size and orientation and adjusts detail, brightness, contrast and zoom. Dragging the picture moves the face. The live preview draws the same cells the print will have (`store/src/honeycomb/cells.ts`, kept equal to the engine by a parity test).
 4. An instant price follows each change (debounced).
 5. "Get the final price" builds and slices the real parts (a minute or two). A price more than 10 % above the estimate needs the customer's yes. Any change afterwards asks for a new final price.
