@@ -28,7 +28,7 @@ Start with one Django app split into clean modules, not microservices. For a one
 - **Shipments:** labels, tracking events, returns.
 - **Lithophane:** photo requests, previews, approvals, per-unit tracking.
 - **Channels:** stock and order sync with the store and marketplaces.
-- **Honeycomb wall art** (P2.10, `apps.honeycomb`): frame sizes, quotes and units, and the engine that turns a portrait into a printable lattice ([honeycomb.md](honeycomb.md)). The engine needs opencv, rembg with onnxruntime (cutting the person out), shapely, trimesh and manifold3d (building the STL parts), listed in `backend/requirements-honeycomb.txt`. They run only on a honeycomb worker. The API needs only numpy and PIL to size frames and check settings.
+- **Honeycomb wall art** (P2.10, `apps.honeycomb`): frame sizes, quotes and units, and the engine that turns a portrait into a printable lattice ([honeycomb.md](honeycomb.md)). The engine needs opencv, rembg with onnxruntime (cutting the person out), shapely, trimesh and manifold3d (building the STL parts), listed in `backend/requirements-honeycomb.txt`. They run only on a honeycomb worker: the `honeycomb` target of `backend/Dockerfile`, with the `u2net_human_seg` model baked in, run as the `honeycomb` service in `docker-compose.yml` (the `honeycomb` queue, one task at a time, about 1 GB of RAM). The API needs only numpy and PIL to size frames and check settings.
 
 ## Store: own build (decided Nov 30, 2026)
 
@@ -86,5 +86,5 @@ Use GitHub with GitHub Actions for now. Moving to GitLab later is possible: code
 
 ## Open questions
 
-- [ ] AWS or a simple VPS for hosting? The host must also run Redis, the Celery worker and the slicer image (up to about 3 GB of RAM per slice, see slicer/README.md).
+- [ ] AWS or a simple VPS for hosting? The host must also run Redis, the Celery worker, the slicer image (up to about 3 GB of RAM per slice, see slicer/README.md) and the honeycomb worker (about 1 GB).
 - [x] Admin panel: React from the start (decided Nov 24, 2026), in `admin/` with Vite and TypeScript, starting with the production screens. Django admin stays as a back office for superusers. In development Vite forwards `/api` to Django; how the built panel is served in production is decided with hosting.

@@ -119,6 +119,22 @@ services:
     command: celery -A mstmakes beat -l info --schedule /tmp/celerybeat-schedule
     restart: unless-stopped
 
+  # Honeycomb wall art (the `honeycomb` queue): cuts the person out of a customer photo (rembg, model baked into
+  # the image) and builds the STL parts. One task at a time; about 1 GB of RAM. Without it honeycomb quotes wait.
+  honeycomb:
+    build:
+      context: ./backend
+      target: honeycomb
+    image: msm-honeycomb-worker
+    environment: *backend-env
+    depends_on:
+      <<: *backend-depends
+      migrate:
+        condition: service_completed_successfully
+    volumes:
+      - media:/data/media
+    restart: unless-stopped
+
   # Slices store quotes and ready-made designs (the `slicer` queue). Needs up to 3 GB of RAM.
   slicer:
     build:

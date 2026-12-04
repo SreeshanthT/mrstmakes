@@ -6,6 +6,8 @@ Open `index.html` in a browser (no server needed). Fonts load from Google Fonts,
 - `app.js`: bundled three.js scroll experience (source: `src/main.js` in the build project)
 - Placeholders to update: `hello@mrstmakes.com` (contact button) and `instagram.com/mrstmakes` in `index.html`
 
+The category explorer (`explorer.js`) has six cards. Lithophane art links to `lithophane/index.html`. Honeycomb wall art links to the store's `/honeycomb`, built from the `msm-store` meta in `index.html` (the stack's nginx rewrites it to `STORE_PUBLIC_URL`, as on the lithophane page).
+
 ## Lithophane page (`lithophane/`)
 
 `lithophane/index.html` with `lithophane.css` and `lithophane.js` (no framework, no build): a before/after slider, how it works, the sizes with "from ₹X" and the published designs read live from the store API, a gallery of real prints and an FAQ (with FAQ structured data for search).

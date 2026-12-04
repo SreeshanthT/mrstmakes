@@ -105,11 +105,11 @@ npm test
 
 ## Run everything with Docker
 
-[docker-compose.yml](docker-compose.yml) runs the whole stack on one machine: PostgreSQL, Redis, the API (gunicorn), the Celery worker and scheduler, the slicer worker (OrcaSlicer), and nginx serving the website, the admin panel and the store. Needs Docker with Compose v2.17 or newer.
+[docker-compose.yml](docker-compose.yml) runs the whole stack on one machine: PostgreSQL, Redis, the API (gunicorn), the Celery worker and scheduler, the slicer worker (OrcaSlicer), the honeycomb worker (photo cut-out and STL build), and nginx serving the website, the admin panel and the store. Needs Docker with Compose v2.17 or newer.
 
 ```bash
 cp .env.example .env            # optional: every setting has a local default
-docker compose up -d --build    # first build takes a few minutes (Node builds, OrcaSlicer download)
+docker compose up -d --build    # first build takes a few minutes (Node builds, OrcaSlicer and cut-out model downloads)
 docker compose exec api python manage.py createsuperuser
 docker compose exec api python manage.py create_bridge shop-pc   # token for the printer bridge
 ```
@@ -124,6 +124,7 @@ docker compose exec api python manage.py create_bridge shop-pc   # token for the
 - The stack has its own database and file store (Docker volumes `pgdata` and `media`). It does not use `backend/db.sqlite3` or `backend/media/`.
 - `DJANGO_DEBUG=1` (the default) uses the fake payment gateway, the fake carrier and the fake Turnstile token, and prints emails to the log (`docker compose logs worker`). Change the ports and secrets in `.env`.
 - `migrate` runs at every start, before the API and the workers.
+- Honeycomb photos are prepared and built by the `honeycomb` service (`docker compose logs honeycomb`). It needs about 1 GB of RAM; without it, honeycomb quotes stay at "preparing".
 - `docker compose down` stops everything; `docker compose down -v` also deletes the data.
 
 ## Working in this repo
