@@ -19,6 +19,28 @@ class QuoteCreateSerializer(serializers.Serializer):
         return value
 
 
+class EstimateRequestSerializer(serializers.Serializer):
+    frame = serializers.IntegerField(min_value=1)
+    orient = serializers.ChoiceField(choices=["portrait", "landscape"])
+    lattice_mm2 = serializers.DecimalField(max_digits=12, decimal_places=3, min_value=0)
+    wall_mm = serializers.DecimalField(max_digits=12, decimal_places=3, min_value=0)
+
+
+class EstimateView(PublicStoreView):
+    """POST /store/honeycomb/estimate/: the instant price from the browser's cell stats (docs/06)."""
+
+    throttle_scope = "store_estimate"
+
+    def post(self, request):
+        data = EstimateRequestSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        v = data.validated_data
+        answer = services.estimate_price(frame_id=v["frame"], orient=v["orient"], lattice_mm2=v["lattice_mm2"],
+                                         wall_mm=v["wall_mm"])
+        return Response({"price": str(answer["price"]), "eta_days": answer["eta_days"],
+                         "currency": answer["currency"]})
+
+
 class OptionsView(PublicStoreView):
     """GET /store/honeycomb/options/: the frames on offer and the engine numbers for the live preview."""
 
