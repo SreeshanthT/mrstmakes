@@ -36,6 +36,37 @@ Quotes never ordered lose their files and are set `expired` after `HONEYCOMB_QUO
 
 A unit's photo and every file made from it are deleted by the lithophane photo rule: once the order's return window after delivery has passed, or at once for a cancelled order (`purge_honeycomb_photos`, nightly 04:25 IST). docs/05 "honeycomb_unit" has the details.
 
+## Import from the old app (#252)
+
+`python manage.py import_honeycomb <old DATA_DIR> [--dry-run]` brings the old app's frames, orders and files over once (`apps/honeycomb/importer.py`).
+
+**How to run it:**
+1. Stop the old app.
+2. Copy its data volume (the folder with `db.sqlite3` and `private/`) to the server. Point the command at the copy, never at the live folder. The command only reads it (sqlite opened read-only), but a copy keeps the live app safe.
+3. Run it with `--dry-run` first. It prints what it would do and writes nothing.
+4. Run it for real. Read the summary, then correct the prices it lists on the orders.
+5. Running it again is safe: orders already imported (by their old number) are skipped.
+
+**What it does:**
+- **Frames:** an old frame matches one here with the same name (any case), shape, picture size and frame width. Otherwise it is created **inactive** ("<name> (old)" when the name is taken; a later run matches that name too), so it never reaches the store before a test slice. A frame the A1 cannot print is not created and is listed; its orders still come in, with the frame as it was saved on each order. Old fixed prices are not carried to frames.
+- **Orders:** one per old order, oldest first, on the **WhatsApp** channel. `channel_order_ref` is the old `HC-…` number and the order date is kept. Times are read as UTC (the old app ran with `USE_TZ`). A customer is reused only when name, phone, email and address all match, so an order never takes another order's address. The old client and staff notes have no field here: they are kept in the order's audit entry and listed in the summary. The one item is the frame's product at the old frame price (GST-inclusive; split with `store_gst_pct`), or 0 when the frame had no price. Every order's price is listed to check. Status:
+
+  | Old | Order / payment | Unit |
+  |---|---|---|
+  | new | new / pending | `built` with a zip, else `awaiting_build` |
+  | confirmed | in_production / pending | same |
+  | paid | in_production / paid | same |
+  | printing | in_production / paid | printing |
+  | shipped | shipped / paid | done |
+  | done | delivered / paid | done |
+  | cancelled | cancelled / pending | cancelled |
+
+  A confirmed order with its unit is `in_production`, as a native order would be. Paid imports record `payment_method` `other`, `payment_id` `import:<old number>`, and `paid_at` set to the order time (the old app kept no payment time). Paying or confirming an imported `new` order later makes no second unit: `create_units` only makes the units an item is still missing. Each change is audited (`via: import_honeycomb`).
+- **Units:** a new `HC-0001`-style code with `legacy_number` set, the frame spec, settings and build stats. The files (original photo, prepared image, client preview, final preview, STL zip) are copied under `honeycomb/<unit_code>/`. A missing file is left blank and listed. A path outside `private/` is never read. **Cancelled orders' photos are not copied** (`photo_deleted_at` is set): the retention rule would delete them at once.
+- Each order has its own transaction. One that fails is listed with its reason, its copied files are removed, and the others still come in. The command then ends with an error so it is noticed.
+
+**Retention:** an imported order that was already shipped or delivered has no shipment here. Its photos are deleted once the return window has passed after the import (docs/05 "honeycomb_unit").
+
 ## Engine
 
 All logic is in `backend/apps/honeycomb/engine.py` (copied from the old app's `studio/engine.py`). The live-preview half is mirrored in the browser (the old `honeycomb.js`; the store's TypeScript port comes with the store page).

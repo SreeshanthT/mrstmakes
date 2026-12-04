@@ -972,8 +972,12 @@ def create_units(*, actor, order_item, retries=5) -> list:
 
     quote = order_item.honeycomb_quote
     units, written = [], []
+    # an item that already has its units (an imported order paid or confirmed later, #252) gets no more
+    have = order_item.honeycomb_units.exclude(status=HoneycombUnit.Status.CANCELLED).count()
+    if have >= order_item.qty:
+        return []
     try:
-        for _ in range(order_item.qty):
+        for _ in range(order_item.qty - have):
             for _attempt in range(retries):
                 try:
                     with transaction.atomic():  # savepoint: a clash rolls back only this attempt
@@ -1232,6 +1236,15 @@ def purge_unit_photos(now=None) -> dict:
     from apps.core import storage
     from apps.fulfilment.services import _photo_due, _retention_window
 
+    def due(unit) -> bool:
+        if _photo_due(unit, now, window):
+            return True
+        # an imported order already shipped or delivered in the old app has no shipment here, so the photo clock
+        # never starts: its window counts from the import
+        order = unit.order_item.order
+        return (bool(unit.legacy_number) and order.status in ("shipped", "delivered")
+                and not order.shipments.exists() and unit.created_at + window <= now)
+
     from .models import HoneycombUnit
 
     now = now or timezone.now()
@@ -1241,12 +1254,12 @@ def purge_unit_photos(now=None) -> dict:
                   .order_by("id"))
     purged, failed = 0, []
     for unit in candidates:
-        if not _photo_due(unit, now, window):
+        if not due(unit):
             continue
         try:
             with transaction.atomic():
                 locked = _locked_unit(unit.pk)
-                if locked.photo_deleted_at or not _photo_due(locked, now, window):  # checked again under the lock
+                if locked.photo_deleted_at or not due(locked):  # checked again under the lock
                     continue
                 storage.delete_folder(f"honeycomb/{locked.unit_code}")
                 for field in ("photo_key", "prepared_key", "client_preview_key", "final_preview_key", "stl_zip_key"):
