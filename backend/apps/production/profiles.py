@@ -139,11 +139,13 @@ def lithophane_profiles(size=None) -> dict[str, SlicerProfileVersion]:
 
 
 def in_use(profile) -> bool:
-    """A default or a size points at it, so slicing needs it."""
+    """A default, a lithophane size or a honeycomb frame size points at it, so slicing needs it."""
     from apps.catalog.models import LithophaneSize
+    from apps.honeycomb.models import FrameSize
 
-    return profile.pk in defaults().values() or LithophaneSize.objects.filter(
-        models.Q(process_profile=profile) | models.Q(filament_profile=profile)).exists()
+    chosen = models.Q(process_profile=profile) | models.Q(filament_profile=profile)
+    return (profile.pk in defaults().values() or LithophaneSize.objects.filter(chosen).exists()
+            or FrameSize.objects.filter(chosen).exists())
 
 
 def version_ids(profiles: dict[str, SlicerProfileVersion]) -> dict[str, int]:

@@ -18,6 +18,9 @@ def seed(apps, schema_editor):
     Product = apps.get_model("catalog", "Product")
     FrameSize = apps.get_model("honeycomb", "FrameSize")
     product = Product.objects.filter(sku=SKU).first()
+    if product is not None and (product.category != "honeycomb" or product.tracking_level != "unit"):
+        raise RuntimeError(f"Product {SKU} exists but is not a unit-tracked honeycomb product: fix or rename it, "
+                           "then migrate again")
     if product is None:
         product = Product.objects.create(sku=SKU, name="Honeycomb wall art", category="honeycomb",
                                          tracking_level="unit")
@@ -30,7 +33,8 @@ def seed(apps, schema_editor):
 def unseed(apps, schema_editor):
     FrameSize = apps.get_model("honeycomb", "FrameSize")
     Product = apps.get_model("catalog", "Product")
-    FrameSize.objects.filter(product__sku=SKU, name__in=[s[0] for s in SIZES]).delete()
+    for name, shape, *_ in SIZES:
+        FrameSize.objects.filter(product__sku=SKU, name=name, shape=shape).delete()
     if not FrameSize.objects.filter(product__sku=SKU).exists():
         Product.objects.filter(sku=SKU, category="honeycomb").delete()
 

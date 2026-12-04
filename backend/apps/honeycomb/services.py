@@ -24,10 +24,14 @@ def _invalid(errors: dict) -> DomainError:
 
 
 def snapshot(size: FrameSize) -> dict:
+    """As stored, whatever was passed ("12" and "12.0" are the same frame width)."""
     out = {}
     for f in SIZE_FIELDS:
         value = getattr(size, f"{f}_id" if f in FKS else f)
-        out[f] = str(value) if isinstance(value, Decimal) else value
+        field = FrameSize._meta.get_field(f)
+        if field.get_internal_type() == "DecimalField" and value is not None:
+            value = format(Decimal(value), f".{field.decimal_places}f")
+        out[f] = value
     return out
 
 
@@ -46,7 +50,7 @@ def problem(size: FrameSize) -> str | None:
     return engine.spec_problem(size.spec("portrait"))
 
 
-def _check(size: FrameSize, *, check_product: bool) -> None:
+def _check(size: FrameSize, *, check_product: bool, check_profiles: bool = True) -> None:
     """The size's rules as 400s naming the field, before the database constraints would refuse it."""
     from apps.catalog.models import Product
     from apps.production.models import SlicerProfile
@@ -63,9 +67,10 @@ def _check(size: FrameSize, *, check_product: bool) -> None:
         errors["frame_width_mm"] = ["Between 9 and 30 mm (9 mm or more leaves room for the keyholes)."]
     if size.addon_price < 0:
         errors["addon_price"] = ["Cannot be negative."]
+    sides_ok = "art_width_mm" not in errors and "art_height_mm" not in errors
+    if not (size.allow_portrait or size.allow_landscape) and not (sides_ok and size.is_round):
+        errors["allow_portrait"] = ["Allow at least one orientation."]
     if not errors:
-        if not size.is_round and not (size.allow_portrait or size.allow_landscape):
-            errors["allow_portrait"] = ["Allow at least one orientation."]
         why = problem(size)
         if why:
             errors["art_width_mm"] = [why]
@@ -74,7 +79,7 @@ def _check(size: FrameSize, *, check_product: bool) -> None:
         if product is None or product.deleted_at is not None or not (
                 product.category == Product.Category.HONEYCOMB and product.tracking_level == Product.Tracking.UNIT):
             errors["product"] = ["Choose a unit-tracked honeycomb product."]
-    for field, kind in (("process_profile", "process"), ("filament_profile", "filament")):
+    for field, kind in (("process_profile", "process"), ("filament_profile", "filament")) if check_profiles else ():
         pk = getattr(size, f"{field}_id")
         # under a lock, so a profile made inactive at the same moment cannot be chosen (edit_profile locks it)
         profile = SlicerProfile.objects.select_for_update().filter(pk=pk).first() if pk else None
@@ -118,11 +123,14 @@ def update_size(*, actor, size_id, **changes) -> FrameSize:
         raise NotFound("Frame size not found.")
     before = snapshot(size)
     product_before = size.product_id
+    profiles_before = (size.process_profile_id, size.filament_profile_id)
     for field, value in changes.items():
         if field in SIZE_FIELDS:
             setattr(size, field, value)
-    # the product is checked when it is chosen, so a size can still be made inactive if its product changed
-    _check(size, check_product=size.product_id != product_before)
+    # the product and the profiles are checked when they are chosen, so a size can still be made inactive if
+    # one of them changed since
+    _check(size, check_product=size.product_id != product_before,
+           check_profiles=(size.process_profile_id, size.filament_profile_id) != profiles_before)
     _save(size)
     after = snapshot(size)
     changed = [k for k in after if after[k] != before[k]]

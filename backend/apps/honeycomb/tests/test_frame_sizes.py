@@ -62,6 +62,8 @@ class RuleTests(FrameSizeFixture):
         self.assertEqual(self.fields(self.create(art_width_mm="40")), {"art_width_mm"})
         self.assertEqual(self.fields(self.create(frame_width_mm="5")), {"frame_width_mm"})
         self.assertEqual(self.fields(self.create(allow_portrait=False, allow_landscape=False)), {"allow_portrait"})
+        self.assertEqual(self.fields(self.create(art_width_mm="40", allow_portrait=False, allow_landscape=False)),
+                         {"art_width_mm", "allow_portrait"})  # both at once
         lamp = Product.objects.create(sku="LAMP", name="Lamp", category="decor")
         self.assertEqual(self.fields(self.create(product=lamp.pk)), {"product"})
         self.assertEqual(self.fields(self.create(addon_price="-1")), {"addon_price"})
@@ -101,6 +103,40 @@ class RuleTests(FrameSizeFixture):
         Product.objects.filter(pk=self.product.pk).update(active=False)
         res = self.client.patch(f"{URL}{size.pk}/", {"active": False}, format="json")
         self.assertEqual(res.status_code, 200, res.data)
+
+
+class ProfileInUseTests(FrameSizeFixture):
+    def test_a_profile_a_frame_size_chose_cannot_be_made_inactive(self):
+        from apps.production import profiles
+
+        spare = profiles.create_profile(actor=None, name="Spare", kind="process",
+                                        base_preset="process_standard_0.20.json", overrides={})
+        size = FrameSize.objects.get(name="Large", shape="rect")
+        res = self.client.patch(f"{URL}{size.pk}/", {"process_profile": spare.pk}, format="json")
+        self.assertEqual(res.status_code, 200, res.data)
+        res = self.client.patch(f"/api/v1/slicer-profiles/{spare.pk}/", {"active": False}, format="json")
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "profile_in_use"))
+
+    def test_an_unchanged_profile_is_not_checked_again_on_edit(self):
+        from apps.production import profiles
+
+        old = profiles.create_profile(actor=None, name="Old", kind="process",
+                                      base_preset="process_standard_0.20.json", overrides={})
+        size = FrameSize.objects.get(name="Small", shape="rect")
+        FrameSize.objects.filter(pk=size.pk).update(process_profile=old)
+        SlicerProfile.objects.filter(pk=old.pk).update(active=False)  # made inactive some other way
+        res = self.client.patch(f"{URL}{size.pk}/", {"active": False}, format="json")
+        self.assertEqual(res.status_code, 200, res.data)
+
+    def test_numbers_passed_in_another_form_are_no_change(self):
+        from decimal import Decimal
+
+        from apps.honeycomb import services
+
+        size = FrameSize.objects.get(name="Small", shape="rect")
+        before = AuditLog.objects.count()
+        services.update_size(actor=self.owner, size_id=size.pk, frame_width_mm=Decimal("12"), addon_price=0)
+        self.assertEqual(AuditLog.objects.count(), before)
 
 
 class PermissionTests(FrameSizeFixture):

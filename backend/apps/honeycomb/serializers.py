@@ -28,8 +28,13 @@ class FrameSizeSerializer(serializers.ModelSerializer):
         read_only_fields = ["created_at", "updated_at"]
         validators = []  # the name check (any case, per shape) and the rules are in services
 
+    def _problem(self, size):
+        if not hasattr(size, "_problem"):  # once per row: both fields need it
+            size._problem = services.problem(size)
+        return size._problem
+
     def get_orientations(self, size):
-        return services.orientations(size) if not services.problem(size) else []
+        return services.orientations(size) if not self._problem(size) else []
 
     def get_problem(self, size):
-        return services.problem(size)
+        return self._problem(size)
