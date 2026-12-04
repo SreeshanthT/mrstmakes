@@ -46,6 +46,7 @@ class ListAndDetailTests(UnitFixture):
         self.assertEqual([(r["unit_code"], r["status"], r["order"]["order_no"]) for r in rows],
                          [(self.unit.unit_code, "built", self.sales_order.order_no)])
         self.assertEqual(rows[0]["frame"]["shape"], "rect")
+        self.assertIn("token=", rows[0]["thumb_url"])
         detail = self.client.get(f"{URL}{self.unit.pk}/").data
         files = detail["files"]
         self.assertTrue(all("token=" in files[k] for k in ("photo", "prepared", "client_preview", "zip")))

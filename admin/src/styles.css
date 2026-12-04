@@ -850,6 +850,38 @@ fieldset.panel .link-button {
   border: 1px solid var(--line);
 }
 
+/* Honeycomb: frame drawings and unit thumbnails */
+.frame-drawings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.frame-drawing {
+  margin: 0;
+  text-align: center;
+}
+
+.frame-drawing svg {
+  display: block;
+  margin: 0 auto;
+}
+
+.frame-drawing figcaption {
+  font-size: 0.8rem;
+  color: var(--muted, inherit);
+}
+
+.unit-thumb {
+  display: block;
+  width: 56px;
+  height: 56px;
+  object-fit: contain;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: #fff;
+}
+
 /* Lithophane sizes: the staff test slice in the size form */
 .test-slice {
   margin-top: var(--space-4);

@@ -2,6 +2,7 @@ from rest_framework import mixins, serializers, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
+from apps.core import storage
 from apps.core.permissions import crud_perms
 from apps.core.viewsets import NoDeleteViewSet
 
@@ -48,6 +49,8 @@ def _unit_row(unit) -> dict:
             "order": {"id": order.pk, "order_no": order.order_no, "status": order.status},
             "frame": {"name": spec.get("label") or (unit.quote.frame.name if unit.quote and unit.quote.frame else ""),
                       "shape": spec.get("shape"), "orient": spec.get("orient"), "outer_mm": spec.get("outer")},
+            "thumb_url": storage.download_url(unit.client_preview_key, services.UNIT_LINK_SECONDS)
+            if unit.client_preview_key else None,
             "photo_deleted_at": unit.photo_deleted_at, "created_at": unit.created_at}
 
 

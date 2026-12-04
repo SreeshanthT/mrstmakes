@@ -640,3 +640,104 @@ export interface Shortfall {
   available: number
   shortfall: number
 }
+
+/** One offered orientation of a honeycomb frame (GET /honeycomb/frame-sizes/), for drawing it. */
+export interface FrameOrientation {
+  orient: 'portrait' | 'landscape'
+  /** printed outer size [width, height] in mm */
+  outer_mm: [number, number]
+  panels: 1 | 2
+  split: 'h' | 'v'
+  origin: [number, number]
+  art_poly: [number, number][]
+  outer_poly: [number, number][]
+}
+
+/** The latest test slice of a frame size (only on GET /honeycomb/frame-sizes/{id}/). */
+export interface FrameSizeTest {
+  token: string
+  status: 'awaiting_upload' | 'preparing' | 'ready' | 'pricing' | 'priced' | 'failed' | 'ordered' | 'expired'
+  orient: string | null
+  est_price: string | null
+  final_price: string | null
+  final_minutes: number | null
+  final_grams: string | null
+  slice_profiles: { kind: ProfileKind; name: string; number: number }[]
+  /** a 5-minute link to the parts zip */
+  zip_url: string | null
+  failure_reason: string
+  created_at: string
+}
+
+export type FrameShape = 'rect' | 'hexagon' | 'circle'
+
+/** A honeycomb frame size (docs/06 "/honeycomb/frame-sizes/"). */
+export interface FrameSize {
+  id: number
+  name: string
+  shape: FrameShape
+  art_width_mm: string
+  art_height_mm: string
+  frame_width_mm: string
+  allow_portrait: boolean
+  allow_landscape: boolean
+  addon_name: string
+  addon_price: string
+  /** a unit-tracked honeycomb product */
+  product: number
+  product_sku: string
+  process_profile: number | null
+  filament_profile: number | null
+  active: boolean
+  sort_order: number
+  orientations: FrameOrientation[]
+  /** why the A1 cannot print it, or null */
+  problem: string | null
+  last_test?: FrameSizeTest | null
+}
+
+export type HoneycombStatus = 'awaiting_build' | 'built' | 'printing' | 'done' | 'cancelled'
+
+/** A honeycomb piece to print (GET /honeycomb/units/). */
+export interface HoneycombUnit {
+  id: number
+  unit_code: string
+  status: HoneycombStatus
+  legacy_number: string | null
+  order: { id: number; order_no: string; status: string }
+  frame: { name: string; shape: string | null; orient: string | null; outer_mm: [number, number] | null }
+  /** a 5-minute link to the client preview */
+  thumb_url: string | null
+  photo_deleted_at: string | null
+  created_at: string
+}
+
+export interface HoneycombPartStats {
+  watertight: boolean
+  volume_cm3: number
+  grams_pla: number
+  bbox_mm: number[]
+}
+
+/** GET /honeycomb/units/{id}/ */
+export interface HoneycombUnitDetail extends HoneycombUnit {
+  settings: Record<string, unknown>
+  frame_spec: Record<string, unknown>
+  build_stats: {
+    cells?: number
+    keyholes?: number
+    keyhole_spacing_mm?: number | null
+    parts?: Record<string, HoneycombPartStats>
+    error?: string
+  }
+  slice_profiles: { kind: ProfileKind; name: string; number: number }[]
+  /** 5-minute links; null when missing or deleted */
+  files: {
+    photo: string | null
+    prepared: string | null
+    client_preview: string | null
+    final_preview: string | null
+    zip: string | null
+    sliced: { part: string; url: string | null }[]
+  }
+}
