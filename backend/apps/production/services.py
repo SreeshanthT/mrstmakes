@@ -544,6 +544,14 @@ def finish_run(*, actor, run_id, ended_at, outcome, spools, lines=None, qty=None
     return run
 
 
+def time_costs(started_at, ended_at, watts, tariff_snapshot: dict, wear_rate) -> tuple[Decimal, Decimal]:
+    """Electricity and printer wear for printing from `started_at` to `ended_at` (docs/05 "Cost snapshot").
+    Shared by finished runs and store quotes, so both are costed the same way."""
+    hours = Decimal((ended_at - started_at) // timedelta(microseconds=1)) / Decimal(3_600_000_000)
+    electricity = money(tariff.electricity_cost(started_at, ended_at, watts, tariff_snapshot))
+    return electricity, money(hours * (wear_rate or 0))
+
+
 def _close_run(run, *, ended_at, outcome, spools, finished_by):
     """Deduct the spools, price the run and free its printer. Refusals (spool_too_low) leave nothing behind
     when the caller is atomic."""
@@ -562,11 +570,10 @@ def _close_run(run, *, ended_at, outcome, spools, finished_by):
         spool.grams_left -= grams
         spool.save(update_fields=["grams_left", "updated_at"])
         filament += grams / 1000 * spool.cost_per_kg
-    hours = Decimal((ended_at - run.started_at) // timedelta(microseconds=1)) / Decimal(3_600_000_000)
     run.ended_at = ended_at
     run.filament_cost = money(filament)
-    run.electricity_cost = money(tariff.electricity_cost(run.started_at, ended_at, run.printer.avg_watts, run.tariff))
-    run.wear_cost = money(hours * (run.wear_rate or 0))
+    run.electricity_cost, run.wear_cost = time_costs(run.started_at, ended_at, run.printer.avg_watts, run.tariff,
+                                                     run.wear_rate)
     run.status, run.outcome, run.finished_by = PrintRun.Status.PRINTED, outcome, finished_by
     run.save()
     _free_printer(run)
@@ -1272,3 +1279,51 @@ def waste_report(date_from, date_to, product=None) -> dict:
             "print_cost": _q(print_cost), "share_pct": str(share), "parts": out,
             "failed_runs": [{**p, "failed_cost": _q(p["failed_cost"])}
                             for p in sorted(products.values(), key=lambda p: p["sku"])]}
+
+
+# ---- lithophane instant estimate (docs/05 "Lithophane estimate") -----------------------------------------
+
+
+def _rule_setting(key) -> Decimal:
+    """A numeric setting inside its SETTING_RULES range (coefficients may be negative), or 409 invalid_setting."""
+    from decimal import InvalidOperation
+
+    from apps.core.services import SETTING_RULES, get_decimal
+
+    _, low, high = SETTING_RULES[key]
+    try:
+        value = get_decimal(key)
+    except (InvalidOperation, ValueError):
+        value = None
+    if value is None or not value.is_finite() or not Decimal(low) <= value <= Decimal(high):
+        raise DomainError("invalid_setting", f"Setting {key} is not a valid number", {"key": key})
+    return value
+
+
+def estimate_lithophane(*, volume_mm3, height_mm, detail_mm) -> dict:
+    """Grams, minutes and layers of a standing lithophane panel from its geometry stats
+    (lithophane_geometry.stats), by the fitted settings, so it can be retuned without a deploy.
+
+    grams = volume_cm3 x density x flow; layers = ceil(height / layer_mm) (printed standing);
+    minutes = a + b x grams + c x layers + d x detail_mm, at least 1."""
+    from decimal import InvalidOperation
+
+    try:
+        volume, height, detail = (Decimal(str(v)) for v in (volume_mm3, height_mm, detail_mm))
+    except (InvalidOperation, ValueError, TypeError):
+        volume = height = detail = Decimal("NaN")
+    # a 256 mm panel 10 mm thick is far beyond any real panel; the caps keep crafted input from huge numbers
+    limits = (Decimal(256 * 256 * 10), Decimal(256), Decimal(10_000_000))
+    if any(not v.is_finite() or not 0 <= v <= cap for v, cap in zip((volume, height, detail), limits)):
+        raise DomainError("validation_error", "Volume, height and detail must be finite, not negative and of a "
+                          "real panel's size",
+                          status_code=400)
+    grams = volume / 1000 * _rule_setting("lithophane_density") * _rule_setting("lithophane_flow_factor")
+    layers = int((height / _rule_setting("lithophane_layer_mm")).to_integral_value(rounding="ROUND_CEILING"))
+    minutes = (_rule_setting("lithophane_minutes_a") + _rule_setting("lithophane_minutes_b") * grams
+               + _rule_setting("lithophane_minutes_c") * layers + _rule_setting("lithophane_minutes_d") * detail)
+    return {
+        "grams": grams.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+        "minutes": max(1, int(minutes.to_integral_value(rounding=ROUND_HALF_UP))),
+        "layers": layers,
+    }

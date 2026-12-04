@@ -261,6 +261,147 @@ export interface Product {
   base_price: string
   reorder_level: number
   active: boolean
+  /** a ready-made lithophane design (P2.6) and its store fields */
+  is_design?: boolean
+  store_published?: boolean
+  store_description?: string
+  /** a short-lived link to the artwork; null without one */
+  design_image_url?: string | null
+}
+
+/** GET /products/{id}/design-slices/: a design at one size. Grams and minutes only with core.view_costs. */
+export interface DesignSlice {
+  id: number
+  size: { id: number; name: string; active: boolean }
+  status: 'slicing' | 'ready' | 'failed'
+  suggested_price: string | null
+  price_override: string | null
+  price: string | null
+  grams?: string | null
+  minutes?: number | null
+  sliced_3mf_url: string | null
+  failure_reason: string
+  updated_at: string
+}
+
+/** The latest staff test slice of a size (the bundled sample photo through the quote pipeline). */
+export interface SizeTest {
+  token: string
+  status: 'slicing' | 'ready' | 'failed' | 'expired'
+  est_price: string | null
+  final_grams: string | null
+  final_minutes: number | null
+  final_price: string | null
+  /** a 5-minute link to the sliced .3mf */
+  sliced_3mf_url: string | null
+  failure_reason: string
+  created_at: string
+  /** only with core.view_costs */
+  price_steps?: Record<string, string> | null
+  /** the slicer profile versions it was sliced with */
+  slice_profiles?: SliceProfileUsed[]
+  /** the test slice before it, for a before/after comparison */
+  previous?: PreviousTest | null
+}
+
+export interface SliceProfileUsed {
+  kind: ProfileKind
+  profile: number
+  name: string
+  number: number
+}
+
+export interface PreviousTest {
+  status: SizeTest['status']
+  final_grams: string | null
+  final_minutes: number | null
+  final_price: string | null
+  slice_profiles: SliceProfileUsed[]
+  created_at: string
+}
+
+export type ProfileKind = 'machine' | 'process' | 'filament'
+/** A slicer value as the slicer stores it: text, or a list of text for per-extruder settings. */
+export type SlicerValue = string | string[]
+
+export interface SlicerVersion {
+  id: number
+  number: number
+  overrides: Record<string, SlicerValue>
+  note: string
+  created_by: string | null
+  created_at: string
+}
+
+/** A versioned slicer preset (GET /slicer-profiles/). */
+export interface SlicerProfile {
+  id: number
+  name: string
+  kind: ProfileKind
+  base_preset: string
+  active: boolean
+  current: SlicerVersion | null
+  updated_at: string
+}
+
+/** A common setting the panel shows as its own input (GET /slicer-profiles/fields/). */
+export interface CuratedField {
+  label: string
+  type: 'number' | 'int' | 'percent' | 'choice' | 'bool'
+  min?: number
+  max?: number
+  unit?: string
+  choices?: string[]
+  percent_ok?: boolean
+}
+
+export interface ProfileFields {
+  curated: Record<ProfileKind, Record<string, CuratedField>>
+  base_presets: { file: string; kind: ProfileKind; name: string }[]
+}
+
+/** The default profile per product type: a profile id, or null when none is chosen. */
+export type ProfileDefaults = Record<
+  | 'slicer_machine_profile'
+  | 'lithophane_process_profile'
+  | 'lithophane_filament_profile'
+  | 'honeycomb_process_profile'
+  | 'honeycomb_filament_profile',
+  number | null
+>
+
+export interface SlicerImport {
+  id: number
+  name: string
+  kind: ProfileKind
+  status: 'pending' | 'done' | 'failed'
+  failure_reason: string
+  dropped_keys: { key: string; reason: string }[]
+  profile: number | null
+  created_at: string
+}
+
+/** A flat lithophane size the store offers (GET /lithophane-sizes/). Decimals come as strings. */
+export interface LithophaneSize {
+  id: number
+  name: string
+  width_mm: string
+  height_mm: string
+  orientation: 'portrait' | 'landscape' | 'square'
+  min_thickness_mm: string
+  max_thickness_mm: string
+  border_mm: string
+  addon_name: string
+  addon_price: string
+  /** a unit-tracked lithophane product */
+  product: number
+  product_sku: string
+  active: boolean
+  sort_order: number
+  /** a slicer profile for this size instead of the lithophane default */
+  process_profile?: number | null
+  filament_profile?: number | null
+  last_test?: SizeTest | null
 }
 
 export interface TariffSlot {
@@ -316,6 +457,10 @@ export interface LithophaneUnit {
   has_preview?: boolean
   /** set when the photo was deleted after the return window (docs/05) */
   photo_deleted_at?: string | null
+  /** the website (a paid quote, approved already) or WhatsApp (staff upload the photo) */
+  source?: 'store' | 'whatsapp'
+  /** how the customer set it up on the website; empty for WhatsApp */
+  params?: { crop?: number[]; brightness?: number; contrast?: number }
   created_at?: string
 }
 
@@ -324,6 +469,10 @@ export interface LithophaneUnitDetail extends LithophaneUnit {
   photo_url: string | null
   preview_url: string | null
   upload_url?: string
+  /** a short-lived link to the sliced print file of a web unit, while it exists (it goes with the photo) */
+  sliced_3mf_url?: string | null
+  /** the thickness the web model was built with, recorded when it was sliced; null for WhatsApp units */
+  thickness?: { min_mm: string; max_mm: string; border_mm: string } | null
 }
 
 /** GET /batches/{id}/cost/ (Owner only) */
@@ -357,9 +506,15 @@ export interface Lot {
 export interface SettingRow {
   value: string
   default: string
-  kind: 'decimal' | 'integer'
-  min: string
-  max: string
+  kind: 'decimal' | 'integer' | 'precise' | 'choice' | 'text'
+  /** numbers only */
+  min?: string
+  max?: string
+  /** choice settings only */
+  choices?: string[]
+  /** text settings only */
+  max_length?: number
+  format?: string
   updated_at: string | null
   updated_by: string | null
 }
@@ -436,6 +591,10 @@ export interface Order {
   gst_amount: string
   total: string
   payment_status: PaymentStatus
+  /** website orders: how it is to be paid, fixed when placed ("" for other channels) */
+  payment_mode?: '' | 'offline' | 'razorpay'
+  /** how it was paid: razorpay, or upi/bank/cash/other when recorded by staff ("" while unpaid) */
+  payment_method?: string
   placed_at: string
   created_at: string
   updated_at: string
@@ -462,8 +621,14 @@ export interface ShipmentSummary {
 
 /** GET /orders/{id}/ */
 export interface OrderDetail extends Order {
+  /** online payment (website): Razorpay's order id and payment id, and when it was paid */
+  payment_ref?: string
+  payment_id?: string
+  paid_at?: string | null
   items: OrderItem[]
   shipments: ShipmentSummary[]
+  /** only in the answer to POST /orders/{id}/record-payment/ */
+  payment_result?: 'confirmed' | 'paid' | 'paid_not_confirmed'
 }
 
 /** One line of a 409 insufficient_stock answer to POST /orders/{id}/confirm/. */
@@ -474,4 +639,108 @@ export interface Shortfall {
   requested: number
   available: number
   shortfall: number
+}
+
+/** One offered orientation of a honeycomb frame (GET /honeycomb/frame-sizes/), for drawing it. */
+export interface FrameOrientation {
+  orient: 'portrait' | 'landscape'
+  /** printed outer size [width, height] in mm */
+  outer_mm: [number, number]
+  panels: 1 | 2
+  split: 'h' | 'v'
+  origin: [number, number]
+  art_poly: [number, number][]
+  outer_poly: [number, number][]
+}
+
+/** The latest test slice of a frame size (only on GET /honeycomb/frame-sizes/{id}/). */
+export interface FrameSizeTest {
+  token: string
+  status: 'awaiting_upload' | 'preparing' | 'ready' | 'pricing' | 'priced' | 'failed' | 'ordered' | 'expired'
+  orient: string | null
+  est_price: string | null
+  final_price: string | null
+  final_minutes: number | null
+  final_grams: string | null
+  slice_profiles: { kind: ProfileKind; name: string; number: number }[]
+  /** a 5-minute link to the parts zip */
+  zip_url: string | null
+  failure_reason: string
+  created_at: string
+}
+
+export type FrameShape = 'rect' | 'hexagon' | 'circle'
+
+/** A honeycomb frame size (docs/06 "/honeycomb/frame-sizes/"). */
+export interface FrameSize {
+  id: number
+  name: string
+  shape: FrameShape
+  art_width_mm: string
+  art_height_mm: string
+  frame_width_mm: string
+  allow_portrait: boolean
+  allow_landscape: boolean
+  addon_name: string
+  addon_price: string
+  /** a unit-tracked honeycomb product */
+  product: number
+  product_sku: string
+  process_profile: number | null
+  filament_profile: number | null
+  active: boolean
+  sort_order: number
+  orientations: FrameOrientation[]
+  /** why the A1 cannot print it, or null */
+  problem: string | null
+  last_test?: FrameSizeTest | null
+}
+
+export type HoneycombStatus = 'awaiting_build' | 'built' | 'printing' | 'done' | 'cancelled'
+
+/** A honeycomb piece to print (GET /honeycomb/units/). */
+export interface HoneycombUnit {
+  id: number
+  unit_code: string
+  status: HoneycombStatus
+  legacy_number: string | null
+  order: { id: number; order_no: string; status: string }
+  frame: { name: string; shape: string | null; orient: string | null; outer_mm: [number, number] | null }
+  /** a 5-minute link to the client preview */
+  thumb_url: string | null
+  photo_deleted_at: string | null
+  created_at: string
+}
+
+export interface HoneycombPartStats {
+  watertight: boolean
+  volume_cm3: number
+  grams_pla: number
+  bbox_mm: number[]
+}
+
+/** GET /honeycomb/units/{id}/ */
+export interface HoneycombUnitDetail extends HoneycombUnit {
+  settings: Record<string, unknown>
+  frame_spec: Record<string, unknown>
+  build_stats: {
+    cells?: number
+    keyholes?: number
+    keyhole_spacing_mm?: number | null
+    parts?: Record<string, HoneycombPartStats>
+    error?: string
+    /** when the worker last built it, or failed to (ISO time) */
+    built_at?: string
+    failed_at?: string
+  }
+  slice_profiles: { kind: ProfileKind; name: string; number: number }[]
+  /** 5-minute links; null when missing or deleted */
+  files: {
+    photo: string | null
+    prepared: string | null
+    client_preview: string | null
+    final_preview: string | null
+    zip: string | null
+    sliced: { part: string; url: string | null }[]
+  }
 }

@@ -49,6 +49,62 @@ describe('settings', () => {
     expect(within(screen.getByRole('group', { name: 'Costs' })).getByText(/Changed by owner/)).toBeInTheDocument()
   })
 
+  it('picks the payment mode from a list and types the contacts as text', async () => {
+    const payment: Settings = {
+      ...SETTINGS,
+      store_payment_mode: { value: 'offline', default: 'offline', kind: 'choice', choices: ['offline', 'razorpay'],
+        updated_at: null, updated_by: null },
+      store_contact_instagram: { value: '', default: '', kind: 'text', max_length: 30,
+        format: 'letters, digits, dots and underscores, without the @', updated_at: null, updated_by: null },
+    }
+    const { calls } = mockApi({
+      'GET /me/': { body: OWNER }, 'GET /settings/': { body: payment }, 'GET /settings/tariffs/': { body: [] },
+      'PATCH /settings/': { body: payment },
+    })
+    const { user } = renderApp('/settings', { token: 't' })
+    const group = await screen.findByRole('group', { name: 'Store payments' })
+    const mode = within(group).getByLabelText('How customers pay')
+    expect(mode).toHaveValue('offline')
+    expect(within(group).getByRole('option', { name: 'Online (Razorpay)' })).toBeInTheDocument()
+    expect(within(group).getByText(/Default Offline \(WhatsApp \/ Instagram\)\./)).toBeInTheDocument()
+    const handle = within(group).getByLabelText('Instagram handle')
+    expect(handle).toHaveAttribute('maxLength', '30')
+    expect(within(group).getByText(/without the @, or leave it empty/)).toBeInTheDocument()
+    await user.selectOptions(mode, 'razorpay')
+    await user.type(handle, 'mrstmakes')
+    await user.click(screen.getByRole('button', { name: 'Save 2 changes' }))
+    expect(await screen.findByText('Saved 2 settings.')).toBeInTheDocument()
+    expect(calls.find((c) => c.method === 'PATCH')!.body).toEqual({
+      store_payment_mode: 'razorpay', store_contact_instagram: 'mrstmakes',
+    })
+  })
+
+  it('treats phone numbers as text and shows a broken stored choice', async () => {
+    const odd: Settings = {
+      ...SETTINGS,
+      store_payment_mode: { value: 'broken', default: 'offline', kind: 'choice', choices: ['offline', 'razorpay'],
+        updated_at: null, updated_by: null },
+      store_contact_whatsapp: { value: '919876543210', default: '', kind: 'text', max_length: 15,
+        updated_at: null, updated_by: null },
+    }
+    const { calls } = mockApi({
+      'GET /me/': { body: OWNER }, 'GET /settings/': { body: odd }, 'GET /settings/tariffs/': { body: [] },
+      'PATCH /settings/': { body: odd },
+    })
+    const { user } = renderApp('/settings', { token: 't' })
+    const mode = await screen.findByLabelText('How customers pay')
+    expect(mode).toHaveValue('broken')
+    const phone = screen.getByLabelText('WhatsApp number')
+    await user.clear(phone)
+    await user.type(phone, '0919876543210')
+    await user.selectOptions(mode, 'offline')
+    await user.click(screen.getByRole('button', { name: 'Save 2 changes' }))
+    expect(await screen.findByText('Saved 2 settings.')).toBeInTheDocument()
+    expect(calls.find((c) => c.method === 'PATCH')!.body).toEqual({
+      store_payment_mode: 'offline', store_contact_whatsapp: '0919876543210',
+    })
+  })
+
   it('treats 30 and 30.00 as the same value', async () => {
     const stored = { ...SETTINGS, profit_pct: row('30.00', { default: '30' }) }
     mockApi({ 'GET /me/': { body: OWNER }, 'GET /settings/': { body: stored } })
@@ -101,6 +157,29 @@ describe('settings', () => {
     expect(screen.getByLabelText('Profit (%)')).toHaveValue('30')
     expect(screen.getByRole('button', { name: 'Save 1 change' })).toBeEnabled()
     expect(calls.some((c) => c.method === 'PATCH')).toBe(false)
+  })
+
+  it('says when the print profiles changed since the estimate was calibrated', async () => {
+    const withEstimate = { ...SETTINGS, lithophane_density: row('1.240000', { kind: 'precise', max: '3' }) }
+    mockApi({
+      'GET /me/': { body: OWNER }, 'GET /settings/': { body: withEstimate }, 'GET /settings/tariffs/': { body: [] },
+      'GET /settings/calibration/': { body: { lithophane: { calibrated_at: null, stale: true } } },
+    })
+    renderApp('/settings', { token: 't' })
+    const group = (await screen.findByText('Lithophane', { selector: 'legend' })).closest('fieldset')!
+    expect(await within(group).findByRole('note')).toHaveTextContent('calibrate_estimate lithophane')
+  })
+
+  it('shows no calibration notice while the estimate matches the profiles', async () => {
+    const withEstimate = { ...SETTINGS, lithophane_density: row('1.240000', { kind: 'precise', max: '3' }) }
+    const { calls } = mockApi({
+      'GET /me/': { body: OWNER }, 'GET /settings/': { body: withEstimate }, 'GET /settings/tariffs/': { body: [] },
+      'GET /settings/calibration/': { body: { lithophane: { calibrated_at: '2026-12-03T10:00:00Z', stale: false } } },
+    })
+    renderApp('/settings', { token: 't' })
+    await screen.findByText('Lithophane', { selector: 'legend' })
+    await vi.waitFor(() => expect(calls.some((c) => c.path === '/settings/calibration/')).toBe(true))
+    expect(screen.queryByRole('note')).not.toBeInTheDocument()
   })
 
   it('is read only without the change permission', async () => {

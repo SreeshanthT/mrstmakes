@@ -12,6 +12,11 @@ import BatchesPage from './pages/batches/BatchesPage'
 import PlanBatchPage from './pages/batches/PlanBatchPage'
 import LithophanePage from './pages/lithophane/LithophanePage'
 import LithophaneUnitPage from './pages/lithophane/LithophaneUnitPage'
+import LithophaneSizesPage from './pages/lithophaneSizes/LithophaneSizesPage'
+import FrameSizesPage from './pages/frameSizes/FrameSizesPage'
+import HoneycombPage from './pages/honeycomb/HoneycombPage'
+import HoneycombUnitPage from './pages/honeycomb/HoneycombUnitPage'
+import PrintProfilesPage from './pages/printProfiles/PrintProfilesPage'
 import NewOrderPage from './pages/orders/NewOrderPage'
 import OrderPage from './pages/orders/OrderPage'
 import OrdersPage from './pages/orders/OrdersPage'
@@ -134,6 +139,46 @@ export default function App() {
             element={
               <RequirePerm perm={PERM.viewPrinters}>
                 <PrintersPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="honeycomb"
+            element={
+              <RequirePerm perm={PERM.viewHoneycomb}>
+                <HoneycombPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="honeycomb/:id"
+            element={
+              <RequirePerm perm={PERM.viewHoneycomb}>
+                <HoneycombUnitPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="frame-sizes"
+            element={
+              <RequirePerm perm={PERM.viewFrameSizes}>
+                <FrameSizesPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="lithophane-sizes"
+            element={
+              <RequirePerm perm={PERM.viewSizes}>
+                <LithophaneSizesPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="print-profiles"
+            element={
+              <RequirePerm perm={PERM.viewProfiles}>
+                <PrintProfilesPage />
               </RequirePerm>
             }
           />

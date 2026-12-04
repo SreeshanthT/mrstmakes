@@ -1,3 +1,4 @@
+from django.db import transaction
 from rest_framework import mixins, viewsets
 from rest_framework.decorators import action
 from rest_framework.generics import get_object_or_404
@@ -7,9 +8,10 @@ from apps.core.permissions import crud_perms
 from apps.core.viewsets import NoDeleteViewSet
 
 from . import services
-from .models import FilamentSpool, PartAlias, Printer, Product, ProductPart
+from .models import DesignSlice, FilamentSpool, LithophaneSize, PartAlias, Printer, Product, ProductPart
 from .serializers import (
-    FilamentSpoolSerializer, PartAliasSerializer, PrinterSerializer, ProductPartSerializer, ProductSerializer,
+    DesignPriceSerializer, DesignSliceSerializer, FilamentSpoolSerializer, LithophaneSizeSerializer,
+    PartAliasSerializer, PrinterSerializer, ProductPartSerializer, ProductSerializer,
 )
 
 PART_PERMS = {"view": "catalog.view_productpart", "add": "catalog.add_productpart",
@@ -20,22 +22,72 @@ class ProductViewSet(NoDeleteViewSet):
     queryset = Product.objects.filter(deleted_at__isnull=True).order_by("sku")
     serializer_class = ProductSerializer
     search_fields = ["sku", "name"]
-    perms_by_action = {**crud_perms("catalog", "product"), "parts": PART_PERMS["view"], "add_part": PART_PERMS["add"]}
+    perms_by_action = {**crud_perms("catalog", "product"), "parts": PART_PERMS["view"], "add_part": PART_PERMS["add"],
+                       "design_image": "catalog.change_product", "confirm_design_image": "catalog.change_product",
+                       "slice_design": "catalog.change_product", "design_slices": "catalog.view_product",
+                       "set_design_price": "catalog.change_product"}
 
     def perform_create(self, serializer):
         product = serializer.save()
         services.audit_product_change(actor=self.request.user, product=product, before=None)
 
+    @transaction.atomic
     def perform_update(self, serializer):
         before = services.product_snapshot(serializer.instance)
         product = serializer.save()
         services.audit_product_change(actor=self.request.user, product=product, before=before)
+        if not product.is_design:
+            services.drop_design_image(actor=self.request.user, product=product)
 
     @action(detail=True, methods=["get"])
     def parts(self, request, pk=None):
         product = self.get_object()
         rows = ProductPart.objects.filter(product=product).prefetch_related("aliases").order_by("id")
         return Response(ProductPartSerializer(rows, many=True).data)
+
+    @action(detail=True, methods=["post"], url_path="design-image")
+    def design_image(self, request, pk=None):
+        """New artwork, step 1: a signed link to PUT the file to. The current image stays until step 2."""
+        product = self.get_object()
+        product, upload_url = services.start_design_image(
+            actor=request.user, product_id=product.pk, content_type=str(request.data.get("content_type", "")))
+        return Response({**ProductSerializer(product).data, "upload_url": upload_url})
+
+    @action(detail=True, methods=["post"], url_path="design-image/confirm")
+    def confirm_design_image(self, request, pk=None):
+        """New artwork, step 2: once the file is uploaded it becomes the design's image."""
+        product = self.get_object()
+        product = services.confirm_design_image(actor=request.user, product_id=product.pk)
+        return Response(ProductSerializer(product).data)
+
+    def _slices(self, product):
+        from apps.store.services import fail_stuck_design_slices
+
+        fail_stuck_design_slices(product.pk)
+        rows = (DesignSlice.objects.filter(product=product).select_related("size")
+                .order_by("size__sort_order", "size_id"))
+        return DesignSliceSerializer(rows, many=True, context={"request": self.request}).data
+
+    @action(detail=True, methods=["post"], url_path="slice-design")
+    def slice_design(self, request, pk=None):
+        """Slice the design at every active size on the slicer worker; answers 202 with the slices."""
+        product = self.get_object()
+        services.start_design_slices(actor=request.user, product_id=product.pk)
+        return Response(self._slices(product), status=202)
+
+    @action(detail=True, methods=["get"], url_path="design-slices")
+    def design_slices(self, request, pk=None):
+        return Response(self._slices(self.get_object()))
+
+    @design_slices.mapping.patch
+    def set_design_price(self, request, pk=None):
+        """The Owner's own price for one size: {"slice", "price_override"} (null goes back to the suggestion)."""
+        product = self.get_object()
+        data = DesignPriceSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        row = services.set_design_price(actor=request.user, product_id=product.pk, slice_id=data.validated_data["slice"],
+                                        price_override=data.validated_data["price_override"])
+        return Response(DesignSliceSerializer(row, context={"request": request}).data)
 
     @parts.mapping.post
     def add_part(self, request, pk=None):
@@ -118,3 +170,32 @@ class PartAliasViewSet(viewsets.GenericViewSet):
         row = get_object_or_404(self.get_queryset(), pk=pk)
         services.remove_alias(actor=request.user, alias_id=row.pk)
         return Response(status=204)
+
+
+class LithophaneSizeViewSet(NoDeleteViewSet):
+    """/lithophane-sizes/: the flat sizes the store offers (docs/06). Made inactive, never deleted."""
+
+    queryset = LithophaneSize.objects.select_related("product").order_by("sort_order", "id")
+    serializer_class = LithophaneSizeSerializer
+    perms_by_action = {**crud_perms("catalog", "lithophanesize"), "test_slice": "catalog.change_lithophanesize"}
+
+    @action(detail=True, methods=["post"], url_path="test-slice")
+    def test_slice(self, request, pk=None):
+        """Slice the bundled sample photo at this size, like a customer quote, to check its price."""
+        from apps.store.services import start_test_slice
+
+        quote = start_test_slice(self.get_object())
+        return Response({"token": str(quote.token), "status": quote.status}, status=202)
+
+    def create(self, request, *args, **kwargs):
+        data = self.get_serializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        size = services.create_size(actor=request.user, **data.validated_data)
+        return Response(self.get_serializer(self.get_queryset().get(pk=size.pk)).data, status=201)
+
+    def update(self, request, *args, **kwargs):
+        size = self.get_object()
+        data = self.get_serializer(size, data=request.data, partial=True)
+        data.is_valid(raise_exception=True)
+        size = services.update_size(actor=request.user, size_id=size.pk, **data.validated_data)
+        return Response(self.get_serializer(self.get_queryset().get(pk=size.pk)).data)

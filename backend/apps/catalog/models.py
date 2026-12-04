@@ -15,6 +15,7 @@ class Product(TimeStamped):
         GADGET = "gadget"
         TOY = "toy"
         LITHOPHANE = "lithophane"
+        HONEYCOMB = "honeycomb"  # honeycomb wall art (apps.honeycomb), one unit per piece
 
     class Tracking(models.TextChoices):
         BATCH = "batch"
@@ -31,11 +32,27 @@ class Product(TimeStamped):
     reorder_level = models.PositiveIntegerField(default=0)  # dashboard says "print N more" below this; 0 = off
     active = models.BooleanField(default=True)
     deleted_at = models.DateTimeField(null=True, blank=True)
+    # a ready-made lithophane design (docs/05 "Ready-made designs"): its artwork, and whether the store shows it
+    # database defaults too, so a row written without these columns (an older migration state) still saves
+    is_design = models.BooleanField(default=False, db_default=False)
+    design_image_key = models.CharField(max_length=300, blank=True, db_default="")  # never returned; links only
+    # an artwork asked for but not confirmed yet: the shown image stays until the new file is really there
+    design_image_pending_key = models.CharField(max_length=300, blank=True, db_default="")
+    store_published = models.BooleanField(default=False, db_default=False)
+    store_description = models.CharField(max_length=1000, blank=True, db_default="")
 
     class Meta:
         constraints = [
             models.CheckConstraint(
-                condition=models.Q(category__in=["brain-toy", "decor", "gadget", "toy", "lithophane"]),
+                condition=models.Q(is_design=False) | models.Q(category="lithophane", tracking_level="unit"),
+                name="product_design_is_lithophane",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(store_published=False) | models.Q(is_design=True),
+                name="product_published_is_design",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(category__in=["brain-toy", "decor", "gadget", "toy", "lithophane", "honeycomb"]),
                 name="product_category_valid",
             ),
             models.CheckConstraint(
@@ -174,3 +191,125 @@ class FilamentSpool(TimeStamped):
 
     def __str__(self):
         return f"{self.material} {self.colour} #{self.pk}"
+
+
+class LithophaneSize(TimeStamped):
+    """A flat lithophane size the store offers (docs/05 "lithophane_size"). Each size belongs to a
+    unit-tracked lithophane product, so orders and print plates group by size. Sizes are made inactive,
+    never deleted. Geometry follows docs/05 "Lithophane geometry"."""
+
+    class Orientation(models.TextChoices):
+        PORTRAIT = "portrait"
+        LANDSCAPE = "landscape"
+        SQUARE = "square"
+
+    name = models.CharField(max_length=80)
+    width_mm = models.DecimalField(max_digits=6, decimal_places=1)
+    height_mm = models.DecimalField(max_digits=6, decimal_places=1)
+    orientation = models.CharField(max_length=10, choices=Orientation.choices, editable=False)
+    min_thickness_mm = models.DecimalField(max_digits=4, decimal_places=2, default=Decimal("0.80"))
+    max_thickness_mm = models.DecimalField(max_digits=4, decimal_places=2, default=Decimal("3.00"))
+    border_mm = models.DecimalField(max_digits=4, decimal_places=1, default=Decimal("3.0"))
+    addon_name = models.CharField(max_length=80, blank=True)  # e.g. "Wooden stand"; price included in the size
+    addon_price = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="lithophane_sizes")
+    active = models.BooleanField(default=True)
+    sort_order = models.PositiveIntegerField(default=0)
+    # slicer profiles for this size instead of the lithophane defaults (production.profiles.resolve; #239)
+    process_profile = models.ForeignKey("production.SlicerProfile", null=True, blank=True, on_delete=models.PROTECT,
+                                        related_name="+")
+    filament_profile = models.ForeignKey("production.SlicerProfile", null=True, blank=True,
+                                         on_delete=models.PROTECT, related_name="+")
+
+    class Meta:
+        ordering = ["sort_order", "id"]
+        constraints = [
+            models.UniqueConstraint(Lower("name"), name="lithophane_size_name_unique"),
+            models.CheckConstraint(condition=models.Q(width_mm__gt=0, height_mm__gt=0,
+                                                      width_mm__lte=256, height_mm__lte=256),
+                                   name="lithophane_size_fits_the_printer"),
+            models.CheckConstraint(condition=models.Q(min_thickness_mm__gt=0,
+                                                      max_thickness_mm__gt=models.F("min_thickness_mm")),
+                                   name="lithophane_size_thickness_valid"),
+            models.CheckConstraint(condition=models.Q(border_mm__gte=0, addon_price__gte=0),
+                                   name="lithophane_size_not_negative"),
+            models.CheckConstraint(
+                condition=models.Q(width_mm__gt=models.F("border_mm") * 2, height_mm__gt=models.F("border_mm") * 2),
+                name="lithophane_size_border_leaves_room"),
+            models.CheckConstraint(condition=models.Q(orientation__in=["portrait", "landscape", "square"]),
+                                   name="lithophane_size_orientation_valid"),
+        ]
+
+    def __str__(self):
+        return self.name
+
+    @staticmethod
+    def orientation_for(width, height) -> str:
+        if width == height:
+            return LithophaneSize.Orientation.SQUARE
+        return LithophaneSize.Orientation.PORTRAIT if height > width else LithophaneSize.Orientation.LANDSCAPE
+
+    def clean(self):
+        import unicodedata
+
+        super().clean()
+        self.name = " ".join(unicodedata.normalize("NFC", self.name or "").split())
+        self.addon_name = " ".join(unicodedata.normalize("NFC", self.addon_name or "").split())
+        if self.name and LithophaneSize.objects.filter(name__iexact=self.name).exclude(pk=self.pk).exists():
+            raise ValidationError({"name": "A size with this name already exists (any case)."})
+        if self.product_id and not (self.product.category == Product.Category.LITHOPHANE
+                                    and self.product.tracking_level == Product.Tracking.UNIT):
+            raise ValidationError({"product": "Choose a unit-tracked lithophane product."})
+
+    def save(self, *args, **kwargs):
+        if self.width_mm is not None and self.height_mm is not None:
+            self.orientation = self.orientation_for(self.width_mm, self.height_mm)
+        super().save(*args, **kwargs)
+
+
+class DesignSlice(TimeStamped):
+    """A ready-made design sliced at one lithophane size: its print file and price (docs/05 "design_slice")."""
+
+    class Status(models.TextChoices):
+        SLICING = "slicing"
+        READY = "ready"
+        FAILED = "failed"
+
+    product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="design_slices")
+    size = models.ForeignKey(LithophaneSize, on_delete=models.PROTECT, related_name="design_slices")
+    params = models.JSONField(default=dict, blank=True)  # the thickness and border it was built with
+    grams = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    minutes = models.PositiveIntegerField(null=True, blank=True)
+    sliced_3mf_key = models.CharField(max_length=300, blank=True)
+    suggested_price = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    price_override = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.SLICING)
+    failure_reason = models.CharField(max_length=500, blank=True)
+    slice_started_at = models.DateTimeField(null=True, blank=True)
+    # the slicer profile versions it was sliced with: {"machine": id, "process": id, "filament": id}
+    slice_profiles = models.JSONField(default=dict, blank=True)
+    # each request to slice counts up; a worker saves only the result of the latest one (an older run is dropped)
+    slice_request = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["product", "size"], name="design_slice_one_per_size"),
+            models.CheckConstraint(condition=models.Q(status__in=["slicing", "ready", "failed"]),
+                                   name="design_slice_status_valid"),
+            models.CheckConstraint(
+                condition=(models.Q(grams__gte=0) | models.Q(grams__isnull=True))
+                & (models.Q(suggested_price__gte=0) | models.Q(suggested_price__isnull=True))
+                & (models.Q(price_override__gt=0) | models.Q(price_override__isnull=True)),
+                name="design_slice_figures_valid"),
+            models.CheckConstraint(
+                condition=~models.Q(status="ready")
+                | models.Q(grams__isnull=False, minutes__isnull=False, suggested_price__isnull=False),
+                name="design_slice_ready_has_figures"),
+        ]
+
+    @property
+    def price(self):
+        return self.price_override if self.price_override is not None else self.suggested_price
+
+    def __str__(self):
+        return f"{self.product.sku} at {self.size.name}"

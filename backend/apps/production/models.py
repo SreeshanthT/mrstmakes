@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.db import models
+from django.db.models.functions import Lower
 from django.utils import timezone
 
 from apps.core.models import TimeStamped
@@ -241,3 +242,110 @@ class PrinterLiveStatus(models.Model):
                 name="live_progress_max_100",
             ),
         ]
+
+
+class SlicerProfile(TimeStamped):
+    """A named slicer preset (machine, process or filament) that slicing uses (docs/05 "slicer_profile").
+    It starts from a flattened base preset in production/slicer_profiles/; every edit saves a new
+    SlicerProfileVersion and points `current` at it, so what was sliced before keeps its own settings."""
+
+    class Kind(models.TextChoices):
+        MACHINE = "machine"
+        PROCESS = "process"
+        FILAMENT = "filament"
+
+    name = models.CharField(max_length=100, unique=True)
+    kind = models.CharField(max_length=10, choices=Kind.choices)
+    base_preset = models.CharField(max_length=100)  # a file name in production/slicer_profiles/
+    active = models.BooleanField(default=True)
+    current = models.ForeignKey("SlicerProfileVersion", null=True, blank=True, on_delete=models.PROTECT,
+                                related_name="+")
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=models.Q(kind__in=["machine", "process", "filament"]),
+                                   name="slicer_profile_kind_valid"),
+            models.UniqueConstraint(Lower("name"), name="slicer_profile_name_unique_any_case"),
+        ]
+
+    def __str__(self):
+        return self.name
+
+
+class VersionQuerySet(models.QuerySet):
+    """Bulk writes would skip the rule on save()/delete(): refuse them too."""
+
+    def update(self, **kwargs):
+        raise ValueError("A slicer profile version is never changed; save a new version instead.")
+
+    def delete(self):
+        raise ValueError("A slicer profile version is never deleted.")
+
+    def bulk_update(self, *args, **kwargs):
+        raise ValueError("A slicer profile version is never changed; save a new version instead.")
+
+
+class SlicerProfileVersion(models.Model):
+    """One saved state of a profile. Never changed or deleted: quotes, design slices and units record the
+    version ids they were sliced with."""
+
+    profile = models.ForeignKey(SlicerProfile, on_delete=models.PROTECT, related_name="versions")
+    number = models.PositiveIntegerField()
+    # before `settings`, which shadows django.conf.settings in this class body
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                   related_name="+")
+    overrides = models.JSONField(default=dict, blank=True)  # only the keys changed from the base preset
+    settings = models.JSONField()  # the merged preset the slicer CLI gets
+    note = models.CharField(max_length=300, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    objects = VersionQuerySet.as_manager()
+
+    class Meta:
+        ordering = ["profile_id", "number"]
+        constraints = [
+            models.UniqueConstraint(fields=["profile", "number"], name="slicer_profile_version_number_unique"),
+            models.CheckConstraint(condition=models.Q(number__gte=1), name="slicer_profile_version_number_valid"),
+        ]
+
+    def save(self, *args, **kwargs):
+        if self.pk is not None:
+            raise ValueError("A slicer profile version is never changed; save a new version instead.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValueError("A slicer profile version is never deleted.")
+
+    def __str__(self):
+        return f"{self.profile.name} v{self.number}"
+
+
+class SlicerProfileImport(TimeStamped):
+    """A Bambu Studio user preset uploaded to become a profile. Its `inherits` chain is resolved against the
+    slicer's system presets on the slicer worker (profiles.run_import; docs/05 "slicer_profile_import")."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending"
+        DONE = "done"
+        FAILED = "failed"
+
+    name = models.CharField(max_length=100)
+    kind = models.CharField(max_length=10, choices=SlicerProfile.Kind.choices)
+    preset = models.JSONField()  # the uploaded file as it was
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.PENDING)
+    failure_reason = models.CharField(max_length=500, blank=True)
+    dropped_keys = models.JSONField(default=list, blank=True)  # [{"key", "reason"}] left out of the profile
+    profile = models.ForeignKey(SlicerProfile, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                   related_name="+")
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=models.Q(status__in=["pending", "done", "failed"]),
+                                   name="slicer_import_status_valid"),
+            models.CheckConstraint(condition=models.Q(kind__in=["machine", "process", "filament"]),
+                                   name="slicer_import_kind_valid"),
+        ]
+
+    def __str__(self):
+        return f"Import {self.name} ({self.status})"

@@ -111,15 +111,21 @@ class WasteApiTests(SummaryFixture, APITestCase):
     def test_owner_reads_the_report_and_others_do_not(self):
         self.run_qc(4, 8, good_legs=6)
         self.client.force_authenticate(self.owner)
-        res = self.client.get("/api/v1/reports/waste/")
+        today = timezone.localdate()
+        month = self.client.get("/api/v1/reports/waste/")
+        self.assertEqual(month.status_code, 200, month.data)
+        self.assertEqual((month.data["from"], month.data["to"]), (today.replace(day=1).isoformat(), today.isoformat()))
+        # the fixture's runs start hours ago, which can be last month just after midnight on the 1st,
+        # so the money check asks for a period that surely holds them
+        res = self.client.get(f"/api/v1/reports/waste/?from={today - timedelta(days=2)}&to={today}")
         self.assertEqual(res.status_code, 200, res.data)
         self.assertNotEqual(res.data["total"], "0.00")
         for bad in ("?from=yesterday", "?from=2026-12-02&to=2026-12-01", "?product=999999", "?product=x",
                     "?to=9999-12-31"):
             with self.subTest(bad):
                 self.assertEqual(self.client.get(f"/api/v1/reports/waste/{bad}").status_code, 400)
-        dash = self.client.get("/api/v1/dashboard/").data["waste"]
-        self.assertEqual(dash["total"], res.data["total"])
+        dash = self.client.get("/api/v1/dashboard/").data["waste"]  # month to date, like the default
+        self.assertEqual(dash["total"], month.data["total"])
         self.client.force_authenticate(make_user("maker", "Production"))
         self.assertEqual(self.client.get("/api/v1/reports/waste/").status_code, 403)
         self.assertNotIn("waste", self.client.get("/api/v1/dashboard/").data)

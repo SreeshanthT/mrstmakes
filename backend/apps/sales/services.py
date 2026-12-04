@@ -1,4 +1,6 @@
 """All sales rules. Views call these; webhooks and tasks can too."""
+import datetime
+import logging
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import IntegrityError, transaction
@@ -143,6 +145,8 @@ def _priced_items(channel, items):
                 "qty": item["qty"],
                 "unit_price": money(unit_price),
                 "gst_rate": Decimal(item.get("gst_rate") or 0),
+                "store_quote": item.get("store_quote"),  # set only by the website checkout
+                "honeycomb_quote": item.get("honeycomb_quote"),
             }
         )
     return priced
@@ -208,7 +212,8 @@ def create_order(
 
     OrderItem.objects.bulk_create(
         [OrderItem(order=order, product=i["product"], qty=i["qty"], unit_price=i["unit_price"],
-                   gst_rate=i["gst_rate"]) for i in priced]
+                   gst_rate=i["gst_rate"], store_quote=i["store_quote"], honeycomb_quote=i["honeycomb_quote"])
+         for i in priced]
     )
     audit.log(
         actor, "create", "sales_salesorder", order.pk,
@@ -264,10 +269,12 @@ def lock_order_lots(order) -> list[int]:
 
 
 def _item_done(item) -> bool:
-    """Batch item: fully reserved. Unit item (lithophane): every unit passed QC."""
+    """Batch item: fully reserved. Unit item: every unit done (lithophane: passed QC; honeycomb: printed)."""
     if item.product.tracking_level == Product.Tracking.BATCH:
         reserved = sum(item.reservations.filter(status=StockReservation.Status.ACTIVE).values_list("qty", flat=True))
         return reserved >= item.qty
+    if item.product.category == Product.Category.HONEYCOMB:
+        return item.honeycomb_units.filter(status="done").count() >= item.qty
     from apps.fulfilment.models import LithophaneUnit
 
     return item.lithophane_units.filter(status=LithophaneUnit.Status.QC_DONE).count() >= item.qty
@@ -321,10 +328,16 @@ def confirm_order(*, actor, order_id) -> SalesOrder:
     for item in items:
         inventory.reserve(actor=actor, order_item=item)
     from apps.fulfilment.services import create_lithophane_units  # fulfilment imports sales, so import late
+    from apps.honeycomb.services import create_units as create_honeycomb_units
 
     for item in order.items.select_related("product"):
-        if item.product.tracking_level != Product.Tracking.BATCH:
-            create_lithophane_units(actor=actor, order_item=item)  # made to order: no stock is reserved
+        if item.product.tracking_level == Product.Tracking.BATCH:
+            continue
+        # made to order: no stock is reserved
+        if item.product.category == Product.Category.HONEYCOMB:
+            create_honeycomb_units(actor=actor, order_item=item)
+        else:
+            create_lithophane_units(actor=actor, order_item=item)
     _set_status(actor, order, SalesOrder.Status.CONFIRMED)
     return refresh_order_status(order, actor)
 
@@ -349,6 +362,21 @@ def cancel_order(*, actor, order_id) -> SalesOrder:
             "A custom unit of this order is on a print plate or already printed; cancel that batch first",
             {"units": started},
         )
+    from apps.honeycomb.models import HoneycombUnit
+
+    HU = HoneycombUnit.Status
+    honeycomb = list(HoneycombUnit.objects.select_for_update().filter(order_item__order=order).exclude(
+        status=HU.CANCELLED))
+    printing = [u.unit_code for u in honeycomb if u.status in (HU.PRINTING, HU.DONE)]
+    if printing:
+        raise DomainError("units_in_production", "A honeycomb piece of this order is printing or printed",
+                          {"units": len(printing)})
+    for unit in honeycomb:
+        before = unit.status
+        unit.status = HU.CANCELLED
+        unit.save(update_fields=["status", "updated_at"])
+        audit.log(actor, "update", "honeycomb_honeycombunit", unit.pk, {"status": before},
+                  {"status": "cancelled", "reason": "order cancelled"})
     lock_order_lots(order)
     for item in order.items.all():
         inventory.release(actor=actor, order_item=item)
@@ -397,43 +425,111 @@ def suggest_price(product, channel) -> dict:
         raise DomainError(
             "no_cost_data", f"{product.sku} has no QC'd batch with good units yet", {"product": product.pk}
         )
+    steps = {"cost_per_good_unit": cost_per_good_unit(batch), **_unit_extras()}
+    return {"batch_no": batch.batch_no, **_price_tail(steps, channel)}
+
+
+def price_from_estimate(*, grams, minutes, printer, cost_per_kg, channel, extras=Decimal(0),
+                        started_at=None) -> dict:
+    """The price of a made-to-order print from the slicer's (or the estimate's) grams and minutes,
+    costed like a run (filament, electricity by the tariff, printer wear) and then priced like
+    `suggest_price`, with the own store's GST included (docs/05 "Price from an estimate").
+    Every step as Decimals; the named steps add up to `suggested_price`."""
+    from apps.core import tariff
+    from apps.production.services import time_costs
+
+    grams, minutes = _amount("grams", grams), _amount("minutes", minutes)
+    extras, cost_per_kg = _amount("extras", extras), _amount("cost_per_kg", cost_per_kg)
+    start = started_at or timezone.now()
+    in_force = tariff.tariff_at(start)
+    if in_force is None:
+        raise DomainError("no_tariff", "No electricity tariff is in force; add one in Settings")
+    end = start + datetime.timedelta(microseconds=int(minutes * 60_000_000))
+    electricity, printer_wear = time_costs(start, end, printer.avg_watts, tariff.tariff_snapshot(in_force),
+                                           printer.wear_rate_per_hour())
+    steps = {
+        "filament": money(grams / 1000 * cost_per_kg),
+        "electricity": electricity,
+        "printer_wear": printer_wear,
+        **_unit_extras(),
+        "extras": money(extras),
+    }
+    return _price_tail(steps, channel, store_gst_rate=_setting("store_gst_pct") / 100)
+
+
+def quote_price(*, grams, minutes, extras=Decimal(0)) -> dict:
+    """The price of a store quote (a made-to-order lithophane) priced now, on the active Website channel and
+    the printer set in `store_pricing_printer`, with filament at `lithophane_cost_per_kg`. 409
+    store_not_configured when either is missing."""
+    from apps.catalog.models import Printer
+
+    printer_id = _setting("store_pricing_printer")
+    printer = (Printer.objects.filter(pk=int(printer_id), active=True).first()
+               if printer_id == printer_id.to_integral_value() and printer_id > 0 else None)
+    if printer is None:
+        raise DomainError("store_not_configured", "Choose the printer that prices store quotes in Settings",
+                          {"key": "store_pricing_printer"})
+    channel = Channel.objects.filter(code="website", active=True).first()
+    if channel is None:
+        raise DomainError("store_not_configured", "The Website channel is missing or inactive", {"channel": "website"})
+    return price_from_estimate(grams=grams, minutes=minutes, printer=printer,
+                               cost_per_kg=_setting("lithophane_cost_per_kg"), channel=channel, extras=extras)
+
+
+def _amount(name, value) -> Decimal:
+    """A finite, non-negative number (via str, so a float such as 0.1 is not taken at binary precision)."""
+    from decimal import InvalidOperation
+
+    try:
+        number = Decimal(str(value))
+    except (InvalidOperation, ValueError, TypeError):
+        number = None
+    if isinstance(value, bool) or number is None or not number.is_finite() or number < 0 or number.adjusted() > 9:
+        raise DomainError("validation_error", "Some inputs are not valid",
+                          {name: ["A finite number, 0 or more, is required."]}, status_code=400)
+    return number
+
+
+def _unit_extras() -> dict:
+    return {
+        "wear": money(_setting("wear_per_unit")),
+        "packing": money(_setting("packing_cost")),
+        "own_time": money(_setting("own_time_per_unit")),
+    }
+
+
+def _price_tail(steps: dict, channel, store_gst_rate=None) -> dict:
+    """From the unit cost steps to the price: shipping, profit, the channel's fee (and GST on it),
+    the store's GST when given, rounded up to the price ending. The steps add up to the price."""
     commission_rate = Decimal(channel.commission_pct) / 100
     gst_rate = _setting("gst_on_fees_pct") / 100
     fee_rate = commission_rate * (1 + gst_rate)
-    if fee_rate >= 1:
+    keep_rate = 1 / (1 + store_gst_rate) if store_gst_rate is not None else Decimal(1)  # share not owed as GST
+    if fee_rate >= keep_rate:
         raise DomainError("fees_too_high", "Commission plus GST on it take the whole price", {"channel": channel.pk})
     ending = _setting("price_ending")
     if ending != ending.to_integral_value() or ending > 9:
         raise DomainError("invalid_setting", "Setting price_ending must be one digit, 0 to 9", {"key": "price_ending"})
     ending = int(ending)
 
-    steps = {
-        "cost_per_good_unit": cost_per_good_unit(batch),
-        "wear": money(_setting("wear_per_unit")),
-        "packing": money(_setting("packing_cost")),
-        "own_time": money(_setting("own_time_per_unit")),
-    }
     full_unit_cost = sum(steps.values(), Decimal("0"))
     shipping = money(_setting("shipping_cost_per_unit"))
     cost_to_cover = full_unit_cost + shipping
     profit = money(cost_to_cover * _setting("profit_pct") / 100)
-    raw_price = (cost_to_cover + profit) / (1 - fee_rate)  # commission is a share of the selling price
+    raw_price = (cost_to_cover + profit) / (keep_rate - fee_rate)  # fees are a share of the selling price
     suggested = round_to_ending(raw_price, ending)
     # The channel charges its commission on the price the product actually sells at.
     commission = money(suggested * commission_rate)
     gst_on_commission = money(commission * gst_rate)
     parts = full_unit_cost + shipping + profit + commission + gst_on_commission
-    return {
-        "batch_no": batch.batch_no,
-        **steps,
-        "full_unit_cost": full_unit_cost,
-        "shipping": shipping,
-        "profit": profit,
-        "commission": commission,
-        "gst_on_commission": gst_on_commission,
-        "rounding": suggested - parts,
-        "suggested_price": money(suggested),
-    }
+    result = {**steps, "full_unit_cost": full_unit_cost, "shipping": shipping, "profit": profit,
+              "commission": commission, "gst_on_commission": gst_on_commission}
+    if store_gst_rate is not None:
+        result["store_gst"] = money(suggested - suggested * keep_rate)
+        parts += result["store_gst"]
+    result["rounding"] = suggested - parts
+    result["suggested_price"] = money(suggested)
+    return result
 
 
 # ---- marketplace stock figures (docs/06 "Outbound") ------------------------------------
@@ -478,3 +574,187 @@ def mark_pushed(*, actor, listing_id, qty) -> ChannelListing:
     audit.log(actor, "update", "sales_channellisting", listing.pk, before,
               {"qty_pushed": qty, "last_synced_at": listing.last_synced_at.isoformat()})
     return listing
+
+
+# ---- online payments (docs/06 "POST /hooks/razorpay/") ---------------------------------------------------------
+
+PAID_EVENTS = ("payment.captured", "order.paid")
+
+
+def _paid_at(payment: dict, payload: dict):
+    """When the customer paid: the payment's created_at (Razorpay has no capture time on the entity), else
+    the event's, else now. Never the time a nightly retry happened to run, when Razorpay gave one."""
+    for value in (payment.get("created_at"), payload.get("created_at")):
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            return datetime.datetime.fromtimestamp(value, tz=datetime.UTC)
+    return timezone.now()
+
+
+def _keep_quote_photo(order) -> str:
+    """A cancelled website order was paid after all: take its quote back from the purge (it was let go when the
+    order was cancelled), so the Owner can still remake the order. Says where the photo stands, for the alert."""
+    from apps.fulfilment.models import LithophaneUnit
+    from apps.store.models import LithophaneQuote
+
+    from apps.honeycomb.models import HoneycombUnit
+
+    held = list(LithophaneUnit.objects.filter(order_item__order=order, photo_deleted_at__isnull=True)
+                .exclude(photo_key="").values_list("unit_code", flat=True))
+    held += list(HoneycombUnit.objects.filter(order_item__order=order, photo_deleted_at__isnull=True)
+                 .exclude(photo_key="").values_list("unit_code", flat=True))
+    if held:  # units were made (a hand confirm): their photos follow the cancelled order's retention
+        return (f"its photo is held by {', '.join(held)} and is deleted at the next photo purge, as for any "
+                "cancelled order; download it now if you will remake the order")
+    kept = True
+    # ids first: PostgreSQL refuses FOR UPDATE together with DISTINCT
+    ids = set(OrderItem.objects.filter(order=order, store_quote__isnull=False).values_list("store_quote_id", flat=True))
+    for quote in LithophaneQuote.objects.select_for_update().filter(pk__in=ids).order_by("pk"):
+        if not quote.photo_key:
+            kept = False
+            continue
+        if quote.status != LithophaneQuote.Status.ORDERED:
+            before = quote.status
+            quote.status = LithophaneQuote.Status.ORDERED
+            quote.save(update_fields=["status", "updated_at"])
+            audit.log(None, "update", "store_lithophanequote", quote.pk, {"status": before},
+                      {"status": quote.status, "reason": "order paid after cancel"})
+    from apps.honeycomb.models import HoneycombQuote
+
+    ids = set(OrderItem.objects.filter(order=order, honeycomb_quote__isnull=False)
+              .values_list("honeycomb_quote_id", flat=True))
+    for quote in HoneycombQuote.objects.select_for_update().filter(pk__in=ids).order_by("pk"):
+        if not quote.photo_key:
+            kept = False
+            continue
+        if quote.status != HoneycombQuote.Status.ORDERED:
+            before = quote.status
+            quote.status = HoneycombQuote.Status.ORDERED
+            quote.save(update_fields=["status", "updated_at"])
+            audit.log(None, "update", "honeycomb_honeycombquote", quote.pk, {"status": before},
+                      {"status": quote.status, "reason": "order paid after cancel"})
+    return "its photo is kept until you decide" if kept else "its photo was already deleted"
+
+
+WEBSITE_CHANNEL = "website"  # the own store's channel code (also apps.store.services.WEBSITE)
+
+
+def _queue_confirmation(order_pk) -> None:
+    """After the payment commits. Nothing here may fail the webhook or the nightly retry loop: a broker that is
+    down, or a send failing inline without one, only tells the Owner."""
+    from apps.store.tasks import send_order_confirmation  # store imports sales: import late
+
+    try:
+        send_order_confirmation.delay(order_pk)
+    except Exception as exc:  # noqa: BLE001
+        logging.getLogger("apps.core.alerts").error(
+            "Owner alert: the confirmation email of order id %s could not be queued (%s); tell the customer",
+            order_pk, type(exc).__name__)
+
+
+@transaction.atomic
+def apply_payment_event(payload: dict) -> str:
+    """Apply a verified Razorpay event. A captured payment marks its order paid and confirms it; anything
+    surprising (a wrong amount, a payment for a cancelled or refunded order, a second payment, a confirm that
+    fails) keeps what we know and tells the Owner once, because a paid order must never look unpaid. Events
+    that are not ours (Payment Links, QR codes: no or an unknown order id) are ignored. Safe to run again."""
+    alerts = logging.getLogger("apps.core.alerts")
+    name = payload.get("event")
+    if name not in PAID_EVENTS:
+        return "ignored"  # payment.failed and the rest are only stored
+    payment = (((payload.get("payload") or {}).get("payment") or {}).get("entity")) or {}
+    payment_id, ref = str(payment.get("id") or ""), str(payment.get("order_id") or "")
+    order = SalesOrder.objects.select_for_update().filter(payment_ref=ref).first() if ref else None
+    if order is None or not payment_id:
+        # every payment on the account is sent; ours always have an order opened before Checkout
+        logging.getLogger(__name__).info("Razorpay %s %s (order %r) is not a store order; ignored",
+                                         name, payment_id, ref)
+        return "not_ours"
+    expected = int(order.total * 100)
+    if payment.get("amount") != expected or str(payment.get("currency") or "INR") != "INR":
+        alerts.error("Owner alert: payment %s for order %s is %s %s, the order is %s paise; it was not applied. "
+                     "Check it in Razorpay and refund it or settle the order by hand",
+                     payment_id, order.order_no, payment.get("amount"), payment.get("currency"), expected)
+        return "amount_mismatch"  # applied: a wrong amount never becomes right, so no nightly retries
+
+    if order.payment_status != SalesOrder.Payment.PENDING:  # paid, refunded or COD: settled already
+        if order.payment_id and order.payment_id != payment_id:
+            alerts.error("Owner alert: order %s (%s) got another payment %s besides %s; refund one in Razorpay",
+                         order.order_no, order.payment_status, payment_id, order.payment_id)
+            return "second_payment"
+        return "already_settled"  # payment.captured and order.paid both come for one payment
+
+    _mark_paid(None, order, method=SalesOrder.Method.RAZORPAY, payment_id=payment_id,
+               paid_at=_paid_at(payment, payload))
+    if order.status == SalesOrder.Status.CANCELLED:
+        photo = _keep_quote_photo(order)
+        alerts.error("Owner alert: order %s was paid (%s) after it was cancelled; refund it in Razorpay or "
+                     "remake the order (%s)", order.order_no, payment_id, photo)
+        return "paid_after_cancel"
+    return _after_payment(order)
+
+
+def _mark_paid(actor, order, *, method, payment_id, paid_at) -> None:
+    before = {"payment_status": order.payment_status, "payment_id": order.payment_id,
+              "payment_method": order.payment_method}
+    order.payment_status = SalesOrder.Payment.PAID
+    order.payment_id, order.payment_method, order.paid_at = payment_id, method, paid_at
+    order.save(update_fields=["payment_status", "payment_id", "payment_method", "paid_at", "updated_at"])
+    audit.log(actor, "update", "sales_salesorder", order.pk, before,
+              {"payment_status": order.payment_status, "payment_id": payment_id, "payment_method": method})
+
+
+def _after_payment(order, actor=None) -> str:
+    """What follows a payment of an order that is not cancelled, online or recorded by staff: the website
+    confirmation email after commit, then confirm_order (units for made-to-order items) in a savepoint, so a
+    failed confirm keeps the payment on record and tells the Owner."""
+    if order.channel.code == WEBSITE_CHANNEL:
+        transaction.on_commit(lambda pk=order.pk: _queue_confirmation(pk))
+    if order.status != SalesOrder.Status.NEW:
+        return "paid"
+    try:
+        with transaction.atomic():
+            confirm_order(actor=actor, order_id=order.pk)
+    except Exception:  # noqa: BLE001 - whatever went wrong, the payment stays on record
+        logging.getLogger("apps.core.alerts").exception(
+            "Owner alert: order %s is paid but could not be confirmed; confirm it by hand", order.order_no)
+        return "paid_not_confirmed"
+    return "confirmed"
+
+
+MANUAL_METHODS = ("upi", "bank", "cash", "other")
+MAX_REFERENCE = 57  # payment_id holds 64: "manual:" + the reference, never cut
+# a payment taken a little before the order was entered by hand is normal; years before is a typo
+PAID_BEFORE_PLACED = datetime.timedelta(days=30)
+
+
+@transaction.atomic
+def record_manual_payment(*, actor, order_id, method, reference="", paid_at=None) -> tuple[SalesOrder, str]:
+    """Staff collected the money outside the app (WhatsApp/Instagram, UPI, bank, cash): mark the order paid
+    and continue exactly as after an online payment (confirm, units, confirmation email). Returns the order and
+    what happened ("confirmed", "paid" when it was already confirmed, "paid_not_confirmed")."""
+    order = _lock_order(order_id)
+    errors = {}
+    if method not in MANUAL_METHODS:
+        errors["method"] = [f"Must be one of: {', '.join(MANUAL_METHODS)}."]
+    reference = (reference or "").strip()
+    if method != "cash" and not reference:
+        errors["reference"] = ["Enter the UPI or bank reference (or what identifies the payment)."]
+    if len(reference) > MAX_REFERENCE:
+        errors["reference"] = [f"At most {MAX_REFERENCE} characters."]
+    paid_at = paid_at or timezone.now()
+    if paid_at > timezone.now() + datetime.timedelta(minutes=5):
+        errors["paid_at"] = ["The payment date cannot be in the future."]
+    elif paid_at < order.placed_at - PAID_BEFORE_PLACED:
+        errors["paid_at"] = ["The payment date is long before the order was placed; check the year."]
+    if errors:
+        raise DomainError("validation_error", "The payment details are not valid", errors, status_code=400)
+    if order.status == SalesOrder.Status.CANCELLED:
+        raise DomainError("order_cancelled", "This order is cancelled; remake it instead", {"status": order.status})
+    if order.payment_status != SalesOrder.Payment.PENDING:
+        raise DomainError("not_pending", f"This order is already {order.payment_status}",
+                          {"payment_status": order.payment_status})
+    if order.payment_ref:
+        raise DomainError("paid_online", "This order is paid online through Razorpay; its payment is recorded "
+                          "when Razorpay reports it", {"payment_ref": order.payment_ref})
+    _mark_paid(actor, order, method=method, payment_id=f"manual:{reference or method}", paid_at=paid_at)
+    return order, _after_payment(order, actor)

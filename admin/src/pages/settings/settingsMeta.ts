@@ -9,9 +9,39 @@ export interface SettingMeta {
   hint?: string
 }
 
-export const GROUPS = ['Costs', 'Pricing', 'Stock', 'Printing', 'Lithophane', 'Other'] as const
+export const GROUPS = ['Store payments', 'Costs', 'Pricing', 'Stock', 'Printing', 'Lithophane', 'Honeycomb', 'Other'] as const
 
 export const SETTING_META: Record<string, SettingMeta> = {
+  honeycomb_grams_lattice: {
+    label: 'Estimate: grams per cm³ of lattice',
+    group: 'Honeycomb',
+    hint: 'Grams = lattice area × 2.5 mm × this + frame area × 3.5 mm × the frame factor. Fitted from real slices (slicer/README.md).',
+  },
+  honeycomb_grams_frame: {
+    label: 'Estimate: frame factor',
+    group: 'Honeycomb',
+    hint: 'Fitted for the whole frame ring; frame area × 3.5 mm is only its scale, so this is not a density.',
+  },
+  honeycomb_minutes_a: { label: 'Estimate: base minutes (a)', group: 'Honeycomb', unit: 'minutes' },
+  honeycomb_minutes_b: { label: 'Estimate: minutes per gram (b)', group: 'Honeycomb' },
+  honeycomb_minutes_c: { label: 'Estimate: minutes per mm of wall (c)', group: 'Honeycomb' },
+  store_payment_mode: {
+    label: 'How customers pay',
+    group: 'Store payments',
+    hint: 'Offline: the order is placed without payment and you collect it on WhatsApp or Instagram, then record it on the order. Razorpay: customers pay online at checkout (needs the Razorpay keys on the server).',
+  },
+  store_contact_whatsapp: {
+    label: 'WhatsApp number',
+    group: 'Store payments',
+    hint: 'Shown to customers to arrange payment.',
+  },
+  store_contact_instagram: { label: 'Instagram handle', group: 'Store payments' },
+  store_offline_unpaid_days: {
+    label: 'Cancel unpaid offline orders after',
+    group: 'Store payments',
+    unit: 'days',
+    hint: '0 never cancels them.',
+  },
   packing_cost: {
     label: 'Packing cost',
     group: 'Costs',
@@ -34,6 +64,12 @@ export const SETTING_META: Record<string, SettingMeta> = {
     hint: 'Suggested prices round up to a whole number ending in this digit (9 gives ₹149, ₹299).',
   },
   gst_on_fees_pct: { label: 'GST on channel fees', group: 'Pricing', unit: '%' },
+  store_gst_pct: {
+    label: 'GST in store prices',
+    group: 'Pricing',
+    unit: '%',
+    hint: 'Included in own-store prices. Keep 0 until a GSTIN is registered.',
+  },
   channel_stock_buffer: {
     label: 'Marketplace stock buffer',
     group: 'Stock',
@@ -46,12 +82,46 @@ export const SETTING_META: Record<string, SettingMeta> = {
     unit: 'grams',
     hint: 'The dashboard and spool list flag spools with less filament than this.',
   },
+  store_pricing_printer: {
+    label: 'Printer for store quotes',
+    group: 'Pricing',
+    unit: 'printer id',
+    hint: 'Its watts and wear price store quotes. 0 means not set, and the store cannot quote.',
+  },
+  lithophane_cost_per_kg: { label: 'Lithophane filament price', group: 'Lithophane', unit: '₹ per kg', hint: 'Used for store quotes.' },
+  lithophane_density: { label: 'Filament density', group: 'Lithophane', unit: 'g per cm³', hint: 'For the instant estimate.' },
+  lithophane_flow_factor: {
+    label: 'Estimate: flow factor',
+    group: 'Lithophane',
+    hint: 'Grams = volume × density × this. Fitted from real slices (slicer/README.md).',
+  },
+  lithophane_minutes_a: { label: 'Estimate: base minutes (a)', group: 'Lithophane', unit: 'minutes' },
+  lithophane_minutes_b: { label: 'Estimate: minutes per gram (b)', group: 'Lithophane' },
+  lithophane_minutes_c: { label: 'Estimate: minutes per layer (c)', group: 'Lithophane' },
+  lithophane_minutes_d: {
+    label: 'Estimate: minutes per mm of detail (d)',
+    group: 'Lithophane',
+    hint: 'Minutes = a + b × grams + c × layers + d × detail. Refit with slicer/calibrate.py after a profile change.',
+  },
+  lithophane_turnaround_days: {
+    label: 'Lithophane turnaround',
+    group: 'Lithophane',
+    unit: 'days',
+    hint: 'Days from payment to dispatch, shown to store customers.',
+  },
+  lithophane_layer_mm: { label: 'Lithophane layer height', group: 'Lithophane', unit: 'mm' },
   lithophane_return_window_days: {
     label: 'Photo keeping time',
     group: 'Lithophane',
     unit: 'days',
     hint: 'Customer photos are deleted this many days after delivery.',
   },
+}
+
+/** Labels for choice values; unknown values show as they are. */
+export const CHOICE_LABELS: Record<string, string> = {
+  offline: 'Offline (WhatsApp / Instagram)',
+  razorpay: 'Online (Razorpay)',
 }
 
 export function metaFor(key: string): SettingMeta {

@@ -4,6 +4,7 @@ from apps.catalog.models import Product
 from apps.core.permissions import can_see_costs
 
 from .models import Channel, ChannelListing, Customer, OrderItem, SalesOrder
+from .services import MANUAL_METHODS, MAX_REFERENCE
 
 
 class ChannelSerializer(serializers.ModelSerializer):
@@ -109,7 +110,8 @@ class OrderItemSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = OrderItem
-        fields = ["id", "product", "sku", "qty", "unit_price", "gst_rate", "unit_cost"]
+        fields = ["id", "product", "sku", "qty", "unit_price", "gst_rate", "unit_cost", "store_quote"]
+        read_only_fields = ["store_quote"]  # set only by the website checkout
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
@@ -126,10 +128,17 @@ class OrderSerializer(serializers.ModelSerializer):
         model = SalesOrder
         fields = [
             "id", "order_no", "channel", "channel_code", "channel_order_ref", "customer", "customer_name",
-            "status", "subtotal", "shipping_fee", "gst_amount", "total", "payment_status", "placed_at",
-            "created_at", "updated_at",
+            "status", "subtotal", "shipping_fee", "gst_amount", "total", "payment_status", "payment_mode",
+            "payment_method", "placed_at", "paid_at", "created_at", "updated_at",
         ]
         read_only_fields = fields
+
+
+class RecordPaymentSerializer(serializers.Serializer):
+    """POST /orders/{id}/record-payment/: a payment staff collected outside the app."""
+    method = serializers.ChoiceField(choices=MANUAL_METHODS)
+    reference = serializers.CharField(max_length=MAX_REFERENCE, required=False, allow_blank=True, default="")
+    paid_at = serializers.DateTimeField(required=False, allow_null=True, default=None)
 
 
 class OrderDetailSerializer(OrderSerializer):
@@ -137,7 +146,7 @@ class OrderDetailSerializer(OrderSerializer):
     shipments = serializers.SerializerMethodField()
 
     class Meta(OrderSerializer.Meta):
-        fields = OrderSerializer.Meta.fields + ["items", "shipments"]
+        fields = OrderSerializer.Meta.fields + ["payment_ref", "payment_id", "public_token", "items", "shipments"]
         read_only_fields = fields
 
     def get_shipments(self, order):

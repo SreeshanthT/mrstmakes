@@ -1,3 +1,4 @@
+import re
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from django.db import transaction
@@ -14,10 +15,35 @@ DEFAULTS = {
     "shipping_cost_per_unit": "60.00",
     "price_ending": "9",  # suggested prices round up to a whole number ending in this digit
     "gst_on_fees_pct": "18",  # GST the channel charges on its commission
+    "store_gst_pct": "0",  # GST included in own-store prices; 0 until a GSTIN is registered
     "lithophane_return_window_days": "7",  # customer photos are deleted this long after delivery
     "channel_stock_buffer": "1",  # units held back from marketplace stock figures
     "spool_low_grams": "100",  # the dashboard lists spools with less filament than this
+    # Lithophane instant estimate (docs/05 "Lithophane estimate"; fitted in slicer/README.md)
+    "lithophane_density": "1.24",  # g/cm3 of the filament
+    "lithophane_flow_factor": "0.964300",
+    "lithophane_minutes_a": "-4.472180",
+    "lithophane_minutes_b": "1.878540",  # minutes per gram
+    "lithophane_minutes_c": "0.048320",  # minutes per layer
+    "lithophane_minutes_d": "0.018570",  # minutes per mm of image detail
+    "lithophane_layer_mm": "0.12",  # layer height of the lithophane profile
+    "lithophane_cost_per_kg": "900.00",  # filament price used for store quotes
+    "store_pricing_printer": "0",  # printer id whose watts and wear price store quotes; 0 = not set
+    "lithophane_turnaround_days": "7",  # days from payment to dispatch, shown in the store
+    # Honeycomb instant estimate (docs/honeycomb.md "Instant estimate"; fitted in slicer/README.md, #243)
+    "honeycomb_grams_lattice": "1.270459",  # grams per cm3 of lattice (area x 2.5 mm)
+    "honeycomb_grams_frame": "0.971115",  # fitted for the whole frame ring, per cm3 of (frame area x 3.5 mm)
+    "honeycomb_minutes_a": "6.047845",
+    "honeycomb_minutes_b": "1.035711",  # minutes per gram
+    "honeycomb_minutes_c": "0.013887",  # minutes per mm of wall
+    # Store payments (docs/04 "Web order"): offline = collected outside the app (WhatsApp/Instagram)
+    "store_payment_mode": "offline",
+    "store_contact_whatsapp": "",  # digits with the country code, e.g. 919876543210
+    "store_contact_instagram": "",  # handle without the @
+    "store_offline_unpaid_days": "7",  # an offline order unpaid this long is cancelled; 0 = never
 }
+
+PAYMENT_MODES = ("offline", "razorpay")
 
 
 def get_setting(key: str, default=None) -> str:
@@ -40,17 +66,56 @@ SETTING_RULES = {
     "shipping_cost_per_unit": ("decimal", Decimal("0"), Decimal("100000")),
     "price_ending": ("integer", 0, 9),
     "gst_on_fees_pct": ("decimal", Decimal("0"), Decimal("100")),
+    "store_gst_pct": ("decimal", Decimal("0"), Decimal("100")),
     "lithophane_return_window_days": ("integer", 0, 365),
     "channel_stock_buffer": ("integer", 0, 1000),
     "spool_low_grams": ("integer", 0, 10000),
+    "lithophane_density": ("precise", Decimal("0.5"), Decimal("3")),
+    "lithophane_flow_factor": ("precise", Decimal("0.5"), Decimal("1.5")),
+    "lithophane_minutes_a": ("precise", Decimal("-1000"), Decimal("1000")),
+    "lithophane_minutes_b": ("precise", Decimal("-100"), Decimal("100")),
+    "lithophane_minutes_c": ("precise", Decimal("-10"), Decimal("10")),
+    "lithophane_minutes_d": ("precise", Decimal("-10"), Decimal("10")),
+    "lithophane_layer_mm": ("precise", Decimal("0.04"), Decimal("0.4")),
+    "lithophane_cost_per_kg": ("decimal", Decimal("0"), Decimal("100000")),
+    "store_pricing_printer": ("integer", 0, 1_000_000_000),
+    "lithophane_turnaround_days": ("integer", 1, 90),
+    "honeycomb_grams_lattice": ("precise", Decimal("0.1"), Decimal("3")),
+    "honeycomb_grams_frame": ("precise", Decimal("0.1"), Decimal("3")),
+    "honeycomb_minutes_a": ("precise", Decimal("-1000"), Decimal("1000")),
+    "honeycomb_minutes_b": ("precise", Decimal("-100"), Decimal("100")),
+    "honeycomb_minutes_c": ("precise", Decimal("-10"), Decimal("10")),
+    # ("choice", choices, None) and ("text", pattern, max length) are the non-numeric kinds
+    "store_payment_mode": ("choice", PAYMENT_MODES, None),
+    "store_contact_whatsapp": ("text", r"[0-9]{10,15}", 15),
+    "store_contact_instagram": ("text", r"[A-Za-z0-9._]{1,30}", 30),
+    "store_offline_unpaid_days": ("integer", 0, 90),
 }
+NUMBER_KINDS = ("decimal", "integer", "precise")
+TEXT_HINTS = {"store_contact_whatsapp": "digits only, 10 to 15, with the country code",
+              "store_contact_instagram": "letters, digits, dots and underscores, without the @"}
+PRECISE_PLACES = Decimal("0.000001")  # "precise" settings (fitted coefficients) keep 6 decimal places
 
 
 def parse_setting(key: str, raw) -> str:
-    """The value to store for `key`, normalised (decimals to 2 places), or ValueError with the reason."""
+    """The value to store for `key`, normalised (decimals to 2 places, "precise" ones to 6), or ValueError
+    with the reason."""
     if key not in SETTING_RULES:
         raise ValueError("Unknown setting.")
     kind, low, high = SETTING_RULES[key]
+    if kind == "choice":
+        if not isinstance(raw, str) or raw.strip() not in low:
+            raise ValueError(f"Must be one of: {', '.join(low)}.")
+        return raw.strip()
+    if kind == "text":
+        if raw is None:
+            raw = ""
+        if not isinstance(raw, str):
+            raise ValueError("Text is required.")
+        value = raw.strip()
+        if value and not re.fullmatch(low, value):
+            raise ValueError(f"Use {TEXT_HINTS.get(key, 'a valid value')}, or leave it empty.")
+        return value
     if isinstance(raw, bool) or raw is None or str(raw).strip() == "":
         raise ValueError("A number is required.")
     try:
@@ -65,6 +130,9 @@ def parse_setting(key: str, raw) -> str:
         if value != value.to_integral_value():
             raise ValueError("A whole number is required.")
         return str(int(value))
+    if kind == "precise":
+        value = value.quantize(PRECISE_PLACES, rounding=ROUND_HALF_UP)
+        return str(value.copy_abs() if value == 0 else value)
     return str((value + 0).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP).copy_abs() if value == 0
                else value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
@@ -75,10 +143,16 @@ def all_settings() -> dict:
     for key, default in DEFAULTS.items():
         row = rows.get(key)
         kind, low, high = SETTING_RULES[key]
+        if kind == "choice":
+            limits = {"choices": list(low)}
+        elif kind == "text":
+            limits = {"max_length": high, "format": TEXT_HINTS.get(key, "")}
+        else:
+            limits = {"min": str(low), "max": str(high)}
         result[key] = {
             "value": row.value if row else default,
             "default": default,
-            "kind": kind, "min": str(low), "max": str(high),
+            "kind": kind, **limits,
             "updated_at": row.updated_at if row else None,
             "updated_by": row.updated_by.username if row and row.updated_by else None,
         }
@@ -98,6 +172,12 @@ def update_settings(*, actor, changes: dict) -> dict:
             parsed[key] = parse_setting(key, raw)
         except ValueError as exc:
             errors[key] = [str(exc)]
+    if parsed.get("store_payment_mode") == "razorpay":
+        from apps.sales.payments import gateway_ready
+
+        problem = gateway_ready()
+        if problem:
+            errors["store_payment_mode"] = [f"Razorpay is not configured: {problem}"]
     if errors:
         raise DomainError("validation_error", "Some settings are not valid", errors, status_code=400)
     for key in sorted(parsed):  # one lock order for every request, so two PATCHes cannot deadlock
@@ -115,3 +195,34 @@ def update_settings(*, actor, changes: dict) -> dict:
         row.save()
         audit.log(actor, "update", "core_setting", key, {"value": before}, {"value": value})
     return all_settings()
+
+
+def store_payment_mode() -> str:
+    """How website orders are paid now: "offline" (collected outside the app) or "razorpay". A bad stored
+    value, or "razorpay" while the server's gateway can no longer take payments (keys removed after the
+    switch), falls back to offline, so checkout never offers a payment it cannot take."""
+    import logging
+
+    from apps.sales.payments import gateway_ready
+
+    value = get_setting("store_payment_mode")
+    if value not in PAYMENT_MODES:
+        return "offline"
+    if value == "razorpay":
+        problem = gateway_ready()
+        if problem:
+            logging.getLogger("apps.core.alerts").error(
+                "Owner alert: store_payment_mode is razorpay but %s; the store takes orders offline", problem)
+            return "offline"
+    return value
+
+
+def store_contact() -> dict:
+    """Where customers arrange an offline payment: {"whatsapp", "instagram"}, each possibly empty."""
+    return {"whatsapp": get_setting("store_contact_whatsapp") or "",
+            "instagram": get_setting("store_contact_instagram") or ""}
+
+
+def store_payment_options() -> dict:
+    """What the store shows about paying (GET /store/payment/)."""
+    return {"mode": store_payment_mode(), **store_contact()}

@@ -36,6 +36,70 @@ function Image({ label, url }: { label: string; url: string }) {
 
 const isHeic = (url: string | null) => !!url && /\.heic$/i.test(url.split('?')[0])
 
+/** How a web customer set the panel up: the model and the print file were built from exactly this. */
+function WebSettings({ unit }: { unit: LithophaneUnitDetail }) {
+  const [problem, setProblem] = useState('')
+  const [fetching, setFetching] = useState(false)
+  const p = unit.params ?? {}
+
+  // the page's link lasts only minutes: ask for a fresh one when staff actually download
+  async function download() {
+    setProblem('')
+    setFetching(true)
+    try {
+      const fresh = await api.get<LithophaneUnitDetail>(`/lithophane/${unit.id}/`)
+      if (fresh.sliced_3mf_url) window.location.assign(fresh.sliced_3mf_url)
+      else setProblem('The print file is no longer available.')
+    } catch (err) {
+      setProblem(formErrorMessage(err) ?? 'The print file could not be fetched.')
+    } finally {
+      setFetching(false)
+    }
+  }
+  const crop = Array.isArray(p.crop) && p.crop.length === 4 ? p.crop : null
+  return (
+    <section className="panel" aria-label="Web order">
+      <h2>Web order</h2>
+      <p className="muted">The customer approved the 3D preview and paid online, so this unit was approved at once.</p>
+      <dl className="facts">
+        <dt>Crop</dt>
+        <dd>{crop ? `${crop[2]} × ${crop[3]} px from (${crop[0]}, ${crop[1]})` : 'Whole photo'}</dd>
+        <dt>Brightness</dt>
+        <dd>{typeof p.brightness === 'number' ? p.brightness : 0}</dd>
+        <dt>Contrast</dt>
+        <dd>{typeof p.contrast === 'number' ? p.contrast : 1}</dd>
+        {unit.thickness && (
+          <>
+            <dt>Thickness</dt>
+            <dd>
+              {unit.thickness.min_mm} to {unit.thickness.max_mm} mm, border {unit.thickness.border_mm} mm
+            </dd>
+          </>
+        )}
+      </dl>
+      {unit.sliced_3mf_url ? (
+        <p>
+          <button type="button" className="btn" disabled={fetching} onClick={() => void download()}>
+            Download print file (.3mf)
+          </button>{' '}
+          <span className="muted">
+            {unit.unit_code}.gcode.3mf, sliced for the A1 with the lithophane profile; open it in Bambu Studio.
+          </span>
+        </p>
+      ) : unit.photo_deleted_at ? (
+        <p className="muted">The print file was deleted with the photo.</p>
+      ) : (
+        <p className="muted">No print file for this unit.</p>
+      )}
+      {problem && (
+        <p className="field-error" role="alert">
+          {problem}
+        </p>
+      )}
+    </section>
+  )
+}
+
 /** One lithophane: the customer's photo, the preview they approve, then printing (docs/04). */
 export default function LithophaneUnitPage() {
   const { id = '' } = useParams()
@@ -85,6 +149,7 @@ export default function LithophaneUnitPage() {
           <dt>Status</dt>
           <dd>
             <StatusBadge status={u.status} />
+            {u.source === 'store' && <span className="badge badge-web">Web order</span>}
           </dd>
           <dt>Order</dt>
           <dd>{can(user, PERM.viewOrders) ? <Link to={`/orders/${u.order}`}>{u.order_no}</Link> : u.order_no}</dd>
@@ -114,6 +179,8 @@ export default function LithophaneUnitPage() {
         )}
         {u.status === 'rejected' && <p>Rejected: it goes onto a new plate to be printed again.</p>}
       </div>
+
+      {u.source === 'store' && <WebSettings unit={u} />}
 
       <div className="unit-images">
         <section className="panel" aria-label="Customer photo">

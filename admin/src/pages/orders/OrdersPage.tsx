@@ -13,7 +13,7 @@ import { PageHeader } from '../../ui/Panel'
 import { StatusBadge } from '../../ui/StatusBadge'
 import { Table, type Column } from '../../ui/Table'
 import { Tabs } from '../../ui/Tabs'
-import { ORDER_STATUS_LABELS } from './orderStatus'
+import { ORDER_STATUS_LABELS, PAYMENT_LABELS } from './orderStatus'
 
 const STATUSES: { value: OrderStatus | ''; label: string }[] = [
   { value: '', label: 'All' },
@@ -67,6 +67,14 @@ export default function OrdersPage() {
     { key: 'customer', header: 'Customer', render: (o) => o.customer_name },
     { key: 'status', header: 'Status', render: (o) => <StatusBadge status={o.status} /> },
     { key: 'total', header: 'Total', align: 'right', render: (o) => formatMoney(o.total) },
+    {
+      key: 'payment',
+      header: 'Payment',
+      render: (o) =>
+        o.payment_status === 'pending' && o.payment_mode === 'offline' && o.status !== 'cancelled'
+          ? 'Pay offline'
+          : (PAYMENT_LABELS[o.payment_status] ?? o.payment_status),
+    },
     { key: 'placed', header: 'Placed', render: (o) => formatDateTime(o.placed_at) },
   ]
 

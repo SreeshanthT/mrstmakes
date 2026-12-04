@@ -2,13 +2,13 @@
 import unicodedata
 from decimal import Decimal
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from rest_framework.exceptions import NotFound
 
 from apps.core import audit
 from apps.core.exceptions import DomainError
 
-from .models import PartAlias, Product, ProductPart
+from .models import LithophaneSize, PartAlias, Product, ProductPart
 
 CONNECTION_FIELDS = ("connection", "host", "serial_no")
 
@@ -159,3 +159,257 @@ def remember_alias(*, actor, part, object_name):
     from .matching import without_extension
 
     return add_alias(actor=actor, part_id=part.pk, alias=without_extension(object_name))
+
+
+# ---- lithophane sizes (docs/05 "lithophane_size") ---------------------------------------------------------
+
+SIZE_FIELDS = ("name", "width_mm", "height_mm", "min_thickness_mm", "max_thickness_mm", "border_mm", "addon_name",
+               "addon_price", "product", "active", "sort_order", "process_profile", "filament_profile")
+SIZE_FKS = ("product", "process_profile", "filament_profile")
+
+
+def _size_snapshot(size) -> dict:
+    out = {}
+    for f in SIZE_FIELDS + ("orientation",):
+        value = getattr(size, f"{f}_id" if f in SIZE_FKS else f)
+        field = LithophaneSize._meta.get_field(f)
+        if field.get_internal_type() == "DecimalField":  # as stored, whatever was typed ("250" is "250.0")
+            value = format(Decimal(value), f".{field.decimal_places}f")
+        out[f] = value
+    return out
+
+
+def _check_size(size, check_product=True) -> None:
+    """The size's rules as 400s with the field named, before the database constraints would refuse it."""
+    errors = {}
+    if not (0 < size.width_mm <= 256):
+        errors["width_mm"] = ["Between 0 and 256 mm (the printer's build volume)."]
+    if not (0 < size.height_mm <= 256):
+        errors["height_mm"] = ["Between 0 and 256 mm (the printer's build volume)."]
+    from apps.production.models import SlicerProfile
+
+    for field, kind in (("process_profile", "process"), ("filament_profile", "filament")):
+        pk = getattr(size, f"{field}_id")
+        # read under a lock (create_size and update_size are atomic), so a profile made inactive at the same
+        # moment cannot be chosen (production.profiles.edit_profile locks it too)
+        profile = SlicerProfile.objects.select_for_update().filter(pk=pk).first() if pk else None
+        if pk and (profile is None or profile.kind != kind or not profile.active):
+            errors[field] = [f"Choose an active {kind} profile, or none for the lithophane default."]
+    if not size.min_thickness_mm > 0:
+        errors["min_thickness_mm"] = ["Must be more than 0."]
+    if not size.max_thickness_mm > size.min_thickness_mm:
+        errors["max_thickness_mm"] = ["Must be more than the minimum thickness."]
+    if size.border_mm < 0:
+        errors["border_mm"] = ["Cannot be negative."]
+    elif "width_mm" not in errors and "height_mm" not in errors \
+            and 2 * size.border_mm >= min(size.width_mm, size.height_mm):
+        errors["border_mm"] = ["The border must leave room for the picture."]
+    if size.addon_price < 0:
+        errors["addon_price"] = ["Cannot be negative."]
+    product = size.product
+    if check_product and (product.deleted_at is not None or not (product.category == Product.Category.LITHOPHANE
+                                                                 and product.tracking_level == Product.Tracking.UNIT)):
+        errors["product"] = ["Choose a unit-tracked lithophane product."]
+    if errors:
+        raise DomainError("validation_error", "Some inputs are not valid", errors, status_code=400)
+    if LithophaneSize.objects.filter(name__iexact=size.name).exclude(pk=size.pk).exists():
+        raise DomainError("duplicate_name", f"A size called {size.name} already exists.",
+                          {"name": ["A size with this name already exists (any case)."]}, status_code=400)
+
+
+def _tidy(size) -> None:
+    size.name = _clean_name(size.name, "name")
+    size.addon_name = " ".join((size.addon_name or "").split())
+
+
+def _save_size(size) -> None:
+    """Save, turning a name taken at the same moment (the case-insensitive unique index) into the 400."""
+    try:
+        with transaction.atomic():
+            size.save()
+    except IntegrityError as exc:
+        if "lithophane_size_name_unique" not in str(exc):
+            raise
+        raise DomainError("duplicate_name", f"A size called {size.name} already exists.",
+                          {"name": ["A size with this name already exists (any case)."]}, status_code=400) from None
+
+
+@transaction.atomic
+def create_size(*, actor, **values) -> LithophaneSize:
+    size = LithophaneSize(**{k: v for k, v in values.items() if k in SIZE_FIELDS})
+    _tidy(size)
+    _check_size(size)
+    _save_size(size)
+    audit.log(actor, "create", "catalog_lithophanesize", size.pk, None, _size_snapshot(size))
+    return size
+
+
+@transaction.atomic
+def update_size(*, actor, size_id, **changes) -> LithophaneSize:
+    size = LithophaneSize.objects.select_for_update().select_related("product").filter(pk=size_id).first()
+    if size is None:
+        raise NotFound("Size not found.")
+    before = _size_snapshot(size)
+    product_before = size.product_id
+    for field, value in changes.items():
+        if field in SIZE_FIELDS:
+            setattr(size, field, value)
+    _tidy(size)
+    # the product is checked when it is chosen, so a size can still be deactivated if its product changed
+    _check_size(size, check_product=size.product_id != product_before)
+    _save_size(size)
+    after = _size_snapshot(size)
+    changed = [k for k in after if after[k] != before[k]]
+    if changed:
+        audit.log(actor, "update", "catalog_lithophanesize", size.pk,
+                  {k: before[k] for k in changed}, {k: after[k] for k in changed})
+    return size
+
+
+# ---- ready-made designs (docs/06 "POST /products/{id}/design-image/") ----------------------------------------
+
+DESIGN_IMAGE_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
+
+
+def _design_image_audit(actor, product, before: dict, reason: str) -> None:
+    after = {"design_image_key": product.design_image_key, "design_image_pending_key": product.design_image_pending_key}
+    audit.log(actor, "update", "catalog_product", product.pk, before, {**after, "reason": reason})
+
+
+def _image_keys(product) -> dict:
+    return {"design_image_key": product.design_image_key, "design_image_pending_key": product.design_image_pending_key}
+
+
+@transaction.atomic
+def start_design_image(*, actor, product_id, content_type) -> tuple:
+    """Step 1 of new artwork: a fresh key held as pending and a signed link to PUT the file to. The image shown
+    now stays until confirm_design_image finds the new file (a PUT that never happens loses nothing). A pending
+    upload from before is dropped. Returns (product, upload link)."""
+    import secrets
+
+    from apps.core import storage
+
+    if content_type not in DESIGN_IMAGE_TYPES:
+        raise DomainError("validation_error", "Unsupported image type.",
+                          {"content_type": [f"Must be one of {', '.join(sorted(DESIGN_IMAGE_TYPES))}."]},
+                          status_code=400)
+    product = _locked_product(product_id)
+    if not product.is_design:
+        raise DomainError("not_a_design", "Mark the product as a ready-made design first.", {"is_design": False})
+    before = _image_keys(product)
+    storage.delete_after_commit(product.design_image_pending_key)
+    product.design_image_pending_key = (f"catalog/designs/{product.pk}/{secrets.token_hex(8)}."
+                                        f"{DESIGN_IMAGE_TYPES[content_type]}")
+    product.save(update_fields=["design_image_pending_key", "updated_at"])
+    _design_image_audit(actor, product, before, "upload started")
+    return product, storage.upload_url(product.design_image_pending_key, content_type)
+
+
+@transaction.atomic
+def confirm_design_image(*, actor, product_id):
+    """Step 2: the uploaded file becomes the design's image and the old one is deleted after commit.
+    409 no_pending_image without step 1, 409 image_missing while the file has not arrived."""
+    from apps.core import storage
+
+    product = _locked_product(product_id)
+    if not product.design_image_pending_key:
+        raise DomainError("no_pending_image", "Ask for an upload link first.", {})
+    if not storage.exists(product.design_image_pending_key):
+        raise DomainError("image_missing", "The new artwork has not arrived; upload it again.", {})
+    before = _image_keys(product)
+    storage.delete_after_commit(product.design_image_key)
+    product.design_image_key, product.design_image_pending_key = product.design_image_pending_key, ""
+    product.save(update_fields=["design_image_key", "design_image_pending_key", "updated_at"])
+    _design_image_audit(actor, product, before, "replaced" if before["design_image_key"] else "added")
+    _reslice_after_new_artwork(product)
+    return product
+
+
+def drop_design_image(*, actor, product) -> None:
+    """A product that stops being a design keeps no artwork (called after the edit is saved, same transaction)."""
+    from apps.core import storage
+
+    if not (product.design_image_key or product.design_image_pending_key):
+        return
+    before = _image_keys(product)
+    storage.delete_after_commit(product.design_image_key, product.design_image_pending_key)
+    product.design_image_key = product.design_image_pending_key = ""
+    product.save(update_fields=["design_image_key", "design_image_pending_key", "updated_at"])
+    _design_image_audit(actor, product, before, "no longer a design")
+
+
+# ---- design slices (docs/06 "POST /products/{id}/slice-design/") ---------------------------------------------
+
+@transaction.atomic
+def start_design_slices(*, actor, product_id) -> list:
+    """Slice the design's artwork at every active size, on the slicer worker. A size sliced before is sliced
+    again (its price override is kept). Returns the slices of the active sizes."""
+    from .models import DesignSlice
+
+    product = _locked_product(product_id)
+    if not product.is_design:
+        raise DomainError("not_a_design", "Mark the product as a ready-made design first.", {"is_design": False})
+    if not product.design_image_key:
+        raise DomainError("design_image_missing", "Upload the design's artwork first.", {})
+    sizes = list(LithophaneSize.objects.filter(active=True).order_by("sort_order", "id"))
+    if not sizes:
+        raise DomainError("no_active_sizes", "There is no active lithophane size to slice for.", {})
+    slices = _queue_slices(product, sizes)
+    audit.log(actor, "update", "catalog_product", product.pk, {},
+              {"design_slices": "started", "sizes": [s.size_id for s in slices]})
+    return slices
+
+
+def _queue_slices(product, sizes) -> list:
+    """Reset each size's slice to `slicing` under a new request number and queue it after commit. A run of an
+    earlier request that is still going drops its result when it sees the number moved on."""
+    from .models import DesignSlice
+
+    slices = []
+    for size in sizes:
+        row, _ = DesignSlice.objects.select_for_update().get_or_create(product=product, size=size)
+        row.status, row.failure_reason, row.slice_started_at = DesignSlice.Status.SLICING, "", None
+        row.slice_request += 1
+        row.save(update_fields=["status", "failure_reason", "slice_started_at", "slice_request", "updated_at"])
+        slices.append(row)
+    jobs = [(row.pk, row.slice_request) for row in slices]
+
+    def queue():
+        from apps.store.tasks import slice_design
+
+        for slice_id, request in jobs:
+            slice_design.delay(slice_id, request)
+    transaction.on_commit(queue)
+    return slices
+
+
+def _reslice_after_new_artwork(product) -> None:
+    """New artwork: every slice made from the old one is redone at its size (inactive sizes fail with the reason),
+    so no price or print file belongs to a picture the design no longer shows."""
+    from .models import DesignSlice
+
+    rows = list(DesignSlice.objects.select_for_update().select_related("size").filter(product=product))
+    active = [r.size for r in rows if r.size.active]
+    if active:
+        _queue_slices(product, active)
+    for row in rows:
+        if not row.size.active:
+            row.status, row.failure_reason = DesignSlice.Status.FAILED, "The artwork changed; this size is not on sale."
+            row.slice_request += 1  # a run of the old artwork must not save over this
+            row.save(update_fields=["status", "failure_reason", "slice_request", "updated_at"])
+
+
+@transaction.atomic
+def set_design_price(*, actor, product_id, slice_id, price_override):
+    """The Owner's own price for a design at one size; None goes back to the suggested price."""
+    from .models import DesignSlice
+
+    row = DesignSlice.objects.select_for_update().filter(pk=slice_id, product_id=product_id).first()
+    if row is None:
+        raise NotFound("Design slice not found.")
+    before = {"price_override": str(row.price_override) if row.price_override is not None else None}
+    row.price_override = price_override
+    row.save(update_fields=["price_override", "updated_at"])
+    audit.log(actor, "update", "catalog_designslice", row.pk, before,
+              {"price_override": str(price_override) if price_override is not None else None})
+    return row

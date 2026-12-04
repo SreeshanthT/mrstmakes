@@ -1,26 +1,64 @@
+from decimal import Decimal
+
 from django.core.exceptions import ObjectDoesNotExist
 from rest_framework import serializers
 
 from apps.core.exceptions import DomainError
 from apps.core.permissions import can_see_costs
 
-from .models import FilamentSpool, PartAlias, Printer, Product, ProductPart
+from .models import DesignSlice, FilamentSpool, LithophaneSize, PartAlias, Printer, Product, ProductPart
 from .secrets import encrypt_code
 
 
 class ProductSerializer(serializers.ModelSerializer):
+    design_image_url = serializers.SerializerMethodField()
+
     class Meta:
         model = Product
-        exclude = ["deleted_at"]
+        exclude = ["deleted_at", "design_image_key", "design_image_pending_key"]  # keys are never returned
         read_only_fields = ["created_at", "updated_at"]
 
+    def get_design_image_url(self, product):
+        from apps.core import storage
+
+        return storage.download_url(product.design_image_key) if product.design_image_key else None
+
     def validate(self, attrs):
+        def value(field):
+            return attrs.get(field, getattr(self.instance, field, None) if self.instance else None)
+
+        is_design = value("is_design") or False
+        if is_design and (value("category") != Product.Category.LITHOPHANE
+                          or (value("tracking_level") or Product.Tracking.BATCH) != Product.Tracking.UNIT):
+            raise DomainError("design_not_lithophane", "Only a unit-tracked lithophane can be a ready-made design.",
+                              {"is_design": ["Set the category to lithophane and tracking to unit first."]},
+                              status_code=400)
+        publishing = value("store_published") or False
+        if publishing and not is_design:
+            raise DomainError("publish_needs_design", "Only a ready-made design can be shown in the store.",
+                              {"store_published": ["Mark it as a design first."]}, status_code=400)
+        if publishing and not (self.instance and self.instance.design_image_key):
+            raise DomainError("publish_needs_image", "Upload the design's artwork before showing it in the store.",
+                              {"store_published": ["Upload the artwork first."]}, status_code=400)
+        becoming_published = attrs.get("store_published") and not (self.instance and self.instance.store_published)
+        # checked when it goes on sale: a published design being sliced again stays editable meanwhile
+        if becoming_published and not self.instance.design_slices.filter(status="ready", size__active=True).exists():
+            raise DomainError("design_not_sliced", "Slice the design at a size before showing it in the store.",
+                              {"store_published": ["Slice it first (Slice at every size)."]})
         # a product with parts stays batch-tracked: unit-tracked products (lithophane) have no parts
         if (self.instance is not None and attrs.get("tracking_level") == Product.Tracking.UNIT
                 and self.instance.parts.exists()):
             raise DomainError("parts_not_allowed", "A product with parts cannot be unit-tracked.",
                               {"tracking_level": ["Remove the parts first, or keep it batch-tracked."]},
                               status_code=400)
+        # a product that lithophane sizes point at stays a unit-tracked lithophane (docs/05 lithophane_size)
+        if self.instance is not None and self.instance.lithophane_sizes.exists():
+            moved = {f: attrs[f] for f in ("category", "tracking_level")
+                     if f in attrs and attrs[f] != getattr(self.instance, f)}
+            if moved:
+                raise DomainError("product_has_sizes", "Lithophane sizes use this product.",
+                                  {f: ["Lithophane sizes use this product; point them at another first."]
+                                   for f in moved}, status_code=400)
         return attrs
 
 
@@ -112,3 +150,65 @@ class ProductPartSerializer(serializers.ModelSerializer):
                   "updated_at"]
         read_only_fields = ["product", "created_at", "updated_at"]
         extra_kwargs = {"qty_per_product": {"min_value": 1}, "weight_g": {"min_value": 0}}
+
+
+class LithophaneSizeSerializer(serializers.ModelSerializer):
+    product = serializers.PrimaryKeyRelatedField(queryset=Product.objects.filter(deleted_at__isnull=True))
+    product_sku = serializers.CharField(source="product.sku", read_only=True)
+    last_test = serializers.SerializerMethodField()
+
+    def get_last_test(self, size):
+        from apps.store.services import last_test
+
+        return last_test(size, with_costs=can_see_costs(self.context))
+
+    class Meta:
+        model = LithophaneSize
+        fields = ["id", "name", "width_mm", "height_mm", "orientation", "min_thickness_mm", "max_thickness_mm",
+                  "border_mm", "addon_name", "addon_price", "product", "product_sku", "active", "sort_order",
+                  "process_profile", "filament_profile", "last_test", "created_at", "updated_at"]
+        read_only_fields = ["orientation", "created_at", "updated_at"]
+        validators = []  # the name check (any case) and the rules are in services.create_size / update_size
+
+
+class DesignSliceSerializer(serializers.Serializer):
+    """A design at one size. Grams and minutes (costs) only with core.view_costs; keys never, links only."""
+
+    id = serializers.IntegerField()
+    size = serializers.SerializerMethodField()
+    status = serializers.CharField()
+    suggested_price = serializers.DecimalField(max_digits=12, decimal_places=2, allow_null=True)
+    price_override = serializers.DecimalField(max_digits=12, decimal_places=2, allow_null=True)
+    price = serializers.DecimalField(max_digits=12, decimal_places=2, allow_null=True)
+    grams = serializers.DecimalField(max_digits=10, decimal_places=2, allow_null=True)
+    minutes = serializers.IntegerField(allow_null=True)
+    sliced_3mf_url = serializers.SerializerMethodField()
+    failure_reason = serializers.CharField()
+    updated_at = serializers.DateTimeField()
+
+    def get_size(self, row):
+        return {"id": row.size_id, "name": row.size.name, "active": row.size.active}
+
+    def get_sliced_3mf_url(self, row):
+        from apps.core import storage
+
+        if row.status != "ready" or not row.sliced_3mf_key:
+            return None
+        return storage.download_url(row.sliced_3mf_key)
+
+    def to_representation(self, row):
+        data = super().to_representation(row)
+        if not can_see_costs(self.context):
+            data.pop("grams", None)
+            data.pop("minutes", None)
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if not (user and user.has_perm("catalog.change_product")):  # raw errors only for those who can act on them
+            data["failure_reason"] = "Could not be sliced." if row.status == "failed" else ""
+        return data
+
+
+class DesignPriceSerializer(serializers.Serializer):
+    slice = serializers.IntegerField(min_value=1)
+    price_override = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("1"),
+                                              allow_null=True)

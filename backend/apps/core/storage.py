@@ -92,11 +92,34 @@ class LocalStorage:
         except (FileNotFoundError, IsADirectoryError):
             raise _not_found(key)
 
+    def read_head(self, key, limit) -> bytes:
+        try:
+            with self._path(key).open("rb") as fh:
+                return fh.read(limit)
+        except (FileNotFoundError, IsADirectoryError):
+            raise _not_found(key)
+
     def exists(self, key) -> bool:
         return self._path(key).is_file()
 
+    def size(self, key) -> int:
+        try:
+            path = self._path(key)
+            if not path.is_file():
+                raise FileNotFoundError(key)
+            return path.stat().st_size
+        except FileNotFoundError:
+            raise _not_found(key)
+
     def delete(self, key):
         self._path(key).unlink(missing_ok=True)
+
+    def delete_folder(self, prefix):
+        import shutil
+
+        path = self._path(prefix.rstrip("/"))
+        if path.is_dir():
+            shutil.rmtree(path)
 
 
 class S3Storage:
@@ -147,6 +170,20 @@ class S3Storage:
                 raise _not_found(key)
             raise
 
+    def read_head(self, key, limit) -> bytes:
+        from botocore.exceptions import ClientError
+
+        try:
+            body = self.client.get_object(Bucket=self.bucket, Key=validate_key(key))["Body"]
+        except ClientError as exc:
+            if self._missing(exc):
+                raise _not_found(key)
+            raise
+        try:
+            return body.read(limit)  # streamed: the rest is never downloaded
+        finally:
+            body.close()
+
     def exists(self, key) -> bool:
         from botocore.exceptions import ClientError
 
@@ -158,8 +195,31 @@ class S3Storage:
                 return False
             raise
 
+    def size(self, key) -> int:
+        from botocore.exceptions import ClientError
+
+        try:
+            return int(self.client.head_object(Bucket=self.bucket, Key=validate_key(key))["ContentLength"])
+        except ClientError as exc:
+            if self._missing(exc):
+                raise _not_found(key)
+            raise
+
     def delete(self, key):
         self.client.delete_object(Bucket=self.bucket, Key=validate_key(key))
+
+    def delete_folder(self, prefix):
+        prefix = validate_key(prefix.rstrip("/")) + "/"
+        token = None
+        while True:
+            page = self.client.list_objects_v2(Bucket=self.bucket, Prefix=prefix,
+                                               **({"ContinuationToken": token} if token else {}))
+            keys = [{"Key": o["Key"]} for o in page.get("Contents", [])]
+            if keys:
+                self.client.delete_objects(Bucket=self.bucket, Delete={"Objects": keys, "Quiet": True})
+            if not page.get("IsTruncated"):
+                return
+            token = page["NextContinuationToken"]
 
 
 _s3_cache: dict = {}
@@ -194,9 +254,34 @@ def read_bytes(key) -> bytes:
     return get_storage().read_bytes(key)
 
 
+def read_head(key, limit: int) -> bytes:
+    """At most `limit` bytes from the start of the file, without downloading the rest. A customer's upload link
+    stays valid for a while, so size it by what was read, never by an earlier HEAD: read `limit + 1` and refuse
+    more than `limit`."""
+    return get_storage().read_head(key, limit)
+
+
 def exists(key) -> bool:
     return get_storage().exists(key)
 
 
+def size(key) -> int:
+    """Bytes stored under the key; DomainError file_not_found (404) when there is nothing."""
+    return get_storage().size(key)
+
+
 def delete(key) -> None:
     get_storage().delete(key)
+
+
+def delete_folder(prefix) -> None:
+    """Delete every file under `prefix/` (nothing outside it), on either backend; nothing there is fine."""
+    get_storage().delete_folder(prefix)
+
+
+def delete_after_commit(*keys) -> None:
+    """Delete these files once the current transaction commits (a rollback keeps them). Blank keys are skipped."""
+    from django.db import transaction
+
+    for key in {k for k in keys if k}:
+        transaction.on_commit(lambda key=key: delete(key))

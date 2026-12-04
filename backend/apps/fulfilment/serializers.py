@@ -87,12 +87,14 @@ class LithophaneUnitSerializer(serializers.ModelSerializer):
     product = serializers.IntegerField(source="order_item.product_id", read_only=True)
     has_photo = serializers.SerializerMethodField()
     has_preview = serializers.SerializerMethodField()
+    source = serializers.SerializerMethodField()
 
     class Meta:
         model = LithophaneUnit
         fields = [
             "id", "unit_code", "order", "order_no", "order_item", "product", "status", "size", "consent_at", "approved_at",
-            "batch", "has_photo", "has_preview", "photo_deleted_at", "created_at", "updated_at",
+            "batch", "has_photo", "has_preview", "photo_deleted_at", "source", "quote", "params", "created_at",
+            "updated_at",
         ]
         read_only_fields = fields
 
@@ -102,14 +104,32 @@ class LithophaneUnitSerializer(serializers.ModelSerializer):
     def get_has_preview(self, unit):
         return bool(unit.preview_key)
 
+    def get_source(self, unit):
+        """Where the order came from: the website (a quote) or WhatsApp (staff upload the photo)."""
+        return "store" if unit.quote_id else "whatsapp"
+
 
 class LithophaneUnitDetailSerializer(LithophaneUnitSerializer):
+    """Adds short-lived links (never the keys) and, for a web unit, how its model was built."""
+
     photo_url = serializers.SerializerMethodField()
     preview_url = serializers.SerializerMethodField()
+    sliced_3mf_url = serializers.SerializerMethodField()
+    thickness = serializers.SerializerMethodField()
 
     class Meta(LithophaneUnitSerializer.Meta):
-        fields = LithophaneUnitSerializer.Meta.fields + ["photo_url", "preview_url"]
+        fields = LithophaneUnitSerializer.Meta.fields + ["photo_url", "preview_url", "sliced_3mf_url", "thickness"]
         read_only_fields = fields
+
+    def get_sliced_3mf_url(self, unit):
+        """The unit's own copy of the print file the quote was priced from, while it exists (it goes with the
+        photo). Its key is under the unit code: the link never carries the quote token."""
+        return storage.download_url(unit.print_file_key) if unit.print_file_key else None
+
+    def get_thickness(self, unit):
+        """The thickness the model was built with, recorded when it was sliced (a size may change later)."""
+        value = (unit.params or {}).get("thickness")
+        return value if isinstance(value, dict) else None
 
     def get_photo_url(self, unit):
         return storage.download_url(unit.photo_key) if self.get_has_photo(unit) else None

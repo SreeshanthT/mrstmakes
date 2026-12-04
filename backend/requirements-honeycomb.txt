@@ -1,0 +1,8 @@
+# Honeycomb wall art (apps/honeycomb/engine.py): the photo cut-out and the STL build. Installed by CI and in the
+# honeycomb worker image; the API needs none of it (make_spec / spec_problem / clean_settings use numpy and PIL).
+opencv-python-headless>=4.10
+shapely>=2.0
+trimesh>=4.4
+manifold3d>=3.0
+rembg>=2.0.59,<3
+onnxruntime>=1.20  # the first with Python 3.13 wheels (CI)

@@ -2,7 +2,7 @@
 
 Nov 9, 2026 · Live version (with drawn diagrams): https://claude.ai/artifact/C78LnTetAeymkTvbJvK24i
 
-Detail page for the [system architecture plan](01-system-architecture-plan.md). It shows what each kind of user does, step by step. In phase 1 orders come from Amazon, Flipkart and WhatsApp (lithophane); the own store comes in phase 2 and is not decided yet (Shopify or our own build).
+Detail page for the [system architecture plan](01-system-architecture-plan.md). It shows what each kind of user does, step by step. In phase 1 orders come from Amazon, Flipkart and WhatsApp (lithophane); the own store comes in phase 2 as our own build, starting with lithophanes (decided Nov 30, 2026).
 
 The diagrams below use Mermaid, which GitHub and VS Code (with a Mermaid extension) render.
 
@@ -39,6 +39,45 @@ flowchart LR
 ```
 
 Made to order: no stock lot is involved, and each lithophane is tracked per unit.
+
+## Web lithophane order
+
+From phase 2 the customer can order on the website instead. The WhatsApp flow above stays for customers who prefer it.
+
+```mermaid
+flowchart LR
+  A["Pick a size<br/>flat panel"] --> B["Upload and crop photo<br/>consent checkbox"]
+  B --> C["Live 3D preview<br/>light on and off"]
+  C --> D["Instant estimate<br/>price in about a second"]
+  D --> E["Final quote<br/>server slices the model"]
+  E --> F["Checkout<br/>Razorpay"]
+  F --> G["Paid order in Ops core<br/>unit already approved"]
+  G --> H["Print, QC, ship<br/>as any lithophane unit"]
+  H --> I["Delivered<br/>photo deleted after<br/>the return window"]
+```
+
+- **Instant estimate:** the browser builds the model and sends its volume, height and image detail; the server turns them into grams and minutes by fitted settings (docs/05 "Lithophane estimate", within about 8 % of a real slice) and prices them. The **final quote** comes from a real slice, usually within a minute, and holds for 7 days. If it is lower than the estimate or at most 10 % above it, it is accepted as it is; otherwise the customer accepts the new price before paying. The slice runs on the slicer worker: it builds the model from the uploaded (already cropped) photo with the customer's brightness and contrast at 0.4 mm per pixel, slices it and prices the real grams and minutes; a passing error (storage, worker) is tried once more, while a bad photo, a model the slicer refuses or times out on, or a missing setting fails at once; a failed quote keeps the reason for staff, and the Owner is alerted.
+- **Checkout:** the customer gives name, mobile, email and address and agrees to the photo use; the order is created with the quote's price (GST and add-on included, no shipping fee). In offline mode the button reads "Place order", the customer lands on the order page ("Order received. We'll message you on WhatsApp to collect payment", with WhatsApp and Instagram links) and gets an "order received" email; in online mode Razorpay Checkout opens. The customer's link to the order is its random `public_token`, never the order number.
+- **Payment, offline mode** (`store_payment_mode` `offline`, the default until Razorpay is set up): the order is placed unpaid; staff collect the money on WhatsApp or Instagram (UPI, bank, cash) and press **Record payment** on the order, which confirms it exactly as an online payment would. An offline order still unpaid after `store_offline_unpaid_days` (default 7) is cancelled.
+- **Payment, online mode:** Razorpay's signed webhook marks the order paid and confirms it, and the customer gets a confirmation email (order number, size, amount, estimated dispatch, the order status link and the photo-deletion notice; sent by the worker, retried 3 times, then the Owner is alerted); a payment that does not fit (wrong amount, paid twice, paid after the unpaid cancel, confirm refused) is kept on record and the Owner is alerted.
+- **Unpaid orders:** a website order still unpaid 24 hours after it was placed is cancelled at 04:00 IST. Its photo and sliced file are kept 3 more days (a late payment can still be made into an order by staff), then the quote purge deletes them. The same happens to a website order staff cancel by hand before any unit exists, unpaid or refunded.
+- The customer approved the 3D preview at checkout, so once paid the unit is created `approved`, with its own copy of the photo and preview, the size and the customer's settings: it skips the WhatsApp preview step and can go straight onto a plate. The sliced file is kept for the printer, and is deleted with the photo when the return window ends.
+- A ready-made design works the same way, without the photo upload.
+- A quote that never becomes a paid order is deleted with its photo and sliced file when it expires (7 days). Photos of paid orders follow the lithophane retention rule (deleted after the return window, docs/05).
+
+## Web honeycomb order (P2.10)
+
+Customers reach it from the website's "Honeycomb wall art" card (category 06), which links to the store.
+
+The store page `/honeycomb`:
+1. The customer ticks consent and chooses a portrait. Turnstile runs, then the photo is sent straight to storage and submitted.
+2. The honeycomb worker (the `honeycomb` service) cuts the person out. The page polls until the prepared photo is there.
+3. The customer picks a shape, size and orientation and adjusts detail, brightness, contrast and zoom. Dragging the picture moves the face. The live preview draws the same cells the print will have (`store/src/honeycomb/cells.ts`, kept equal to the engine by a parity test).
+4. An instant price follows each change (debounced).
+5. "Get the final price" builds and slices the real parts (a minute or two). A price more than 10 % above the estimate needs the customer's yes. Any change afterwards asks for a new final price.
+6. Order: the shop's checkout (the same form and payment mode as lithophanes) places the order `H<quote id>`. Once paid, on Razorpay or recorded by staff, the order is confirmed and a honeycomb unit is made with its print files ready.
+
+A photo that cannot be prepared, or a price that cannot be worked out, shows a plain message, and the customer can try again.
 
 ## Staff: batch to shipment
 

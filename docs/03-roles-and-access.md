@@ -32,9 +32,9 @@ Set by the roles migration and by `manage.py create_roles` (which `--reset` puts
 | Role (group) | Default permissions |
 | --- | --- |
 | Owner | Everything. The owner's own login is a superuser; the group is for a second owner login |
-| Production Manager | The production module only: view, add and change products and their parts (P1.8); view printers; view, add and change spools; view and plan batches, `run_printbatch`, `qc_printbatch`; view stock and lots, and parts stock (P1.8); view lithophane units and `reject_lithophane`. No orders, shipments, customers, channels, listings, settings, audit or costs |
-| Packing | View products, orders, shipments, stock and lots; `ship_salesorder`, `mark_return_shipment`, `restock_shipment` |
-| Support | View products, orders and shipments; view channels (for the order form); create orders, `confirm_salesorder`, `cancel_salesorder`; view, add and change customers; `mark_return_shipment`; view lithophane units, `upload_lithophane`, `approve_lithophane`; view stock and lots |
+| Production Manager | The production module only: view, add and change products and their parts (P1.8); view lithophane sizes (P2.2; the Owner adds and changes them); view printers; view, add and change spools; view and plan batches, `run_printbatch`, `qc_printbatch`; view stock and lots, and parts stock (P1.8); view lithophane units and `reject_lithophane`; view, add and change slicer profiles (P2.9); view, add and change honeycomb frame sizes (P2.10); view and change honeycomb units (status, rebuild; P2.10). No orders, shipments, customers, channels, listings, settings, audit or costs |
+| Packing | View products, orders, shipments, stock and lots, honeycomb frame sizes and honeycomb units; `ship_salesorder`, `mark_return_shipment`, `restock_shipment` |
+| Support | View products, orders and shipments; view channels (for the order form); create orders, `confirm_salesorder`, `cancel_salesorder`, `record_payment_salesorder` (record a payment taken outside the app); view, add and change customers; `mark_return_shipment`; view lithophane units, `upload_lithophane`, `approve_lithophane`; view stock and lots |
 
 ## Managing users
 
@@ -52,7 +52,7 @@ The Owner adds and changes staff logins in the admin panel (Users), through `/us
 
 - Every login uses a token, so access can be revoked per person.
 - An audit log records who did what and when, for batches, stock changes and order edits.
-- Customer logins are handled by the store platform and are kept completely separate from staff logins.
+- Store customers (phase 2) do not log in. Besides signed webhooks, the public store endpoints are the only exception to role checks: each sets an explicit public permission class, with per-IP throttling and a Cloudflare Turnstile check on quote and order creation (docs/06, "Public store API"). These endpoints never return other customers' data.
 - New roles are added by combining permissions, not by changing code.
 - Changes to a role's permissions, or to a user's roles, made in Django admin, and group changes made by `create_roles`, are written to the audit log (`auth_group`, `auth_user`).
 - The Django admin (`/admin/`, superusers) is a back office only: catalog, channels and customers can be added and edited there (each save is audited, nothing is deleted); stock, batches, orders, shipments, lithophane units, listings, settings and the logs are view-only, so it can never bypass the stock services, the status actions or the audit log.

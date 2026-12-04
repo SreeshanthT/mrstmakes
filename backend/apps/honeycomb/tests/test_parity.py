@@ -1,0 +1,26 @@
+"""The engine still gives the parity fixtures the store's TypeScript cells are checked against (#248)."""
+import json
+import math
+
+from django.test import SimpleTestCase
+
+from apps.honeycomb import parity
+
+
+class ParityFixtureTests(SimpleTestCase):
+    def test_the_engine_gives_the_fixture(self):
+        want = json.loads(parity.FIXTURE.read_text(encoding="utf-8"))
+        got = parity.build()
+        self.assertEqual(len(got["cases"]), len(want["cases"]))
+        self.assertEqual(got["engine"], want["engine"])
+        for g, w in zip(got["cases"], want["cases"]):
+            with self.subTest(w["name"]):
+                self.assertEqual((g["count"], g["stats"], g["sums"]["solid"]), (w["count"], w["stats"],
+                                                                                 w["sums"]["solid"]),
+                                 "the cell rules changed: run `manage.py export_honeycomb_fixtures` and port the "
+                                 "change to store/src/honeycomb/cells.ts")
+                for key in ("x", "y", "ri"):
+                    self.assertTrue(math.isclose(g["sums"][key], w["sums"][key], rel_tol=1e-9, abs_tol=1e-6))
+                # what the browser reads from the file: the spec and settings, and the listed cells exactly
+                self.assertEqual((g["spec"], g["settings"]), (w["spec"], w["settings"]))
+                self.assertEqual((g["first"], g["subject"]), (w["first"], w["subject"]))

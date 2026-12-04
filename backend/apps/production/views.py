@@ -7,11 +7,13 @@ from apps.core.exceptions import DomainError
 from apps.core.permissions import VIEW_COSTS, crud_perms
 from apps.inventory.serializers import LotSerializer, PartLotSerializer
 
-from . import services
-from .models import PrintBatch, PrintRun
+from . import profiles, services
+from .models import PrintBatch, PrintRun, SlicerProfile, SlicerProfileImport
 from .serializers import (
     AssignSerializer, BatchCreateSerializer, BatchSerializer, CloseSerializer, QcSerializer, ResolveSerializer,
-    RunFinishSerializer, RunQcSerializer, RunSerializer, RunStartSerializer,
+    RunFinishSerializer, RunQcSerializer, RunSerializer, RunStartSerializer, SlicerImportCreateSerializer,
+    SlicerImportSerializer, SlicerProfileCreateSerializer, SlicerProfileEditSerializer, SlicerProfileSerializer,
+    SlicerVersionSerializer,
 )
 
 
@@ -185,3 +187,86 @@ class WasteReportView(APIView):
                 raise DomainError("validation_error", "Some inputs are not valid", {"product": ["Unknown product."]},
                                   status_code=400)
         return Response(services.waste_report(date_from, date_to, product=product))
+
+
+# ---- slicer profiles (docs/06 "/slicer-profiles/"; #238) -------------------------------------------------------
+
+PROFILE_PERMS = crud_perms("production", "slicerprofile")
+
+
+class SlicerProfileViewSet(viewsets.ViewSet):
+    """Versioned slicer presets: list, create, edit (each change of settings saves a new version), import a
+    Bambu Studio preset. Never deleted (made inactive)."""
+
+    perms_by_action = {**PROFILE_PERMS, "versions": PROFILE_PERMS["retrieve"],
+                       "current_settings": PROFILE_PERMS["retrieve"], "fields": PROFILE_PERMS["list"],
+                       "import_preset": PROFILE_PERMS["create"], "defaults": PROFILE_PERMS["list"],
+                       "set_defaults": PROFILE_PERMS["update"],
+                       # no PUT or DELETE (made inactive, never deleted): 405 for those who may change, 403 otherwise
+                       "put": PROFILE_PERMS["update"], "delete": PROFILE_PERMS["update"]}
+    http_method_names = ["get", "post", "patch", "head", "options"]
+
+    def _get(self, pk):
+        from django.http import Http404
+
+        profile = SlicerProfile.objects.select_related("current__created_by").filter(pk=pk).first()
+        if profile is None:
+            raise Http404
+        return profile
+
+    def list(self, request):
+        rows = SlicerProfile.objects.select_related("current__created_by").order_by("kind", "name")
+        return Response(SlicerProfileSerializer(rows, many=True).data)
+
+    def retrieve(self, request, pk=None):
+        return Response(SlicerProfileSerializer(self._get(pk)).data)
+
+    def create(self, request):
+        data = SlicerProfileCreateSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        profile = profiles.create_profile(actor=request.user, **data.validated_data)
+        return Response(SlicerProfileSerializer(self._get(profile.pk)).data, status=201)
+
+    def partial_update(self, request, pk=None):
+        data = SlicerProfileEditSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        profile = profiles.edit_profile(actor=request.user, profile=self._get(pk), **data.validated_data)
+        return Response(SlicerProfileSerializer(self._get(profile.pk)).data)
+
+    @action(detail=True, methods=["get"])
+    def versions(self, request, pk=None):
+        rows = self._get(pk).versions.select_related("created_by").order_by("-number")
+        return Response(SlicerVersionSerializer(rows, many=True).data)
+
+    @action(detail=True, methods=["get"], url_path="settings")
+    def current_settings(self, request, pk=None):
+        profile = self._get(pk)
+        return Response({"version": profile.current.number if profile.current else None,
+                         "settings": profile.current.settings if profile.current else {}})
+
+    @action(detail=False, methods=["get"])
+    def fields(self, request):
+        return Response({"curated": profiles.CURATED, "base_presets": profiles.base_presets()})
+
+    @action(detail=False, methods=["get"])
+    def defaults(self, request):
+        """The default profile per product type ({key: profile id or null})."""
+        return Response(profiles.defaults())
+
+    @defaults.mapping.patch
+    def set_defaults(self, request):
+        return Response(profiles.set_defaults(actor=request.user, changes=request.data))
+
+    @action(detail=False, methods=["post"], url_path="import")
+    def import_preset(self, request):
+        data = SlicerImportCreateSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        row = profiles.start_import(actor=request.user, **data.validated_data)
+        row.refresh_from_db()
+        return Response(SlicerImportSerializer(row).data, status=202)
+
+
+class SlicerProfileImportViewSet(mixins.RetrieveModelMixin, viewsets.GenericViewSet):
+    queryset = SlicerProfileImport.objects.all()
+    serializer_class = SlicerImportSerializer
+    perms_by_action = {"retrieve": PROFILE_PERMS["create"]}

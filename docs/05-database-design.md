@@ -34,12 +34,16 @@ flowchart TB
   subgraph FUL[Fulfilment]
     shipment; shipment_event; lithophane_unit
   end
+  subgraph STO[Store, phase 2]
+    lithophane_size; lithophane_quote
+  end
   subgraph SYS[System]
     setting; electricity_tariff; tariff_slot; audit_log; sync_event
   end
   CP -->|a closed batch's complete products become a stock lot; leftover parts become parts stock| INV
   INV -->|orders reserve units from lots| SAL
   SAL -->|orders ship; custom items get units| FUL
+  STO -->|a paid quote becomes an order and a unit| SAL
 ```
 
 The diagram groups the tables; the sections below list each table's columns. Foreign keys are named after the table they point to, for example `batch_id` or `order_id`. The product table is referenced from batches, lots, order items and channel listings.
@@ -54,7 +58,7 @@ Every table also has `id`, `created_at` and `updated_at` (see conventions). Only
 |---|---|---|
 | sku | text, unique | Short code, for example `DSK-001` |
 | name | text | |
-| category | text | brain-toy, decor, gadget, toy, lithophane |
+| category | text | brain-toy, decor, gadget, toy, lithophane, honeycomb (P2.10: honeycomb wall art, unit-tracked) |
 | tracking_level | text | `batch` or `unit`; lithophane and custom items use `unit` |
 | base_price | numeric(12,2) | Default selling price before channel overrides |
 | stl_key | text | S3 key of the print file |
@@ -63,6 +67,30 @@ Every table also has `id`, `created_at` and `updated_at` (see conventions). Only
 | reorder_level | integer, default 0 | The dashboard suggests "print N more" when available stock falls below it (N = 2 × reorder level − available, so stock refills to twice the level); 0 turns the alert off |
 | active | boolean | Hidden from new listings when false |
 | deleted_at | timestamptz | Soft delete |
+| is_design | boolean, default false | A ready-made lithophane design (P2.6): the shop's own artwork, sold per lithophane size |
+| design_image_key | text | Storage key of the design's artwork (`catalog/designs/<product id>/<random>.<ext>`); never returned, only short-lived links |
+| design_image_pending_key | text | New artwork asked for but not confirmed yet (`/design-image/confirm/` swaps it in once the file is there) |
+| store_published | boolean, default false | Shown in the store's designs tab; needs artwork |
+| store_description | text (up to 1000) | The line the store shows under the design |
+
+Check constraints: `is_design` only on a `lithophane` product with `unit` tracking; `store_published` only on a design. Publishing also needs artwork and at least one `ready` design slice of an active size (checked by the API).
+
+**design_slice** (P2.6): a ready-made design sliced at one lithophane size
+
+| Column | Type | Notes |
+|---|---|---|
+| product_id, size_id | FK | Unique together: one slice per design and size |
+| params | jsonb | What it was built with: the size's thickness and border, and the artwork key |
+| grams, minutes | numeric(10,2), integer | From the real slice (costs: shown only with `core.view_costs`) |
+| sliced_3mf_key | text | `catalog/designs/<product>/slices/<size>-<request>.gcode.3mf` (each run its own file; the previous one is deleted once the new one is saved); links only, never the key |
+| suggested_price | numeric(12,2) | The store price from the slice, as for a customer quote (`quote_price`, add-on included) |
+| price_override | numeric(12,2), nullable | The Owner's own price (above 0); kept when the design is sliced again |
+| status | text | `slicing`, `ready`, `failed` (`failure_reason` for staff) |
+| slice_started_at | timestamptz | When the slicer worker began |
+| slice_profiles | jsonb | The `slicer_profile_version` ids it was sliced with: `{"machine", "process", "filament"}` (#237) |
+| slice_request | integer | Counts each request to slice; a worker saves only the latest request's result, an older run drops its file |
+
+The price a design sells at is `price_override`, else `suggested_price`. New artwork slices the design again at every active size (slices of inactive sizes are failed). A slice still `slicing` 30 minutes after it began, or not begun after 6 hours, is `failed` when the slices are read, and the Owner is alerted.
 
 **product_part** (P1.8)
 
@@ -83,6 +111,84 @@ A product without parts is printed as a whole and counts as one part, qty 1, wit
 | part_id | FK | |
 | product_id | FK | Copied from the part, so the database can keep an alias unique per product |
 | alias | text | An object name from the sliced file that means this part, saved when a person resolves a run; unique per product, ignoring case |
+
+**frame_size** (P2.10, `honeycomb` app; #244): the honeycomb wall-art frames the store offers ([honeycomb.md](honeycomb.md)). Sizes are data, made inactive, never deleted.
+
+| Column | Type | Notes |
+|---|---|---|
+| name, shape | text | Name shown to customers (e.g. `Medium`); shape `rect`, `hexagon` or `circle`. Name unique per shape, ignoring case |
+| art_width_mm, art_height_mm | numeric(5,1) | The picture area inside the frame, entered as a portrait (landscape swaps them); 60–480 |
+| frame_width_mm | numeric(4,1) | Default 12; 9–30 (9 mm or more leaves room for the keyholes) |
+| allow_portrait, allow_landscape | bool | At least one; an equal-sided size is one piece (portrait only) |
+| addon_name, addon_price | text, numeric(10,2) | Optional extra added to every quote (e.g. a hanging kit). There is no fixed price: each piece is priced from its photo |
+| product_id | FK | A unit-tracked `honeycomb` product (checked when chosen) |
+| process_profile_id, filament_profile_id | FK, nullable | `slicer_profile` for this size instead of the honeycomb default; an active profile of that kind |
+| active, sort_order | bool, int | The store lists active sizes by `sort_order` |
+
+A size must fit the A1: printed shorter side at most 254 mm, longer side at most 508 mm (two panels above 254 mm). The check is the engine's `spec_problem`, and the API refuses with its reason. A migration seeds the `HONEYCOMB` product and the old app's six sizes: Small, Medium and Large rectangles; Medium hexagon; Medium circle; Medium oval. All have a 12 mm frame.
+
+**honeycomb_unit** (P2.10; #249): one honeycomb piece to print.
+
+| Column | Type | Notes |
+|---|---|---|
+| order_item_id, quote_id | FK, FK nullable | The order item; the quote it came from (website) |
+| unit_code | text, unique | `HC-0001` and up |
+| status | text | `awaiting_build` (no print files yet), `built` (zip and sliced files ready), `printing`, `done`, `cancelled` |
+| frame_spec, settings, slice_profiles, build_stats | jsonb | Copied from the quote: the frame as priced, the customer's settings, the profile versions of the slice |
+| consent_at | timestamptz | |
+| photo_key, prepared_key, client_preview_key, final_preview_key, stl_zip_key | text | The unit's own copies under `honeycomb/<unit_code>/`; never returned, links only |
+| sliced_keys | jsonb | `{part file name: sliced .3mf key}`, the unit's own copies |
+| photo_deleted_at | timestamptz | |
+| legacy_number | text, unique, nullable | The old app's `HC-…` order number, for imported orders (#252); also the order's `channel_order_ref` |
+
+After payment, `sales.confirm_order` sends an item in the `honeycomb` category to `honeycomb.services.create_units`; it no longer goes to the lithophane units. The unit takes copies of the quote's photo, prepared image and client preview, and takes over its parts zip and sliced files, so a paid order is `built` with no manual step. The quote's own folder is then deleted, once the transaction commits. Cancelling an order cancels its honeycomb units, unless one is `printing` or `done` (409 `units_in_production`). An unpaid website order cancelled by the nightly job lets its honeycomb quote go, as it does lithophane quotes.
+
+**Status steps (#250):** staff move a unit `built` → `printing` → `done`, and `printing` → `built` to undo a mistake; any other step is 409 `wrong_status`. `cancelled` comes only from cancelling the order. Each step is audited. A honeycomb order item is done when as many of its units as its `qty` are `done`, so a paid honeycomb order goes `in_production` → `ready` the same way lithophane orders do.
+
+**Rebuild (#250):** while a unit is `awaiting_build` or `built`, and its photo is still kept, staff can rebuild it. The task `apps.honeycomb.tasks.build_unit` runs on the `honeycomb` queue and builds the parts from the unit's own prepared image, settings and frame spec. Each build writes into its own folder (`honeycomb/<unit_code>/build-<time>/`), so the unit's files stay as they were until the new ones are saved on it. It then stores the zip and the print preview (`final_preview_key`), sets `build_stats` (with `built_at`) and the status `built`, and drops `sliced_keys` and `slice_profiles`, since those belong to the old build; the old zip, preview and sliced files are deleted after commit. A build that finds the unit printing, cancelled or purged meanwhile deletes its new files and changes nothing. A failed build deletes its new files, leaves the status and the files as they were, puts the reason in `build_stats.error` (with `failed_at`), and raises an Owner alert.
+
+**Photo retention (#250):** `purge_honeycomb_photos` runs nightly at 04:25 IST (also a management command). It uses the lithophane rule: `fulfilment.photo_clock` plus `lithophane_return_window_days`, with cancelled orders at once. The unit's whole folder (photo, prepared image, previews, zip, sliced files) is deleted, every key is blanked, `photo_deleted_at` is set and an audit `delete` on `honeycomb_unit_files` is written. A storage failure is alerted and retried the next night. After that a unit cannot be rebuilt (409 `photo_deleted`); a unit with no prepared image or frame (for example an imported one) answers 409 `no_prepared_image`. The order is always locked before the unit, as `cancel_order` does. An imported unit (`legacy_number`, #252) whose order was already `shipped` or `delivered` in the old app has no shipment here, so `photo_clock` never starts for it: its window counts from the import (`created_at`).
+
+**honeycomb_quote** (P2.10, `honeycomb` app; #245): one customer's honeycomb piece, from the photo upload to the order.
+
+| Column | Type | Notes |
+|---|---|---|
+| token | uuid, unique | The only id a customer ever sees |
+| status | text | `awaiting_upload` → `preparing` (the person is cut out on the honeycomb worker) → `ready` (the prepared image is there; the customer designs the piece) → `pricing` → `priced` (#247) → `ordered` (#249); or `failed`, `expired` |
+| consent_at | timestamptz | The customer agreed to us using the photo |
+| photo_key, prepared_key, client_preview_key, stl_zip_key | text | Storage keys under `store/honeycomb/<token>/`; never returned, links only. `prepared_key` is the LA PNG: tone and subject mask |
+| sliced_keys | jsonb | `{part file name: sliced .3mf key}` (#247) |
+| frame_id, frame_spec, settings | FK nullable, jsonb, jsonb | The piece as priced: the frame, a snapshot of its spec, the cleaned settings (#246, #247) |
+| est_grams, est_minutes, est_price; final_grams, final_minutes, final_price | numeric, int | The instant estimate and the exact figures from the slice; `priced` needs `final_price` |
+| price_accepted_at | timestamptz | |
+| slice_profiles | jsonb | The slicer profile versions of the exact slice |
+| failure_reason | text | For staff and logs only; the customer sees a generic message |
+| prepare_started_at, price_started_at, expires_at | timestamptz | `price_started_at` marks the current price request (a step that finishes after a newer one, or after expiry, drops its files); `expires_at` = created + `HONEYCOMB_QUOTE_KEEP_HOURS` (env, default 48) |
+| is_test | bool | A staff test slice of a frame (reference portrait); never served on customer endpoints |
+
+**Preparing:** the task `apps.honeycomb.tasks.prepare_photo` runs on the `honeycomb` queue. It refuses a file that is not an image or is over 40 MP, runs `engine.prepare` (rembg, `u2net_human_seg`) and stores `checked/prepared.png`. A passing error is retried once. A quote still `preparing` 20 minutes after the worker began, or never begun after 6 hours, is `failed` on the next read, with an Owner alert.
+
+**Exact price (#247):** asking for the price (`ready` or `priced`) fixes the frame, a snapshot of its spec and the cleaned settings, with the estimate, and drops any earlier price and its files. The status becomes `pricing`. Then two steps run:
+- `build_quote` (honeycomb queue) stores every part in a zip (`stl_zip_key`) under `checked/price-<request time>/`. Each price request writes into its own folder, so a superseded run can only touch its own files;
+- `slice_quote_parts` (slicer queue) slices each part on its own plate with `profiles.resolve("honeycomb", frame)`. The joiner is sliced once and counted twice. It stores each sliced file in the same folder, sets `final_*`, `slice_profiles` and `priced`, and extends `expires_at` to at least 48 hours from then, as lithophane quotes do.
+
+`price_accepted_at` is set at once when the final price is at most 10 % above the estimate. A failure, or no price 2 hours after the request, puts the quote back to `ready` (`failure_reason` starts with `[price]`), with an Owner alert. The customer can then try again with the same photo.
+
+**Purge:** `purge_honeycomb_quotes` runs nightly at 04:20 IST (also a management command). A quote never ordered loses every file made from the photo once it has expired, and is set `expired`. The whole folder `store/honeycomb/<token>/` is deleted (`storage.delete_folder`), so files a worker wrote before it died, without saving their keys, go too. Ordered quotes are left alone, because their files belong to the unit. A storage failure keeps the keys, is alerted, and is retried the next night.
+
+**lithophane_size** (P2.2): the flat lithophane sizes the store offers. They are data, so a new size needs no code; made inactive, never deleted.
+
+| Column | Type | Notes |
+|---|---|---|
+| name | text, unique ignoring case | For example `15 x 20 cm` |
+| width_mm, height_mm | numeric(6,1) | More than 0 and at most 256 (the A1's build volume) |
+| orientation | text | `portrait`, `landscape` or `square`, set from the sizes on save |
+| min_thickness_mm, max_thickness_mm | numeric(4,2) | Default 0.80 and 3.00; 0 < min < max (docs "Lithophane geometry") |
+| border_mm | numeric(4,1) | Default 3.0; twice the border must be less than both sides |
+| addon_name, addon_price | text, numeric(10,2) | Optional extra included with the size, such as a wooden stand; the price is added to the quote as extras. Not negative |
+| product_id | FK | A unit-tracked lithophane product (checked when chosen, in the service and in Django admin), so orders and print plates group by size. A product that sizes use keeps its category and tracking level (400 `product_has_sizes`) |
+| active, sort_order | bool, int | The store lists active sizes by `sort_order` |
+| process_profile_id, filament_profile_id | FK, nullable | (P2.9) `slicer_profile` this size is sliced with instead of the lithophane default; an active profile of that kind |
 
 **printer**
 
@@ -202,6 +308,47 @@ One print on one printer for one batch: started by the bridge's report or by han
 
 A run moves to `qc_done` only when, for every line, `qty_good + qty_rejected` equals the pieces printed minus the pieces skipped; QC moves no stock. A batch is closed only when none of its runs is printing, waiting for review or waiting for QC. Closing creates the product's stock lot from the complete products and puts the good leftover parts into parts stock (next section). A batch can be cancelled only while none of its runs is printing, printed or QC'd (409 `has_runs`); after that it is closed, and what was printed is counted there. The dashboard's reject rate per printer counts pieces: rejected / (good + rejected) over `print_run_line`, grouped by the run's printer. A lithophane batch is checked unit by unit instead: its runs are not QC'd one by one (they stay `printed`), its units move to `printing` when its first run starts, and unit QC (`/batches/{id}/qc/` with `rejected_units`) marks each unit `qc_done` or `rejected`, takes the two counts from them, moves the batch's runs to `qc_done` and closes the batch. **No stock lot is created** (made-to-order units are never stock).
 
+### Slicer profiles (P2.9)
+
+Slicing settings are named, versioned presets like Bambu Studio's, so print quality can be tuned without a deploy and every price and print file says which settings made it.
+
+**slicer_profile** (#237)
+
+| Column | Type | Notes |
+|---|---|---|
+| name | text, unique in any case | For example `Lithophane 0.12 mm`. The three lithophanes slice with are never renamed or made inactive |
+| kind | text | `machine`, `process`, `filament` |
+| base_preset | text | The flattened preset it starts from: a file in `backend/apps/production/slicer_profiles/` (a copy of `slicer/profiles/`, kept identical by a test) |
+| active | boolean, default true | An inactive profile is never sliced with: slicing fails with `slicer_profile_missing` |
+| current_id | FK, nullable | Its latest `slicer_profile_version`: what new slices use |
+
+**slicer_profile_version** (#237): one saved state of a profile; never changed or deleted (the model refuses it, bulk writes included). A base preset file is never edited in place either: a changed preset gets a new file name.
+
+| Column | Type | Notes |
+|---|---|---|
+| profile_id | FK | |
+| number | integer ≥ 1 | 1, 2, … per profile (unique together with `profile_id`) |
+| overrides | jsonb | Only the keys changed from the base preset |
+| settings | jsonb | The base preset with the overrides on top: the file the slicer CLI loads |
+| note | text | Why it changed |
+| created_by | FK, nullable | |
+| created_at | timestamptz | |
+
+An edit saves the next version (overrides always apply to the base preset, not to the previous version) and moves `current_id`; it is audited as an `update` of the profile. Quotes, design slices and lithophane units record the versions in `slice_profiles`, so an edit never changes a price already quoted or a print file already made. The migration seeds the presets used before (`Bambu Lab A1 0.4 nozzle`, `Lithophane 0.12 mm`, `PLA Basic`) as version 1 with no overrides, so lithophane prices did not change. **Which profiles slice what (#239):** a product type's defaults are system `setting` rows holding a profile id: `slicer_machine_profile` (one machine for now), `lithophane_process_profile`, `lithophane_filament_profile`, `honeycomb_process_profile`, `honeycomb_filament_profile`. They are read and changed through `/slicer-profiles/defaults/`, not the Settings page. A size's own `process_profile_id` / `filament_profile_id` wins over the default. A migration points the machine and lithophane defaults at the seeded profiles; the honeycomb ones stay empty until its profiles exist. A missing or inactive profile fails the slice with `slicer_profile_missing`, and a profile a default, a lithophane size or a honeycomb frame size uses cannot be made inactive (`profile_in_use`). Only the exact slice (the final price, design slices, test slices) follows the profiles. The instant estimate and the "from" prices come from the fitted `lithophane_*` settings ("Lithophane estimate" below), so after a profile change that moves grams or minutes, re-fit them (`calibrate_estimate`, #241). A quote already priced keeps its price and its recorded versions.
+
+**slicer_profile_import** (#238): a Bambu Studio user preset uploaded to become a profile.
+
+| Column | Type | Notes |
+|---|---|---|
+| name, kind | text | The profile to make (`process` or `filament`) |
+| preset | jsonb | The uploaded file as it was |
+| status | text | `pending`, `done`, `failed` (`failure_reason`) |
+| dropped_keys | jsonb | `[{"key", "reason"}]`: settings left out of the profile, because the base preset has not got them or their value was refused |
+| profile_id | FK, nullable | The profile made |
+| created_by | FK, nullable | |
+
+The slicer worker resolves the preset's `inherits` chain against the slicer's own system presets, keeps only the settings that differ from the bundled base preset of its kind, and saves those as version 1's overrides.
+
 ## Inventory and stock ledger
 
 Stock is never edited directly. Every change is a row in `stock_movement`, and the cached numbers on `stock_lot` are updated in the same database transaction.
@@ -281,10 +428,12 @@ A nightly check recomputes each lot (product and part lots) from its movements a
 
 | Column | Type | Notes |
 |---|---|---|
-| code | text, unique | `amazon`, `flipkart`, `whatsapp`, `store` |
+| code | text, unique | `amazon`, `flipkart`, `whatsapp`, `website` (the own store) |
 | kind | text | `marketplace`, `store`, `whatsapp` |
 | commission_pct | numeric(5,2) | 0 to 100 (validated on the model, so the API and the admin share the rule); used in the cost and price calculation |
 | active | boolean | |
+
+The migrations seed `amazon`, `flipkart` and `whatsapp` at 0 %, and `website` (kind `store`) at 2 %, Razorpay's standard fee; all are editable in Channels.
 
 **channel_listing**
 
@@ -319,6 +468,10 @@ Customers are separate from staff logins. A store account, if added in phase 2, 
 | subtotal, shipping_fee, gst_amount, total | numeric(12,2) | |
 | payment_status | text | `pending`, `paid`, `refunded`, `cod` |
 | placed_at | timestamptz | |
+| payment_ref | text | Online payments (website): the Razorpay order id. Unique when set; blank for other orders |
+| payment_id | text | The Razorpay payment id, once paid |
+| paid_at | timestamptz, nullable | When the online payment was captured |
+| public_token | uuid, unique | The customer's link to the order status page; never the guessable order number |
 
 **order_item**
 
@@ -329,14 +482,18 @@ Customers are separate from staff logins. A store account, if added in phase 2, 
 | unit_price | numeric(12,2) | Snapshot at order time |
 | gst_rate | numeric(5,2) | Snapshot |
 | unit_cost | numeric(12,2) | Snapshot at ship time, for margin reports: from the lot for stock items; for made-to-order (lithophane) items, the average cost per good unit of the batches that printed their units. A failed print that was reprinted stays a cost of its own batch, not of the shipped unit |
+| store_quote_id | FK, nullable | The `lithophane_quote` the item was bought from (website); kept while the order exists |
+| honeycomb_quote_id | FK, nullable | (P2.10) The `honeycomb_quote` the item was bought from; an item has at most one of the two quotes |
 
 Order numbers are `MST-<n>`, sequential from `MST-10001`. A WhatsApp order entered without a reference uses its order number as `channel_order_ref`.
 
-Prices are entered GST-exclusive. `unit_price` defaults to the channel listing price, else the product base price; `gst_rate` defaults to 0. `subtotal` = Σ qty × unit_price; `gst_amount` = Σ qty × unit_price × gst_rate / 100 (each line rounded to 0.01); `total` = subtotal + shipping_fee + gst_amount.
+Prices are entered GST-exclusive (a store quote's price includes `store_gst_pct`; the store order issue records it so GST is not added twice). `unit_price` defaults to the channel listing price, else the product base price; `gst_rate` defaults to 0. `subtotal` = Σ qty × unit_price; `gst_amount` = Σ qty × unit_price × gst_rate / 100 (each line rounded to 0.01); `total` = subtotal + shipping_fee + gst_amount.
 
 An order is `ready` when every item is reserved from stock or, for custom items, has an approved lithophane unit that has been printed and passed QC.
 
-On confirm, a custom (unit-tracked) item gets one `lithophane_unit` per qty, status `awaiting_photo`, and no stock is reserved for it. While any custom item has fewer `qc_done` units than its qty, the order is `in_production`. An order can no longer be cancelled once one of its units is `printing`, `qc_done` or `rejected` (`409 units_in_production`).
+Payment fields: `payment_mode` (`""`, `offline`, `razorpay`) says how a website order is to be paid and is fixed when it is placed (`store_payment_mode` then); `payment_method` (`""`, `razorpay`, `upi`, `bank`, `cash`, `other`) says how it was paid: `razorpay` from the webhook, the others when staff record a payment taken outside the app (`payment_id` then `manual:<reference>`). Both are checked by constraints. Website orders placed before #234 were all placed for Razorpay (backfilled). The nightly unpaid cancel gives `razorpay` orders 24 hours and `offline` ones `store_offline_unpaid_days` (default 7; 0 never cancels).
+
+On confirm, a custom (unit-tracked) item gets one `lithophane_unit` per qty, status `awaiting_photo`, and no stock is reserved for it. A website item (`store_quote` set) gets `approved` units instead: each takes its own copy of the quote's photo, preview and sliced print file (`lithophane/<unit_code>/`), its `params`, size name and consent time, with `approved_at` = the order's `paid_at`; the quote then lets go of its photo and preview (deleted after commit) and keeps the model and sliced file for the printer. When the photo purge below deletes a unit's photo and no other unit of that quote still has one, the quote's remaining files (model, sliced file) are deleted too: the model is the photo in relief. While any custom item has fewer `qc_done` units than its qty, the order is `in_production`. An order can no longer be cancelled once one of its units is `printing`, `qc_done` or `rejected` (`409 units_in_production`).
 
 ## Shipping and lithophane
 
@@ -374,8 +531,65 @@ On confirm, a custom (unit-tracked) item gets one `lithophane_unit` per qty, sta
 | status | text | `awaiting_photo`, `preview_sent`, `approved`, `printing`, `qc_done`, `rejected` |
 | batch_id | FK, nullable | Batch that printed it |
 | photo_deleted_at | timestamptz | Photo is deleted after delivery and the return window |
+| quote_id | FK, nullable | The `lithophane_quote` of a website order: its model and sliced file |
+| params | jsonb | A copy of the quote's params as the customer set them on the website (crop, brightness, contrast) and the `thickness` the model was built with (recorded at the slice); empty for WhatsApp orders |
+| print_file_key | text | A web unit's own copy of the sliced print file, `lithophane/<unit_code>/<unit_code>.gcode.3mf` (no quote token in its link); deleted with the photo |
+| slice_profiles | jsonb | The `slicer_profile_version` ids its print file was sliced with, from the quote (or the design slice); empty for WhatsApp orders |
 
 Customer photos are personal data (DPDP Act 2023): they are kept only as long as the order needs them. A nightly job (`purge_lithophane_photos`, 04:00 IST; also a management command) deletes the photo **and the preview made from it** and stamps `photo_deleted_at`: for a cancelled order right away; for a delivered order (even one returned later) `lithophane_return_window_days` (setting, default 7) after the delivery; for an order that was never delivered because every parcel came back or was lost (RTO or lost, whether recorded by staff or only by the carrier webhook), one window after the last parcel reached that state. A setting that is not a whole number of days raises an Owner alert and the default is used, so photos are never kept by mistake. A file that cannot be deleted raises an Owner alert and is retried the next night.
+
+**lithophane_quote** (P2.3, `store` app): one customer's web quote, from the photo upload to the order.
+
+| Column | Type | Notes |
+|---|---|---|
+| token | uuid, unique | Random (UUID4); the only id a customer ever sees or sends |
+| size_id | FK | The `lithophane_size` quoted |
+| design_id | FK, nullable | A ready-made design (P2.6) instead of the customer's photo: the order's product. Such a quote is `ready` at once, with copies of the design's artwork and print file |
+| params | jsonb | Crop, brightness and contrast as the customer set them |
+| is_test | bool | A staff test slice of a size (sample photo, no customer); never served on customer endpoints |
+| photo_key, preview_key, stl_key, sliced_3mf_key | text | Storage keys of the cropped photo, the preview render, the model and the sliced file. After submit, those that exist live under `store/quotes/<token>/checked/`, where no upload link points (the preview is optional; the model and sliced file exist once a slice succeeded) |
+| est_volume_mm3, est_detail_mm | numeric | What the browser measured (the instant estimate's input) |
+| est_grams, est_minutes, est_price | numeric, int, numeric | The instant estimate |
+| final_grams, final_minutes, final_price | numeric, int, numeric | From the real slice |
+| status | text | `awaiting_upload`, `slicing`, `ready`, `failed`, `expired`, `ordered` |
+| failure_reason | text | Why slicing failed; for staff and logs only, never shown to the customer |
+| consent_at | timestamptz | The customer agreed to us using the photo for this order |
+| price_accepted_at | timestamptz | The customer accepted the final price (needed when it is more than 10 % above the estimate) |
+| slice_started_at | timestamptz | When the slicer worker began, so time in the queue is not taken for a stuck slice |
+| slice_profiles | jsonb | The `slicer_profile_version` ids of the exact slice: `{"machine", "process", "filament"}`; a design quote copies its design slice's |
+| expires_at | timestamptz | 7 days after the quote; index with `status` for the purge job |
+
+A quote with `is_test` is a **staff test slice** of a size (`POST /lithophane-sizes/{id}/test-slice/`): it uses the bundled sample photo, no customer, and `consent_at` is simply its creation time. Customer endpoints answer 404 for its token; it expires and is purged like any quote.
+
+Check constraints: a valid status; amounts and prices not negative; `ready` and `ordered` need the three final figures; `ordered` needs `price_accepted_at` and `consent_at`; `failed` needs a `failure_reason`.
+
+Privacy (DPDP Act 2023): a quote that never becomes an order is deleted with its photo, preview, model and sliced file when it **expires** (7 days), by the nightly `purge_store_quotes` (04:15 IST), once an upload link handed out before expiry can no longer be live (`STORAGE_LINK_SECONDS` later): every stored key and every key an upload link could have written is deleted, the keys are blanked, the quote is `expired`, and an audit row is written. Each quote has its own transaction; a file that cannot be deleted keeps its keys, raises an Owner alert and is retried the next night. When a quote is ordered, its photo belongs to the lithophane unit and follows the unit's retention rule above. A website order still unpaid 24 hours after it was placed is cancelled by the nightly `cancel_unpaid_store_orders` (04:00 IST); the quote of any cancelled website order that has no lithophane unit (unpaid, or refunded before production; by that job or by staff) is set back to `expired` with `expires_at` = now + 3 days, so this purge deletes its files after a grace for late payments. Django admin shows quotes read-only and never shows the storage keys.
+
+### Lithophane geometry
+
+How a photo becomes a flat lithophane panel (phase 2). The browser preview (TypeScript) and the server (`production/lithophane_geometry.py`, used for the slice) both follow this spec. The parity fixtures in `backend/apps/production/tests/fixtures/lithophane/` (`expected.json`) keep them within 1 % on volume.
+
+**Parameters** (from the size, with defaults): `width_mm`, `height_mm`, `min_mm` 0.8, `max_mm` 3.0, `border_mm` 3.0, `brightness` 0 (−1..1), `contrast` 1 (0..4). Pixel size `mm_per_px`: **0.4** in production (the nozzle width; finer only slows slicing, see `slicer/README.md`).
+
+Rounding: `round(x)` below always means `floor(x + 0.5)` (JavaScript's `Math.round`), never banker's rounding.
+
+1. **Orient and crop:** apply the photo's EXIF orientation, then centre-crop it to `width_mm / height_mm`. Transparent areas are composited onto white; 16-bit photos are scaled to 8 bits (`value / 257`), not clipped.
+2. **Grid:** `nx = max(2, round(width_mm / mm_per_px))` cells across and `ny` likewise down. Thickness is sampled at the `(nx + 1) × (ny + 1)` **vertices**, so the panel is exactly `width_mm × height_mm`. The photo is resampled to that vertex grid (the server uses Lanczos). Row 0 is the top of the picture.
+3. **Luma:** grayscale `0..1`, then `luma = clamp((luma − 0.5) × contrast + 0.5 + brightness, 0, 1)`.
+4. **Thickness:** `t = min_mm + (1 − luma) × (max_mm − min_mm)`. Dark is thick, so less light passes.
+5. **Border:** `bx = round(border_mm / (width_mm / nx))` and `by` likewise. The first and last `bx + 1` vertex columns and `by + 1` vertex rows are set to `max_mm` (nothing when `bx`, or `by`, is 0).
+6. **Mesh:** each cell with corners `a` (top-left), `b` (top-right), `c` (bottom-left), `d` (bottom-right) is split into triangles `(a, c, b)` and `(b, c, d)`.
+   - The relief is on top (+Z) and the back is flat at Z = 0, joined by side walls along the outline.
+   - Seen from the relief side, the picture reads the right way round.
+   - For printing, the panel stands on its bottom edge: picture height along +Z, relief facing −Y.
+
+**Stats** (what the estimate uses):
+- `volume_mm3`: the volume of that mesh, `Σ cells (area / 2) × ((a + b + c) / 3 + (b + c + d) / 3)`, where `area = (width_mm / nx) × (height_mm / ny)`. It equals the STL's volume exactly.
+- `max_thickness`: the largest vertex thickness.
+- `footprint`: `[width_mm, height_mm]`.
+- `detail_mm`: `Σ |t[row][i+1] − t[row][i]|` over every vertex row, border included. It is the image-detail term of the print-time estimate (`slicer/README.md`). It depends on `mm_per_px`, so it is always computed at the production pixel size.
+
+Refused: photos over 40 megapixels, unreadable or floating-point images, and impossible parameters: non-finite numbers, a side over 256 mm (the A1's build volume), `min_mm ≥ max_mm`, a border that leaves no picture, or a pixel size that makes more than 4 million vertices.
 
 Printing is blocked until `approved_at` is set. A rejected unit goes back to `printing` through a new batch, and the old rejected print is counted in that batch's rejects. A unit that passed QC but is found faulty later (`POST /lithophane/{id}/reject/`) moves one from its batch's `qty_good` to `qty_rejected`, so the batch's cost per good unit stays right.
 
@@ -476,7 +690,56 @@ Batches printed before P1.8 get one backfilled run each: their start, end, spool
 | Suggested price | raw price rounded **up** to the next whole number ending in `price_ending` (for example 103.44 to 109) |
 | Rounding | suggested price - (full unit cost + shipping + profit + commission + GST on commission): the real extra kept after fees, so the shown steps add up exactly |
 
-Cost per good unit comes from the product's latest `closed` (before P1.8: `qc_done`) batch with complete products; without one the answer is `409 no_cost_data`. If c x (1 + g) is 1 or more the answer is `409 fees_too_high`; a setting that is not a valid non-negative number (or a `price_ending` that is not one digit) gives `409 invalid_setting`. Printer wear is charged per print hour inside the batch cost; `wear_per_unit` is an optional flat extra per unit (default 0, so wear is not counted twice). Extra wear, packing, own time and shipping are settings: `wear_per_unit`, `packing_cost`, `own_time_per_unit`, `shipping_cost_per_unit`. Prices are GST-exclusive like order prices: output GST on the sale is added on the order (`order_item.gst_rate`), not here.
+Cost per good unit comes from the product's latest `closed` (before P1.8: `qc_done`) batch with complete products; without one the answer is `409 no_cost_data`. If c x (1 + g) is 1 or more the answer is `409 fees_too_high`; a setting that is not a valid non-negative number (or a `price_ending` that is not one digit) gives `409 invalid_setting`. Printer wear is charged per print hour inside the batch cost; `wear_per_unit` is an optional flat extra per unit (default 0, so wear is not counted twice). Extra wear, packing, own time and shipping are settings: `wear_per_unit`, `packing_cost`, `own_time_per_unit`, `shipping_cost_per_unit`. Suggested channel prices are GST-exclusive like order prices: output GST on the sale is added on the order (`order_item.gst_rate`), not here. Store quotes are the exception: their price **includes** `store_gst_pct` (next section), so an order line made from a quote records that rate as already included and never adds GST on top. The rounding step can come out at −0.01 when the raw price already ends in the price ending, because each fee is rounded on its own.
+
+### Lithophane estimate
+
+The instant estimate turns a panel's geometry stats (see "Lithophane geometry") into grams and minutes without slicing (`production.services.estimate_lithophane`). The panel prints standing, so its picture height is the print height.
+
+| Step | Formula |
+|---|---|
+| Grams | `volume_mm3 / 1000 x lithophane_density x lithophane_flow_factor` |
+| Layers | `ceil(height_mm / lithophane_layer_mm)` |
+| Minutes | `a + b x grams + c x layers + d x detail_mm` (settings `lithophane_minutes_a` … `_d`), rounded, at least 1 |
+
+Inputs above a real panel's size (volume over 655,360 mm³, height over 256 mm, detail over 10,000,000 mm) are refused with `400 validation_error`.
+
+The defaults were fitted on 23 real slices (`slicer/README.md`, "Production fit"): grams within 0.5 % and minutes within 8.5 % on average. The image-detail term matters: a busy photo prints much slower than a smooth one of the same weight. These are "precise" settings, stored to 6 decimal places. The coefficients may be negative, and each has a range in `SETTING_RULES`; a stored value outside it gives `409 invalid_setting`. **Recalibration (#241):** the estimate follows the profiles only through these fitted settings. After a change to a default print profile that moves grams or minutes, run `python manage.py calibrate_estimate lithophane` where the slicer is (the slicer worker). It slices a fixed set of panels (`backend/apps/production/calibration/`: the store's sample portrait and three patterns, 10 panels from 80×80 to 200×250 mm) with the current default profiles, fits flow and `a`–`d` the same way as the spike, takes the density and layer height from the profiles, and saves them like an Owner edit (audited). It saves nothing when fewer than 6 panels slice or a value falls outside its range; `--dry-run` only shows the fit. The system setting `lithophane_calibration` records when, the profile versions used, and the estimate's error on the set. The Settings page warns when the default profiles' versions differ from the recorded ones (`GET /settings/calibration/`). A migration records the seeded versions, since the defaults above were fitted on them. Per-size profile choices are not part of the check: the estimate is one formula for every size, and the final price always comes from the real slice.
+
+Honeycomb estimate settings (#243; docs/honeycomb.md "Instant estimate inputs"): `honeycomb_grams_lattice`, `honeycomb_grams_frame` and `honeycomb_minutes_a` to `_c` ("precise", 6 places), fitted on 17 sliced builds with the seeded honeycomb print profiles.
+
+Other store settings: `lithophane_cost_per_kg` (filament price for quotes), `store_pricing_printer` (below), and `lithophane_turnaround_days` (default 7, 1–90: days from payment to dispatch, shown in the store; it does not change the price).
+
+Store payment settings: `store_payment_mode` (`offline`, the default: website orders are placed without payment and the money is collected outside the app, on WhatsApp or Instagram; `razorpay`: customers pay online at checkout), `store_contact_whatsapp` and `store_contact_instagram` (shown to customers to arrange payment; may be empty), and `store_offline_unpaid_days` (default 7, 0–90; 0 never cancels: how long an offline order may stay unpaid).
+
+A quote is priced with `sales.services.quote_price(grams, minutes, extras)`:
+- **Inputs:** `price_from_estimate` (next section) on the active `store` channel, with the printer in `store_pricing_printer` (its watts and wear) and filament at `lithophane_cost_per_kg`, priced as if printing started now.
+- **Not configured:** a missing or inactive printer, or a missing or inactive `website` channel, gives `409 store_not_configured`. Quotes are priced on that channel's commission, whatever other store channels exist.
+- **Final quote:** the same function prices it from the real slice's grams and minutes.
+
+### Price from an estimate (store quotes)
+
+A made-to-order store item (a lithophane quote) has no batch yet, so its cost comes from the slicer's (or the instant estimate's) grams and minutes, costed the way a run is. `sales.services.price_from_estimate` uses the same code as finished runs for electricity and wear (`production.services.time_costs`), and the same tail as the suggested price.
+
+| Step | Formula |
+|---|---|
+| Filament | `grams / 1000 x cost_per_kg` |
+| Electricity | the tariff in force at the start (now, by default) over `minutes`, at the printer's `avg_watts`, split by slot like a run |
+| Printer wear | `minutes / 60 x` the printer's wear rate |
+| Full unit cost | filament + electricity + printer wear + `wear_per_unit` + packing + own time + extras (for example a stand) |
+| Cost to cover, profit | as above |
+| Price | (cost to cover + profit) / (1 / (1 + s) - c x (1 + g)), rounded **up** to the price ending, with s = `store_gst_pct` / 100 (default 0, until a GSTIN is registered). The store price **includes** GST, and the payment fee (c, the store channel's commission) is charged on the whole amount paid |
+| Store GST | price - price / (1 + s) |
+| Rounding | price - (full unit cost + shipping + profit + commission + GST on commission + store GST) |
+
+With s = 0 this is the suggested-price formula. If `1 / (1 + s)` is not more than `c x (1 + g)` the answer is `409 fees_too_high`; no tariff in force gives `409 no_tariff`. A quote carries no batch waste: a reject allowance can be added through extras.
+
+Worked example (it is a test, `test_price_from_estimate`):
+- Inputs: 50 g of PLA at 900 per kg and 120 minutes on a 100 W printer at 8 per kWh. The printer wears 6.00 per hour, and the store channel takes 2 %.
+- Settings: wear 1, packing 10, shipping 50, profit 30 %, GST on fees 18 %, price ending 9.
+- Costs: filament 45.00, electricity 1.60 and printer wear 12.00, so the full unit cost is 69.60. The cost to cover is 119.60 and the profit 35.88.
+- Price: (119.60 + 35.88) / (1 − 0.0236) = 159.24, rounded up to **169**. The commission is 3.38, GST on it 0.61 and the rounding 9.53.
+- With `store_gst_pct` 18: (119.60 + 35.88) / (1/1.18 − 0.0236) = 188.72, rounded up to **189**, of which store GST is 28.83.
 
 `unit_cost` on the stock lot stores the product cost (without waste, which is reported on its own). The suggested price is computed on screen and when a listing is edited; it is not stored, so the number the owner sets in `channel_listing.price` is always the real one.
 
@@ -492,10 +755,12 @@ Example with parts: a run printing 4 Heads of 20 g and 8 Legs of 5 g costs 60.00
 |---|---|
 | product | sku |
 | print_batch | batch_no |
-| sales_order | order_no; and (channel_id, channel_order_ref) |
+| sales_order | order_no; (channel_id, channel_order_ref); public_token; payment_ref when not blank |
 | channel_listing | (product_id, channel_id) |
 | shipment | awb |
 | lithophane_unit | unit_code |
+| lithophane_size | lower(name) |
+| lithophane_quote | token |
 | sync_event | (source, external_id) |
 | product_part | (product_id, lower(name)) |
 | part_alias | (product_id, lower(alias)) |
@@ -531,6 +796,7 @@ Example with parts: a run printing 4 Heads of 20 g and 8 Legs of 5 g costs 60.00
 | print_run | (batch_id, started_at) | A batch's runs |
 | shipment | status, partial: not delivered | Tracking refresh job |
 | audit_log | (table_name, row_id) | History of one record |
+| lithophane_quote | (status, expires_at) | Purging expired, unpaid quotes |
 
 **Rules enforced in code, not only in the database**
 

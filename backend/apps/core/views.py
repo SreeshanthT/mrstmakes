@@ -77,6 +77,18 @@ class SettingsView(APIView):
         return Response(services.update_settings(actor=request.user, changes=request.data))
 
 
+class CalibrationView(APIView):
+    """GET /settings/calibration/: whether the print profiles changed since the instant estimate was last
+    calibrated (docs/06), for the Settings page's notice."""
+
+    perms_by_action = {"get": "core.view_setting"}
+
+    def get(self, request):
+        from apps.production.calibration import calibration_status
+
+        return Response({"lithophane": calibration_status("lithophane")})
+
+
 class TariffListView(APIView):
     """GET, POST /settings/tariffs/: the electricity tariffs, newest first, and a new one (docs/06)."""
 

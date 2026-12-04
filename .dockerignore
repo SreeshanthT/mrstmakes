@@ -1,0 +1,14 @@
+# Build context for deploy/web/Dockerfile (the repo root). Keep it small and free of local data.
+.git
+**/node_modules
+**/dist
+**/coverage
+**/__pycache__
+backend/
+printer-bridge/
+slicer/
+docs/
+.claude/
+**/.env
+**/.env.*
+*.log
