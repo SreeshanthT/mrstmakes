@@ -1,3 +1,4 @@
+from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from apps.core.permissions import crud_perms
@@ -13,7 +14,13 @@ class FrameSizeViewSet(NoDeleteViewSet):
 
     queryset = FrameSize.objects.select_related("product").order_by("sort_order", "id")
     serializer_class = FrameSizeSerializer
-    perms_by_action = crud_perms("honeycomb", "framesize")
+    perms_by_action = {**crud_perms("honeycomb", "framesize"), "test_slice": "honeycomb.change_framesize"}
+
+    @action(detail=True, methods=["post"], url_path="test-slice")
+    def test_slice(self, request, pk=None):
+        """Build and slice the reference portrait in this frame, like a customer piece, to check its price."""
+        quote = services.start_test_slice(self.get_object())
+        return Response({"token": str(quote.token), "status": quote.status}, status=202)
 
     def create(self, request, *args, **kwargs):
         data = self.get_serializer(data=request.data)

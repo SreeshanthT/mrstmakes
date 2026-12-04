@@ -13,6 +13,10 @@ urlpatterns = [
     path("store/honeycomb/quotes/<uuid:token>/", store_views.QuoteView.as_view(), name="store-honeycomb-quote"),
     path("store/honeycomb/quotes/<uuid:token>/submit/", store_views.QuoteSubmitView.as_view(),
          name="store-honeycomb-quote-submit"),
+    path("store/honeycomb/quotes/<uuid:token>/price/", store_views.QuotePriceView.as_view(),
+         name="store-honeycomb-quote-price"),
+    path("store/honeycomb/quotes/<uuid:token>/accept/", store_views.QuoteAcceptView.as_view(),
+         name="store-honeycomb-quote-accept"),
     path("store/honeycomb/quotes/<uuid:token>/upload-links/", store_views.QuoteUploadLinkView.as_view(),
          name="store-honeycomb-quote-upload-links"),
 ] + router.urls

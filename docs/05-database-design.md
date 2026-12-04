@@ -141,9 +141,16 @@ A size must fit the A1: printed shorter side at most 254 mm, longer side at most
 | price_accepted_at | timestamptz | |
 | slice_profiles | jsonb | The slicer profile versions of the exact slice |
 | failure_reason | text | For staff and logs only; the customer sees a generic message |
-| prepare_started_at, expires_at | timestamptz | `expires_at` = created + `HONEYCOMB_QUOTE_KEEP_HOURS` (env, default 48) |
+| prepare_started_at, price_started_at, expires_at | timestamptz | `price_started_at` marks the current price request (a step that finishes after a newer one, or after expiry, drops its files); `expires_at` = created + `HONEYCOMB_QUOTE_KEEP_HOURS` (env, default 48) |
+| is_test | bool | A staff test slice of a frame (reference portrait); never served on customer endpoints |
 
 **Preparing:** the task `apps.honeycomb.tasks.prepare_photo` runs on the `honeycomb` queue. It refuses a file that is not an image or is over 40 MP, runs `engine.prepare` (rembg, `u2net_human_seg`) and stores `checked/prepared.png`. A passing error is retried once. A quote still `preparing` 20 minutes after the worker began, or never begun after 6 hours, is `failed` on the next read, with an Owner alert.
+
+**Exact price (#247):** asking for the price (`ready` or `priced`) fixes the frame, a snapshot of its spec and the cleaned settings, with the estimate, and drops any earlier price and its files. The status becomes `pricing`. Then two steps run:
+- `build_quote` (honeycomb queue) stores every part in `checked/parts.zip` (`stl_zip_key`);
+- `slice_quote_parts` (slicer queue) slices each part on its own plate with `profiles.resolve("honeycomb", frame)`. The joiner is sliced once and counted twice. It stores each sliced file under `checked/sliced/` and sets `final_*`, `slice_profiles` and `priced`.
+
+`price_accepted_at` is set at once when the final price is at most 10 % above the estimate. A failure, or no price 2 hours after the request, puts the quote back to `ready` (`failure_reason` starts with `[price]`), with an Owner alert. The customer can then try again with the same photo.
 
 **Purge:** `purge_honeycomb_quotes` runs nightly at 04:20 IST (also a management command). A quote never ordered loses every file made from the photo once it has expired, and is set `expired`. Ordered quotes are left alone, because their files belong to the unit. A storage failure keeps the keys, is alerted, and is retried the next night.
 

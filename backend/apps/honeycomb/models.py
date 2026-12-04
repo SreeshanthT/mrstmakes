@@ -107,6 +107,8 @@ class HoneycombQuote(TimeStamped):
     slice_profiles = models.JSONField(default=dict, blank=True)
     failure_reason = models.CharField(max_length=500, blank=True)  # for staff and logs only
     prepare_started_at = models.DateTimeField(null=True, blank=True)  # the worker began (not just queued)
+    price_started_at = models.DateTimeField(null=True, blank=True)  # a final price was asked for (#247)
+    is_test = models.BooleanField(default=False)  # a staff test slice of a frame: never served to customers
     expires_at = models.DateTimeField()
 
     class Meta:
