@@ -448,7 +448,8 @@ def read_quote(token) -> dict:
 
     quote = refresh_quote(token)
     S = HoneycombQuote.Status
-    show = quote.status in (S.READY, S.PRICING, S.PRICED) and quote.prepared_key
+    # an ordered quote keeps its files until it is paid (the unit takes them over then): a reload can resume it
+    show = quote.status in (S.READY, S.PRICING, S.PRICED, S.ORDERED) and quote.prepared_key
     message = ""
     if quote.status == S.FAILED:
         message = OUR_FAULT_MESSAGE if quote.failure_reason.startswith("[ours]") else FAILED_MESSAGE
@@ -983,6 +984,9 @@ def create_units(*, actor, order_item, retries=5) -> list:
             else:
                 raise DomainError("unit_code_unavailable", "Could not issue a honeycomb unit code, please retry")
             if quote is not None:
+                # a code issued again after a rolled-back confirm may have left that attempt's copies: never mix
+                # another customer's files into this unit's folder
+                storage.delete_folder(f"honeycomb/{unit.unit_code}")
                 if not quote.photo_key or not quote.prepared_key:
                     raise DomainError("quote_photo_missing",
                                       f"The photo of honeycomb quote {quote.token} is gone; ask the customer again",

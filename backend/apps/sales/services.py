@@ -370,9 +370,10 @@ def cancel_order(*, actor, order_id) -> SalesOrder:
         raise DomainError("units_in_production", "A honeycomb piece of this order is printing or printed",
                           {"units": len(printing)})
     for unit in honeycomb:
+        before = unit.status
         unit.status = HU.CANCELLED
         unit.save(update_fields=["status", "updated_at"])
-        audit.log(actor, "update", "honeycomb_honeycombunit", unit.pk, {"status": "built"},
+        audit.log(actor, "update", "honeycomb_honeycombunit", unit.pk, {"status": before},
                   {"status": "cancelled", "reason": "order cancelled"})
     lock_order_lots(order)
     for item in order.items.all():
@@ -593,8 +594,12 @@ def _keep_quote_photo(order) -> str:
     from apps.fulfilment.models import LithophaneUnit
     from apps.store.models import LithophaneQuote
 
+    from apps.honeycomb.models import HoneycombUnit
+
     held = list(LithophaneUnit.objects.filter(order_item__order=order, photo_deleted_at__isnull=True)
                 .exclude(photo_key="").values_list("unit_code", flat=True))
+    held += list(HoneycombUnit.objects.filter(order_item__order=order, photo_deleted_at__isnull=True)
+                 .exclude(photo_key="").values_list("unit_code", flat=True))
     if held:  # units were made (a hand confirm): their photos follow the cancelled order's retention
         return (f"its photo is held by {', '.join(held)} and is deleted at the next photo purge, as for any "
                 "cancelled order; download it now if you will remake the order")

@@ -214,6 +214,30 @@ describe('honeycomb page', () => {
     expect(calls.filter((c) => c.path === '/store/honeycomb/estimate/').length).toBe(before + 1)
   })
 
+  it('a reload comes back to the quote: its frame, settings and price, and the order waiting to be paid', async () => {
+    window.sessionStorage.setItem('msm.store.honeycomb', TOKEN)
+    const priced = quote({
+      status: 'ordered', prepared_url: '/media/prepared.png', frame: { id: 5, name: 'Medium', shape: 'circle' },
+      settings: { ...ENGINE.defaults, detail: 2 }, est_price: '2100.00', final_price: '2199.00',
+    })
+    mockApi(routes(polls([priced])))
+    render(<App />)
+    expect(await screen.findByLabelText('Preview of your honeycomb wall art')).toBeInTheDocument()
+    expect(screen.getByRole('slider', { name: 'Detail' })).toHaveValue('2')
+    expect(screen.getByRole('slider', { name: 'Detail' })).toBeDisabled() // ordered: the piece is fixed
+    expect(screen.getByText('₹2,199', { selector: 'strong' })).toBeInTheDocument()
+    expect(screen.getByRole('form', { name: 'Checkout' })).toBeInTheDocument()
+  })
+
+  it('a saved quote that is gone starts afresh, quietly', async () => {
+    window.sessionStorage.setItem('msm.store.honeycomb', TOKEN)
+    mockApi(routes(polls([quote({ status: 'ordered', prepared_url: null })])))
+    render(<App />)
+    expect(await screen.findByText('Choose a portrait')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(savedHoneycombQuote()).toBeNull()
+  })
+
   it('an equal-sided frame offers no orientation', async () => {
     mockApi(routes(polls([quote(), READY])))
     const user = await design()

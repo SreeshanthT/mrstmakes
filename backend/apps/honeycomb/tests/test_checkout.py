@@ -188,3 +188,41 @@ class OnlineCheckoutTests(CheckoutFixture):
         unit = HoneycombUnit.objects.get(order_item__order=order)
         self.assertEqual(unit.status, "built")
         self.assertEqual(len(unit.sliced_keys), 3)
+
+
+@mock.patch("apps.store.tasks.send_order_received.delay")
+class PaidAfterCancelTests(CheckoutFixture):
+    def test_a_cancelled_unpaid_order_paid_after_all_takes_its_quote_back(self, _received):
+        from apps.sales import services as sales
+
+        order = SalesOrder.objects.get(order_no=self.order().data["order_no"])
+        Setting.objects.update_or_create(key="store_offline_unpaid_days", defaults={"value": "7"})
+        SalesOrder.objects.filter(pk=order.pk).update(placed_at=timezone.now() - datetime.timedelta(days=8))
+        store.cancel_unpaid_store_orders()
+        self.quote.refresh_from_db()
+        self.assertEqual(self.quote.status, "expired")
+        self.assertEqual(sales._keep_quote_photo(SalesOrder.objects.get(pk=order.pk)),
+                         "its photo is kept until you decide")
+        self.quote.refresh_from_db()
+        self.assertEqual(self.quote.status, "ordered")  # back from the purge
+
+    def test_a_unit_holding_the_photo_is_named(self, _received):
+        from apps.sales import services as sales
+
+        order = SalesOrder.objects.get(order_no=self.order().data["order_no"])
+        with mock.patch("apps.store.tasks.send_order_confirmation.delay"), \
+                self.captureOnCommitCallbacks(execute=True):
+            sales.record_manual_payment(actor=make_user(), order_id=order.pk, method="cash")
+        unit = HoneycombUnit.objects.get()
+        self.assertIn(unit.unit_code, sales._keep_quote_photo(SalesOrder.objects.get(pk=order.pk)))
+
+    def test_a_reused_unit_folder_holds_only_this_units_files(self, _received):
+        storage.put_bytes("honeycomb/HC-0001/photo.png", b"left by a rolled-back attempt")
+        from apps.sales import services as sales
+
+        order = SalesOrder.objects.get(order_no=self.order().data["order_no"])
+        with mock.patch("apps.store.tasks.send_order_confirmation.delay"), \
+                self.captureOnCommitCallbacks(execute=True):
+            sales.record_manual_payment(actor=make_user(), order_id=order.pk, method="cash")
+        self.assertEqual(HoneycombUnit.objects.get().unit_code, "HC-0001")
+        self.assertFalse(storage.exists("honeycomb/HC-0001/photo.png"))
