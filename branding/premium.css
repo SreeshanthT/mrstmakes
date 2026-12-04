@@ -1,0 +1,24 @@
+/* Mr. ST Makes: the premium UI layer, used by the admin panel and the store after colors.css.
+   Still black and white: warm neutral surfaces, soft lines, subtle depth; status colours only in
+   badges and alerts. See brand-guide.md "Premium UI". */
+:root {
+  --paper: #ffffff;        /* cards, inputs */
+  --canvas: #f7f6f3;       /* app background: warm, not grey */
+  --wall: #f1efea;         /* raised neutral: the honeycomb wall, tinted table heads */
+  --line-soft: #e7e4de;    /* card and input borders */
+  --ink: #111111;          /* titles, primary buttons, active items */
+  --grey: #6b6964;         /* secondary text (5.1:1 on canvas) */
+  --grey-2: #8f8b84;       /* group titles on ink (5.5:1 on #111) */
+
+  --shadow-1: 0 1px 2px rgba(17, 17, 17, 0.04), 0 1px 1px rgba(17, 17, 17, 0.03);
+  --shadow-2: 0 8px 24px rgba(17, 17, 17, 0.08), 0 2px 6px rgba(17, 17, 17, 0.05);
+  --radius-10: 10px;
+  --radius-14: 14px;
+  --radius-20: 20px;
+  --ring: 0 0 0 3px #ffffff, 0 0 0 5px #8a8780;
+
+  --ok: #1b6e3a;   --ok-bg: #e8f3ec;
+  --warn: #8a5a00; --warn-bg: #fbf1dc;
+  --bad: #b00020;  --bad-bg: #fbe9ec;
+  --info: #2f4a6b; --info-bg: #e9eef5;
+}
