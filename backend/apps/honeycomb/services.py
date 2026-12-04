@@ -1077,3 +1077,186 @@ def seal_client_preview(quote) -> None:
         else:
             quote.client_preview_key = ""
     quote.save(update_fields=["client_preview_key", "updated_at"])
+
+
+# ---- staff: units (docs/06 "/honeycomb/units/"; #250) -----------------------------------------------------------
+
+UNIT_STEPS = {"built": {"printing"}, "printing": {"done", "built"}}  # cancelled comes only from the order
+UNIT_LINK_SECONDS = 300
+
+
+def unit_files(unit) -> dict:
+    """5-minute links to the unit's files (never the keys); null where a file is missing or deleted."""
+    from apps.core import storage
+
+    link = lambda key: storage.download_url(key, UNIT_LINK_SECONDS) if key else None  # noqa: E731
+    return {"photo": link(unit.photo_key), "prepared": link(unit.prepared_key),
+            "client_preview": link(unit.client_preview_key), "final_preview": link(unit.final_preview_key),
+            "zip": link(unit.stl_zip_key),
+            "sliced": [{"part": name, "url": link(key)} for name, key in sorted((unit.sliced_keys or {}).items())]}
+
+
+def _locked_unit(unit_id):
+    """Lock the unit's order, then the unit: always order before unit, as cancel_order does, so they cannot
+    deadlock. The unit's order_item.order is the locked row."""
+    from apps.sales import services as sales
+
+    from .models import HoneycombUnit
+
+    order_id = HoneycombUnit.objects.filter(pk=unit_id).values_list("order_item__order_id", flat=True).first()
+    if order_id is None:
+        raise NotFound("Honeycomb unit not found.")
+    order = sales._lock_order(order_id)
+    unit = HoneycombUnit.objects.select_for_update(of=("self",)).select_related("order_item").get(pk=unit_id)
+    unit.order_item.order = order
+    return unit
+
+
+@transaction.atomic
+def set_unit_status(*, actor, unit_id, status: str):
+    """Move a unit along: built -> printing -> done (printing -> built undoes a mistake). Done may make the order
+    ready (sales.refresh_order_status)."""
+    from apps.sales import services as sales
+
+    unit = _locked_unit(unit_id)
+    if status not in UNIT_STEPS.get(unit.status, set()):
+        raise DomainError("wrong_status", f"A {unit.status} unit cannot become {status}",
+                          {"status": unit.status, "to": status})
+    before = unit.status
+    unit.status = status
+    unit.save(update_fields=["status", "updated_at"])
+    audit.log(actor, "update", "honeycomb_honeycombunit", unit.pk, {"status": before}, {"status": status})
+    if status == "done":
+        sales.refresh_order_status(unit.order_item.order, actor)  # locked with the unit
+    return unit
+
+
+def start_rebuild(*, actor, unit_id):
+    """Queue a fresh build of the unit's print files from its own prepared image (the honeycomb worker)."""
+    from . import tasks
+
+    with transaction.atomic():
+        unit = _locked_unit(unit_id)
+        if unit.status not in ("awaiting_build", "built"):
+            raise DomainError("wrong_status", f"A {unit.status} unit is not rebuilt", {"status": unit.status})
+        if unit.photo_deleted_at:
+            raise DomainError("photo_deleted", "This unit's photo is no longer kept; it cannot be rebuilt",
+                              {"unit": unit.unit_code})
+        if not unit.prepared_key or not unit.frame_spec:
+            raise DomainError("no_prepared_image", "This unit has no prepared image or frame to build from",
+                              {"unit": unit.unit_code})
+        audit.log(actor, "update", "honeycomb_honeycombunit", unit.pk, None, {"rebuild": "queued"})
+        transaction.on_commit(lambda: tasks.build_unit.delay(unit.pk))
+    return unit
+
+
+def run_build_unit(unit_id) -> str:
+    """Build the parts zip, the print preview and the stats for a unit (honeycomb worker). Each build writes into
+    its own folder, so the unit's current files are untouched until the new ones are saved on it; then the old zip,
+    preview and sliced files go (after commit). A failure or a skip deletes the new files and keeps the unit as it
+    was; a failure says why in build_stats."""
+    import io
+    import logging
+
+    from django.utils import timezone
+    from PIL import Image
+
+    from apps.core import storage
+
+    from .models import HoneycombUnit
+
+    unit = HoneycombUnit.objects.filter(pk=unit_id).first()
+    if unit is None or unit.photo_deleted_at or not unit.prepared_key:
+        return "skipped"
+    folder = f"honeycomb/{unit.unit_code}/build-{timezone.now():%Y%m%d%H%M%S%f}"
+    written = []
+    try:
+        with Image.open(io.BytesIO(storage.read_bytes(unit.prepared_key))) as prepared:
+            parts, preview, stats = engine.build_parts(prepared.copy(), unit.settings, unit.frame_spec,
+                                                       unit.unit_code)
+        zip_key = storage.put_bytes(f"{folder}/{unit.unit_code}.zip",
+                                    engine.package(parts, preview, stats, unit.frame_spec), "application/zip")
+        written.append(zip_key)
+        buf = io.BytesIO()
+        preview.save(buf, "PNG")
+        written.append(storage.put_bytes(f"{folder}/final-preview.png", buf.getvalue(), "image/png"))
+        preview_key = written[-1]
+    except Exception as exc:  # noqa: BLE001 - recorded on the unit and told to the Owner
+        reason = f"{type(exc).__name__}: {exc}"[:500]
+        _drop(written)
+        with transaction.atomic():
+            locked = _locked_unit(unit_id)
+            locked.build_stats = {**(locked.build_stats or {}), "error": reason}
+            locked.save(update_fields=["build_stats", "updated_at"])
+        logging.getLogger("apps.core.alerts").error("Owner alert: honeycomb unit %s could not be built: %s",
+                                                    unit.unit_code, reason)
+        return "failed"
+    with transaction.atomic():
+        locked = _locked_unit(unit_id)
+        if locked.status not in ("awaiting_build", "built") or locked.photo_deleted_at:
+            transaction.on_commit(lambda: _drop(written))
+            return "skipped"  # printing, cancelled or purged meanwhile: leave it be
+        old = [k for k in (locked.stl_zip_key, locked.final_preview_key, *(locked.sliced_keys or {}).values())
+               if k and k not in written]
+        storage.delete_after_commit(*old)
+        locked.stl_zip_key, locked.final_preview_key = zip_key, preview_key
+        locked.build_stats = {k: v for k, v in stats.items() if k != "settings"}
+        locked.sliced_keys, locked.slice_profiles, locked.status = {}, {}, "built"
+        locked.save(update_fields=["stl_zip_key", "final_preview_key", "build_stats", "sliced_keys",
+                                   "slice_profiles", "status", "updated_at"])
+    return "built"
+
+
+def _drop(keys):
+    """Delete files a build wrote but no unit uses; a storage error is logged, never raised."""
+    import logging
+
+    from apps.core import storage
+
+    for key in keys:
+        try:
+            storage.delete(key)
+        except Exception:  # noqa: BLE001 - a leftover file is cleaned by the photo purge (whole folder)
+            logging.getLogger(__name__).warning("could not delete %s", key, exc_info=True)
+
+
+def purge_unit_photos(now=None) -> dict:
+    """Nightly: a unit's photo and every file made from it (prepared image, previews, print files) are deleted
+    once its order's time is up, by the lithophane rule (fulfilment.photo_clock and the return window):
+    cancelled orders at once. Each unit has its own transaction; a storage failure is alerted and retried."""
+    import logging
+
+    from django.utils import timezone
+
+    from apps.core import storage
+    from apps.fulfilment.services import _photo_due, _retention_window
+
+    from .models import HoneycombUnit
+
+    now = now or timezone.now()
+    window = _retention_window()
+    candidates = (HoneycombUnit.objects.filter(photo_deleted_at__isnull=True)
+                  .select_related("order_item__order").prefetch_related("order_item__order__shipments__events")
+                  .order_by("id"))
+    purged, failed = 0, []
+    for unit in candidates:
+        if not _photo_due(unit, now, window):
+            continue
+        try:
+            with transaction.atomic():
+                locked = _locked_unit(unit.pk)
+                if locked.photo_deleted_at or not _photo_due(locked, now, window):  # checked again under the lock
+                    continue
+                storage.delete_folder(f"honeycomb/{locked.unit_code}")
+                for field in ("photo_key", "prepared_key", "client_preview_key", "final_preview_key", "stl_zip_key"):
+                    setattr(locked, field, "")
+                locked.sliced_keys, locked.photo_deleted_at = {}, now
+                locked.save()
+                audit.log(None, "delete", "honeycomb_unit_files", locked.pk, None, {"unit_code": locked.unit_code})
+                purged += 1
+        except Exception as exc:  # noqa: BLE001 - one unit's storage trouble must not stop the others
+            failed.append(f"{unit.unit_code}: {type(exc).__name__}: {exc}")
+    if failed:
+        logging.getLogger("apps.core.alerts").error(
+            "Owner alert: %d honeycomb unit photo(s) could not be deleted: %s", len(failed), "; ".join(failed))
+    return {"purged": purged, "failed": len(failed)}

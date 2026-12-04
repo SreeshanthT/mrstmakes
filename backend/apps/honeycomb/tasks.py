@@ -26,3 +26,15 @@ def build_quote(quote_id: int, started: str) -> str:
 def slice_quote_parts(quote_id: int, started: str) -> str:
     """Slice the parts and fix the final price (slicer queue: the slicer binary)."""
     return services.run_slice_parts(quote_id, started)
+
+
+@shared_task
+def build_unit(unit_id: int) -> str:
+    """Build (again) a unit's print files from its own prepared image (honeycomb queue)."""
+    return services.run_build_unit(unit_id)
+
+
+@shared_task
+def purge_honeycomb_photos() -> dict:
+    """Nightly: delete honeycomb units' photos and the files made from them once their time is up."""
+    return services.purge_unit_photos()

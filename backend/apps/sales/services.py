@@ -269,10 +269,12 @@ def lock_order_lots(order) -> list[int]:
 
 
 def _item_done(item) -> bool:
-    """Batch item: fully reserved. Unit item (lithophane): every unit passed QC."""
+    """Batch item: fully reserved. Unit item: every unit done (lithophane: passed QC; honeycomb: printed)."""
     if item.product.tracking_level == Product.Tracking.BATCH:
         reserved = sum(item.reservations.filter(status=StockReservation.Status.ACTIVE).values_list("qty", flat=True))
         return reserved >= item.qty
+    if item.product.category == Product.Category.HONEYCOMB:
+        return item.honeycomb_units.filter(status="done").count() >= item.qty
     from apps.fulfilment.models import LithophaneUnit
 
     return item.lithophane_units.filter(status=LithophaneUnit.Status.QC_DONE).count() >= item.qty

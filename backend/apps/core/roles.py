@@ -26,11 +26,12 @@ DEFAULT_ROLES = {
         "fulfilment.view_lithophaneunit", "fulfilment.reject_lithophane",
         "production.view_slicerprofile", "production.add_slicerprofile", "production.change_slicerprofile",
         "honeycomb.view_framesize", "honeycomb.add_framesize", "honeycomb.change_framesize",
+        "honeycomb.view_honeycombunit", "honeycomb.change_honeycombunit",
     ),
     PACKING: (
         "catalog.view_product", "sales.view_salesorder", "sales.ship_salesorder",
         "fulfilment.view_shipment", "fulfilment.mark_return_shipment", "fulfilment.restock_shipment",
-        "inventory.view_stocklot", "honeycomb.view_framesize",
+        "inventory.view_stocklot", "honeycomb.view_framesize", "honeycomb.view_honeycombunit",
     ),
     SUPPORT: (
         "catalog.view_product", "sales.view_channel", "sales.view_salesorder", "sales.add_salesorder",
