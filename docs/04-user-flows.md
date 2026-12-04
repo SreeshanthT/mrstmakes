@@ -65,6 +65,18 @@ flowchart LR
 - A ready-made design works the same way, without the photo upload.
 - A quote that never becomes a paid order is deleted with its photo and sliced file when it expires (7 days). Photos of paid orders follow the lithophane retention rule (deleted after the return window, docs/05).
 
+## Web honeycomb order (P2.10)
+
+The store page `/honeycomb`:
+1. The customer ticks consent and chooses a portrait. Turnstile runs, then the photo is sent straight to storage and submitted.
+2. The honeycomb worker cuts the person out. The page polls until the prepared photo is there.
+3. The customer picks a shape, size and orientation and adjusts detail, brightness, contrast and zoom. Dragging the picture moves the face. The live preview draws the same cells the print will have (`store/src/honeycomb/cells.ts`, kept equal to the engine by a parity test).
+4. An instant price follows each change (debounced).
+5. "Get the final price" builds and slices the real parts (a minute or two). A price more than 10 % above the estimate needs the customer's yes. Any change afterwards asks for a new final price.
+6. Checkout comes with #249. Until then the page says ordering opens soon and keeps the quote in the tab.
+
+A photo that cannot be prepared, or a price that cannot be worked out, shows a plain message, and the customer can try again.
+
 ## Staff: batch to shipment
 
 A batch is one product's production run toward a target quantity. Staff plan it, assign printers to it, and every print on those printers becomes a **print run** of the batch, with its own times, filament, cost and part counts. Each run is QC'd; when enough good parts exist, the batch is closed and the complete products become stock. Picking, packing and shipping then run against that stock.
