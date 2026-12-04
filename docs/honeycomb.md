@@ -13,7 +13,7 @@ A portrait turned into a black honeycomb lattice that hangs on a white wall. It 
 3. The honeycomb worker cuts the person out (`prepare_photo`, rembg). The store polls `GET .../quotes/{token}/` until `ready`, then downloads the prepared image and draws the live preview.
 4. The estimate (#246), the exact price (#247) and the order (#249) follow.
 
-Quotes never ordered are deleted with their files after `HONEYCOMB_QUOTE_KEEP_HOURS` (48). docs/05 "honeycomb_quote" has the details.
+Quotes never ordered lose their files and are set `expired` after `HONEYCOMB_QUOTE_KEEP_HOURS` (48). The row stays for the record. docs/05 "honeycomb_quote" has the details.
 
 ## Engine
 

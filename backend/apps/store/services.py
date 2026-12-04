@@ -288,27 +288,41 @@ def submit_quote(token):
                               {"status": state})
         if not storage.exists(quote.photo_key):
             raise DomainError("photo_missing", "The photo has not arrived; upload it again (ask for new links)", {})
-        _check_size(quote.photo_key, MAX_PHOTO_BYTES, "photo")
+        # The upload links still work for a while: what is checked is exactly what is copied to keys the
+        # customer cannot write to (no size from an earlier HEAD), so a later upload can never swap the photo
+        # the slicer reads, nor slip a huge file past the limit.
+        photo = _checked_bytes(quote.photo_key, MAX_PHOTO_BYTES, "photo")
         has_preview = storage.exists(quote.preview_key)
-        if has_preview:
-            _check_size(quote.preview_key, MAX_PREVIEW_BYTES, "preview")
-        # The upload links still work for a while: copy what was checked to keys the customer cannot write
-        # to, so a later upload can never swap the photo the slicer reads.
-        quote.photo_key = _seal(quote.photo_key)
-        quote.preview_key = _seal(quote.preview_key) if has_preview else ""
+        preview = _checked_bytes(quote.preview_key, MAX_PREVIEW_BYTES, "preview") if has_preview else None
+        quote.photo_key = _seal(quote.photo_key, photo)
+        quote.preview_key = _seal(quote.preview_key, preview) if has_preview else ""
         quote.status = LithophaneQuote.Status.SLICING
         quote.save(update_fields=["photo_key", "preview_key", "status", "updated_at"])
         transaction.on_commit(lambda: tasks.slice_quote.delay(quote.pk))
     return quote
 
 
-def _seal(key) -> str:
-    """Copy an uploaded file under `checked/` (no upload link ever points there) and delete the original."""
+def _checked_bytes(key, limit, field) -> bytes:
+    """The uploaded file, read once and capped at `limit` + 1 bytes: 400 file_empty / file_too_large."""
+    from apps.core import storage
+
+    data = storage.read_head(key, limit + 1)
+    if not data:
+        raise DomainError("file_empty", f"The {field} is empty; upload it again", {field: ["Empty file."]},
+                          status_code=400)
+    if len(data) > limit:
+        raise DomainError("file_too_large", f"The {field} is larger than {limit // (1024 * 1024)} MB",
+                          {field: [f"At most {limit // (1024 * 1024)} MB."]}, status_code=400)
+    return data
+
+
+def _seal(key, data) -> str:
+    """Store the checked bytes under `checked/` (no upload link ever points there) and delete the original."""
     from apps.core import storage
 
     folder, name = key.rsplit("/", 1)
     sealed = f"{folder}/checked/{name}"
-    storage.put_bytes(sealed, storage.read_bytes(key), _content_type(name))
+    storage.put_bytes(sealed, data, _content_type(name))
     storage.delete(key)
     return sealed
 
@@ -336,18 +350,6 @@ def new_upload_links(token) -> dict:
     return {"token": quote.token,
             "photo_upload_url": storage.upload_url(quote.photo_key, _content_type(quote.photo_key)),
             "preview_upload_url": storage.upload_url(quote.preview_key, _content_type(quote.preview_key))}
-
-
-def _check_size(key, limit, field) -> None:
-    from apps.core import storage
-
-    stored = storage.size(key)
-    if stored == 0:
-        raise DomainError("file_empty", f"The {field} is empty; upload it again", {field: ["Empty file."]},
-                          status_code=400)
-    if stored > limit:
-        raise DomainError("file_too_large", f"The {field} is larger than {limit // (1024 * 1024)} MB",
-                          {field: [f"At most {limit // (1024 * 1024)} MB."]}, status_code=400)
 
 
 # ---- the exact slice (docs/04 "Web lithophane order") ------------------------------------------------------

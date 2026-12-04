@@ -157,7 +157,72 @@ class LifecycleTests(QuoteFixture):
             data = self.poll(quote).data
         self.assertEqual(data["status"], "failed")
         quote.refresh_from_db()
-        self.assertEqual(quote.failure_reason, "The honeycomb worker never started this quote.")
+        self.assertEqual(quote.failure_reason, "[ours] The honeycomb worker never started this quote.")
+
+    def test_a_late_upload_to_the_old_link_cannot_swap_the_sealed_photo(self):
+        quote = self.uploaded()
+        upload_key = quote.photo_key
+        with mock.patch("apps.honeycomb.tasks.prepare_photo.delay"):
+            self.submit(quote)
+        quote.refresh_from_db()
+        sealed = storage.read_bytes(quote.photo_key)
+        storage.put_bytes(upload_key, b"something else", "image/jpeg")  # the link still works for a while
+        self.assertEqual(storage.read_bytes(quote.photo_key), sealed)
+        self.assertNotEqual(quote.photo_key, upload_key)
+
+    def test_the_size_is_taken_from_what_is_read_not_an_earlier_head(self):
+        quote = self.uploaded()
+        with mock.patch.object(services, "MAX_PHOTO_BYTES", 100),                 mock.patch.object(storage, "size", return_value=10):  # a HEAD that lied (swap in between)
+            res = self.submit(quote)
+        self.assertEqual(res.data["error"]["code"], "file_too_large")
+
+    def test_too_many_pixels_or_another_format_fail_without_decoding(self):
+        for name, data in (("pixels", jpeg()), ("tiff", self.tiff())):
+            with self.subTest(name), mock.patch.object(services, "MAX_PHOTO_PIXELS",
+                                                       100 if name == "pixels" else services.MAX_PHOTO_PIXELS):
+                quote = self.uploaded(data)
+                self.submit(quote)
+                quote.refresh_from_db()
+                self.assertEqual(quote.status, "failed")
+                self.assertEqual(self.poll(quote).data["message"], services.FAILED_MESSAGE)
+        self.assertEqual(self.prepare.call_count, 0)
+
+    @staticmethod
+    def tiff():
+        buf = io.BytesIO()
+        synthetic_photo().save(buf, "TIFF")
+        return buf.getvalue()
+
+    def test_a_worker_that_died_fails_with_a_message_that_does_not_blame_the_photo(self):
+        quote = self.uploaded()
+        with mock.patch("apps.honeycomb.tasks.prepare_photo.delay"):
+            self.submit(quote)
+        HoneycombQuote.objects.filter(pk=quote.pk).update(
+            prepare_started_at=timezone.now() - datetime.timedelta(minutes=21))
+        with self.assertLogs("apps.core.alerts", logging.ERROR), self.captureOnCommitCallbacks(execute=True):
+            data = self.poll(quote).data
+        self.assertEqual((data["status"], data["message"]), ("failed", services.OUR_FAULT_MESSAGE))
+
+    def test_a_quote_past_its_time_expires_on_read_without_an_alert(self):
+        quote = self.uploaded()
+        self.submit(quote)
+        HoneycombQuote.objects.filter(pk=quote.pk).update(expires_at=timezone.now() - datetime.timedelta(hours=1))
+        data = self.poll(quote).data
+        self.assertEqual((data["status"], data["prepared_url"]), ("expired", None))
+
+    def test_a_prepare_that_finishes_after_the_quote_changed_drops_its_file(self):
+        quote = self.uploaded()
+
+        def fail_meanwhile(photo, **kwargs):
+            HoneycombQuote.objects.filter(pk=quote.pk).update(status="failed")
+            return fake_prepare(photo)
+
+        self.prepare.side_effect = fail_meanwhile
+        with self.captureOnCommitCallbacks(execute=True):
+            self.submit(quote)
+        quote.refresh_from_db()
+        self.assertEqual((quote.status, quote.prepared_key), ("failed", ""))
+        self.assertFalse(storage.exists(f"store/honeycomb/{quote.token}/checked/prepared.png"))
 
     def test_unknown_tokens_are_404(self):
         self.assertEqual(self.client.get(f"{BASE}quotes/00000000-0000-4000-8000-000000000000/").status_code, 404)
@@ -166,9 +231,13 @@ class LifecycleTests(QuoteFixture):
         from rest_framework.throttling import ScopedRateThrottle
 
         with mock.patch.object(ScopedRateThrottle, "THROTTLE_RATES",
-                               {**ScopedRateThrottle.THROTTLE_RATES, "store_quote": "2/hour"}):
+                               {**ScopedRateThrottle.THROTTLE_RATES, "store_quote": "2/hour",
+                                "store_quote_submit": "1/hour"}):
             codes = [self.create().status_code for _ in range(3)]
+            quote = HoneycombQuote.objects.first()
+            links = [self.client.post(f"{BASE}quotes/{quote.token}/upload-links/").status_code for _ in range(2)]
         self.assertEqual(codes, [201, 201, 429])
+        self.assertEqual(links, [200, 429])
 
 
 class PurgeTests(QuoteFixture):
@@ -187,18 +256,28 @@ class PurgeTests(QuoteFixture):
             self.expire(q)
         ready.refresh_from_db()
         ordered.refresh_from_db()
+        ready_files = [ready.photo_key, ready.prepared_key]
+        self.assertTrue(all(ready_files) and all(storage.exists(k) for k in ready_files))
         result = services.purge_quotes()
         self.assertEqual(result, {"purged": 2, "failed": 0})
         for q in (ready, never_submitted):
             q.refresh_from_db()
             self.assertEqual((q.status, q.photo_key, q.prepared_key), ("expired", "", ""))
         self.assertFalse(storage.exists(f"store/honeycomb/{never_submitted.token}/photo.jpg"))
-        self.assertFalse(any(storage.exists(k) for k in (ready.photo_key, ready.prepared_key) if k))
+        self.assertFalse(any(storage.exists(k) for k in ready_files))
         ordered.refresh_from_db()
         self.assertTrue(storage.exists(ordered.prepared_key))
         fresh.refresh_from_db()
         self.assertEqual(fresh.status, "awaiting_upload")
         self.assertEqual(services.purge_quotes(), {"purged": 0, "failed": 0})  # safe to run again
+
+    def test_a_prepared_image_whose_key_was_never_saved_is_purged_too(self):
+        quote = self.uploaded()
+        orphan = f"store/honeycomb/{quote.token}/checked/prepared.png"
+        storage.put_bytes(orphan, b"png", "image/png")  # a worker died after writing it
+        self.expire(quote)
+        services.purge_quotes()
+        self.assertFalse(storage.exists(orphan))
 
     def test_a_storage_failure_keeps_the_keys_and_alerts(self):
         quote = self.uploaded()

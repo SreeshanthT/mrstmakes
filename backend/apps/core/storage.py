@@ -92,6 +92,13 @@ class LocalStorage:
         except (FileNotFoundError, IsADirectoryError):
             raise _not_found(key)
 
+    def read_head(self, key, limit) -> bytes:
+        try:
+            with self._path(key).open("rb") as fh:
+                return fh.read(limit)
+        except (FileNotFoundError, IsADirectoryError):
+            raise _not_found(key)
+
     def exists(self, key) -> bool:
         return self._path(key).is_file()
 
@@ -156,6 +163,20 @@ class S3Storage:
                 raise _not_found(key)
             raise
 
+    def read_head(self, key, limit) -> bytes:
+        from botocore.exceptions import ClientError
+
+        try:
+            body = self.client.get_object(Bucket=self.bucket, Key=validate_key(key))["Body"]
+        except ClientError as exc:
+            if self._missing(exc):
+                raise _not_found(key)
+            raise
+        try:
+            return body.read(limit)  # streamed: the rest is never downloaded
+        finally:
+            body.close()
+
     def exists(self, key) -> bool:
         from botocore.exceptions import ClientError
 
@@ -211,6 +232,13 @@ def put_bytes(key, data: bytes, content_type="application/octet-stream") -> str:
 def read_bytes(key) -> bytes:
     """Raises DomainError file_not_found (404) on either backend when nothing is stored under the key."""
     return get_storage().read_bytes(key)
+
+
+def read_head(key, limit: int) -> bytes:
+    """At most `limit` bytes from the start of the file, without downloading the rest. A customer's upload link
+    stays valid for a while, so size it by what was read, never by an earlier HEAD: read `limit + 1` and refuse
+    more than `limit`."""
+    return get_storage().read_head(key, limit)
 
 
 def exists(key) -> bool:
