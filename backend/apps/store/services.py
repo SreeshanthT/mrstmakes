@@ -27,8 +27,14 @@ def verify_turnstile(token, ip: str | None) -> None:
     token = token if isinstance(token, str) else ""
     if not token or len(token) > 2048:
         raise _failed()
-    if token == FAKE_TOKEN and settings.TURNSTILE_ALLOW_FAKE and not settings.TURNSTILE_SECRET:
-        return
+    if token == FAKE_TOKEN:
+        if settings.TURNSTILE_ALLOW_FAKE and not settings.TURNSTILE_SECRET:
+            return
+        # the store sends it when it was built without VITE_TURNSTILE_SITEKEY: refuse, never ask Cloudflare,
+        # and say why, or every quote and order fails with nothing in the log
+        log.error("Turnstile: refused the development token; the store was built without VITE_TURNSTILE_SITEKEY "
+                  "(or this API needs TURNSTILE_ALLOW_FAKE and no TURNSTILE_SECRET for local use)")
+        raise _failed()
     if not settings.TURNSTILE_SECRET:
         log.error("Turnstile is not configured (TURNSTILE_SECRET); store requests are refused")
         raise _failed()
