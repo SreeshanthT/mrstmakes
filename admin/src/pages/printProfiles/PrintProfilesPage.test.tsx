@@ -38,7 +38,7 @@ const FIELDS: ProfileFields = {
 }
 const DEFAULTS: ProfileDefaults = {
   slicer_machine_profile: 1, lithophane_process_profile: 2, lithophane_filament_profile: 3,
-  honeycomb_process_profile: null, honeycomb_filament_profile: null,
+  honeycomb_process_profile: null, honeycomb_filament_profile: null, honeycomb_white_filament_profile: null,
 }
 
 function routes(me: object, extra = {}) {

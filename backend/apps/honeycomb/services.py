@@ -16,8 +16,9 @@ from .models import FrameSize
 
 SIZE_FIELDS = ("name", "shape", "art_width_mm", "art_height_mm", "frame_width_mm", "allow_portrait",
                "allow_landscape", "addon_name", "addon_price", "product", "process_profile", "filament_profile",
+               "white_filament_profile",
                "active", "sort_order")
-FKS = ("product", "process_profile", "filament_profile")
+FKS = ("product", "process_profile", "filament_profile", "white_filament_profile")
 
 
 def _invalid(errors: dict) -> DomainError:
@@ -82,7 +83,8 @@ def _check(size: FrameSize, *, check_product: bool, check_profiles: bool = True)
         if product is None or product.deleted_at is not None or not (
                 product.category == Product.Category.HONEYCOMB and product.tracking_level == Product.Tracking.UNIT):
             errors["product"] = ["Choose a unit-tracked honeycomb product."]
-    for field, kind in (("process_profile", "process"), ("filament_profile", "filament")) if check_profiles else ():
+    for field, kind in (("process_profile", "process"), ("filament_profile", "filament"),
+                        ("white_filament_profile", "filament")) if check_profiles else ():
         pk = getattr(size, f"{field}_id")
         # under a lock, so a profile made inactive at the same moment cannot be chosen (edit_profile locks it)
         profile = SlicerProfile.objects.select_for_update().filter(pk=pk).first() if pk else None
@@ -126,14 +128,15 @@ def update_size(*, actor, size_id, **changes) -> FrameSize:
         raise NotFound("Frame size not found.")
     before = snapshot(size)
     product_before = size.product_id
-    profiles_before = (size.process_profile_id, size.filament_profile_id)
+    profiles_before = (size.process_profile_id, size.filament_profile_id, size.white_filament_profile_id)
     for field, value in changes.items():
         if field in SIZE_FIELDS:
             setattr(size, field, value)
     # the product and the profiles are checked when they are chosen, so a size can still be made inactive if
     # one of them changed since
     _check(size, check_product=size.product_id != product_before,
-           check_profiles=(size.process_profile_id, size.filament_profile_id) != profiles_before)
+           check_profiles=(size.process_profile_id, size.filament_profile_id,
+                           size.white_filament_profile_id) != profiles_before)
     _save(size)
     after = snapshot(size)
     changed = [k for k in after if after[k] != before[k]]
@@ -195,15 +198,32 @@ def _build_options(fingerprint: str) -> dict:
         frames.append({"id": size.pk, "name": size.name, "shape": size.shape, "addon_name": size.addon_name,
                        "addon_price": str(size.addon_price),
                        "from_price": _money(from_price(size, fingerprint=fingerprint)),
+                       "line_from_price": _money(from_price(size, fingerprint=fingerprint, style="line"))
+                       if _white_ready(size) else None,
                        "orientations": orientations(size)})
     return {
         "frames": frames,
         "engine": {"detail_cell": {str(k): v for k, v in engine.DETAIL_CELL.items()}, "defaults": engine.DEFAULTS,
                    "limits": {k: list(v) for k, v in engine.LIMITS.items()}, "min_wall": engine.MIN_WALL,
                    "bg_wall": engine.BG_WALL, "gamma": engine.GAMMA, "dark_exp": engine.DARK_EXP,
-                   "lattice_t": engine.LATTICE_T, "frame_t": engine.FRAME_T},
+                   "lattice_t": engine.LATTICE_T, "frame_t": engine.FRAME_T,
+                   # line art (#309, drawn in the browser by #310)
+                   "styles": list(engine.STYLES), "line_step": engine.LINE_STEP, "line_grow": engine.LINE_GROW,
+                   "line_min_area": engine.LINE_MIN_AREA, "line_t": engine.LINE_T},
         "eta_days": _turnaround_days(), "currency": "INR",
     }
+
+
+def _white_ready(size: FrameSize) -> bool:
+    """Line art needs a white filament for this frame (its own or the default): without one, no line-art price is
+    offered, since every price request would fail after the build."""
+    from apps.production.profiles import resolve
+
+    try:
+        resolve("honeycomb", size, colour="white")
+    except DomainError:
+        return False
+    return True
 
 
 def _money(value) -> str | None:
@@ -555,11 +575,70 @@ def grams_minutes(*, lattice_mm2: Decimal, frame_mm2: Decimal, wall_mm: Decimal)
             max(1, int(minutes.to_integral_value(rounding=ROUND_HALF_UP))))
 
 
-def checked_estimate(size: FrameSize, orient: str, *, lattice_mm2: Decimal, wall_mm: Decimal) -> dict:
-    """Grams, minutes and price from the browser's cell stats, which must be possible for this frame
-    (400 bad_estimate). The frame area is the server's own: it does not depend on the photo."""
+LINE_REF_BLACK_SHARE = Decimal("0.20")  # strokes of the reference portrait, share of the art (0.21 to 0.27 measured)
+
+
+def _ams(plates: int = 1) -> tuple[Decimal, int]:
+    """The AMS allowance of a two-colour piece: (purged grams, extra minutes), per plate (a two-panel piece prints
+    each panel on its own plate, with its own colour changes)."""
+    from decimal import ROUND_HALF_UP
+
+    minutes = (_setting("honeycomb_ams_minutes") * plates).to_integral_value(rounding=ROUND_HALF_UP)
+    return _setting("honeycomb_ams_purge_g") * plates, int(minutes)
+
+
+def _mesh_stats(size: FrameSize, orient: str, mesh) -> dict:
+    """The line-art mesh does not depend on the photo: its wall area and edges inside the art, from the frame and
+    the mesh size only (numpy, so the API computes it), cached per version of the frame."""
+    from django.core.cache import cache
+
+    # the slider's step: a client's 3.5000001 is 3.5, so the cache holds one entry per real mesh size
+    d = round(engine.clean_settings({"mesh": mesh})["mesh"] * 20) / 20
+    key = f"honeycomb:mesh:{size.pk}:{orient}:{d}:{size.updated_at.timestamp() if size.updated_at else 0}"
+    stats = cache.get(key)
+    if stats is None:
+        spec = size.spec(orient)
+        stats = engine.cell_stats(engine.mesh_cells(spec, d), spec)
+        cache.set(key, stats, 24 * 3600)
+    return stats
+
+
+def line_estimate(size: FrameSize, orient: str, *, black_mm2: Decimal, mesh) -> dict:
+    """Grams and minutes of a line-art piece (docs/honeycomb.md "Line art"): the printed area is the white mesh
+    plus the black strokes less their overlap (the mesh's share of the strokes), through LATTICE_T, so the
+    fitted formula of the honeycomb lattice applies; then the AMS allowance. 400 bad_estimate unless the strokes
+    fit the art."""
+    spec = size.spec(orient)
+    art = Decimal(str(engine._area(spec["art_poly"])))
+    if not (Decimal(0) <= black_mm2 <= art):
+        raise DomainError("bad_estimate", "These figures do not fit this frame; reload the page and try again",
+                          {"black_mm2": [f"Not possible for {size.name}."]}, status_code=400)
+    stats = _mesh_stats(size, orient, mesh)
+    mesh_mm2 = Decimal(str(stats["lattice_mm2"]))
+    printed = mesh_mm2 + black_mm2 * (1 - mesh_mm2 / art)
+    frame_mm2 = Decimal(str(engine._area(spec["outer_poly"]))) - art
+    grams, minutes = grams_minutes(lattice_mm2=printed, frame_mm2=frame_mm2, wall_mm=Decimal(str(stats["wall_mm"])))
+    purge, extra = _ams(spec["panels"])
+    return {"grams": (grams + purge).quantize(Decimal("0.01")), "minutes": minutes + extra}
+
+
+def checked_estimate(size: FrameSize, orient: str, *, lattice_mm2: Decimal | None = None,
+                     wall_mm: Decimal | None = None, style: str = "honeycomb", black_mm2: Decimal | None = None,
+                     mesh=None) -> dict:
+    """Grams, minutes and price from the browser's figures, which must be possible for this frame
+    (400 bad_estimate). Honeycomb: its cell stats; line art (#309): the strokes' area (the mesh is the server's
+    own). The frame area is the server's own: it does not depend on the photo."""
     from apps.sales.services import quote_price
 
+    if style == "line":
+        est = line_estimate(size, orient, black_mm2=black_mm2 if black_mm2 is not None else Decimal(-1), mesh=mesh)
+        least = line_estimate(size, orient, black_mm2=Decimal(0), mesh=mesh)  # no strokes at all
+        grams, minutes = max(est["grams"], least["grams"]), max(est["minutes"], least["minutes"])
+        price = quote_price(grams=grams, minutes=minutes, extras=size.addon_price)["suggested_price"]
+        return {"grams": grams, "minutes": minutes, "price": price}
+    if lattice_mm2 is None or wall_mm is None:
+        raise DomainError("bad_estimate", "These figures do not fit this frame; reload the page and try again",
+                          {"lattice_mm2": ["Required."]}, status_code=400)
     spec = size.spec(orient)
     art = Decimal(str(engine._area(spec["art_poly"])))
     outline = Decimal(str(engine._perimeter(spec["outer_poly"])))
@@ -599,11 +678,13 @@ def floor(size: FrameSize, orient: str, frame_mm2: Decimal) -> dict:
     return {"grams": grams, "minutes": minutes}
 
 
-def estimate_price(*, frame_id, orient, lattice_mm2: Decimal, wall_mm: Decimal) -> dict:
+def estimate_price(*, frame_id, orient, lattice_mm2: Decimal | None = None, wall_mm: Decimal | None = None,
+                   style: str = "honeycomb", black_mm2: Decimal | None = None, mesh=None) -> dict:
     from apps.store.services import _turnaround_days
 
     size = offered_frame(frame_id, orient)
-    estimate = checked_estimate(size, orient, lattice_mm2=lattice_mm2, wall_mm=wall_mm)
+    estimate = checked_estimate(size, orient, lattice_mm2=lattice_mm2, wall_mm=wall_mm, style=style,
+                                black_mm2=black_mm2, mesh=mesh)
     return {"price": estimate["price"], "eta_days": _turnaround_days(), "currency": "INR"}
 
 
@@ -616,7 +697,7 @@ def _reference_stats(size: FrameSize, orient: str) -> dict:
     return engine.cell_stats(cells, spec)
 
 
-def from_price(size: FrameSize, fingerprint: str | None = None) -> Decimal | None:
+def from_price(size: FrameSize, fingerprint: str | None = None, style: str = "honeycomb") -> Decimal | None:
     """The price of the reference portrait at the default settings, the lowest over the frame's orientations:
     "from ₹X". Cached per version of the frame and of the store's price inputs; None while the store cannot price
     (no pricing printer or Website channel, a bad setting) or anything else goes wrong for this one frame."""
@@ -627,13 +708,18 @@ def from_price(size: FrameSize, fingerprint: str | None = None) -> Decimal | Non
     from apps.store.services import _fingerprint
 
     fingerprint = fingerprint or _fingerprint()
-    key = f"honeycomb:from:{size.pk}:{size.updated_at.timestamp() if size.updated_at else 0}:{fingerprint}"
+    key = f"honeycomb:from:{style}:{size.pk}:{size.updated_at.timestamp() if size.updated_at else 0}:{fingerprint}"
     cached = cache.get(key)
     if cached is not None:
         return cached or None
     try:
         prices = []
         for orient in size.orientations():
+            if style == "line":  # the reference portrait's stroke share: the API has no OpenCV to draw them
+                art = Decimal(str(engine._area(size.spec(orient)["art_poly"])))
+                prices.append(checked_estimate(size, orient, style="line", black_mm2=LINE_REF_BLACK_SHARE * art,
+                                               mesh=engine.DEFAULTS["mesh"])["price"])
+                continue
             stats = _reference_stats(size, orient)
             prices.append(checked_estimate(size, orient, lattice_mm2=Decimal(str(stats["lattice_mm2"])),
                                            wall_mm=Decimal(str(stats["wall_mm"])))["price"])
@@ -665,13 +751,8 @@ def _customer_quote(token, *, lock=False):
     return quote
 
 
-def _priced_styles(settings: dict) -> dict:
-    """The styles the price knows. Line art (#308) builds in the engine, but its two-colour price and white filament
-    come in #309: until then every piece is priced and built as the single-colour honeycomb."""
-    return {**settings, "style": "honeycomb"}
-
-
-def _start_pricing(quote, size: FrameSize, raw_settings: dict, *, lattice_mm2: Decimal, wall_mm: Decimal) -> None:
+def _start_pricing(quote, size: FrameSize, raw_settings: dict, *, lattice_mm2: Decimal | None,
+                   wall_mm: Decimal | None, black_mm2: Decimal | None = None) -> None:
     """Fix the piece (frame, spec snapshot, cleaned settings, estimate), drop any earlier price and its files, and
     queue the build. The caller holds the quote's lock."""
     from django.utils import timezone
@@ -681,11 +762,12 @@ def _start_pricing(quote, size: FrameSize, raw_settings: dict, *, lattice_mm2: D
     from . import tasks
     from .models import HoneycombQuote
 
-    settings = _priced_styles(engine.clean_settings({**(raw_settings or {}), "frame": size.pk}))
+    settings = engine.clean_settings({**(raw_settings or {}), "frame": size.pk})
     orient = settings["orient"]
     if orient not in size.orientations():
         raise NotFound("This frame is not offered in that orientation.")
-    estimate = checked_estimate(size, orient, lattice_mm2=lattice_mm2, wall_mm=wall_mm)
+    estimate = checked_estimate(size, orient, lattice_mm2=lattice_mm2, wall_mm=wall_mm, style=settings["style"],
+                                black_mm2=black_mm2, mesh=settings["mesh"])
     storage.delete_after_commit(quote.stl_zip_key, *(quote.sliced_keys or {}).values())
     quote.frame, quote.frame_spec, quote.settings = size, size.spec(orient), settings
     quote.est_grams, quote.est_minutes, quote.est_price = estimate["grams"], estimate["minutes"], estimate["price"]
@@ -698,7 +780,8 @@ def _start_pricing(quote, size: FrameSize, raw_settings: dict, *, lattice_mm2: D
     transaction.on_commit(lambda: tasks.build_quote.delay(quote.pk, started.isoformat()))
 
 
-def request_price(token, *, frame_id, settings: dict, lattice_mm2: Decimal, wall_mm: Decimal) -> tuple:
+def request_price(token, *, frame_id, settings: dict, lattice_mm2: Decimal | None = None,
+                  wall_mm: Decimal | None = None, black_mm2: Decimal | None = None) -> tuple:
     """The customer asks for the final price of the piece as set up. Allowed while `ready` or `priced` (a new
     price after the settings changed); 409 wrong_status otherwise. Returns (quote, link to PUT the preview)."""
     from apps.core import storage
@@ -715,7 +798,7 @@ def request_price(token, *, frame_id, settings: dict, lattice_mm2: Decimal, wall
         size = FrameSize.objects.filter(pk=frame_id, active=True).first()
         if size is None or problem(size):
             raise NotFound("This frame is not offered.")
-        _start_pricing(quote, size, settings, lattice_mm2=lattice_mm2, wall_mm=wall_mm)
+        _start_pricing(quote, size, settings, lattice_mm2=lattice_mm2, wall_mm=wall_mm, black_mm2=black_mm2)
     return quote, storage.upload_url(quote.client_preview_key, "image/png")
 
 
@@ -820,11 +903,15 @@ def run_slice_parts(quote_id, started: str) -> str:
         written = []
         try:
             profiles = resolve("honeycomb", size)
+            white, plates = None, 0  # line art (#309): the white parts on the white filament, the rest on the black
             minutes, grams, sliced = 0, Decimal("0"), {}
             with zipfile.ZipFile(io.BytesIO(storage.read_bytes(quote.stl_zip_key))) as archive:
                 names = sorted(n for n in archive.namelist() if n.endswith(".stl"))
                 for name in names:
-                    part = slice_stl(archive.read(name), profiles=profiles)
+                    if name.endswith("_white.stl"):
+                        plates += 1  # one white part per panel, each panel on its own plate
+                        white = white or resolve("honeycomb", size, colour="white")
+                    part = slice_stl(archive.read(name), profiles=white if name.endswith("_white.stl") else profiles)
                     copies = 2 if name.endswith("_joiner_x2.stl") else 1
                     minutes += part.minutes * copies
                     grams += Decimal(str(part.grams)) * copies
@@ -833,9 +920,15 @@ def run_slice_parts(quote_id, started: str) -> str:
                     sliced[name] = key
             if not names:
                 raise ValueError("The parts file holds no STL.")
+            used = version_ids(profiles)
+            if white is not None:  # two colours: the AMS purges and changes filament in the front layers
+                purge, extra = _ams(plates)
+                grams += purge
+                minutes += extra
+                used["filament_white"] = white["filament"].pk
             price = quote_price(grams=grams, minutes=minutes, extras=size.addon_price)["suggested_price"]
             result = {"final_grams": grams.quantize(Decimal("0.01")), "final_minutes": minutes, "final_price": price,
-                      "sliced_keys": sliced, "slice_profiles": version_ids(profiles)}
+                      "sliced_keys": sliced, "slice_profiles": used}
             break
         except Exception as exc:  # noqa: BLE001 - every failure ends on the quote
             _delete_quiet(*written)
@@ -1313,7 +1406,7 @@ def _clean_design_settings(raw) -> dict:
     """The engine settings a design is built with; the frame and orientation are the design's own fields."""
     if raw is not None and not isinstance(raw, dict):
         raise _invalid({"settings": ["Must be an object."]})
-    cleaned = _priced_styles(engine.clean_settings(raw or {}))
+    cleaned = engine.clean_settings(raw or {})
     cleaned.pop("frame", None)
     cleaned.pop("orient", None)
     return cleaned
@@ -1587,11 +1680,17 @@ def price_design(design, *, clear_overrides=False) -> list:
                 quote.prepared_key = written
                 quote.save(update_fields=["prepared_key", "updated_at"])
                 spec = frame.spec(design.orient)
-                with Image.open(io.BytesIO(prepared)) as image:
-                    stats = engine.cell_stats(engine.make_cells(image.copy(), engine.clean_settings(settings), spec),
-                                              spec)
-                _start_pricing(quote, frame, settings, lattice_mm2=Decimal(str(stats["lattice_mm2"])),
-                               wall_mm=Decimal(str(stats["wall_mm"])))
+                if engine.clean_settings(settings)["style"] == "line":
+                    # an estimate only (the sliced price is the design's): the API has no OpenCV for the strokes
+                    art = Decimal(str(engine._area(spec["art_poly"])))
+                    _start_pricing(quote, frame, settings, lattice_mm2=None, wall_mm=None,
+                                   black_mm2=LINE_REF_BLACK_SHARE * art)
+                else:
+                    with Image.open(io.BytesIO(prepared)) as image:
+                        stats = engine.cell_stats(engine.make_cells(image.copy(), engine.clean_settings(settings),
+                                                                    spec), spec)
+                    _start_pricing(quote, frame, settings, lattice_mm2=Decimal(str(stats["lattice_mm2"])),
+                                   wall_mm=Decimal(str(stats["wall_mm"])))
             row.quote, row.failure_reason = quote, ""
             if old is not None:
                 drop(old)

@@ -10,7 +10,7 @@ import { SHAPES } from './shapes'
 
 const TEXT_FIELDS = [
   'name', 'shape', 'art_width_mm', 'art_height_mm', 'frame_width_mm', 'addon_name', 'addon_price', 'product',
-  'sort_order', 'process_profile', 'filament_profile',
+  'sort_order', 'process_profile', 'filament_profile', 'white_filament_profile',
 ] as const
 type Name = (typeof TEXT_FIELDS)[number]
 type Flag = 'allow_portrait' | 'allow_landscape' | 'active'
@@ -30,6 +30,7 @@ function initial(s?: FrameSize): Values {
     sort_order: String(s?.sort_order ?? 0),
     process_profile: s?.process_profile ? String(s.process_profile) : '',
     filament_profile: s?.filament_profile ? String(s.filament_profile) : '',
+    white_filament_profile: s?.white_filament_profile ? String(s.white_filament_profile) : '',
     allow_portrait: s?.allow_portrait ?? true,
     allow_landscape: s?.allow_landscape ?? true,
     active: s?.active ?? true,
@@ -95,10 +96,11 @@ export default function FrameSizeForm({
     const before = initial(size)
     // a new size sends a profile only when one is chosen: none means the honeycomb default
     const keys = (Object.keys(tidy) as (keyof Values)[]).filter((k) =>
-      size ? tidy[k] !== before[k] : !(k === 'process_profile' || k === 'filament_profile') || tidy[k] !== '',
+      size ? tidy[k] !== before[k]
+        : !(k === 'process_profile' || k === 'filament_profile' || k === 'white_filament_profile') || tidy[k] !== '',
     )
     const asId = (v: string) => (v === '' ? null : Number(v))
-    const ids: (keyof Values)[] = ['product', 'process_profile', 'filament_profile']
+    const ids: (keyof Values)[] = ['product', 'process_profile', 'filament_profile', 'white_filament_profile']
     const body = Object.fromEntries(keys.map((k) => [k, ids.includes(k) ? asId(tidy[k] as string) : tidy[k]]))
     try {
       if (size) {
@@ -165,15 +167,12 @@ export default function FrameSizeForm({
             </select>
           </Field>
           {profiles &&
-            (['process', 'filament'] as const).map((kind) => {
-              const name = `${kind}_profile` as const
+            ([['process', 'process_profile', 'Process profile', 'Print profiles; empty uses the honeycomb default'],
+              ['filament', 'filament_profile', 'Filament profile', 'Print profiles; empty uses the honeycomb default'],
+              ['filament', 'white_filament_profile', 'White filament (line art)',
+                'The white part of two-colour line art; empty uses the honeycomb white default']] as const).map(([kind, name, label, hint]) => {
               return (
-                <Field
-                  key={name}
-                  label={kind === 'process' ? 'Process profile' : 'Filament profile'}
-                  errors={errors(name)}
-                  hint="Print profiles; empty uses the honeycomb default"
-                >
+                <Field key={name} label={label} errors={errors(name)} hint={hint}>
                   <select value={values[name]} onChange={set(name)}>
                     <option value="">Honeycomb default</option>
                     {profiles
