@@ -58,7 +58,11 @@ function OwnPrice({ row, designId, canChange, onSaved }: {
 }
 
 /** Name, description and orientation, saved together. A new orientation prices the design again. */
-function DetailsForm({ design, onSaved }: { design: HoneycombDesign; onSaved: (d: HoneycombDesign) => void }) {
+function DetailsForm({ design, hasOwnPrices, onSaved }: {
+  design: HoneycombDesign
+  hasOwnPrices: boolean
+  onSaved: (d: HoneycombDesign) => void
+}) {
   const [values, setValues] = useState({ name: design.name, description: design.description, orient: design.orient })
   const [error, setError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
@@ -67,8 +71,9 @@ function DetailsForm({ design, onSaved }: { design: HoneycombDesign; onSaved: (d
 
   async function submit(event: FormEvent) {
     event.preventDefault()
-    if (values.orient !== design.orient && design.published
-      && !window.confirm('A new orientation takes the design off sale until it is priced again. Go on?')) return
+    if (values.orient !== design.orient && (design.published || hasOwnPrices)
+      && !window.confirm('A new orientation prices the design again in every frame: it goes off sale until then, '
+        + 'and your own prices are cleared. Go on?')) return
     setBusy(true)
     setError(null)
     try {
@@ -143,6 +148,7 @@ export default function HoneycombDesignPage() {
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return
         setLoadError(err)
+        timer = setTimeout(load, DESIGN_POLL_MS * 2) // a passing hiccup: keep following
       }
     }
     void load()
@@ -152,6 +158,8 @@ export default function HoneycombDesignPage() {
     }
   }, [id, version])
 
+  const reload = () => setVersion((n) => n + 1)
+
   async function run(label: string, action: () => Promise<void>, done: string) {
     setBusy(label)
     setError(null)
@@ -159,7 +167,7 @@ export default function HoneycombDesignPage() {
     try {
       await action()
       setMessage(done)
-      setVersion((n) => n + 1)
+      reload()
     } catch (err) {
       setError(err)
     } finally {
@@ -168,7 +176,7 @@ export default function HoneycombDesignPage() {
   }
 
   if (!design) {
-    return loadError ? <ErrorBanner message={formErrorMessage(loadError)} onRetry={() => setVersion((n) => n + 1)} /> : <Loading />
+    return loadError ? <ErrorBanner message={formErrorMessage(loadError)} onRetry={reload} /> : <Loading />
   }
 
   const patch = (body: Partial<HoneycombDesign>) =>
@@ -189,6 +197,7 @@ export default function HoneycombDesignPage() {
     setPicker((n) => n + 1)
   }
 
+  const hasOwnPrices = prices.some((r) => r.price_override !== null)
   const working = design.status === 'preparing' || prices.some((r) => r.status === 'pricing')
   const columns: Column<HoneycombDesignPrice>[] = [
     {
@@ -204,7 +213,10 @@ export default function HoneycombDesignPage() {
       key: 'own', header: 'Own price',
       render: (r) => (
         <OwnPrice key={`${r.frame.id}-${r.price_override ?? ''}`} row={r} designId={design.id} canChange={canChange}
-          onSaved={setPrices} />
+          onSaved={(rows) => {
+            setPrices(rows)
+            reload() // an older read still on its way must not show the old price
+          }} />
       ),
     },
     { key: 'price', header: 'Sells at', align: 'right', render: (r) => (r.price ? formatMoney(r.price) : '—') },
@@ -221,12 +233,21 @@ export default function HoneycombDesignPage() {
         <StatusBadge status={design.status} />
       </PageHeader>
       <ErrorBanner message={error ? formErrorMessage(error) : null} />
+      {loadError !== null && (
+        <p className="notice" role="status">Could not refresh this page just now; trying again… {formErrorMessage(loadError)}</p>
+      )}
       {message && <p className="notice" role="status">{message}</p>}
       {design.status === 'failed' && design.failure_reason && (
         <p className="field-error">Could not finish: {design.failure_reason}</p>
       )}
 
-      {canChange && <DetailsForm key={design.updated_at} design={design} onSaved={setDesign} />}
+      {canChange && (
+        <DetailsForm key={`${design.id}|${design.name}|${design.description}|${design.orient}`} design={design}
+          hasOwnPrices={hasOwnPrices} onSaved={(saved) => {
+            setDesign(saved)
+            reload() // a new orientation is priced again: follow it
+          }} />
+      )}
 
       <section className="panel" aria-label="Artwork">
         <h2>Artwork</h2>
@@ -238,13 +259,17 @@ export default function HoneycombDesignPage() {
         {design.status === 'preparing' && <p role="status">Preparing the artwork… this page updates by itself.</p>}
         {canChange && (
           <div className="form-grid">
-            <Field label="New artwork" hint="A new picture is prepared and priced again; the design leaves the store until then."
+            <Field label="New artwork"
+              hint="A new picture is prepared and priced again: the design leaves the store until then, and own prices are cleared."
               errors={file && !ART_TYPES.includes(file.type) ? ['Choose a JPEG, PNG or WebP image.'] : []}>
               <input key={picker} type="file" accept={ART_TYPES.join(',')} onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
             </Field>
             <div className="form-actions">
               <Button busy={busy === 'art'} disabled={!file || !ART_TYPES.includes(file.type) || busy !== null}
-                onClick={() => void run('art', uploadArt, 'Artwork uploaded. It is prepared, then priced in every frame.')}>
+                onClick={() => {
+                  if (hasOwnPrices && !window.confirm('New artwork clears your own prices. Go on?')) return
+                  void run('art', uploadArt, 'Artwork uploaded. It is prepared, then priced in every frame.')
+                }}>
                 Upload artwork
               </Button>
             </div>
@@ -270,21 +295,26 @@ export default function HoneycombDesignPage() {
       <section className="panel" aria-label="In the store">
         <h2>In the store</h2>
         <label className="checkbox">
-          <input type="checkbox" checked={design.published} disabled={!canChange || busy !== null}
+          <input type="checkbox" checked={design.published} disabled={!canChange || busy !== null || !design.active}
             onChange={(e) => void run('publish', () => patch({ published: e.target.checked }),
               e.target.checked ? 'On sale in the store.' : 'Taken off the store.')} />
           On sale in the store
         </label>
         <label className="checkbox">
-          <input type="checkbox" checked={design.featured} disabled={!canChange || busy !== null || !design.published}
+          <input type="checkbox" checked={design.featured}
+            disabled={!canChange || busy !== null || !design.published || !design.active}
             onChange={(e) => void run('featured', () => patch({ featured: e.target.checked }),
               e.target.checked ? 'Shown on the store home page.' : 'Taken off the home page.')} />
           Show on the store home page (Trending)
         </label>
-        {!design.published && <p className="muted">Put it on sale first to show it on the home page.</p>}
+        {!design.active ? <p className="muted">Inactive: make it active to put it on sale.</p>
+          : !design.published && <p className="muted">Put it on sale first to show it on the home page.</p>}
         <Field label="Position" hint="1 comes first, in the store and on the home page; 0 means no position (after the numbered ones).">
           <input key={design.sort} type="number" min={0} inputMode="numeric" defaultValue={design.sort}
             disabled={!canChange || busy !== null}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') e.currentTarget.blur() // saves, as leaving the box does
+            }}
             onBlur={(e) => {
               const box = e.target
               const next = Number(box.value)

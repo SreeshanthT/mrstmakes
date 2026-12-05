@@ -168,6 +168,54 @@ describe('ready-made honeycomb designs', () => {
     }
   })
 
+  it('a new orientation asks first when own prices exist, then follows the new pricing', async () => {
+    let design = { ...LOTUS }
+    let prices: HoneycombDesignPrice[] = [{ ...SMALL, price_override: '1499.00', price: '1499.00' }]
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const { calls } = mockApi(routes(LOTUS, [], {
+      'GET /honeycomb/designs/4/': () => ({ body: design }),
+      'GET /honeycomb/designs/4/prices/': () => ({ body: prices }),
+      'PATCH /honeycomb/designs/4/': (c: Call) => {
+        design = { ...design, ...(c.body as object) }
+        prices = [{ ...SMALL, status: 'pricing', price_override: null, price: null, suggested_price: null }]
+        return { body: design }
+      },
+    }))
+    try {
+      const { user } = renderApp('/designs/honeycomb/4', { token: 't' })
+      await user.selectOptions(await screen.findByLabelText('Orientation'), 'landscape')
+      await user.click(screen.getByRole('button', { name: 'Save details' }))
+      expect(confirm).toHaveBeenCalledWith(expect.stringContaining('own prices are cleared'))
+      expect(await screen.findByText('Pricing… the table updates by itself.')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Re-price' })).toBeDisabled()
+      expect(calls.find((c) => c.method === 'PATCH')!.body).toMatchObject({ orient: 'landscape' })
+    } finally {
+      confirm.mockRestore()
+    }
+  })
+
+  it('keeps following after a failed refresh, and says so', async () => {
+    let reads = 0
+    mockApi(routes(LOTUS, [], {
+      'GET /honeycomb/designs/4/': () => {
+        reads += 1
+        if (reads === 2) return apiError(502, 'error', 'Bad gateway')
+        return { body: reads >= 3 ? LOTUS : { ...LOTUS, status: 'preparing' } }
+      },
+    }))
+    renderApp('/designs/honeycomb/4', { token: 't' })
+    expect(await screen.findByText(/Could not refresh this page just now/, {}, { timeout: 8000 })).toBeInTheDocument()
+    await waitFor(() => expect(reads).toBeGreaterThanOrEqual(3), { timeout: 12000 })
+    await waitFor(() => expect(screen.queryByText(/Could not refresh/)).not.toBeInTheDocument())
+  }, 20000)
+
+  it('keeps an inactive design off sale', async () => {
+    mockApi(routes({ ...LOTUS, active: false }, [SMALL]))
+    renderApp('/designs/honeycomb/4', { token: 't' })
+    expect(await screen.findByRole('checkbox', { name: 'On sale in the store' })).toBeDisabled()
+    expect(screen.getByText('Inactive: make it active to put it on sale.')).toBeInTheDocument()
+  })
+
   it('shows a view-only user no edit controls', async () => {
     mockApi({ ...routes(LOTUS, [SMALL]), 'GET /me/': { body: HONEY_VIEWER } })
     renderApp('/designs/honeycomb/4', { token: 't' })
