@@ -112,6 +112,9 @@ class HoneycombQuote(TimeStamped):
     # a staff pricing quote of a ready-made design at one frame (is_test too): never served, purged or expired
     design = models.ForeignKey("HoneycombDesign", null=True, blank=True, on_delete=models.SET_NULL,
                                related_name="pricing_quotes")
+    # a customer's quote of a ready-made design: checkout refuses it once the design is off sale in that frame
+    sold_design = models.ForeignKey("HoneycombDesign", null=True, blank=True, on_delete=models.SET_NULL,
+                                    related_name="customer_quotes")
     expires_at = models.DateTimeField()
 
     class Meta:

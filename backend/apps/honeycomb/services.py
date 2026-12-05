@@ -1383,7 +1383,7 @@ def update_design(*, actor, design_id, **changes):
         design.published = design.featured = False  # its prices are being worked out again
     design.save()
     if reprice and design.status == design.Status.READY:
-        price_design(design)
+        price_design(design, clear_overrides=True)
     after = _design_snapshot(design)
     changed = [k for k in after if before[k] != after[k]]
     if changed:
@@ -1486,7 +1486,20 @@ def run_prepare_design(design_id, request: int) -> str:
             return "failed"
         design.prepared_key, design.status = key, S.READY
         design.save(update_fields=["prepared_key", "status", "updated_at"])
-        price_design(design)
+    # priced in its own transaction: the design is ready whatever happens to the prices
+    with transaction.atomic():
+        design = HoneycombDesign.objects.select_for_update().get(pk=design_id)
+        if design.status != S.READY or design.prepare_request != request:
+            return "skipped"
+        try:
+            with transaction.atomic():
+                price_design(design, clear_overrides=True)
+        except Exception as exc:  # noqa: BLE001 - say why on the design instead of leaving it half done
+            logging.getLogger(__name__).exception("Honeycomb design %s could not be priced", design_id)
+            design.status = S.FAILED
+            design.failure_reason = f"Prepared, but pricing could not start: {type(exc).__name__}: {exc}"[:500]
+            design.save(update_fields=["status", "failure_reason", "updated_at"])
+            return "failed"
     return "ready"
 
 
@@ -1515,10 +1528,13 @@ def refresh_design(design):
     return design
 
 
-def price_design(design) -> list:
+def price_design(design, *, clear_overrides=False) -> list:
     """Price a prepared design at every frame that offers its orientation, through the customer chain (build, then
-    slice) on a staff quote per frame. A frame priced before gets a fresh quote; the old one and its files go.
-    The caller holds the design's lock (or has just made it ready under one)."""
+    slice) on a staff quote per frame. A frame priced before gets a fresh quote; the old one and its files go (a
+    frame whose new quote cannot start keeps the old one, and says why). A frame not offered now loses its old
+    quote, so it can never sell files of older art, orientation or settings when it is offered again. With
+    `clear_overrides` (new art, orientation or settings) the Owner's prices go too: they were set for other files.
+    The caller holds the design's lock."""
     import datetime
     import io
     import logging
@@ -1530,17 +1546,29 @@ def price_design(design) -> list:
 
     from .models import HoneycombDesignPrice, HoneycombQuote
 
+    def drop(quote):
+        folder = _quote_folder(quote)
+        transaction.on_commit(lambda: storage.delete_folder(folder))
+        quote.delete()
+
     prepared = storage.read_bytes(design.prepared_key)
     settings = {**(design.settings or {}), "orient": design.orient}
-    rows = []
-    for frame in FrameSize.objects.filter(active=True).order_by("sort_order", "id"):
-        if not _offered(design, frame):
-            continue
-        row, _ = HoneycombDesignPrice.objects.select_for_update().get_or_create(design=design, frame=frame)
+    offered = [f for f in FrameSize.objects.filter(active=True).order_by("sort_order", "id") if _offered(design, f)]
+    for row in HoneycombDesignPrice.objects.select_for_update().filter(design=design).exclude(
+            frame__in=offered).select_related("quote"):
         old = row.quote
+        row.quote, row.failure_reason = None, "Not offered in this orientation when the design was last priced."
+        if clear_overrides:
+            row.price_override = None
+        row.save(update_fields=["quote", "failure_reason", "price_override", "updated_at"])
         if old is not None:
-            folder = _quote_folder(old)
-            transaction.on_commit(lambda f=folder: storage.delete_folder(f))
+            drop(old)
+    rows = []
+    for frame in offered:
+        row, _ = HoneycombDesignPrice.objects.select_for_update().get_or_create(design=design, frame=frame)
+        if clear_overrides:
+            row.price_override = None
+        old = row.quote
         now = timezone.now()
         quote, written = None, None
         try:
@@ -1558,15 +1586,21 @@ def price_design(design) -> list:
                 _start_pricing(quote, frame, settings, lattice_mm2=Decimal(str(stats["lattice_mm2"])),
                                wall_mm=Decimal(str(stats["wall_mm"])))
             row.quote, row.failure_reason = quote, ""
+            if old is not None:
+                drop(old)
         except Exception as exc:  # noqa: BLE001 - one frame that cannot be priced must not stop the others
             if written:
                 _delete_quiet(written)
             reason = getattr(exc, "detail", None) or f"{type(exc).__name__}: {exc}"
             logging.getLogger(__name__).warning("Honeycomb design %s at frame %s: %s", design.pk, frame.pk, reason)
-            row.quote, row.failure_reason = None, str(reason)[:500]
-        row.save(update_fields=["quote", "failure_reason", "updated_at"])
-        if old is not None:
-            old.delete()
+            if clear_overrides and old is not None:
+                # new art, orientation or settings: the old files are not this design any more
+                row.quote = None
+                drop(old)
+                old = None
+            # a re-price that cannot start keeps the old price, and says why
+            row.failure_reason = f"Could not price again: {reason}"[:500] if old is not None else str(reason)[:500]
+        row.save(update_fields=["quote", "failure_reason", "price_override", "updated_at"])
         rows.append(row)
     return rows
 
@@ -1578,8 +1612,12 @@ def reprice_design(*, actor, design_id) -> list:
     if design.status != design.Status.READY:
         raise DomainError("wrong_status", f"This design is {design.status}; it can be priced once it is ready",
                           {"status": design.status})
+    was = {"published": design.published, "featured": design.featured}
+    design.published = design.featured = False  # off sale until the new prices are in; put it back then
+    design.save(update_fields=["published", "featured", "updated_at"])
     rows = price_design(design)
-    audit.log(actor, "update", "honeycomb_design", design.pk, {}, {"prices": "started"})
+    audit.log(actor, "update", "honeycomb_design", design.pk, was,
+              {"prices": "started", "published": False, "featured": False})
     return rows
 
 
@@ -1601,7 +1639,7 @@ def design_prices(design) -> list[dict]:
                     if status == "priced" else None,
                     "zip_url": storage.download_url(row.quote.stl_zip_key, DESIGN_LINK_SECONDS)
                     if row.quote is not None and row.quote.stl_zip_key else None,
-                    "failure_reason": reason})
+                    "failure_reason": reason or row.failure_reason})
     return out
 
 
@@ -1680,11 +1718,18 @@ def create_design_quote(*, design_id, frame_id):
         raise NotFound("This design is not on sale in that frame.")
     row, price = found[0]
     source = row.quote
-    zip_bytes = storage.read_bytes(source.stl_zip_key)
-    with zipfile.ZipFile(io.BytesIO(zip_bytes)) as archive:
-        preview = archive.read("preview.png") if "preview.png" in archive.namelist() else None
-    files = {"art": storage.read_bytes(design.art_key), "prepared": storage.read_bytes(source.prepared_key),
-             "sliced": {name: storage.read_bytes(key) for name, key in (source.sliced_keys or {}).items()}}
+    try:
+        zip_bytes = storage.read_bytes(source.stl_zip_key)
+        with zipfile.ZipFile(io.BytesIO(zip_bytes)) as archive:
+            preview = archive.read("preview.png") if "preview.png" in archive.namelist() else None
+        files = {"art": storage.read_bytes(design.art_key), "prepared": storage.read_bytes(source.prepared_key),
+                 "sliced": {name: storage.read_bytes(key) for name, key in (source.sliced_keys or {}).items()}}
+    except Exception as exc:  # noqa: BLE001 - re-priced or new art at this moment: its files just went
+        import logging
+
+        logging.getLogger(__name__).warning("Design quote for design %s at frame %s: %s", design_id, frame_id, exc)
+        raise DomainError("design_unavailable", "This design is being updated; please try again in a few minutes.",
+                          {"design": design_id}) from exc
     token = uuid.uuid4()
     folder = f"store/honeycomb/{token}/checked"
     written = []
@@ -1709,7 +1754,8 @@ def create_design_quote(*, design_id, frame_id):
         now = timezone.now()
         with transaction.atomic():
             return HoneycombQuote.objects.create(
-                token=token, status=HoneycombQuote.Status.PRICED, photo_key=photo_key, prepared_key=prepared_key,
+                token=token, status=HoneycombQuote.Status.PRICED, sold_design=design, photo_key=photo_key,
+                prepared_key=prepared_key,
                 client_preview_key=preview_key, stl_zip_key=zip_key, sliced_keys=sliced, frame=row.frame,
                 frame_spec=source.frame_spec, settings=source.settings,
                 est_grams=source.final_grams, est_minutes=source.final_minutes, est_price=price,
@@ -1719,3 +1765,13 @@ def create_design_quote(*, design_id, frame_id):
     except Exception:
         _delete_quiet(*written)
         raise
+
+
+def check_design_still_on_sale(quote) -> None:
+    """Checkout: a customer's design quote is ordered only while the design is still on sale in that frame (at any
+    price: the quote's price holds). 409 design_unavailable otherwise, as for lithophane designs."""
+    if quote.sold_design_id is None:
+        return
+    design = _on_sale().filter(pk=quote.sold_design_id).first()
+    if design is None or not any(row.frame_id == quote.frame_id for row, _ in _sellable(design)):
+        raise DomainError("design_unavailable", "This design is no longer on sale.", {"design": quote.sold_design_id})

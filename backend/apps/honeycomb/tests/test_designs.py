@@ -188,6 +188,42 @@ class DesignRuleTests(DesignFixture):
         quote = HoneycombDesignPrice.objects.get(design=design, frame=self.small).quote
         self.assertEqual((quote.settings["orient"], quote.status), ("landscape", "priced"))
 
+    def test_a_frame_not_offered_when_priced_never_sells_older_files(self):
+        design = self.on_sale()
+        HoneycombDesignPrice.objects.filter(design=design, frame=self.small).update(price_override=Decimal("999"))
+        FrameSize.objects.filter(pk=self.large.pk).update(allow_landscape=False)
+        with mock.patch(SLICER, return_value=answer()), self.captureOnCommitCallbacks(execute=True):
+            self.client.patch(f"{DESIGNS}{design.pk}/", {"orient": "landscape"}, format="json")
+        large = HoneycombDesignPrice.objects.get(design=design, frame=self.large)
+        self.assertIsNone(large.quote)
+        self.assertIn("Not offered", large.failure_reason)
+        # the Owner's price was set for the portrait files
+        self.assertIsNone(HoneycombDesignPrice.objects.get(design=design, frame=self.small).price_override)
+        FrameSize.objects.filter(pk=self.large.pk).update(allow_landscape=True)  # offered again, not priced
+        self.client.patch(f"{DESIGNS}{design.pk}/", {"published": True}, format="json")
+        frames = self.client.get(f"{STORE}designs/?kind=honeycomb").data[0]["frames"]
+        self.assertEqual([f["frame"]["name"] for f in frames], ["Small"])
+
+    def test_repricing_takes_it_off_sale_until_the_new_prices_are_in(self):
+        design = self.on_sale()
+        with mock.patch(SLICER, return_value=answer()), self.captureOnCommitCallbacks(execute=True):
+            self.client.post(f"{DESIGNS}{design.pk}/reprice/")
+        design.refresh_from_db()
+        self.assertFalse(design.published)
+
+    def test_a_reprice_that_cannot_start_keeps_the_old_price(self):
+        from apps.core.models import Setting
+
+        design = self.upload_art(self.make())
+        old = HoneycombDesignPrice.objects.get(design=design, frame=self.small).quote
+        Setting.objects.filter(key="store_pricing_printer").delete()
+        self.client.post(f"{DESIGNS}{design.pk}/reprice/")
+        row = HoneycombDesignPrice.objects.get(design=design, frame=self.small)
+        self.assertEqual(row.quote_id, old.pk)
+        small = self.client.get(f"{DESIGNS}{design.pk}/prices/").data[0]
+        self.assertEqual(small["status"], "priced")
+        self.assertIn("Could not price again", small["failure_reason"])
+
     def test_new_art_takes_it_off_sale_until_priced_again(self):
         design = self.on_sale()
         design = self.upload_art(design)
@@ -266,6 +302,31 @@ class DesignStoreTests(DesignFixture):
         self.assertEqual(order.status_code, 201, order.data)
         item = OrderItem.objects.get(honeycomb_quote=quote)
         self.assertEqual(item.product, self.large.product)
+
+    def test_checkout_refuses_a_design_taken_off_sale_meanwhile(self):
+        design = self.on_sale()
+        self.client.force_authenticate(None)
+        res = self.client.post(f"{STORE}honeycomb/quotes/", {"design": design.pk, "frame": self.small.pk,
+                                                            "turnstile_token": "test-pass"}, format="json")
+        quote = HoneycombQuote.objects.get(token=res.data["token"])
+        self.assertEqual(quote.sold_design, design)
+        HoneycombDesign.objects.filter(pk=design.pk).update(published=False, featured=False)
+        from apps.core.models import Setting
+
+        Setting.objects.update_or_create(key="store_payment_mode", defaults={"value": "offline"})
+        body = {"quote": str(quote.token), "name": "Anu Thomas", "phone": "9847012345", "email": "anu@example.com",
+                "photo_consent": True, "turnstile_token": "test-pass",
+                "address": {"line1": "12 MG Road", "line2": "", "city": "Kochi", "state": "Kerala", "pin": "682011"}}
+        res = self.client.post(f"{STORE}orders/", body, format="json")
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "design_unavailable"))
+
+    def test_files_gone_mid_copy_answer_design_unavailable(self):
+        design = self.on_sale()
+        self.client.force_authenticate(None)
+        with mock.patch.object(storage, "read_bytes", side_effect=FileNotFoundError("gone")):
+            res = self.client.post(f"{STORE}honeycomb/quotes/", {"design": design.pk, "frame": self.small.pk,
+                                                                "turnstile_token": "test-pass"}, format="json")
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "design_unavailable"))
 
     def test_not_on_sale_answers_404(self):
         design = self.upload_art(self.make())  # priced, not published
