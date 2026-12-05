@@ -30,11 +30,16 @@ class LineSettingsTests(SimpleTestCase):
         aw, ah = spec["art"]
         g = engine.LINE_STEP
         full = np.ones((int(np.ceil(ah / g)), int(np.ceil(aw / g))), np.uint8)
-        stats = engine.line_stats(full, spec)
+        cells = engine.mesh_cells(spec, 4.5)
+        stats = engine.line_stats(full, cells, spec)
         # every square inside the hexagon counts: the area of the hexagon, to the grid's rounding
         self.assertAlmostEqual(stats["black_mm2"], stats["art_mm2"], delta=stats["art_mm2"] * 0.01)
-        self.assertEqual(engine.line_stats(np.zeros_like(full), spec)["black_mm2"], 0)
+        self.assertEqual(engine.line_stats(np.zeros_like(full), cells, spec)["black_mm2"], 0)
         self.assertGreater(stats["frame_mm2"], 0)
+        # the mesh walls are a part of the art: 0.9 mm walls of 4.5 mm cells, about a third
+        self.assertTrue(0.25 * stats["art_mm2"] < stats["mesh_mm2"] < 0.45 * stats["art_mm2"], stats)
+        finer = engine.line_stats(full, engine.mesh_cells(spec, 3.5), spec)
+        self.assertGreater(finer["mesh_mm2"], stats["mesh_mm2"])  # smaller cells, more walls
 
     def test_the_mesh_covers_the_art_box(self):
         spec = engine.make_spec("rect", 120, 150, 12)
@@ -44,6 +49,14 @@ class LineSettingsTests(SimpleTestCase):
         self.assertLessEqual(min(xs), 0.01)
         self.assertGreaterEqual(max(xs), 120)
         self.assertGreaterEqual(max(ys), 150)
+
+
+class NotPricedYetTests(SimpleTestCase):
+    def test_quotes_and_designs_stay_single_colour_until_the_price_knows_two(self):
+        from apps.honeycomb import services
+
+        self.assertEqual(services._priced_styles(engine.clean_settings({"style": "line"}))["style"], "honeycomb")
+        self.assertEqual(services._clean_design_settings({"style": "line", "mesh": 5})["style"], "honeycomb")
 
 
 class LineArtTests(SimpleTestCase):

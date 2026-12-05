@@ -216,7 +216,7 @@ A second style, `style = "line"`, from the honeycomb app (commit `4136eff`): a b
 
   Files: `<label>_black.stl` and `<label>_white.stl`, per panel for two panels (`..._panel_top_black.stl` and so on), plus the black joiner.
 - **Settings:** `lines` 0.7 (0–1), `weight` 0.1 (0–0.6 mm), `mesh` 4.5 (3.5–6 mm). `zoom` and `pan` are shared; `detail`, `brightness` and `contrast` do nothing in this style.
-- **Estimate inputs:** `line_stats` counts the stroke squares inside the art (`black_mm2`), plus the art and frame areas, on the same grid the browser uses.
+- **Estimate inputs:** `line_stats(mask, cells, spec)`: `black_mm2` (the stroke squares inside the art, on the same grid the browser uses), `mesh_mm2` (the mesh walls of the cells inside the art, the `cell_stats` rule), `art_mm2` and `frame_mm2`.
 - **Printing:** import both STLs of a piece together and answer Yes to "Load as a single object with multiple parts". Black part: black PLA; white part: white PLA. Colour changes happen only in the first ~13 layers; keep the prime tower on. The README in the zip says the same.
 
 ## Print profiles (#243)

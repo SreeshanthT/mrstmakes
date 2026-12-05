@@ -211,11 +211,12 @@ def prepare(photo: Image.Image, max_side: int = 1600, cutout: Image.Image | None
     `cutout` lets tests skip rembg by passing a ready RGBA cut-out.
     """
     import cv2
-    from rembg import remove
 
     photo = ImageOps.exif_transpose(photo).convert("RGB")
     photo.thumbnail((max_side, max_side), Image.LANCZOS)
-    if cutout is None:
+    if cutout is None:  # rembg (and its model) only when the person must be cut out here
+        from rembg import remove
+
         cutout = remove(photo, session=_rembg_session())
     cutout = cutout.convert("RGBA").resize(photo.size)
     arr = np.array(cutout)
@@ -388,10 +389,12 @@ def mask_geometry(mask: np.ndarray, g: float = LINE_STEP):
     return unary_union(polys).buffer(g / 2, join_style=2)
 
 
-def line_stats(mask: np.ndarray, spec: dict) -> dict:
-    """What the line-art estimate needs (docs/honeycomb.md "Line art"), counted on the LINE_STEP grid so the
-    browser gets exactly the same numbers from its own mask: black_mm2, the strokes inside the art (front LINE_T);
-    art_mm2, the art area (the white mesh and backing fill the rest of it); frame_mm2, the frame ring."""
+def line_stats(mask: np.ndarray, cells: list[Cell], spec: dict) -> dict:
+    """What the line-art estimate needs (docs/honeycomb.md "Line art"), so the browser gets exactly the same numbers
+    from its own mask and mesh: black_mm2, the stroke squares (LINE_STEP grid) whose centre is inside the art (front
+    LINE_T, black); mesh_mm2, the mesh walls of the cells whose centre is inside the art (the rule of cell_stats;
+    the white front layer is this minus the strokes over it); art_mm2, the art (the white backing behind it all);
+    frame_mm2, the frame ring."""
     art = spec["art_poly"]
     g = LINE_STEP
     iy, ix = np.nonzero(mask)
@@ -405,9 +408,9 @@ def line_stats(mask: np.ndarray, spec: dict) -> dict:
             continue
         cross = ((y1 > y) != (y2 > y)) & (x < (x2 - x1) * (y - y1) / (y2 - y1) + x1)
         inside ^= cross
-    black = int(inside.sum())
-    return {"black_mm2": round(black * g * g, 1), "art_mm2": round(_area(art), 1),
-            "frame_mm2": round(_area(spec["outer_poly"]) - _area(art), 1)}
+    mesh = sum(HEX_AREA * (c.ro * c.ro - c.ri * c.ri) for c in cells if _inside(art, c.x, c.y))
+    return {"black_mm2": round(int(inside.sum()) * g * g, 1), "mesh_mm2": round(mesh, 1),
+            "art_mm2": round(_area(art), 1), "frame_mm2": round(_area(spec["outer_poly"]) - _area(art), 1)}
 
 
 def _inside(poly, x, y) -> bool:
