@@ -1400,6 +1400,7 @@ def _clean_showcase(changes: dict) -> dict:
     return out
 
 
+@transaction.atomic
 def create_showcase(*, actor, **values):
     from apps.core import audit
 

@@ -26,12 +26,20 @@ interface Values {
 }
 
 /** Add a card, or edit one: words, link, badge, position, active, and its picture. */
-function ShowcaseForm({ item, onSaved, onCancel }: { item?: ShowcaseItem; onSaved: () => void; onCancel: () => void }) {
+function ShowcaseForm({ item, onSaved, onPartlySaved, onCancel }: {
+  item?: ShowcaseItem
+  onSaved: () => void
+  /** the card is saved but its picture is not: the list shows the card, the form stays to try the picture */
+  onPartlySaved: () => void
+  onCancel: () => void
+}) {
   const [values, setValues] = useState<Values>({
     title: item?.title ?? '', text: item?.text ?? '', link: item?.link ?? '', badge: item?.badge ?? 'none',
     sort: String(item?.sort ?? 0), active: item?.active ?? true,
   })
   const [file, setFile] = useState<File | null>(null)
+  // once saved, a retry edits that card: a failed picture upload never makes a second one
+  const [savedId, setSavedId] = useState<number | null>(item?.id ?? null)
   const [error, setError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
   const badFile = !!file && !IMAGE_TYPES.includes(file.type)
@@ -53,10 +61,20 @@ function ShowcaseForm({ item, onSaved, onCancel }: { item?: ShowcaseItem; onSave
     setError(null)
     const body = { ...values, title: values.title.trim(), text: values.text.trim(), link: values.link.trim(),
       sort: values.sort.trim() === '' ? 0 : values.sort.trim() }
+    let id = savedId
     try {
-      const saved = item ? await api.patch<ShowcaseItem>(`/store-showcase/${item.id}/`, body)
+      const saved = id !== null ? await api.patch<ShowcaseItem>(`/store-showcase/${id}/`, body)
         : await api.post<ShowcaseItem>('/store-showcase/', body)
-      if (file) await uploadPicture(saved.id, file)
+      id = saved.id
+      setSavedId(id)
+      if (file) {
+        try {
+          await uploadPicture(id, file)
+        } catch (err) {
+          onPartlySaved()
+          throw err
+        }
+      }
       onSaved()
     } catch (err) {
       setError(err)
@@ -165,6 +183,7 @@ export default function StoreHomePage() {
             setEditing(null)
             reload()
           }}
+          onPartlySaved={reload}
           onCancel={() => setEditing(null)} />
       )}
       <ErrorBanner message={error ? formErrorMessage(error) : null} onRetry={reload} />

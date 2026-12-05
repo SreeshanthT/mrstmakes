@@ -72,6 +72,46 @@ describe('store home page cards', () => {
     expect(calls.filter((c) => c.method === 'PATCH').at(-1)!.body).toMatchObject({ link: '/designs', active: false })
   })
 
+  it('retries a failed picture on the card already saved, never making a second one', async () => {
+    let cards: ShowcaseItem[] = []
+    let putOk = false
+    const { calls } = mockApi({
+      'GET /me/': { body: OWNER },
+      'GET /store-showcase/': () => ({ body: page(cards) }),
+      'POST /store-showcase/': (c: Call) => {
+        cards = [{ ...TOYS, id: 5, ...(c.body as object), image_url: null } as ShowcaseItem]
+        return { status: 201, body: cards[0] }
+      },
+      'PATCH /store-showcase/5/': (c: Call) => ({ body: { ...cards[0], ...(c.body as object) } }),
+      'POST /store-showcase/5/image/': { body: { ...TOYS, id: 5, upload_url: '/media/store/showcase/5/a.png?t=1' } },
+      'PUT /media/store/showcase/5/a.png': () => (putOk ? { status: 200 } : { status: 500 }),
+      'POST /store-showcase/5/image/confirm/': { body: { ...TOYS, id: 5 } },
+    })
+    const { user } = renderApp('/store-home', { token: 't' })
+    await user.click(await screen.findByRole('button', { name: 'Add a card' }))
+    await user.type(screen.getByLabelText('Title'), 'Keychains')
+    await user.upload(screen.getByLabelText('Picture'), new File(['png'], 'k.png', { type: 'image/png' }))
+    await user.click(screen.getByRole('button', { name: 'Save card' }))
+    expect(await screen.findByText(/the picture did not upload/)).toBeInTheDocument()
+    expect(await screen.findByText('Keychains', { selector: 'strong' })).toBeInTheDocument() // the list shows it
+    putOk = true
+    await user.click(screen.getByRole('button', { name: 'Save card' }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Save card' })).not.toBeInTheDocument())
+    expect(calls.filter((c) => c.method === 'POST' && c.path === '/store-showcase/')).toHaveLength(1)
+    expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(1)
+  })
+
+  it('shows the cards without add or edit to staff who may only look', async () => {
+    mockApi({
+      'GET /me/': { body: { ...PRODUCTION, permissions: [...PRODUCTION.permissions, 'store.view_storeshowcase'] } },
+      'GET /store-showcase/': { body: page([TOYS]) },
+    })
+    renderApp('/store-home', { token: 't' })
+    expect(await screen.findByText('Kids’ toys', { selector: 'strong' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Add a card' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Edit/ })).not.toBeInTheDocument()
+  })
+
   it('is the Owner’s: other roles get no menu item and no access', async () => {
     mockApi({ 'GET /me/': { body: PRODUCTION } })
     renderApp('/store-home', { token: 't' })

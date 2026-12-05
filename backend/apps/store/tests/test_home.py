@@ -64,6 +64,24 @@ class ShowcaseAdminTests(Fixture):
         self.assertTrue(res.data["image_url"])
         self.assertNotIn("image_key", res.data)
 
+    def test_view_only_staff_can_list_but_not_change(self):
+        item = StoreShowcase.objects.create(title="Toys")
+        self.client.force_authenticate(make_user("viewer", perms=["store.view_storeshowcase"]))
+        self.assertEqual(self.client.get(ADMIN).status_code, 200)
+        self.assertEqual(self.client.post(ADMIN, {"title": "X"}, format="json").status_code, 403)
+        self.assertEqual(self.client.patch(f"{ADMIN}{item.pk}/", {"title": "X"}, format="json").status_code, 403)
+        self.assertEqual(self.client.post(f"{ADMIN}{item.pk}/image/", {"content_type": "image/png"},
+                                          format="json").status_code, 403)
+        self.assertEqual(self.client.post(f"{ADMIN}{item.pk}/image/confirm/").status_code, 403)
+
+    def test_the_database_keeps_links_inside_the_store(self):
+        from django.db import IntegrityError, transaction
+
+        for link in ("/\evil.example", "/ /evil", "//evil.example", "https://evil.example"):
+            with self.assertRaises(IntegrityError, msg=link), transaction.atomic():
+                StoreShowcase.objects.create(title="Bad", link=link)
+        StoreShowcase.objects.create(title="Good", link="/photo/honeycomb?x=1")
+
     def test_only_the_owner_by_default(self):
         item = StoreShowcase.objects.create(title="Toys")
         for role in ("Production Manager", "Support", "Packing"):

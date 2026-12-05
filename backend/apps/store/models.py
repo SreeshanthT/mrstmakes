@@ -114,7 +114,9 @@ class StoreShowcase(TimeStamped):
         constraints = [
             models.CheckConstraint(condition=Q(badge__in=["none", "new", "coming_soon"]),
                                    name="store_showcase_badge_valid"),
-            models.CheckConstraint(condition=Q(link="") | (Q(link__startswith="/") & ~Q(link__startswith="//")),
+            # the same rule as the API: a path in this store only (no "//", "\\", spaces or other sites)
+            models.CheckConstraint(condition=Q(link="") | (Q(link__regex=r"^/[A-Za-z0-9._~/?=&%#-]*$")
+                                                           & ~Q(link__startswith="//")),
                                    name="store_showcase_link_is_a_store_path"),
         ]
 

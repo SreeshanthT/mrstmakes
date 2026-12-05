@@ -563,7 +563,7 @@ Customer photos are personal data (DPDP Act 2023): they are kept only as long as
 |---|---|---|
 | title, text | text (80, 300) | Shown on the card; the title is needed |
 | image_key, image_pending_key | text | Storage keys under `store/showcase/<id>/`; never returned, links only. The picture is uploaded in two steps (pending, then confirmed) |
-| link | text (200) | A path in the store (`/photo/honeycomb`), or empty for no link. Never another site (checked by the API and a check constraint) |
+| link | text (200) | A path in the store (`/photo/honeycomb`), or empty for no link: `/` then letters, digits and `-._~/?=&%#` only, never `//` (the API and a check constraint), so it can never lead to another site |
 | badge | text | `none`, `new` or `coming_soon` |
 | sort, active | int, bool | Position (1, 2, … first, 0 = none, after them); only active cards show |
 
