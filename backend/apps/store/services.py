@@ -949,6 +949,8 @@ def place_store_order(*, quote_token, name, phone, email, address: dict) -> tupl
             if quote.price_accepted_at is None:
                 raise DomainError("price_not_accepted", "Accept the final price before ordering",
                                   {"final_price": str(quote.final_price)})
+            if is_honeycomb:
+                honeycomb.check_design_still_on_sale(quote)
             if not is_honeycomb and quote.design_id and not _published_designs().filter(pk=quote.design_id).exists():
                 raise DomainError("design_unavailable", "This design is no longer on sale.",
                                   {"design": quote.design_id})

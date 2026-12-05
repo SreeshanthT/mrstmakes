@@ -2,7 +2,7 @@ from django.contrib import admin
 
 from apps.core.admin_base import ReadOnlyAdmin
 
-from .models import FrameSize, HoneycombQuote, HoneycombUnit
+from .models import FrameSize, HoneycombDesign, HoneycombDesignPrice, HoneycombQuote, HoneycombUnit
 
 
 @admin.register(FrameSize)
@@ -25,3 +25,16 @@ class HoneycombUnitAdmin(ReadOnlyAdmin):
     list_display = ["unit_code", "status", "order_item", "legacy_number", "created_at"]
     list_filter = ["status"]
     exclude = ["photo_key", "prepared_key", "client_preview_key", "final_preview_key", "stl_zip_key", "sliced_keys"]
+
+
+@admin.register(HoneycombDesign)
+class HoneycombDesignAdmin(ReadOnlyAdmin):
+    # set up in the admin panel (preparing, pricing and the store rules live in services), so read-only here
+    list_display = ["name", "status", "orient", "published", "featured", "sort", "active"]
+    list_filter = ["status", "published", "active"]
+    exclude = ["art_key", "art_pending_key", "prepared_key"]
+
+
+@admin.register(HoneycombDesignPrice)
+class HoneycombDesignPriceAdmin(ReadOnlyAdmin):
+    list_display = ["design", "frame", "price_override", "quote"]

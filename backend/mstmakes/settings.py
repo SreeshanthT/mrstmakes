@@ -115,6 +115,7 @@ CELERY_TASK_ROUTES = {"apps.store.tasks.slice_quote": {"queue": "slicer"},
                       # cutting the person out needs rembg and its model (about 1 GB of RAM): its own worker,
                       # `celery -A mstmakes worker -Q honeycomb --concurrency 1` (docs/honeycomb.md)
                       "apps.honeycomb.tasks.prepare_photo": {"queue": "honeycomb"},
+                      "apps.honeycomb.tasks.prepare_design": {"queue": "honeycomb"},
                       "apps.honeycomb.tasks.build_quote": {"queue": "honeycomb"},
                       "apps.honeycomb.tasks.build_unit": {"queue": "honeycomb"},
                       "apps.honeycomb.tasks.slice_quote_parts": {"queue": "slicer"}}

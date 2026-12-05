@@ -100,6 +100,10 @@ class StoreDesignsView(PublicStoreView):
     """GET /store/designs/: the ready-made designs on sale, with a price per size (docs/06)."""
 
     def get(self, request):
+        if request.query_params.get("kind") == "honeycomb":
+            from apps.honeycomb import services as honeycomb
+
+            return Response(honeycomb.store_designs())
         return Response(StoreDesignSerializer(services.store_designs(), many=True).data)
 
 

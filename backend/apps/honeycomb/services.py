@@ -493,7 +493,8 @@ def purge_quotes(now=None) -> dict:
     has_files = ~Q(sliced_keys={})
     for field in QUOTE_KEY_FIELDS:
         has_files |= ~Q(**{field: ""})
-    candidates = (HoneycombQuote.objects.exclude(status=S.ORDERED).filter(expires_at__lte=cutoff)
+    # a design's pricing quote is the design's to replace, never purged here
+    candidates = (HoneycombQuote.objects.exclude(status=S.ORDERED).filter(expires_at__lte=cutoff, design__isnull=True)
                   .filter(has_files | ~Q(status=S.EXPIRED)).order_by("id"))
     purged, failed = 0, []
     for quote in candidates:
@@ -920,7 +921,7 @@ def last_test(size: FrameSize) -> dict | None:
 
     from .models import HoneycombQuote
 
-    quote = HoneycombQuote.objects.filter(frame=size, is_test=True).order_by("-id").first()
+    quote = HoneycombQuote.objects.filter(frame=size, is_test=True, design__isnull=True).order_by("-id").first()
     if quote is None:
         return None
     quote = refresh_quote(quote.token, include_tests=True)
@@ -1276,3 +1277,502 @@ def purge_unit_photos(now=None) -> dict:
         logging.getLogger("apps.core.alerts").error(
             "Owner alert: %d honeycomb unit photo(s) could not be deleted: %s", len(failed), "; ".join(failed))
     return {"purged": purged, "failed": len(failed)}
+
+
+# ---- ready-made designs (docs/honeycomb.md "Ready-made designs"; docs/06 "/honeycomb/designs/"; #298) ----------
+
+DESIGN_FIELDS = ("name", "description", "orient", "settings", "published", "featured", "sort", "active")
+DESIGN_LINK_SECONDS = 300
+DESIGN_QUOTE_YEARS = 100  # a design's pricing quote never expires: it is replaced when the design is priced again
+
+
+def _design_folder(design) -> str:
+    return f"catalog/honeycomb-designs/{design.pk}"
+
+
+def _design_snapshot(design) -> dict:
+    return {f: getattr(design, f) for f in DESIGN_FIELDS}
+
+
+def _locked_design(design_id):
+    from .models import HoneycombDesign
+
+    design = HoneycombDesign.objects.select_for_update().filter(pk=design_id).first()
+    if design is None:
+        raise NotFound("Design not found.")
+    return design
+
+
+def _clean_design_settings(raw) -> dict:
+    """The engine settings a design is built with; the frame and orientation are the design's own fields."""
+    if raw is not None and not isinstance(raw, dict):
+        raise _invalid({"settings": ["Must be an object."]})
+    cleaned = engine.clean_settings(raw or {})
+    cleaned.pop("frame", None)
+    cleaned.pop("orient", None)
+    return cleaned
+
+
+def _offered(design, frame) -> bool:
+    return frame.active and not problem(frame) and design.orient in frame.orientations()
+
+
+def _price_state(row) -> tuple[str, Decimal | None, str]:
+    """(status, the sliced price, reason) of a design at one frame, from its pricing quote."""
+    from .models import HoneycombQuote
+
+    S = HoneycombQuote.Status
+    quote = row.quote
+    if quote is None:
+        return "failed", None, row.failure_reason or "Not priced."
+    if quote.status == S.PRICED:
+        return "priced", quote.final_price, ""
+    if quote.status == S.PRICING:
+        return "pricing", None, ""
+    return "failed", None, quote.failure_reason.removeprefix(PRICE_FAILED) or f"The pricing quote is {quote.status}."
+
+
+def _sellable(design) -> list:
+    """The frames a design is on sale at: offered, priced; each (row, price) with the Owner's price first."""
+    out = []
+    for row in design.prices.select_related("frame", "quote").order_by("frame__sort_order", "frame_id"):
+        status, price, _ = _price_state(row)
+        if status == "priced" and _offered(design, row.frame):
+            out.append((row, row.price_override if row.price_override is not None else price))
+    return out
+
+
+def create_design(*, actor, name, description="", orient="portrait", settings=None):
+    from .models import HoneycombDesign
+
+    design = HoneycombDesign(name=_clean_text(name, "name"), description=" ".join((description or "").split()),
+                             orient=orient, settings=_clean_design_settings(settings))
+    design.save()
+    audit.log(actor, "create", "honeycomb_design", design.pk, None, _design_snapshot(design))
+    return design
+
+
+@transaction.atomic
+def update_design(*, actor, design_id, **changes):
+    """Edit a design. On sale needs it prepared and priced at a frame (400 design_not_ready); the home page needs
+    it on sale (400 feature_needs_publish), and taking it off sale takes it off the home page. A new orientation
+    or new settings price it again."""
+    design = _locked_design(design_id)
+    before = _design_snapshot(design)
+    if "name" in changes:
+        changes["name"] = _clean_text(changes["name"], "name")
+    if "description" in changes:
+        changes["description"] = " ".join((changes["description"] or "").split())
+    if "settings" in changes:
+        changes["settings"] = _clean_design_settings(changes["settings"])
+    for field, value in changes.items():
+        if field in DESIGN_FIELDS:
+            setattr(design, field, value)
+    reprice = design.orient != before["orient"] or design.settings != before["settings"]
+    if not design.published or not design.active:
+        design.featured = False
+        design.published = design.published and design.active
+    if changes.get("featured") and not design.published:
+        raise DomainError("feature_needs_publish", "Put the design on sale before showing it on the home page.",
+                          {"featured": ["Put it on sale first."]}, status_code=400)
+    if design.published and not before["published"]:
+        if design.status != design.Status.READY or reprice or not _sellable(design):
+            raise DomainError("design_not_ready", "The design is not priced at any frame yet.",
+                              {"published": ["Wait until it is prepared and priced at a frame."]}, status_code=400)
+    if reprice:
+        design.published = design.featured = False  # its prices are being worked out again
+    design.save()
+    if reprice and design.status == design.Status.READY:
+        price_design(design, clear_overrides=True)
+    after = _design_snapshot(design)
+    changed = [k for k in after if before[k] != after[k]]
+    if changed:
+        audit.log(actor, "update", "honeycomb_design", design.pk, {k: before[k] for k in changed},
+                  {k: after[k] for k in changed})
+    return design
+
+
+def _clean_text(value, field) -> str:
+    value = " ".join(unicodedata.normalize("NFC", value or "").split())
+    if not value:
+        raise _invalid({field: ["This field may not be blank."]})
+    return value
+
+
+@transaction.atomic
+def start_design_art(*, actor, design_id, content_type) -> tuple:
+    """New artwork, step 1: a fresh pending key and a signed link to PUT the file to; the current art stays."""
+    import secrets
+
+    from apps.core import storage
+
+    if content_type not in UPLOAD_TYPES:
+        raise _invalid({"content_type": [f"Must be one of {', '.join(sorted(UPLOAD_TYPES))}."]})
+    design = _locked_design(design_id)
+    storage.delete_after_commit(design.art_pending_key)
+    design.art_pending_key = f"{_design_folder(design)}/art-{secrets.token_hex(8)}.{UPLOAD_TYPES[content_type]}"
+    design.save(update_fields=["art_pending_key", "updated_at"])
+    audit.log(actor, "update", "honeycomb_design", design.pk, {}, {"art": "upload started"})
+    return design, storage.upload_url(design.art_pending_key, content_type)
+
+
+@transaction.atomic
+def confirm_design_art(*, actor, design_id):
+    """Step 2: the uploaded file becomes the art and is prepared on the honeycomb worker, then priced. The design
+    leaves the store until then (its prices belonged to the old art)."""
+    from apps.core import storage
+
+    from . import tasks
+
+    design = _locked_design(design_id)
+    if not design.art_pending_key:
+        raise DomainError("no_pending_image", "Ask for an upload link first.", {})
+    if not storage.exists(design.art_pending_key):
+        raise DomainError("image_missing", "The new artwork has not arrived; upload it again.", {})
+    storage.delete_after_commit(design.art_key, design.prepared_key)
+    design.art_key, design.art_pending_key, design.prepared_key = design.art_pending_key, "", ""
+    design.status, design.failure_reason, design.prepare_started_at = design.Status.PREPARING, "", None
+    design.prepare_request += 1
+    design.published = design.featured = False
+    design.save()
+    audit.log(actor, "update", "honeycomb_design", design.pk, {}, {"art": "replaced", "status": "preparing"})
+    pk, request = design.pk, design.prepare_request
+    transaction.on_commit(lambda: tasks.prepare_design.delay(pk, request))
+    return design
+
+
+def run_prepare_design(design_id, request: int) -> str:
+    """The honeycomb worker: cut the subject out of the art like a customer photo, then price every frame. A run
+    of older art (the request number moved on) drops what it made."""
+    import io
+    import logging
+
+    from django.utils import timezone
+
+    from apps.core import storage
+
+    from .models import HoneycombDesign
+
+    S = HoneycombDesign.Status
+    with transaction.atomic():
+        design = HoneycombDesign.objects.select_for_update().filter(pk=design_id).first()
+        if design is None or design.status != S.PREPARING or design.prepare_request != request:
+            return "skipped"
+        design.prepare_started_at = timezone.now()
+        design.save(update_fields=["prepare_started_at", "updated_at"])
+    key, reason = "", ""
+    for attempt in range(1, PREPARE_ATTEMPTS + 1):
+        try:
+            prepared = engine.prepare(_open_photo(storage.read_bytes(design.art_key)))
+            buf = io.BytesIO()
+            prepared.save(buf, "PNG")
+            key = storage.put_bytes(f"{_design_folder(design)}/prepared-{request}.png", buf.getvalue(), "image/png")
+            break
+        except Exception as exc:  # noqa: BLE001 - every failure ends on the design
+            reason = f"{type(exc).__name__}: {exc}"
+            logging.getLogger(__name__).warning("Honeycomb design %s, prepare attempt %s failed: %s", design_id,
+                                                attempt, reason)
+            if isinstance(exc, ValueError):
+                break
+    with transaction.atomic():
+        design = HoneycombDesign.objects.select_for_update().get(pk=design_id)
+        if design.status != S.PREPARING or design.prepare_request != request:
+            if key:
+                storage.delete_after_commit(key)
+            return "skipped"
+        if not key:
+            design.status, design.failure_reason = S.FAILED, (reason or "Unknown error.")[:500]
+            design.published = design.featured = False
+            design.save(update_fields=["status", "published", "featured", "failure_reason", "updated_at"])
+            return "failed"
+        design.prepared_key, design.status = key, S.READY
+        design.save(update_fields=["prepared_key", "status", "updated_at"])
+    # priced in its own transaction: the design is ready whatever happens to the prices
+    with transaction.atomic():
+        design = HoneycombDesign.objects.select_for_update().get(pk=design_id)
+        if design.status != S.READY or design.prepare_request != request:
+            return "skipped"
+        try:
+            with transaction.atomic():
+                price_design(design, clear_overrides=True)
+        except Exception as exc:  # noqa: BLE001 - say why on the design instead of leaving it half done
+            logging.getLogger(__name__).exception("Honeycomb design %s could not be priced", design_id)
+            design.status, design.published, design.featured = S.FAILED, False, False
+            design.failure_reason = f"Prepared, but pricing could not start: {type(exc).__name__}: {exc}"[:500]
+            design.save(update_fields=["status", "published", "featured", "failure_reason", "updated_at"])
+            return "failed"
+    return "ready"
+
+
+def refresh_design(design):
+    """A design stuck preparing (the worker died, or never ran) fails on read, so staff see why."""
+    import datetime
+
+    from django.utils import timezone
+
+    from .models import HoneycombDesign
+
+    if design.status != HoneycombDesign.Status.PREPARING:
+        return design
+    now = timezone.now()
+    started = design.prepare_started_at
+    stuck = (started and started < now - datetime.timedelta(minutes=PREPARE_STUCK_MINUTES)) or (
+        not started and design.updated_at < now - datetime.timedelta(hours=PREPARE_QUEUE_HOURS))
+    if stuck:
+        with transaction.atomic():
+            locked = _locked_design(design.pk)
+            if locked.status == HoneycombDesign.Status.PREPARING and locked.prepare_request == design.prepare_request:
+                locked.status, locked.published, locked.featured = HoneycombDesign.Status.FAILED, False, False
+                locked.failure_reason = "The artwork was not prepared in time: is the honeycomb worker running?"
+                locked.save(update_fields=["status", "published", "featured", "failure_reason", "updated_at"])
+            return locked
+    return design
+
+
+def price_design(design, *, clear_overrides=False) -> list:
+    """Price a prepared design at every frame that offers its orientation, through the customer chain (build, then
+    slice) on a staff quote per frame. A frame priced before gets a fresh quote; the old one and its files go (a
+    frame whose new quote cannot start keeps the old one, and says why). A frame not offered now loses its old
+    quote, so it can never sell files of older art, orientation or settings when it is offered again. With
+    `clear_overrides` (new art, orientation or settings) the Owner's prices go too: they were set for other files.
+    The caller holds the design's lock."""
+    import datetime
+    import io
+    import logging
+
+    from django.utils import timezone
+    from PIL import Image
+
+    from apps.core import storage
+
+    from .models import HoneycombDesignPrice, HoneycombQuote
+
+    def drop(quote):
+        folder = _quote_folder(quote)
+        transaction.on_commit(lambda: storage.delete_folder(folder))
+        quote.delete()
+
+    prepared = storage.read_bytes(design.prepared_key)
+    settings = {**(design.settings or {}), "orient": design.orient}
+    offered = [f for f in FrameSize.objects.filter(active=True).order_by("sort_order", "id") if _offered(design, f)]
+    for row in HoneycombDesignPrice.objects.select_for_update().filter(design=design).exclude(
+            frame__in=offered):
+        old = row.quote
+        row.quote, row.failure_reason = None, "Not offered in this orientation when the design was last priced."
+        if clear_overrides:
+            row.price_override = None
+        row.save(update_fields=["quote", "failure_reason", "price_override", "updated_at"])
+        if old is not None:
+            drop(old)
+    rows = []
+    for frame in offered:
+        row, _ = HoneycombDesignPrice.objects.select_for_update().get_or_create(design=design, frame=frame)
+        if clear_overrides:
+            row.price_override = None
+        old = row.quote
+        now = timezone.now()
+        quote, written = None, None
+        try:
+            with transaction.atomic():
+                quote = HoneycombQuote.objects.create(
+                    is_test=True, design=design, consent_at=now, status=HoneycombQuote.Status.READY,
+                    expires_at=now + datetime.timedelta(days=365 * DESIGN_QUOTE_YEARS))
+                written = storage.put_bytes(_quote_key(quote, "checked/prepared.png"), prepared, "image/png")
+                quote.prepared_key = written
+                quote.save(update_fields=["prepared_key", "updated_at"])
+                spec = frame.spec(design.orient)
+                with Image.open(io.BytesIO(prepared)) as image:
+                    stats = engine.cell_stats(engine.make_cells(image.copy(), engine.clean_settings(settings), spec),
+                                              spec)
+                _start_pricing(quote, frame, settings, lattice_mm2=Decimal(str(stats["lattice_mm2"])),
+                               wall_mm=Decimal(str(stats["wall_mm"])))
+            row.quote, row.failure_reason = quote, ""
+            if old is not None:
+                drop(old)
+        except Exception as exc:  # noqa: BLE001 - one frame that cannot be priced must not stop the others
+            if written:
+                _delete_quiet(written)
+            reason = getattr(exc, "detail", None) or f"{type(exc).__name__}: {exc}"
+            logging.getLogger(__name__).warning("Honeycomb design %s at frame %s: %s", design.pk, frame.pk, reason)
+            if clear_overrides and old is not None:
+                # new art, orientation or settings: the old files are not this design any more
+                row.quote = None
+                drop(old)
+                old = None
+            # a re-price that cannot start keeps the old price, and says why
+            row.failure_reason = f"Could not price again: {reason}"[:500] if old is not None else str(reason)[:500]
+        row.save(update_fields=["quote", "failure_reason", "price_override", "updated_at"])
+        rows.append(row)
+    return rows
+
+
+@transaction.atomic
+def reprice_design(*, actor, design_id) -> list:
+    """Staff: work every frame's price out again (after a frame, profile or pricing setting changed)."""
+    design = _locked_design(design_id)
+    if design.status != design.Status.READY:
+        raise DomainError("wrong_status", f"This design is {design.status}; it can be priced once it is ready",
+                          {"status": design.status})
+    was = {"published": design.published, "featured": design.featured}
+    design.published = design.featured = False  # off sale until the new prices are in; put it back then
+    design.save(update_fields=["published", "featured", "updated_at"])
+    rows = price_design(design)
+    audit.log(actor, "update", "honeycomb_design", design.pk, was,
+              {"prices": "started", "published": False, "featured": False})
+    return rows
+
+
+def design_prices(design) -> list[dict]:
+    """Staff: the design at each frame: state, the sliced price, the Owner's price, the price sold at, a 5-minute
+    link to the parts zip, and why it failed."""
+    from apps.core import storage
+
+    out = []
+    for row in design.prices.select_related("frame", "quote").order_by("frame__sort_order", "frame_id"):
+        if row.quote is not None:
+            row.quote = refresh_quote(row.quote.token, include_tests=True)  # a stuck price fails here
+        status, price, reason = _price_state(row)
+        offered = _offered(design, row.frame)
+        out.append({"frame": {"id": row.frame_id, "name": row.frame.name, "shape": row.frame.shape,
+                              "offered": offered},
+                    "status": status, "suggested_price": _money(price), "price_override": _money(row.price_override),
+                    "price": _money(row.price_override if row.price_override is not None else price)
+                    if status == "priced" else None,
+                    "zip_url": storage.download_url(row.quote.stl_zip_key, DESIGN_LINK_SECONDS)
+                    if row.quote is not None and row.quote.stl_zip_key else None,
+                    "failure_reason": reason or row.failure_reason})
+    return out
+
+
+@transaction.atomic
+def set_design_price(*, actor, design_id, frame_id, price_override):
+    from .models import HoneycombDesignPrice
+
+    _locked_design(design_id)
+    row = HoneycombDesignPrice.objects.select_for_update().filter(design_id=design_id, frame_id=frame_id).first()
+    if row is None:
+        raise NotFound("This design has no price at that frame.")
+    before = {"price_override": _money(row.price_override)}
+    row.price_override = price_override
+    row.save(update_fields=["price_override", "updated_at"])
+    audit.log(actor, "update", "honeycomb_design_price", row.pk, before, {"price_override": _money(price_override)})
+    return row
+
+
+def design_queryset():
+    """Staff list: by store position (1, 2, ..., then 0 = none), then name."""
+    from .models import HoneycombDesign
+
+    return HoneycombDesign.objects.order_by(*_store_order())
+
+
+def _store_order() -> list:
+    from django.db.models import Case, IntegerField, Value, When
+
+    return [Case(When(sort=0, then=Value(1)), default=Value(0), output_field=IntegerField()), "sort", "name", "id"]
+
+
+def _on_sale():
+    from .models import HoneycombDesign
+
+    return HoneycombDesign.objects.filter(published=True, active=True, status=HoneycombDesign.Status.READY) \
+        .exclude(art_key="")
+
+
+def store_designs(featured_only=False) -> list[dict]:
+    """The honeycomb designs on sale, each with the frames it is priced at (the Owner's price, else the sliced
+    one). No costs, no keys."""
+    from apps.core import storage
+
+    designs = _on_sale().filter(**({"featured": True} if featured_only else {})).order_by(*_store_order())
+    out = []
+    for design in designs:
+        frames = _sellable(design)
+        if not frames:
+            continue
+        out.append({"id": design.pk, "kind": "honeycomb", "name": design.name, "description": design.description,
+                    "image_url": storage.download_url(design.art_key, DESIGN_LINK_SECONDS), "orient": design.orient,
+                    "frames": [{"frame": {"id": row.frame_id, "name": row.frame.name, "shape": row.frame.shape,
+                                          "addon_name": row.frame.addon_name}, "price": _money(price)}
+                               for row, price in frames]})
+    return out
+
+
+def create_design_quote(*, design_id, frame_id):
+    """A customer quote for a design at one frame, priced and accepted at once: copies of the design's prepared
+    image, parts, sliced files and print preview under the quote's own folder, so checkout, units and retention
+    work as for a photo. 404 unless the design is on sale at that frame. The caller has checked Turnstile."""
+    import datetime
+    import io
+    import uuid
+    import zipfile
+
+    from django.utils import timezone
+
+    from apps.core import storage
+
+    from .models import HoneycombQuote
+
+    design = _on_sale().filter(pk=design_id).first()
+    found = [(row, price) for row, price in (_sellable(design) if design else []) if row.frame_id == frame_id]
+    if not found:
+        raise NotFound("This design is not on sale in that frame.")
+    row, price = found[0]
+    source = row.quote
+    try:
+        zip_bytes = storage.read_bytes(source.stl_zip_key)
+        with zipfile.ZipFile(io.BytesIO(zip_bytes)) as archive:
+            preview = archive.read("preview.png") if "preview.png" in archive.namelist() else None
+        files = {"art": storage.read_bytes(design.art_key), "prepared": storage.read_bytes(source.prepared_key),
+                 "sliced": {name: storage.read_bytes(key) for name, key in (source.sliced_keys or {}).items()}}
+    except Exception as exc:  # noqa: BLE001 - re-priced or new art at this moment: its files just went
+        import logging
+
+        logging.getLogger(__name__).warning("Design quote for design %s at frame %s: %s", design_id, frame_id, exc)
+        raise DomainError("design_unavailable", "This design is being updated; please try again in a few minutes.",
+                          {"design": design_id}) from exc
+    token = uuid.uuid4()
+    folder = f"store/honeycomb/{token}/checked"
+    written = []
+
+    def put(name, data, content_type):
+        written.append(storage.put_bytes(f"{folder}/{name}", data, content_type))
+        return written[-1]
+
+    try:
+        ext = design.art_key.rsplit(".", 1)[-1].lower()
+        # the artwork stands in for the photo: the unit keeps a copy, as for a customer's own
+        photo_key = put(f"photo.{ext}", files["art"], _content_type(ext))
+        prepared_key = put("prepared.png", files["prepared"], "image/png")
+        zip_key = put("parts.zip", zip_bytes, "application/zip")
+        sliced = {name: put(f"sliced/{name[:-4]}.gcode.3mf", data, "model/3mf")
+                  for name, data in files["sliced"].items()}
+        # the canvas the customer "saw": the print preview; checkout seals it like a customer's own
+        preview_key = ""
+        if preview:
+            written.append(storage.put_bytes(f"store/honeycomb/{token}/preview.png", preview, "image/png"))
+            preview_key = written[-1]
+        now = timezone.now()
+        with transaction.atomic():
+            return HoneycombQuote.objects.create(
+                token=token, status=HoneycombQuote.Status.PRICED, sold_design=design, photo_key=photo_key,
+                prepared_key=prepared_key,
+                client_preview_key=preview_key, stl_zip_key=zip_key, sliced_keys=sliced, frame=row.frame,
+                frame_spec=source.frame_spec, settings=source.settings,
+                est_grams=source.final_grams, est_minutes=source.final_minutes, est_price=price,
+                final_grams=source.final_grams, final_minutes=source.final_minutes, final_price=price,
+                price_accepted_at=now, slice_profiles=dict(source.slice_profiles or {}),
+                expires_at=now + datetime.timedelta(hours=_keep_hours()))
+    except Exception:
+        _delete_quiet(*written)
+        raise
+
+
+def check_design_still_on_sale(quote) -> None:
+    """Checkout: a customer's design quote is ordered only while the design is still on sale in that frame (at any
+    price: the quote's price holds). 409 design_unavailable otherwise, as for lithophane designs."""
+    if quote.sold_design_id is None:
+        return
+    design = _on_sale().filter(pk=quote.sold_design_id).first()
+    if design is None or not any(row.frame_id == quote.frame_id for row, _ in _sellable(design)):
+        raise DomainError("design_unavailable", "This design is no longer on sale.", {"design": quote.sold_design_id})
