@@ -71,6 +71,7 @@ export default function ComponentsPage() {
         <ComponentForm
           key={editing.mode === 'edit' ? editing.component.id : 'new'}
           component={editing.mode === 'edit' ? editing.component : undefined}
+          showCost={can(user, PERM.viewCosts)}
           onSaved={saved}
           onCancel={() => setEditing(null)}
         />

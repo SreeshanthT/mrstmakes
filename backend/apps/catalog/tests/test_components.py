@@ -82,3 +82,16 @@ class ComponentApiTests(APITestCase):
         self.assertEqual(self.client.get(URL).status_code, 403)
         self.client.force_authenticate(None)
         self.assertEqual(self.client.get(URL).status_code, 401)
+
+
+class ComponentModelCleanTests(TestCase):
+    def test_django_admin_tidies_and_refuses_a_duplicate(self):
+        from django.core.exceptions import ValidationError
+
+        services.create_component(actor=None, name="LED strip", unit_cost=Decimal("40"))
+        row = Component(name=" led   STRIP ", unit_cost=Decimal("1"))
+        with self.assertRaises(ValidationError):
+            row.full_clean()
+        row = Component(name=" USB-C   port ", unit_cost=Decimal("12"))
+        row.full_clean()
+        self.assertEqual(row.name, "USB-C port")

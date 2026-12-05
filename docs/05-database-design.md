@@ -22,7 +22,7 @@ Live copy: https://claude.ai/artifact/UJbCKpN27NQJTJkHHTA1be
 flowchart TB
   subgraph CP[Catalog and production]
     product; product_part; part_alias; printer; printer_assignment
-    print_batch; print_run; print_run_line; print_run_spool_usage; filament_spool
+    print_batch; print_run; print_run_line; print_run_spool_usage; filament_spool; component
   end
   subgraph INV[Inventory]
     stock_lot; stock_movement; stock_reservation
@@ -35,7 +35,7 @@ flowchart TB
     shipment; shipment_event; lithophane_unit
   end
   subgraph STO[Store, phase 2]
-    lithophane_size; lithophane_quote; component
+    lithophane_size; lithophane_quote
   end
   subgraph SYS[System]
     setting; electricity_tariff; tariff_slot; audit_log; sync_event

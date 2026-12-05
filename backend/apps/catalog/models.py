@@ -348,3 +348,13 @@ class Component(TimeStamped):
 
     def __str__(self):
         return f"{self.name} ({self.unit_cost}/{self.unit})"
+
+    def clean(self):
+        """Django admin: tidy the name as the services do, so "LED  strip" cannot sit beside "LED strip"."""
+        import unicodedata
+
+        super().clean()
+        self.name = " ".join(unicodedata.normalize("NFC", self.name or "").split())
+        self.notes = " ".join((self.notes or "").split())
+        if self.name and Component.objects.filter(name__iexact=self.name).exclude(pk=self.pk).exists():
+            raise ValidationError({"name": "A component with this name already exists (any case)."})

@@ -21,8 +21,10 @@ function initial(c?: Component): Values {
  * Add or edit a bought part (LED strip, USB port, switch…) and its cost per unit (#317). Bills of materials on
  * lithophane sizes and honeycomb frames pick these, so a new cost reaches every price that uses it.
  */
-export default function ComponentForm({ component, onSaved, onCancel }: {
+export default function ComponentForm({ component, showCost, onSaved, onCancel }: {
   component?: Component
+  /** core.view_costs: without it an edit leaves the cost alone (the API does not send it) */
+  showCost: boolean
   onSaved: (c: Component) => void
   onCancel: () => void
 }) {
@@ -38,7 +40,10 @@ export default function ComponentForm({ component, onSaved, onCancel }: {
     event.preventDefault()
     setBusy(true)
     setError(null)
-    const body = { ...values, name: values.name.trim(), notes: values.notes.trim(), unit_cost: values.unit_cost.trim() }
+    const editsCost = !component || showCost
+    const body: Record<string, unknown> = { ...values, name: values.name.trim(), notes: values.notes.trim(),
+      unit_cost: values.unit_cost.trim() }
+    if (!editsCost) delete body.unit_cost
     try {
       onSaved(component
         ? await api.patch<Component>(`/components/${component.id}/`, body)
@@ -64,9 +69,11 @@ export default function ComponentForm({ component, onSaved, onCancel }: {
               <option value="g">Gram</option>
             </select>
           </Field>
-          <Field label={`Cost ${UNITS[values.unit as Component['unit']]} (₹)`} errors={errors('unit_cost')}>
-            <input inputMode="decimal" value={values.unit_cost} onChange={set('unit_cost')} required />
-          </Field>
+          {(!component || showCost) && (
+            <Field label={`Cost ${UNITS[values.unit as Component['unit']]} (₹)`} errors={errors('unit_cost')}>
+              <input inputMode="decimal" value={values.unit_cost} onChange={set('unit_cost')} required />
+            </Field>
+          )}
           <Field label="Notes" errors={errors('notes')} hint="Optional: where you buy it, its rating">
             <input value={values.notes} onChange={set('notes')} maxLength={500} />
           </Field>
@@ -78,7 +85,7 @@ export default function ComponentForm({ component, onSaved, onCancel }: {
           )}
         </div>
         <div className="form-actions">
-          <Button type="submit" busy={busy} disabled={!values.name.trim() || !values.unit_cost.trim()}>
+          <Button type="submit" busy={busy} disabled={!values.name.trim() || ((!component || showCost) && !values.unit_cost.trim())}>
             {component ? 'Save component' : 'Add component'}
           </Button>
           <Button variant="secondary" onClick={onCancel} disabled={busy}>
