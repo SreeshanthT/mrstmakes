@@ -59,6 +59,7 @@ a {
 
 /* ---- shell: a dark sidebar (folds to an icon rail), a white top bar, the page on the warm canvas ---- */
 html {
+  scroll-padding-top: 76px; /* the sticky top bar never hides what gets focus */
   scrollbar-width: thin;
   scrollbar-color: #cfcac1 transparent;
 }
@@ -211,50 +212,52 @@ html {
   outline-offset: 2px;
 }
 
-/* folded: an icon rail; the labels stay for screen readers */
-.nav-collapsed .sidebar-brand {
-  justify-content: center;
-  padding: 0;
-}
+/* folded: an icon rail; the labels stay for screen readers (desktop only; the phone drawer is never folded) */
+@media (min-width: 901px) {
+  .nav-collapsed .sidebar-brand {
+    justify-content: center;
+    padding: 0;
+  }
 
-.nav-collapsed .brand-full,
-.nav-collapsed .app-name {
-  display: none;
-}
+  .nav-collapsed .brand-full,
+  .nav-collapsed .app-name {
+    display: none;
+  }
 
-.nav-collapsed .brand-mark {
-  display: block;
-}
+  .nav-collapsed .brand-mark {
+    display: block;
+  }
 
-.nav-collapsed .app-nav {
-  padding: 12px 10px 20px;
-}
+  .nav-collapsed .app-nav {
+    padding: 12px 10px 20px;
+  }
 
-.nav-collapsed .nav-group-title {
-  height: 1px;
-  margin: 8px 6px;
-  padding: 0;
-  overflow: hidden;
-  color: transparent;
-  background: rgba(255, 255, 255, 0.1);
-}
+  .nav-collapsed .nav-group-title {
+    height: 1px;
+    margin: 8px 6px;
+    padding: 0;
+    overflow: hidden;
+    color: transparent;
+    background: rgba(255, 255, 255, 0.1);
+  }
 
-.nav-collapsed .nav-group:first-child .nav-group-title {
-  display: none;
-}
+  .nav-collapsed .nav-group:first-child .nav-group-title {
+    display: none;
+  }
 
-.nav-collapsed .app-nav a {
-  justify-content: center;
-  padding: 9px 0;
-}
+  .nav-collapsed .app-nav a {
+    justify-content: center;
+    padding: 9px 0;
+  }
 
-.nav-collapsed .nav-label {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
+  .nav-collapsed .nav-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
 }
 
 /* the top bar over the content */
@@ -387,6 +390,10 @@ html {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  html {
+    scroll-padding-top: 66px;
+  }
+
   .app-topbar {
     padding: 0 16px;
     height: 58px;
@@ -447,37 +454,10 @@ html {
     box-shadow: var(--shadow-2);
   }
 
-  .nav-collapsed .brand-full,
-  .nav-collapsed .app-name {
-    display: block;
-  }
-
-  .nav-collapsed .brand-mark {
-    display: none;
-  }
-
-  .nav-collapsed .nav-label {
-    position: static;
-    width: auto;
-    height: auto;
-    clip: auto;
-  }
-
-  .nav-collapsed .app-nav a {
-    justify-content: flex-start;
-    padding: 6px 10px;
-  }
-
-  .nav-collapsed .nav-group:first-child .nav-group-title {
-    display: block;
-  }
-
-  .nav-collapsed .nav-group-title {
-    height: auto;
-    margin: 0 0 4px;
-    padding: 0 10px;
-    color: var(--grey-2);
-    background: none;
+  .topbar-user .btn-small:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.08);
+    border-color: rgba(255, 255, 255, 0.4);
+    color: #ffffff;
   }
 
   .nav-scrim {

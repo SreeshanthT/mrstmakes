@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router'
 import logo from '../../../branding/mr-st-makes-logo-white.svg'
 import { useAuth, useUser } from '../auth/AuthContext'
@@ -30,6 +30,9 @@ export default function AppShell() {
   const location = useLocation()
   const [open, setOpen] = useState(false) // the menu as a drawer, on a phone
   const [collapsed, setCollapsed] = useState(readCollapsed) // the sidebar folded to icons, on a desktop
+  const navRef = useRef<HTMLElement>(null)
+  const drawerButton = useRef<HTMLButtonElement>(null)
+  const wasOpen = useRef(false)
 
   // a page opened from the drawer closes it
   useEffect(() => setOpen(false), [location.pathname])
@@ -38,6 +41,16 @@ export default function AppShell() {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
+  }, [open])
+
+  // the drawer sits before the top bar in the page, so focus moves into it on open and back on close
+  useEffect(() => {
+    if (open) navRef.current?.querySelector<HTMLElement>('a')?.focus()
+    else if (wasOpen.current) {
+      const at = document.activeElement
+      if (!at || at === document.body || navRef.current?.contains(at)) drawerButton.current?.focus()
+    }
+    wasOpen.current = open
   }, [open])
 
   function toggleCollapsed() {
@@ -60,7 +73,7 @@ export default function AppShell() {
           <span className="brand-mark" aria-hidden="true">ST</span>
           <span className="app-name">Ops</span>
         </div>
-        <nav className="app-nav" aria-label="Main">
+        <nav className="app-nav" aria-label="Main" ref={navRef}>
           {groups.map((g) => (
             <div key={g.title} className="nav-group">
               <p className="nav-group-title" aria-hidden="true">{g.title}</p>
@@ -79,14 +92,14 @@ export default function AppShell() {
       <div className="app-content">
         <header className="app-topbar">
           {/* on a phone the button opens the drawer; on a desktop it folds the sidebar */}
-          <button type="button" className="nav-toggle nav-toggle-drawer" aria-expanded={open}
+          <button type="button" className="nav-toggle nav-toggle-drawer" aria-expanded={open} ref={drawerButton}
             aria-controls="app-sidebar" onClick={() => setOpen((o) => !o)}>
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12" /></svg>
             <span className="visually-hidden">Menu</span>
           </button>
           <button type="button" className="nav-toggle nav-toggle-collapse" aria-pressed={collapsed}
             aria-controls="app-sidebar" onClick={toggleCollapsed}
-            title={collapsed ? 'Show the menu' : 'Fold the menu'}>
+            title="Fold the menu">
             <svg viewBox="0 0 16 16" aria-hidden="true">
               <rect x="1.5" y="2.5" width="13" height="11" rx="2" />
               <path d={collapsed ? 'M6 2.5v11M8.5 6.5 10 8l-1.5 1.5' : 'M6 2.5v11M10 6.5 8.5 8 10 9.5'} />

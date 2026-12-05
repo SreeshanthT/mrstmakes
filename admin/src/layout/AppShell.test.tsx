@@ -1,5 +1,5 @@
 import { screen, within } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { mockApi } from '../test/api'
 import { OWNER, renderApp } from '../test/render'
 
@@ -44,8 +44,11 @@ describe('the menu, grouped by tool', () => {
     await user.click(toggle)
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
     expect(container.querySelector('.app')).toHaveClass('nav-open')
+    // focus goes into the drawer, and back to the button when it closes
+    expect(within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: 'Dashboard' })).toHaveFocus()
     await user.keyboard('{Escape}')
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(toggle).toHaveFocus()
     await user.click(toggle)
     await user.click(within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: 'Orders' }))
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
@@ -72,6 +75,22 @@ describe('the menu, grouped by tool', () => {
     expect(await screen.findByRole('button', { name: 'Fold the menu' })).toHaveAttribute('aria-pressed', 'true')
     await again.user.click(screen.getByRole('button', { name: 'Fold the menu' }))
     expect(window.localStorage.getItem('mstmakes.admin.navCollapsed')).toBe('0')
+  })
+
+  it('starts open and still folds when the browser blocks storage', async () => {
+    const get = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked') })
+    const set = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked') })
+    try {
+      mockApi({ 'GET /me/': { body: OWNER } })
+      const { user } = renderApp('/orders', { token: 't' })
+      const fold = await screen.findByRole('button', { name: 'Fold the menu' })
+      expect(fold).toHaveAttribute('aria-pressed', 'false')
+      await user.click(fold)
+      expect(fold).toHaveAttribute('aria-pressed', 'true')
+    } finally {
+      get.mockRestore()
+      set.mockRestore()
+    }
   })
 
   it('shows where you are, and the user with Sign out, in the top bar', async () => {
