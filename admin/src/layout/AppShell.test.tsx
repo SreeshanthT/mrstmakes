@@ -18,7 +18,7 @@ describe('the menu, grouped by tool', () => {
     renderApp('/settings', { token: 't' })
     const nav = await screen.findByRole('navigation', { name: 'Main' })
     expect(groupTitles()).toEqual(['Overview', 'Sales', 'Production', 'Inventory', 'Printers', 'Lithophane',
-      'Honeycomb portrait', 'Reports', 'Admin'])
+      'Honeycomb portrait', 'Store', 'Reports', 'Admin'])
     // inside its group the label is short; the link's name still says which sizes
     const sizes = within(nav).getByRole('link', { name: 'Lithophane sizes' })
     expect(sizes).toHaveTextContent('Sizes')

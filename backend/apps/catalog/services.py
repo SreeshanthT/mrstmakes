@@ -338,6 +338,63 @@ def drop_design_image(*, actor, product) -> None:
     _design_image_audit(actor, product, before, "no longer a design")
 
 
+# ---- creating and listing designs (docs/06 "GET, POST /products/designs/") ----------------------------------
+
+DESIGN_SKU_PREFIX = "DSN-"
+
+
+def _next_design_sku() -> str:
+    """The next free DSN-0001, DSN-0002, ... (deleted products keep their SKU, so they are counted too)."""
+    import re
+
+    numbers = [int(m.group(1)) for sku in Product.objects.filter(sku__startswith=DESIGN_SKU_PREFIX)
+               .values_list("sku", flat=True) if (m := re.fullmatch(r"DSN-(\d+)", sku))]
+    return f"{DESIGN_SKU_PREFIX}{max(numbers, default=0) + 1:04d}"
+
+
+def create_design(*, actor, name, store_description="", retries=5):
+    """A new ready-made lithophane design: the unit-tracked lithophane product behind it, with its own SKU.
+    The artwork, slices and prices follow on the product (start_design_image, start_design_slices)."""
+    name = _clean_name(name, "name")
+    for attempt in range(retries):
+        try:
+            with transaction.atomic():
+                product = Product.objects.create(
+                    sku=_next_design_sku(), name=name, category=Product.Category.LITHOPHANE,
+                    tracking_level=Product.Tracking.UNIT, is_design=True,
+                    store_description=" ".join((store_description or "").split()))
+                audit_product_change(actor=actor, product=product, before=None)
+                return product
+        except IntegrityError:  # another design took the same SKU at the same moment
+            if attempt == retries - 1:
+                raise
+    raise AssertionError("unreachable")
+
+
+def store_order() -> list:
+    """The store's order for designs: positions 1, 2, … first, then those without one (0), each by name."""
+    from django.db.models import Case, IntegerField, Value, When
+
+    unplaced = Case(When(store_sort=0, then=Value(1)), default=Value(0), output_field=IntegerField())
+    return [unplaced, "store_sort", "name", "id"]
+
+
+def design_rows():
+    """The designs (not deleted) by store position, then name, each with `ready_sizes` (ready at an active size)
+    and `from_price` (the lowest of those prices: the override, else the suggestion)."""
+    from django.db.models import Count, Min, Q
+    from django.db.models.functions import Coalesce
+
+    from .models import DesignSlice
+
+    ready = Q(design_slices__status=DesignSlice.Status.READY, design_slices__size__active=True)
+    return (Product.objects.filter(is_design=True, deleted_at__isnull=True)
+            .annotate(ready_sizes=Count("design_slices", filter=ready),
+                      from_price=Min(Coalesce("design_slices__price_override", "design_slices__suggested_price"),
+                                     filter=ready))
+            .order_by(*store_order()))
+
+
 # ---- design slices (docs/06 "POST /products/{id}/slice-design/") ---------------------------------------------
 
 @transaction.atomic

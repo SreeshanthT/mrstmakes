@@ -1748,3 +1748,14 @@ input[type='search']:focus {
     flex: 1;
   }
 }
+
+/* ready-made designs: a small artwork in the list */
+.design-thumb {
+  display: block;
+  width: 48px;
+  height: 48px;
+  object-fit: cover;
+  border-radius: var(--radius-10);
+  border: 1px solid var(--line-soft);
+  background: var(--wall);
+}

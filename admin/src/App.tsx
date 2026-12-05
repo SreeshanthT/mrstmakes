@@ -21,6 +21,8 @@ import NewOrderPage from './pages/orders/NewOrderPage'
 import OrderPage from './pages/orders/OrderPage'
 import OrdersPage from './pages/orders/OrdersPage'
 import PrintersPage from './pages/printers/PrintersPage'
+import DesignPage from './pages/designs/DesignPage'
+import DesignsPage from './pages/designs/DesignsPage'
 import ProductPage from './pages/products/ProductPage'
 import ProductsPage from './pages/products/ProductsPage'
 import WastePage from './pages/reports/WastePage'
@@ -131,6 +133,22 @@ export default function App() {
                 <RequirePerm perm={PERM.viewProducts}>
                   <ProductPage />
                 </RequirePerm>
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="designs"
+            element={
+              <RequirePerm perm={PERM.viewProducts}>
+                <DesignsPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="designs/lithophane/:id"
+            element={
+              <RequirePerm perm={PERM.viewProducts}>
+                <DesignPage />
               </RequirePerm>
             }
           />

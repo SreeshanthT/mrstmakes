@@ -11,7 +11,7 @@ class ProductAdmin(AuditedAdmin):
     list_filter = ["category", "tracking_level", "active"]
     search_fields = ["sku", "name"]
     # designs are set up in the panel, where the publishing rules (artwork, a ready slice) are checked
-    readonly_fields = ["deleted_at", "is_design", "store_published"]
+    readonly_fields = ["deleted_at", "is_design", "store_published", "store_featured", "store_sort"]
     # storage keys are never shown or typed in; files go through core/storage
     exclude = ["stl_key", "design_image_key", "design_image_pending_key"]
 
