@@ -64,7 +64,7 @@ describe('print profiles page', () => {
     }
     mockApi(routes(SUPPORT, { 'GET /orders/': { body: { count: 0, next: null, previous: null, results: [] } } }))
     renderApp('/', { token: 't' })
-    await screen.findByRole('navigation')
+    await screen.findByRole('navigation', { name: 'Main' })
     expect(screen.queryByRole('link', { name: 'Print profiles' })).not.toBeInTheDocument()
   })
 
