@@ -27,7 +27,7 @@ export function renderWithRouter(element: ReactElement, path = '/') {
 export const PRODUCTION_PERMS = [
   'catalog.add_filamentspool', 'catalog.add_product', 'catalog.add_productpart', 'catalog.change_filamentspool',
   'catalog.change_product', 'catalog.change_productpart', 'catalog.view_filamentspool', 'catalog.view_lithophanesize',
-  'catalog.view_printer',
+  'catalog.view_component', 'catalog.view_printer',
   'catalog.view_product', 'honeycomb.add_framesize', 'honeycomb.change_framesize', 'honeycomb.view_framesize', 'honeycomb.change_honeycombunit', 'honeycomb.view_honeycombunit',
   'honeycomb.view_honeycombdesign', 'honeycomb.add_honeycombdesign', 'honeycomb.change_honeycombdesign',
   'catalog.view_productpart', 'fulfilment.reject_lithophane',
@@ -47,7 +47,7 @@ const SUPPORT_PERMS = [
 ]
 
 const OWNER_PERMS = [
-  ...PRODUCTION_PERMS, 'catalog.add_lithophanesize', 'catalog.add_printer', 'catalog.change_lithophanesize',
+  ...PRODUCTION_PERMS, 'catalog.add_component', 'catalog.change_component', 'catalog.add_lithophanesize', 'catalog.add_printer', 'catalog.change_lithophanesize',
   'catalog.change_printer', 'core.change_setting', 'core.view_costs',
   'inventory.adjust_partstocklot',
   'core.view_setting', 'auth.view_user', 'auth.add_user', 'auth.change_user',

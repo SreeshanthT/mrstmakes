@@ -1,4 +1,5 @@
 from django.db import transaction
+from django.db.models.functions import Lower
 from rest_framework import mixins, viewsets
 from rest_framework.decorators import action
 from rest_framework.generics import get_object_or_404
@@ -8,9 +9,9 @@ from apps.core.permissions import crud_perms
 from apps.core.viewsets import NoDeleteViewSet
 
 from . import services
-from .models import DesignSlice, FilamentSpool, LithophaneSize, PartAlias, Printer, Product, ProductPart
+from .models import Component, DesignSlice, FilamentSpool, LithophaneSize, PartAlias, Printer, Product, ProductPart
 from .serializers import (
-    DesignCreateSerializer, DesignPriceSerializer, DesignRowSerializer, DesignSliceSerializer, FilamentSpoolSerializer, LithophaneSizeSerializer,
+    ComponentSerializer, DesignCreateSerializer, DesignPriceSerializer, DesignRowSerializer, DesignSliceSerializer, FilamentSpoolSerializer, LithophaneSizeSerializer,
     PartAliasSerializer, PrinterSerializer, ProductPartSerializer, ProductSerializer,
 )
 
@@ -217,3 +218,30 @@ class LithophaneSizeViewSet(NoDeleteViewSet):
         data.is_valid(raise_exception=True)
         size = services.update_size(actor=request.user, size_id=size.pk, **data.validated_data)
         return Response(self.get_serializer(self.get_queryset().get(pk=size.pk)).data)
+
+
+class ComponentViewSet(NoDeleteViewSet):
+    """/components/: bought parts and their cost per unit (docs/06; #317). Made inactive, never deleted."""
+
+    serializer_class = ComponentSerializer
+    perms_by_action = crud_perms("catalog", "component")
+
+    def get_queryset(self):
+        rows = Component.objects.order_by(Lower("name"), "id")
+        active = self.request.query_params.get("active")
+        if active in ("true", "false"):
+            rows = rows.filter(active=active == "true")
+        return rows
+
+    def create(self, request, *args, **kwargs):
+        data = self.get_serializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        row = services.create_component(actor=request.user, **data.validated_data)
+        return Response(self.get_serializer(row).data, status=201)
+
+    def update(self, request, *args, **kwargs):
+        row = self.get_object()
+        data = self.get_serializer(row, data=request.data, partial=True)
+        data.is_valid(raise_exception=True)
+        row = services.update_component(actor=request.user, component_id=row.pk, **data.validated_data)
+        return Response(self.get_serializer(row).data)

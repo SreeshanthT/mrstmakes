@@ -8,7 +8,7 @@ from rest_framework.exceptions import NotFound
 from apps.core import audit
 from apps.core.exceptions import DomainError
 
-from .models import LithophaneSize, PartAlias, Product, ProductPart
+from .models import Component, LithophaneSize, PartAlias, Product, ProductPart
 
 CONNECTION_FIELDS = ("connection", "host", "serial_no")
 
@@ -469,4 +469,66 @@ def set_design_price(*, actor, product_id, slice_id, price_override):
     row.save(update_fields=["price_override", "updated_at"])
     audit.log(actor, "update", "catalog_designslice", row.pk, before,
               {"price_override": str(price_override) if price_override is not None else None})
+    return row
+
+
+# ---- components: bought parts and their cost (docs/05 "component"; #317) ---------------------------------------
+
+COMPONENT_FIELDS = ("name", "unit", "unit_cost", "notes", "active")
+DUPLICATE_COMPONENT = {"name": ["A component with this name already exists (any case)."]}
+
+
+def _component_snapshot(row) -> dict:
+    return {f: format(Decimal(row.unit_cost), ".2f") if f == "unit_cost" else getattr(row, f) for f in COMPONENT_FIELDS}
+
+
+def _save_component(row) -> None:
+    """Check and save, turning a name taken at the same moment (the case-insensitive unique index) into the 400."""
+    row.name = _clean_name(row.name, "name")
+    row.notes = " ".join((row.notes or "").split())
+    errors = {}
+    if row.unit not in Component.Unit.values:
+        errors["unit"] = [f"One of: {', '.join(Component.Unit.values)}."]
+    if row.unit_cost is None or row.unit_cost < 0:
+        errors["unit_cost"] = ["A cost of 0 or more is required."]
+    if errors:
+        raise DomainError("validation_error", "Some inputs are not valid", errors, status_code=400)
+    if Component.objects.filter(name__iexact=row.name).exclude(pk=row.pk).exists():
+        raise DomainError("duplicate_name", f"A component called {row.name} already exists.", DUPLICATE_COMPONENT,
+                          status_code=400)
+    try:
+        with transaction.atomic():
+            row.save()
+    except IntegrityError as exc:
+        if "component_name_unique" not in str(exc):
+            raise
+        raise DomainError("duplicate_name", f"A component called {row.name} already exists.", DUPLICATE_COMPONENT,
+                          status_code=400) from None
+
+
+@transaction.atomic
+def create_component(*, actor, **values) -> Component:
+    row = Component(**{k: v for k, v in values.items() if k in COMPONENT_FIELDS})
+    _save_component(row)
+    audit.log(actor, "create", "catalog_component", row.pk, None, _component_snapshot(row))
+    return row
+
+
+@transaction.atomic
+def update_component(*, actor, component_id, **changes) -> Component:
+    """Change a component; a new cost is audited with its old value (the bills of materials that use it are
+    priced from the new one)."""
+    row = Component.objects.select_for_update().filter(pk=component_id).first()
+    if row is None:
+        raise NotFound("Component not found.")
+    before = _component_snapshot(row)
+    for field, value in changes.items():
+        if field in COMPONENT_FIELDS:
+            setattr(row, field, value)
+    _save_component(row)
+    after = _component_snapshot(row)
+    changed = [k for k in after if after[k] != before[k]]
+    if changed:
+        audit.log(actor, "update", "catalog_component", row.pk, {k: before[k] for k in changed},
+                  {k: after[k] for k in changed})
     return row

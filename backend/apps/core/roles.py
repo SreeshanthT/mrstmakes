@@ -17,7 +17,7 @@ DEFAULT_ROLES = {
     PRODUCTION: (
         "catalog.view_product", "catalog.add_product", "catalog.change_product",
         "catalog.view_productpart", "catalog.add_productpart", "catalog.change_productpart",
-        "catalog.view_lithophanesize",
+        "catalog.view_lithophanesize", "catalog.view_component",
         "catalog.view_printer",
         "catalog.view_filamentspool", "catalog.add_filamentspool", "catalog.change_filamentspool",
         "production.view_printbatch", "production.add_printbatch", "production.run_printbatch",

@@ -6,7 +6,7 @@ from rest_framework import serializers
 from apps.core.exceptions import DomainError
 from apps.core.permissions import can_see_costs
 
-from .models import DesignSlice, FilamentSpool, LithophaneSize, PartAlias, Printer, Product, ProductPart
+from .models import Component, DesignSlice, FilamentSpool, LithophaneSize, PartAlias, Printer, Product, ProductPart
 from .secrets import encrypt_code
 
 
@@ -229,3 +229,19 @@ class DesignPriceSerializer(serializers.Serializer):
     slice = serializers.IntegerField(min_value=1)
     price_override = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("1"),
                                               allow_null=True)
+
+
+class ComponentSerializer(serializers.ModelSerializer):
+    """A bought part and its cost per unit (#317). Rules and the name check are in services."""
+
+    class Meta:
+        model = Component
+        fields = ["id", "name", "unit", "unit_cost", "notes", "active", "created_at", "updated_at"]
+        read_only_fields = ["created_at", "updated_at"]
+        validators = []
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if not can_see_costs(self.context):  # costs are read only with core.view_costs, as a spool's are
+            data.pop("unit_cost", None)
+        return data

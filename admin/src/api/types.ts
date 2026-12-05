@@ -60,6 +60,17 @@ export interface Spool {
   opened_at: string | null
 }
 
+/** GET /components/: a bought part and its cost per unit (#317). */
+export interface Component {
+  id: number
+  name: string
+  unit: 'pc' | 'm' | 'g'
+  /** only with core.view_costs */
+  unit_cost?: string
+  notes: string
+  active: boolean
+}
+
 export interface LowSpool {
   spool: number
   material: string

@@ -30,6 +30,7 @@ import ProductsPage from './pages/products/ProductsPage'
 import WastePage from './pages/reports/WastePage'
 import SettingsPage from './pages/settings/SettingsPage'
 import SpoolsPage from './pages/spools/SpoolsPage'
+import ComponentsPage from './pages/components/ComponentsPage'
 import UsersPage from './pages/users/UsersPage'
 
 /** The production dashboard, or the orders for a role that works with orders only (Support, Packing). */
@@ -215,6 +216,14 @@ export default function App() {
             element={
               <RequirePerm perm={PERM.viewProfiles}>
                 <PrintProfilesPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="components"
+            element={
+              <RequirePerm perm={PERM.viewComponents}>
+                <ComponentsPage />
               </RequirePerm>
             }
           />
