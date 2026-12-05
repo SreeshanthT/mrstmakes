@@ -8,7 +8,7 @@ class Migration(migrations.Migration):
 
     dependencies = [
         ('honeycomb', '0009_grant_designs'),
-        ('production', '0020_seed_honeycomb_profiles'),
+        ('production', '0021_seed_honeycomb_white_profile'),
     ]
 
     operations = [

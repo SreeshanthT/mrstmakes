@@ -198,7 +198,8 @@ def _build_options(fingerprint: str) -> dict:
         frames.append({"id": size.pk, "name": size.name, "shape": size.shape, "addon_name": size.addon_name,
                        "addon_price": str(size.addon_price),
                        "from_price": _money(from_price(size, fingerprint=fingerprint)),
-                       "line_from_price": _money(from_price(size, fingerprint=fingerprint, style="line")),
+                       "line_from_price": _money(from_price(size, fingerprint=fingerprint, style="line"))
+                       if _white_ready(size) else None,
                        "orientations": orientations(size)})
     return {
         "frames": frames,
@@ -211,6 +212,18 @@ def _build_options(fingerprint: str) -> dict:
                    "line_min_area": engine.LINE_MIN_AREA, "line_t": engine.LINE_T},
         "eta_days": _turnaround_days(), "currency": "INR",
     }
+
+
+def _white_ready(size: FrameSize) -> bool:
+    """Line art needs a white filament for this frame (its own or the default): without one, no line-art price is
+    offered, since every price request would fail after the build."""
+    from apps.production.profiles import resolve
+
+    try:
+        resolve("honeycomb", size, colour="white")
+    except DomainError:
+        return False
+    return True
 
 
 def _money(value) -> str | None:
@@ -565,9 +578,13 @@ def grams_minutes(*, lattice_mm2: Decimal, frame_mm2: Decimal, wall_mm: Decimal)
 LINE_REF_BLACK_SHARE = Decimal("0.20")  # strokes of the reference portrait, share of the art (0.21 to 0.27 measured)
 
 
-def _ams() -> tuple[Decimal, Decimal]:
-    """The AMS allowance of a two-colour piece: (purged grams, extra minutes)."""
-    return _setting("honeycomb_ams_purge_g"), _setting("honeycomb_ams_minutes")
+def _ams(plates: int = 1) -> tuple[Decimal, int]:
+    """The AMS allowance of a two-colour piece: (purged grams, extra minutes), per plate (a two-panel piece prints
+    each panel on its own plate, with its own colour changes)."""
+    from decimal import ROUND_HALF_UP
+
+    minutes = (_setting("honeycomb_ams_minutes") * plates).to_integral_value(rounding=ROUND_HALF_UP)
+    return _setting("honeycomb_ams_purge_g") * plates, int(minutes)
 
 
 def _mesh_stats(size: FrameSize, orient: str, mesh) -> dict:
@@ -575,7 +592,8 @@ def _mesh_stats(size: FrameSize, orient: str, mesh) -> dict:
     the mesh size only (numpy, so the API computes it), cached per version of the frame."""
     from django.core.cache import cache
 
-    d = engine.clean_settings({"mesh": mesh})["mesh"]
+    # the slider's step: a client's 3.5000001 is 3.5, so the cache holds one entry per real mesh size
+    d = round(engine.clean_settings({"mesh": mesh})["mesh"] * 20) / 20
     key = f"honeycomb:mesh:{size.pk}:{orient}:{d}:{size.updated_at.timestamp() if size.updated_at else 0}"
     stats = cache.get(key)
     if stats is None:
@@ -600,8 +618,8 @@ def line_estimate(size: FrameSize, orient: str, *, black_mm2: Decimal, mesh) -> 
     printed = mesh_mm2 + black_mm2 * (1 - mesh_mm2 / art)
     frame_mm2 = Decimal(str(engine._area(spec["outer_poly"]))) - art
     grams, minutes = grams_minutes(lattice_mm2=printed, frame_mm2=frame_mm2, wall_mm=Decimal(str(stats["wall_mm"])))
-    purge, extra = _ams()
-    return {"grams": (grams + purge).quantize(Decimal("0.01")), "minutes": minutes + int(extra)}
+    purge, extra = _ams(spec["panels"])
+    return {"grams": (grams + purge).quantize(Decimal("0.01")), "minutes": minutes + extra}
 
 
 def checked_estimate(size: FrameSize, orient: str, *, lattice_mm2: Decimal | None = None,
@@ -885,13 +903,14 @@ def run_slice_parts(quote_id, started: str) -> str:
         written = []
         try:
             profiles = resolve("honeycomb", size)
-            white = None  # line art (#309): the white parts on the white filament, the rest on the black
+            white, plates = None, 0  # line art (#309): the white parts on the white filament, the rest on the black
             minutes, grams, sliced = 0, Decimal("0"), {}
             with zipfile.ZipFile(io.BytesIO(storage.read_bytes(quote.stl_zip_key))) as archive:
                 names = sorted(n for n in archive.namelist() if n.endswith(".stl"))
                 for name in names:
-                    if name.endswith("_white.stl") and white is None:
-                        white = resolve("honeycomb", size, colour="white")
+                    if name.endswith("_white.stl"):
+                        plates += 1  # one white part per panel, each panel on its own plate
+                        white = white or resolve("honeycomb", size, colour="white")
                     part = slice_stl(archive.read(name), profiles=white if name.endswith("_white.stl") else profiles)
                     copies = 2 if name.endswith("_joiner_x2.stl") else 1
                     minutes += part.minutes * copies
@@ -903,9 +922,9 @@ def run_slice_parts(quote_id, started: str) -> str:
                 raise ValueError("The parts file holds no STL.")
             used = version_ids(profiles)
             if white is not None:  # two colours: the AMS purges and changes filament in the front layers
-                purge, extra = _ams()
+                purge, extra = _ams(plates)
                 grams += purge
-                minutes += int(extra)
+                minutes += extra
                 used["filament_white"] = white["filament"].pk
             price = quote_price(grams=grams, minutes=minutes, extras=size.addon_price)["suggested_price"]
             result = {"final_grams": grams.quantize(Decimal("0.01")), "final_minutes": minutes, "final_price": price,

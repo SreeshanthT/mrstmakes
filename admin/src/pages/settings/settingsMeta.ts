@@ -26,13 +26,13 @@ export const SETTING_META: Record<string, SettingMeta> = {
   honeycomb_minutes_b: { label: 'Estimate: minutes per gram (b)', group: 'Honeycomb' },
   honeycomb_minutes_c: { label: 'Estimate: minutes per mm of wall (c)', group: 'Honeycomb' },
   honeycomb_ams_minutes: {
-    label: 'Line art: AMS minutes per piece',
+    label: 'Line art: AMS minutes per plate',
     group: 'Honeycomb',
     unit: 'minutes',
-    hint: 'Added to two-colour pieces for the colour changes in the front layers.',
+    hint: 'Added to two-colour pieces for the colour changes in the front layers, per plate (two-panel pieces have two).',
   },
   honeycomb_ams_purge_g: {
-    label: 'Line art: AMS purge per piece',
+    label: 'Line art: AMS purge per plate',
     group: 'Honeycomb',
     unit: 'g',
     hint: 'Filament flushed and the prime tower of a two-colour piece.',

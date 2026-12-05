@@ -77,6 +77,63 @@ class LineEstimateTests(PriceFixture):
                                                                                     ["honeycomb", "line"]))
 
 
+class LineSettingRulesTests(PriceFixture):
+    def test_the_allowance_settings_are_checked(self):
+        from apps.core.tests.factories import make_user
+
+        self.client.force_authenticate(make_user())
+        for key, bad, good in (("honeycomb_ams_minutes", "601", "25.5"), ("honeycomb_ams_purge_g", "-1", "12")):
+            res = self.client.patch("/api/v1/settings/", {key: bad}, format="json")
+            self.assertEqual(res.status_code, 400, (key, res.data))
+            res = self.client.patch("/api/v1/settings/", {key: good}, format="json")
+            self.assertEqual(res.status_code, 200, (key, res.data))
+        self.assertEqual(services._ams(2), (Decimal("24"), 51))  # 2 x 25.5 min, rounded
+
+    def test_no_white_filament_means_no_line_art_price(self):
+        Setting.objects.filter(key="honeycomb_white_filament_profile").delete()
+        from django.core.cache import cache
+
+        cache.clear()
+        small = next(f for f in self.client.get(f"{BASE}options/").data["frames"] if f["id"] == self.small.pk)
+        self.assertIsNone(small["line_from_price"])
+        self.assertIsNotNone(small["from_price"])
+
+    def test_odd_mesh_sizes_share_the_slider_step(self):
+        a = services._mesh_stats(self.small, "portrait", 3.5000001)
+        b = services._mesh_stats(self.small, "portrait", 3.5)
+        self.assertEqual(a, b)
+
+
+class LineDesignTests(PriceFixture):
+    def test_a_line_art_design_is_priced_with_both_filaments(self):
+        from apps.honeycomb.models import HoneycombDesign, HoneycombDesignPrice
+        from apps.honeycomb.tests.test_designs import stand_in_build, stand_in_package, stand_in_prepare
+        from apps.core import storage
+
+        design = HoneycombDesign.objects.create(name="Lotus", status="ready", settings={"style": "line"},
+                                                art_key="a.jpg", prepared_key="catalog/honeycomb-designs/x/p.png")
+        with open(services.REFERENCE, "rb") as fh:
+            storage.put_bytes(design.prepared_key, fh.read(), "image/png")
+        self.assertEqual(services._clean_design_settings({"style": "line", "mesh": 5})["style"], "line")
+        FrameSize.objects.exclude(pk=self.small.pk).update(active=False)
+        used = []
+
+        def slice_part(stl, profiles):
+            used.append(profiles["filament"].profile.name)
+            return answer()
+
+        def build_line(la, settings, spec, label):  # the stand-in build, in two colours
+            parts, preview, stats = stand_in_build(la, settings, spec, label)
+            return {f"{label}_black.stl": b"b", f"{label}_white.stl": b"w"}, preview, stats
+
+        with mock.patch.object(engine, "build_parts", side_effect=build_line),                 mock.patch.object(engine, "package", side_effect=stand_in_package),                 mock.patch(SLICER, side_effect=slice_part), self.captureOnCommitCallbacks(execute=True):
+            services.reprice_design(actor=None, design_id=design.pk)
+        row = HoneycombDesignPrice.objects.get(design=design, frame=self.small)
+        self.assertEqual(row.quote.status, "priced", row.quote.failure_reason)
+        self.assertEqual(row.quote.settings["style"], "line")
+        self.assertEqual(sorted(used), ["Matte black PLA", "Matte white PLA"])
+
+
 class LineQuoteTests(PriceFixture):
     def test_a_line_art_piece_is_built_in_two_colours_and_priced_with_both_filaments(self):
         quote = self.ready_quote()
@@ -99,6 +156,28 @@ class LineQuoteTests(PriceFixture):
         # two parts, plus the AMS allowance (15 g, 20 min by default)
         self.assertEqual((quote.final_grams, quote.final_minutes), (Decimal("95.00"), 220))
         self.assertEqual(quote.slice_profiles["filament_white"], white_profile().current.pk)
+
+    def test_two_panels_are_two_plates_each_with_its_allowance(self):
+        quote = self.ready_quote()
+        art = engine._area(self.large.spec("portrait")["art_poly"])
+        used = []
+
+        def slice_part(stl, profiles):
+            used.append(profiles["filament"].profile.name)
+            return answer(minutes=100, grams=40.0)
+
+        with mock.patch(SLICER, side_effect=slice_part), self.captureOnCommitCallbacks(execute=True):
+            self.client.post(f"{BASE}quotes/{quote.token}/price/",
+                             {"frame": self.large.pk, "settings": {"style": "line"}, "black_mm2": 0.2 * art},
+                             format="json")
+        quote.refresh_from_db()
+        self.assertEqual(quote.status, "priced", quote.failure_reason)
+        # two black, two white and the joiner (black, counted twice), plus two allowances (2 x 15 g, 2 x 20 min)
+        self.assertEqual(sorted(used), ["Matte black PLA"] * 3 + ["Matte white PLA"] * 2)
+        self.assertEqual((quote.final_grams, quote.final_minutes), (Decimal(40 * 6 + 30), 100 * 6 + 40))
+        est = services.line_estimate(self.large, "portrait", black_mm2=Decimal(str(0.2 * art)), mesh=4.5)
+        one = services.line_estimate(self.small, "portrait", black_mm2=Decimal(0), mesh=4.5)
+        self.assertGreater(est["minutes"], one["minutes"] + 40 - 1)
 
     def test_a_honeycomb_piece_has_no_allowance(self):
         quote = self.ready_quote()
