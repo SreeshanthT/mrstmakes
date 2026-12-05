@@ -1482,7 +1482,8 @@ def run_prepare_design(design_id, request: int) -> str:
             return "skipped"
         if not key:
             design.status, design.failure_reason = S.FAILED, (reason or "Unknown error.")[:500]
-            design.save(update_fields=["status", "failure_reason", "updated_at"])
+            design.published = design.featured = False
+            design.save(update_fields=["status", "published", "featured", "failure_reason", "updated_at"])
             return "failed"
         design.prepared_key, design.status = key, S.READY
         design.save(update_fields=["prepared_key", "status", "updated_at"])
@@ -1496,9 +1497,9 @@ def run_prepare_design(design_id, request: int) -> str:
                 price_design(design, clear_overrides=True)
         except Exception as exc:  # noqa: BLE001 - say why on the design instead of leaving it half done
             logging.getLogger(__name__).exception("Honeycomb design %s could not be priced", design_id)
-            design.status = S.FAILED
+            design.status, design.published, design.featured = S.FAILED, False, False
             design.failure_reason = f"Prepared, but pricing could not start: {type(exc).__name__}: {exc}"[:500]
-            design.save(update_fields=["status", "failure_reason", "updated_at"])
+            design.save(update_fields=["status", "published", "featured", "failure_reason", "updated_at"])
             return "failed"
     return "ready"
 
@@ -1521,9 +1522,9 @@ def refresh_design(design):
         with transaction.atomic():
             locked = _locked_design(design.pk)
             if locked.status == HoneycombDesign.Status.PREPARING and locked.prepare_request == design.prepare_request:
-                locked.status = HoneycombDesign.Status.FAILED
+                locked.status, locked.published, locked.featured = HoneycombDesign.Status.FAILED, False, False
                 locked.failure_reason = "The artwork was not prepared in time: is the honeycomb worker running?"
-                locked.save(update_fields=["status", "failure_reason", "updated_at"])
+                locked.save(update_fields=["status", "published", "featured", "failure_reason", "updated_at"])
             return locked
     return design
 
@@ -1555,7 +1556,7 @@ def price_design(design, *, clear_overrides=False) -> list:
     settings = {**(design.settings or {}), "orient": design.orient}
     offered = [f for f in FrameSize.objects.filter(active=True).order_by("sort_order", "id") if _offered(design, f)]
     for row in HoneycombDesignPrice.objects.select_for_update().filter(design=design).exclude(
-            frame__in=offered).select_related("quote"):
+            frame__in=offered):
         old = row.quote
         row.quote, row.failure_reason = None, "Not offered in this orientation when the design was last priced."
         if clear_overrides:
