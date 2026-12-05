@@ -1,4 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react'
+import { useLocation } from 'react-router'
+import { placeOf } from '../layout/menu'
 
 /** A titled card, used for forms that open above a list. Its heading takes focus when it opens. */
 export function Panel({ title, children }: { title: string; children: ReactNode }) {
@@ -17,11 +19,16 @@ export function Panel({ title, children }: { title: string; children: ReactNode 
   )
 }
 
-/** Page title with actions on the right. */
-export function PageHeader({ title, children }: { title: string; children?: ReactNode }) {
+/** Page title with actions on the right, and the page's menu group above it as a small eyebrow. */
+export function PageHeader({ title, eyebrow, children }: { title: string; eyebrow?: string; children?: ReactNode }) {
+  const { pathname } = useLocation()
+  const group = eyebrow ?? placeOf(pathname)?.group
   return (
     <div className="page-header">
-      <h1>{title}</h1>
+      <div className="page-title">
+        {group && group !== title && <p className="eyebrow">{group}</p>}
+        <h1>{title}</h1>
+      </div>
       {children && <div className="page-actions">{children}</div>}
     </div>
   )

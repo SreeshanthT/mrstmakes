@@ -11,6 +11,8 @@ import HoneycombPage from './pages/Honeycomb/HoneycombPage'
 import OrderStatusPage from './pages/OrderStatus/OrderStatusPage'
 import Privacy from './pages/Privacy'
 import { useApi } from './useApi'
+import logoBlack from '../../branding/mr-st-makes-logo-black.svg'
+import logoWhite from '../../branding/mr-st-makes-logo-white.svg'
 
 /** The store shell: brand header, the page for the path, footer. */
 export default function App() {
@@ -21,22 +23,39 @@ export default function App() {
   else if (path.replace(/\/+$/, '') === '/privacy') page = <Privacy />
   else if (path.replace(/\/+$/, '') === '/designs') page = <DesignsPage />
   else if (path.replace(/\/+$/, '') === '/honeycomb') page = <HoneycombPage />
+  const here = path.replace(/\/+$/, '') || '/'
+  const link = (to: string, label: string) => (
+    <a href={to} aria-current={here === to ? 'page' : undefined}>
+      {label}
+    </a>
+  )
   return (
     <div className="shell">
       <header className="shell-header">
-        <a className="wordmark" href="/">
-          Mr. ST Makes
+        <a className="brand" href="/">
+          <img src={logoBlack} alt="Mr. ST Makes" />
         </a>
-        <span className="tagline">Lithophane photo gifts</span>
         <nav className="shell-nav" aria-label="Shop">
-          <a href="/">Your photo</a>
-          <a href="/designs">Shop designs</a>
-          <a href="/honeycomb">Honeycomb wall art</a>
+          {link('/', 'Your photo')}
+          {link('/designs', 'Shop designs')}
+          {link('/honeycomb', 'Honeycomb wall art')}
         </nav>
       </header>
       <main className="shell-main">{page}</main>
       <footer className="shell-footer">
-        © Mr. ST Makes, Kerala · <a href="/privacy">Privacy and terms</a>
+        <div className="footer-inner">
+          <div className="footer-brand">
+            <img src={logoWhite} alt="Mr. ST Makes" />
+            <p>3D-printed gifts and decor, made one at a time in Kerala, India.</p>
+          </div>
+          <nav className="footer-links" aria-label="Footer">
+            <a href="/">Lithophane photo gifts</a>
+            <a href="/designs">Ready-made designs</a>
+            <a href="/honeycomb">Honeycomb wall art</a>
+            <a href="/privacy">Privacy and terms</a>
+          </nav>
+        </div>
+        <p className="footer-legal">© Mr. ST Makes, Kerala</p>
       </footer>
     </div>
   )
@@ -71,6 +90,7 @@ function Shop() {
           <CreatePage sizes={data?.sizes ?? [chosen]} initial={chosen} onBack={() => setChosen(null)} />
         ) : (
           <>
+        <p className="eyebrow">Lithophane photo gifts</p>
         <h1>Your photo, glowing in 3D</h1>
         <p className="lead">Pick a size, add a photo, see it lit up, and get the price before you order.</p>
         {error ? (

@@ -141,6 +141,7 @@ export default function HoneycombPage() {
   return (
     <div className="hc">
       <section className="hc-hero">
+        <p className="eyebrow">Honeycomb wall art</p>
         <h1>Your portrait as honeycomb wall art</h1>
         <p className="hc-lede">
           Upload a photo and watch it turn into a black honeycomb lattice that hangs straight on your wall. Adjust it

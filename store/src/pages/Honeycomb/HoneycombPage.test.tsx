@@ -125,7 +125,9 @@ describe('honeycomb page', () => {
   it('is in the shop menu, and the photo picker waits for consent', async () => {
     const { calls } = mockApi(routes(polls([quote()])))
     render(<App />)
-    expect(screen.getByRole('link', { name: 'Honeycomb wall art' })).toHaveAttribute('href', '/honeycomb')
+    const menu = screen.getByRole('navigation', { name: 'Shop' })
+    expect(within(menu).getByRole('link', { name: 'Honeycomb wall art' })).toHaveAttribute('href', '/honeycomb')
+    expect(within(menu).getByRole('link', { name: 'Honeycomb wall art' })).toHaveAttribute('aria-current', 'page')
     await screen.findByText('Choose photo')
     // as in the old studio: the picker is there at once, but a photo without the tick is refused
     await userEvent.upload(screen.getByLabelText(/Choose photo/), new File(['jpeg'], 'me.jpg', { type: 'image/jpeg' }))
