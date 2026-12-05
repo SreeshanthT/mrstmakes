@@ -1694,7 +1694,8 @@ def store_designs(featured_only=False) -> list[dict]:
                     "image_url": storage.download_url(design.art_key, DESIGN_LINK_SECONDS), "orient": design.orient,
                     "frames": [{"frame": {"id": row.frame_id, "name": row.frame.name, "shape": row.frame.shape,
                                           "addon_name": row.frame.addon_name}, "price": _money(price)}
-                               for row, price in frames]})
+                               for row, price in frames],
+                    **({"sort": design.sort} if featured_only else {})})  # the home page merges both kinds
     return out
 
 

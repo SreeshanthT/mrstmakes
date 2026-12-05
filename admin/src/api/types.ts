@@ -787,3 +787,19 @@ export interface HoneycombDesignPrice {
   zip_url: string | null
   failure_reason: string
 }
+
+/** GET /store-showcase/: a card in the store home page's "More from the workshop" row (#300). */
+export interface ShowcaseItem {
+  id: number
+  title: string
+  text: string
+  /** a store path, e.g. /photo/honeycomb; empty for no link */
+  link: string
+  badge: 'none' | 'new' | 'coming_soon'
+  /** 1, 2, ... first; 0 = no position */
+  sort: number
+  active: boolean
+  image_url: string | null
+  created_at: string
+  updated_at: string
+}

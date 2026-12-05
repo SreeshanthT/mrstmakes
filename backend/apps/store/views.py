@@ -1,15 +1,17 @@
 """Public store endpoints (docs/06 "Public store API"): no login, throttled, Turnstile on the costly ones."""
+from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
-from apps.core.permissions import PublicStorePermission
+from apps.core.permissions import PublicStorePermission, crud_perms
+from apps.core.viewsets import NoDeleteViewSet
 
 from . import services
 from .serializers import (
     DesignQuoteCreateSerializer, EstimateRequestSerializer, EstimateSerializer, LithophaneOptionsSerializer,
     QuoteCreatedSerializer, QuoteCreateSerializer, QuoteSerializer, StoreCheckoutSerializer, StoreDesignSerializer,
-    StoreOrderCreateSerializer, StoreOrderStatusSerializer,
+    StoreOrderCreateSerializer, StoreOrderStatusSerializer, StoreShowcaseSerializer,
 )
 
 
@@ -162,3 +164,50 @@ class StoreOrderView(PublicStoreView):
 
     def get(self, request, token):
         return Response(StoreOrderStatusSerializer(services.store_order_status(token)).data)
+
+
+class StoreHomeView(PublicStoreView):
+    """GET /store/home/: the home page's Trending designs (both kinds) and workshop cards (docs/06; #300)."""
+
+    def get(self, request):
+        return Response(services.store_home())
+
+
+SHOWCASE_PERMS = crud_perms("store", "storeshowcase")
+
+
+class StoreShowcaseViewSet(NoDeleteViewSet):
+    """/store-showcase/: the home page's workshop cards, for staff (docs/06; #300). Made inactive, never deleted."""
+
+    serializer_class = StoreShowcaseSerializer
+    perms_by_action = {**SHOWCASE_PERMS, "image": SHOWCASE_PERMS["partial_update"],
+                       "confirm_image": SHOWCASE_PERMS["partial_update"]}
+
+    def get_queryset(self):
+        return services.showcase_queryset()
+
+    def create(self, request, *args, **kwargs):
+        data = self.get_serializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        item = services.create_showcase(actor=request.user, **data.validated_data)
+        return Response(self.get_serializer(item).data, status=201)
+
+    def update(self, request, *args, **kwargs):
+        item = self.get_object()
+        data = self.get_serializer(item, data=request.data, partial=True)
+        data.is_valid(raise_exception=True)
+        item = services.update_showcase(actor=request.user, item_id=item.pk, **data.validated_data)
+        return Response(self.get_serializer(item).data)
+
+    @action(detail=True, methods=["post"])
+    def image(self, request, pk=None):
+        """New picture, step 1: a signed link to PUT the file to."""
+        item, upload_url = services.start_showcase_image(actor=request.user, item_id=self.get_object().pk,
+                                                         content_type=str(request.data.get("content_type", "")))
+        return Response({**self.get_serializer(item).data, "upload_url": upload_url})
+
+    @action(detail=True, methods=["post"], url_path="image/confirm")
+    def confirm_image(self, request, pk=None):
+        """Step 2: the uploaded file becomes the picture."""
+        item = services.confirm_showcase_image(actor=request.user, item_id=self.get_object().pk)
+        return Response(self.get_serializer(item).data)
