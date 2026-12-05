@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ApiError, errorMessage } from '../../api/client'
 import { honeycomb, type Frame, type HcQuote, type HcStatus } from '../../api/honeycomb'
 import { upload } from '../../api/quotes'
@@ -222,10 +222,15 @@ function Designer({ frames, engine, etaDays, prepared, token, resume, onStartAga
   const orientation = frame.orientations.find((o) => o.orient === settings.orient) ?? frame.orientations[0]
   const spec: Spec = orientation
   // line art needs the photo's ink (prepared since #308) and a white filament for this frame (#309)
-  const lineReady = !!prepared.I && !!engine.line_step && frame.line_from_price != null
+  // a piece already priced (or ordered) in line art stays line art, whatever the frame offers now
+  const pricedLine = !!resumedFrame && resume?.settings?.style === 'line' && frame.id === resumedFrame.id &&
+    (resume.status === 'priced' || resume.status === 'ordered')
+  const lineReady = !!prepared.I && !!engine.line_step && (frame.line_from_price != null || pricedLine)
   const style: 'honeycomb' | 'line' = settings.style === 'line' && lineReady ? 'line' : 'honeycomb'
   const shown = useMemo(() => ({ ...settings, style }), [settings, style])
-  const art = useMemo(() => buildArt(prepared, shown, engine, spec), [prepared, shown, engine, spec])
+  // the preview follows a drag or a slider without redrawing every step in between (line art is heavy)
+  const drawn = useDeferredValue(shown)
+  const art = useMemo(() => buildArt(prepared, drawn, engine, spec), [prepared, drawn, engine, spec])
   const stats = useMemo(() => cellStats(art.cells, spec), [art, spec])
   const black = useMemo(() => (art.style === 'line' ? lineStats(art.mask, spec).black_mm2 : null), [art, spec])
   const [estimate, setEstimate] = useState<{ price: string } | { problem: string } | null>(null)
@@ -334,6 +339,9 @@ function Designer({ frames, engine, etaDays, prepared, token, resume, onStartAga
     if (!next.orientations.some((o) => o.orient === settings.orient)) {
       setSettings((s) => ({ ...s, orient: next.orientations[0].orient }))
     }
+    // a frame without line art takes the piece back to the honeycomb, for good: a later frame does not
+    // switch it back on its own
+    if (next.line_from_price == null && settings.style === 'line') setSettings((s) => ({ ...s, style: 'honeycomb' }))
   }
 
   function set<K extends keyof Settings>(key: K, value: Settings[K]) {
@@ -478,14 +486,19 @@ function Designer({ frames, engine, etaDays, prepared, token, resume, onStartAga
         {engine.line_step && (
           <>
             <div className="hc-orient hc-style" role="radiogroup" aria-label="Style">
-              {(['honeycomb', 'line'] as const).map((st) => (
-                <button key={st} type="button" role="radio" className="hc-ori" disabled={locked || (st === 'line' && !lineReady)}
-                  aria-checked={style === st} onClick={() => set('style', st)}>
-                  {st === 'honeycomb' ? 'Honeycomb' : 'Line art'}
-                </button>
-              ))}
+              {(['honeycomb', 'line'] as const).map((st) => {
+                const unavailable = st === 'line' && !lineReady
+                return (
+                  // aria-disabled keeps an unavailable style reachable, with the reason read out beside it
+                  <button key={st} type="button" role="radio" className="hc-ori" disabled={locked}
+                    aria-disabled={unavailable || undefined} aria-describedby="hc-style-note"
+                    aria-checked={style === st} onClick={() => !unavailable && set('style', st)}>
+                    {st === 'honeycomb' ? 'Honeycomb' : 'Line art'}
+                  </button>
+                )
+              })}
             </div>
-            <p className="hc-meta hc-style-note">
+            <p className="hc-meta hc-style-note" id="hc-style-note" aria-live="polite">
               {!prepared.I ? 'Upload your photo again to use line art.'
                 : frame.line_from_price == null ? 'Line art is not available in this frame yet.'
                   : style === 'line' ? 'Black lines on a white honeycomb, printed in two colours.'

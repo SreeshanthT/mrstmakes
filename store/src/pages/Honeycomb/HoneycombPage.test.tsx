@@ -337,16 +337,33 @@ describe('honeycomb line art', () => {
     await tick(50)
     const price = calls.find((c) => c.path === `${Q}/price/`)!.body as Record<string, unknown>
     expect(price).toMatchObject({ frame: 1, settings: { style: 'line', mesh: 4.5, lines: 0.7 } })
-    expect(price.black_mm2).toBeGreaterThan(0)
+    expect(price.black_mm2).toBe(body.black_mm2) // the strokes priced are the strokes estimated
+  })
+
+  it('a quote priced in line art comes back as line art, even when the frame no longer offers it', async () => {
+    vi.mocked(loadPrepared).mockImplementation(async () => inked())
+    window.sessionStorage.setItem('msm.store.honeycomb', TOKEN)
+    const priced = quote({ status: 'priced', prepared_url: '/media/prepared.png', frame: { id: 1, name: 'Small', shape: 'rect' },
+      settings: { ...LINE_ENGINE.defaults, style: 'line', orient: 'portrait' }, final_price: '2799.00' })
+    const options = { ...LINE_OPTIONS, frames: [{ ...SMALL, line_from_price: null }, CIRCLE] }
+    mockApi(routes(polls([priced]), { 'GET /store/honeycomb/options/': { body: options } }))
+    render(<App />)
+    await screen.findByLabelText('Preview of your honeycomb wall art')
+    expect(within(screen.getByRole('radiogroup', { name: 'Style' })).getByRole('radio', { name: 'Line art' }))
+      .toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByText(/two colours: black lines on white/)).toBeInTheDocument()
+    expect(await screen.findByText('₹2,799')).toBeInTheDocument()
   })
 
   it('needs a photo with its ink: an older one asks to upload again', async () => {
     vi.mocked(loadPrepared).mockImplementation(async () => prepared()) // grey and mask only
     mockApi(routes(polls([quote(), READY]), { 'GET /store/honeycomb/options/': { body: LINE_OPTIONS } }))
     await design()
-    expect(within(screen.getByRole('radiogroup', { name: 'Style' })).getByRole('radio', { name: 'Line art' }))
-      .toBeDisabled()
-    expect(screen.getByText('Upload your photo again to use line art.')).toBeInTheDocument()
+    const line = within(screen.getByRole('radiogroup', { name: 'Style' })).getByRole('radio', { name: 'Line art' })
+    expect(line).toHaveAttribute('aria-disabled', 'true')
+    expect(line).toHaveAccessibleDescription('Upload your photo again to use line art.')
+    fireEvent.click(line)
+    expect(line).toHaveAttribute('aria-checked', 'false')
   })
 
   it('a frame with no line-art price cannot be line art', async () => {

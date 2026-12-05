@@ -430,14 +430,34 @@ export function lineMask(img: Prepared, s: Settings, E: LineNumbers, spec: Spec)
   return { nx, ny, g, on: out }
 }
 
-/** engine.line_stats' black_mm2: the stroke squares whose centre is inside the art, as the estimate needs. */
+/**
+ * engine.line_stats' black_mm2: the stroke squares whose centre is inside the art, as the estimate needs. Row by
+ * row: the art's edges are crossed once per row (the ray casting of `inside`, each square right of an odd number
+ * of crossings), not once per square, so a large circle frame stays quick.
+ */
 export function lineStats(mask: LineMask, spec: Spec): { black_mm2: number } {
+  const poly = spec.art_poly
+  const n = poly.length
   let black = 0
+  const xs: number[] = []
   for (let j = 0; j < mask.ny; j++) {
     const y = (j + 0.5) * mask.g
+    xs.length = 0
+    for (let e = 0; e < n; e++) {
+      const [x1, y1] = poly[e]
+      const [x2, y2] = poly[(e - 1 + n) % n]
+      if (y1 > y !== y2 > y) xs.push(((x2 - x1) * (y - y1)) / (y2 - y1) + x1)
+    }
+    if (!xs.length) continue
+    xs.sort((a, b) => a - b)
     const row = j * mask.nx
     for (let i = 0; i < mask.nx; i++) {
-      if (mask.on[row + i] && inside(spec.art_poly, (i + 0.5) * mask.g, y)) black++
+      if (!mask.on[row + i]) continue
+      const x = (i + 0.5) * mask.g
+      // inside when an odd number of crossings lie to the right (x < crossing), as `inside` counts them
+      let right = 0
+      for (let k = xs.length - 1; k >= 0 && x < xs[k]; k--) right++
+      if (right % 2 === 1) black++
     }
   }
   return { black_mm2: round1(black * mask.g * mask.g) }
