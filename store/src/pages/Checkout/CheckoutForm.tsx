@@ -11,7 +11,8 @@ import { readPlaced, savePlaced } from './checkoutSession'
 import { type CheckoutErrors, type CheckoutValues, EMPTY, STATES, cleanPhone, validate } from './validate'
 
 /** Codes after which this quote cannot be ordered any more: the customer starts again. */
-const DEAD_QUOTE = new Set(['order_cancelled', 'quote_expired', 'quote_not_ready'])
+// design_unavailable: a ready-made design went off sale meanwhile; the customer picks again
+const DEAD_QUOTE = new Set(['order_cancelled', 'quote_expired', 'quote_not_ready', 'design_unavailable'])
 const FIELD_ORDER: (keyof CheckoutValues)[] = ['name', 'phone', 'email', 'line1', 'line2', 'city', 'state', 'pin', 'consent']
 
 const whatsapp = (): string => (import.meta.env.VITE_WHATSAPP_NUMBER as string | undefined) ?? ''

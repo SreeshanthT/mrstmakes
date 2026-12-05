@@ -24,7 +24,7 @@
     ,{ title: 'Honeycomb wall art', eyebrow: 'Category 06 · Gifts',
       text: 'Your portrait as a black honeycomb lattice that hangs on a white wall: the cells grow and shrink to draw the face. Upload a photo, shape it live in the store and see the price before you order.',
       chips: ['Family portraits', 'Couple portraits', 'Pet portraits', 'Rectangle, hexagon or circle', 'Ready to hang'],
-      cta: { label: 'Make yours', store: '/honeycomb' }, // on the store: the address comes from <meta name="msm-store">
+      cta: { label: 'Make yours', store: '/photo/honeycomb' }, // on the store: the address comes from <meta name="msm-store">
       art: '<path fill-rule="evenodd" d="M26 18 h148 v170 h-148 z M38 30 v146 h124 v-146 z"/><g>' +
         [[70, 62], [100, 62], [130, 62], [55, 88], [85, 88], [115, 88], [145, 88], [70, 114], [100, 114], [130, 114], [85, 140], [115, 140]]
           .map(function (p, n) { var r = 9 + (n % 3) * 2; return '<polygon points="' + [0, 1, 2, 3, 4, 5].map(function (k) { var a = Math.PI / 3 * k + Math.PI / 6; return (p[0] + r * Math.cos(a)).toFixed(1) + ',' + (p[1] + r * Math.sin(a)).toFixed(1); }).join(' ') + '"/>'; }).join('') +

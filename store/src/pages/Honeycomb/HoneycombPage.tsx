@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ApiError, errorMessage } from '../../api/client'
 import { honeycomb, type Frame, type HcQuote, type HcStatus } from '../../api/honeycomb'
 import { upload } from '../../api/quotes'
@@ -59,7 +59,7 @@ async function pollQuote(token: string, waiting: HcStatus, alive: { current: boo
  * Honeycomb wall art: upload a portrait, pick the frame, adjust the picture on a live preview with an instant
  * price, then get the exact price from the real print (docs/honeycomb.md "Customer flow").
  */
-export default function HoneycombPage() {
+export default function HoneycombPage({ tabs = null }: { tabs?: ReactNode }) {
   const { data, error, loading, reload } = useApi((signal) => honeycomb.options(signal))
   const [token, setToken] = useState<string | null>(null)
   const [prepared, setPrepared] = useState<Prepared | null>(null)
@@ -147,6 +147,7 @@ export default function HoneycombPage() {
           Upload a photo and watch it turn into a black honeycomb lattice that hangs straight on your wall. Adjust it
           until you love it, then see the exact price and order.
         </p>
+        {tabs}
       </section>
       {error ? (
         <div className="hc-problem" role="alert">

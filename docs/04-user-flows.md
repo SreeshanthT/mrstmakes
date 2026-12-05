@@ -40,6 +40,19 @@ flowchart LR
 
 Made to order: no stock lot is involved, and each lithophane is tracked per unit.
 
+## Store pages (#301)
+
+The store's top bar is **Home · Your photo · Shop designs**:
+
+| Path | Page |
+|---|---|
+| `/` | Home: what the workshop makes, **Trending** (the designs the Owner put on the home page, both kinds, `GET /store/home/`), the two made-from-your-photo products, **More from the workshop** (the Owner's cards: custom printables, lines coming soon), and how it works |
+| `/photo/lithophane`, `/photo/honeycomb` | **Your photo**, one tab per product, each tab its own link (`/photo` opens lithophane; the old `/honeycomb` moves to `/photo/honeycomb`) |
+| `/designs/lithophane`, `/designs/honeycomb` | **Shop designs**, the same tabs (`/designs` opens lithophane). `/designs/lithophane?d=<id>` opens one lithophane design; `/designs/honeycomb/<id>` one honeycomb design: pick a frame, Order (priced at once, no upload), then checkout |
+| `/orders/<token>`, `/privacy` | Order status, privacy and terms |
+
+Pages change without a reload, so Back works and every page can be shared as a link; a link to the page already open starts it afresh. When an order is under way in the tab (a lithophane, a honeycomb portrait or a ready-made honeycomb design), the home page offers **Continue**. A ready-made honeycomb design ordered and then taken off sale can still be paid from its page.
+
 ## Web lithophane order
 
 From phase 2 the customer can order on the website instead. The WhatsApp flow above stays for customers who prefer it.
@@ -70,7 +83,7 @@ flowchart LR
 
 Customers reach it from the website's "Honeycomb wall art" card (category 06), which links to the store.
 
-The store page `/honeycomb`:
+The store page `/photo/honeycomb` (the old `/honeycomb` still works and moves there):
 1. The customer ticks consent and chooses a portrait. Turnstile runs, then the photo is sent straight to storage and submitted.
 2. The honeycomb worker (the `honeycomb` service) cuts the person out. The page polls until the prepared photo is there.
 3. The customer picks a shape, size and orientation and adjusts detail, brightness, contrast and zoom. Dragging the picture moves the face. The live preview draws the same cells the print will have (`store/src/honeycomb/cells.ts`, kept equal to the engine by a parity test).
