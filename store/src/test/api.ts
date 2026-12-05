@@ -3,6 +3,8 @@ import { vi } from 'vitest'
 export interface Call {
   method: string
   path: string
+  /** the query string, without "?"; undefined when there is none */
+  query?: string
   body: unknown
 }
 
@@ -25,7 +27,7 @@ export function mockApi(routes: Record<string, Route>) {
           sent = init.body
         }
       }
-      const call: Call = { method, path, body: sent } // uploads keep their Blob
+      const call: Call = { method, path, ...(query ? { query } : {}), body: sent } // uploads keep their Blob
       calls.push(call)
       // "GET /path/?kind=x" wins over "GET /path/" when both are given
       const route = (query ? routes[`${method} ${path}?${query}`] : undefined) ?? routes[`${method} ${path}`]

@@ -1,8 +1,12 @@
+import { useState } from 'react'
 import { errorMessage } from '../../api/client'
 import { designHref, home, type ShowcaseCard } from '../../api/home'
 import { formatPrice } from '../../format'
 import Link from '../../Link'
+import { savedDesignQuote } from '../../honeycomb/designSession'
+import { savedHoneycombQuote } from '../../honeycomb/session'
 import { useApi } from '../../useApi'
+import { readSavedQuote } from '../Create/quoteSession'
 
 const BADGE: Record<ShowcaseCard['badge'], string | null> = { none: null, new: 'New', coming_soon: 'Coming soon' }
 
@@ -27,6 +31,15 @@ function Showcase({ card }: { card: ShowcaseCard }) {
   )
 }
 
+/** An order under way in this tab (a reload, or Home from another page): where to go back to it. */
+function underWay(): { href: string; what: string } | null {
+  const design = savedDesignQuote()
+  if (design) return { href: `/designs/honeycomb/${design.design}`, what: `your ${design.name || 'honeycomb design'} order` }
+  if (readSavedQuote()) return { href: '/photo/lithophane', what: 'your lithophane' }
+  if (savedHoneycombQuote()) return { href: '/photo/honeycomb', what: 'your honeycomb portrait' }
+  return null
+}
+
 /**
  * The store's front page (docs/04 "Store pages"): what the workshop makes, the designs the Owner picked
  * (Trending), the two made-from-your-photo products, and the rest of the workshop with what is coming.
@@ -35,9 +48,16 @@ export default function HomePage() {
   const { data, error, loading, reload } = useApi((signal) => home.get(signal))
   const featured = data?.featured ?? []
   const showcase = data?.showcase ?? []
+  const [resume] = useState(underWay)
 
   return (
     <div className="home">
+      {resume && (
+        <div className="resume-banner" role="region" aria-label="Your order so far">
+          <p>You have {resume.what} under way.</p>
+          <Link href={resume.href} className="btn btn-primary">Continue</Link>
+        </div>
+      )}
       <section className="home-hero" aria-labelledby="home-title">
         <p className="eyebrow">Print. Play. Decor.</p>
         <h1 id="home-title">3D-printed gifts and decor, made one at a time</h1>

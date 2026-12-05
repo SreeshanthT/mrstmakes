@@ -55,15 +55,27 @@ describe('honeycomb designs', () => {
     expect(within(form).getByText(/I agree to the/)).toBeInTheDocument()
     expect(within(form).queryByText(/use my photo/)).not.toBeInTheDocument()
     expect(calls.find((c) => c.method === 'POST')!.body).toEqual({ design: 4, frame: 3, turnstile_token: 'test-pass' })
+    expect(calls.find((c) => c.path === '/store/designs/')!.query).toBe('kind=honeycomb')
   })
 
   it('a reload goes back to the checkout of the design being ordered', async () => {
-    window.sessionStorage.setItem('msm.store.honeycombDesign', JSON.stringify({ token: TOKEN, design: 4, frame: 'Large hexagon' }))
+    window.sessionStorage.setItem('msm.store.honeycombDesign',
+      JSON.stringify({ token: TOKEN, design: 4, name: 'Lotus', frame: 'Large hexagon' }))
     window.history.pushState(null, '', '/designs/honeycomb/4')
     const { calls } = mockApi({ [LIST]: { body: [LOTUS] }, [`GET /store/honeycomb/quotes/${TOKEN}/`]: { body: PRICED } })
     render(<App />)
     expect(await screen.findByRole('form', { name: 'Checkout' })).toBeInTheDocument()
     expect(calls.some((c) => c.method === 'POST')).toBe(false)
+  })
+
+  it('an order for a design taken off sale since can still be finished', async () => {
+    window.sessionStorage.setItem('msm.store.honeycombDesign',
+      JSON.stringify({ token: TOKEN, design: 4, name: 'Lotus', frame: 'Large hexagon' }))
+    window.history.pushState(null, '', '/designs/honeycomb/4')
+    mockApi({ [LIST]: { body: [] }, [`GET /store/honeycomb/quotes/${TOKEN}/`]: { body: { ...PRICED, status: 'ordered' } } })
+    render(<App />)
+    expect(await screen.findByRole('form', { name: 'Checkout' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Lotus' })).toBeInTheDocument()
   })
 
   it('says when the design has gone off sale in that frame', async () => {
@@ -95,5 +107,6 @@ describe('honeycomb designs', () => {
     })
     render(<App />)
     expect(await screen.findByRole('heading', { level: 1, name: 'Starry night' })).toBeInTheDocument()
+    expect(window.location.search).toBe('') // used once
   })
 })

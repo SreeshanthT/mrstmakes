@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, errorMessage } from '../../api/client'
 import { honeycombDesigns, type HoneycombDesign } from '../../api/designs'
 import { honeycomb, type HcQuote } from '../../api/honeycomb'
@@ -6,35 +6,10 @@ import { formatPrice } from '../../format'
 import Link from '../../Link'
 import { turnstileToken } from '../../turnstile'
 import { useApi } from '../../useApi'
+import { saveDesignQuote as save, savedDesignQuote, type SavedDesignQuote } from '../../honeycomb/designSession'
 import CheckoutForm from '../Checkout/CheckoutForm'
 
-const KEY = 'msm.store.honeycombDesign'
 const SHAPE: Record<string, string> = { rect: 'rectangle', hexagon: 'hexagon', circle: 'circle' }
-
-interface Saved {
-  token: string
-  design: number
-  frame: string
-}
-
-/** The design quote being ordered in this tab, so a reload goes back to its checkout (not a second quote). */
-function readSaved(design: number): Saved | null {
-  try {
-    const saved = JSON.parse(window.sessionStorage.getItem(KEY) ?? 'null') as Saved | null
-    return saved && saved.design === design && typeof saved.token === 'string' ? saved : null
-  } catch {
-    return null
-  }
-}
-
-function save(saved: Saved | null): void {
-  try {
-    if (saved) window.sessionStorage.setItem(KEY, JSON.stringify(saved))
-    else window.sessionStorage.removeItem(KEY)
-  } catch {
-    // blocked storage: a reload just starts over
-  }
-}
 
 const fromPrice = (d: HoneycombDesign) =>
   d.frames.reduce((low, f) => (Number(f.price) < Number(low) ? f.price : low), d.frames[0]?.price ?? '0')
@@ -45,7 +20,7 @@ function Detail({ design }: { design: HoneycombDesign }) {
   const [step, setStep] = useState<'idle' | 'checking' | 'quoting'>('idle')
   const [problem, setProblem] = useState<string | null>(null)
   const [quote, setQuote] = useState<{ token: string; price: string; frame: string } | null>(null)
-  const [resuming, setResuming] = useState(() => readSaved(design.id))
+  const [resuming, setResuming] = useState(() => savedDesignQuote(design.id))
   const box = useRef<HTMLDivElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => heading.current?.focus(), [])
@@ -82,7 +57,7 @@ function Detail({ design }: { design: HoneycombDesign }) {
       setStep('quoting')
       const made = await honeycombDesigns.quote(design.id, chosen.frame.id, turnstile)
       const frame = `${chosen.frame.name} ${SHAPE[chosen.frame.shape] ?? ''}`.trim()
-      save({ token: made.token, design: design.id, frame })
+      save({ token: made.token, design: design.id, name: design.name, frame })
       setQuote({ token: made.token, price: made.final_price ?? chosen.price, frame })
     } catch (err) {
       setProblem(err instanceof ApiError && err.status === 404
@@ -151,6 +126,51 @@ function Detail({ design }: { design: HoneycombDesign }) {
   )
 }
 
+/** A design ordered in this tab that is no longer on sale: its quote still holds its price, and an order already
+ * placed can still be paid (the sale check is made when the order is placed, not when it is paid). */
+function ResumeOrder({ saved, onGone }: { saved: SavedDesignQuote; onGone: () => void }) {
+  const [quote, setQuote] = useState<HcQuote | null>(null)
+  useEffect(() => {
+    let live = true
+    honeycomb.get(saved.token).then((q) => {
+      if (!live) return
+      if ((q.status === 'priced' || q.status === 'ordered') && q.final_price) setQuote(q)
+      else onGone()
+    }).catch(() => live && onGone())
+    return () => {
+      live = false
+    }
+  }, [saved, onGone])
+  if (!quote?.final_price) return <p role="status">Opening your order…</p>
+  return (
+    <section aria-label={saved.name || 'Your order'}>
+      <p className="eyebrow">Honeycomb portrait</p>
+      <h1>{saved.name || 'Your honeycomb order'}</h1>
+      <div className="create-side">
+        <p className="estimate-price"><span className="estimate-label">Price</span> {formatPrice(quote.final_price)}</p>
+        <CheckoutForm quoteToken={quote.token} price={quote.final_price} productName="Honeycomb wall art"
+          sizeName={saved.frame} design={saved.name || 'Honeycomb design'} onStartAgain={onGone}
+          clearSession={() => save(null)} />
+      </div>
+    </section>
+  )
+}
+
+function NotOnSale({ id }: { id: number }) {
+  const [saved, setSaved] = useState(() => savedDesignQuote(id))
+  const gone = useCallback(() => {
+    save(null)
+    setSaved(null)
+  }, [])
+  if (saved) return <ResumeOrder saved={saved} onGone={gone} />
+  return (
+    <section aria-label="Design not found">
+      <h1>This design is not on sale</h1>
+      <p>It may have been taken off the shop. <Link href="/designs/honeycomb">See the honeycomb designs on sale</Link>.</p>
+    </section>
+  )
+}
+
 /** Ready-made honeycomb designs (docs/06 "GET /store/designs/?kind=honeycomb"); `id` opens one. */
 export default function HoneycombDesigns({ id }: { id: number | null }) {
   const list = useApi((signal) => honeycombDesigns.list(signal))
@@ -167,12 +187,7 @@ export default function HoneycombDesigns({ id }: { id: number | null }) {
   if (id !== null) {
     const design = designs.find((d) => d.id === id)
     if (design) return <Detail key={design.id} design={design} />
-    return (
-      <section aria-label="Design not found">
-        <h1>This design is not on sale</h1>
-        <p>It may have been taken off the shop. <Link href="/designs/honeycomb">See the honeycomb designs on sale</Link>.</p>
-      </section>
-    )
+    return <NotOnSale id={id} />
   }
   if (designs.length === 0) {
     return <p>No honeycomb designs are on sale right now. You can still <Link href="/photo/honeycomb">make one from your photo</Link>.</p>

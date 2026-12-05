@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, errorMessage } from './api/client'
 import type { LithophaneOptions, SizeOption } from './api/types'
 import { cm, formatPrice } from './format'
@@ -6,7 +6,7 @@ import CreatePage from './pages/Create/CreatePage'
 import QuoteStatus from './pages/Create/QuoteStatus'
 import { readSavedQuote, saveQuote } from './pages/Create/quoteSession'
 import Link from './Link'
-import { placeOf, replacePath, usePath, type PhotoKind } from './navigate'
+import { placeOf, replacePath, useLocation, type PhotoKind } from './navigate'
 import DesignsPage from './pages/Designs/DesignsPage'
 import HoneycombDesigns from './pages/Designs/HoneycombDesigns'
 import HomePage from './pages/Home/HomePage'
@@ -53,12 +53,18 @@ function ShopDesigns({ kind, id }: { kind: PhotoKind; id: number | null }) {
 
 /** The store shell: brand header, the page for the path, footer (docs/04 "Store pages"). */
 export default function App() {
-  const path = usePath()
+  const { path, visit } = useLocation()
   const place = placeOf(path)
+  const main = useRef<HTMLElement>(null)
   useEffect(() => {
     const now = placeOf(path)
-    if (now.page === 'moved') replacePath(now.to) // an old link: its page moved
+    // an old link: its page moved (keeping its query, e.g. utm_source)
+    if (now.page === 'moved') replacePath(now.to + window.location.search + window.location.hash)
   }, [path])
+  useEffect(() => {
+    // a new page: where a screen reader or keyboard user goes on from (not on the first load)
+    if (visit > 0) main.current?.focus({ preventScroll: true })
+  }, [visit])
 
   let page = <HomePage />
   if (place.page === 'order') page = <OrderStatusPage token={place.token} />
@@ -84,7 +90,9 @@ export default function App() {
           {link('/designs', 'Shop designs', section === 'designs')}
         </nav>
       </header>
-      <main className="shell-main">{page}</main>
+      <main className="shell-main" ref={main} tabIndex={-1}>
+        <div key={visit} className="page">{page}</div>
+      </main>
       <footer className="shell-footer">
         <div className="footer-inner">
           <div className="footer-brand">

@@ -51,7 +51,7 @@ The store's top bar is **Home · Your photo · Shop designs**:
 | `/designs/lithophane`, `/designs/honeycomb` | **Shop designs**, the same tabs (`/designs` opens lithophane). `/designs/lithophane?d=<id>` opens one lithophane design; `/designs/honeycomb/<id>` one honeycomb design: pick a frame, Order (priced at once, no upload), then checkout |
 | `/orders/<token>`, `/privacy` | Order status, privacy and terms |
 
-Pages change without a reload, so Back works and every page can be shared as a link.
+Pages change without a reload, so Back works and every page can be shared as a link; a link to the page already open starts it afresh. When an order is under way in the tab (a lithophane, a honeycomb portrait or a ready-made honeycomb design), the home page offers **Continue**. A ready-made honeycomb design ordered and then taken off sale can still be paid from its page.
 
 ## Web lithophane order
 

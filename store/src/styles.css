@@ -1530,3 +1530,26 @@ section > .link-button:first-child {
   display: inline-block;
   margin-bottom: 18px;
 }
+
+/* the page area takes focus on a page change (for screen readers); no box around it */
+.shell-main:focus {
+  outline: none;
+}
+
+.resume-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  margin-bottom: 20px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-14);
+  background: var(--paper);
+  box-shadow: var(--shadow-1);
+}
+
+.resume-banner p {
+  margin: 0;
+}

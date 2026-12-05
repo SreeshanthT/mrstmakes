@@ -116,7 +116,12 @@ export default function DesignsPage({ tabs = null }: { tabs?: ReactNode }) {
   if (wanted !== null && list.data) {
     const found = list.data.find((d) => d.id === wanted)
     setWanted(null)
-    if (found) setOpen(found)
+    // used once: a reload or a shared link later is the list (or the design then open), not this one again
+    window.history.replaceState(null, '', window.location.pathname)
+    if (found) {
+      setOpener(found.id)
+      setOpen(found)
+    }
   }
   useEffect(() => {
     if (!open && opener !== null) grid.current?.querySelector<HTMLElement>(`[data-design="${opener}"]`)?.focus()

@@ -2,7 +2,10 @@
 import { useEffect, useState } from 'react'
 
 export function goTo(path: string): void {
-  window.history.pushState(null, '', path)
+  const here = window.location.pathname + window.location.search + window.location.hash
+  // the page already open: start it afresh, without a second history entry to step back through
+  if (path === here) window.history.replaceState(null, '', path)
+  else window.history.pushState(null, '', path)
   window.dispatchEvent(new PopStateEvent('popstate'))
   window.scrollTo?.(0, 0)
 }
@@ -15,6 +18,18 @@ export function usePath(): string {
     return () => window.removeEventListener('popstate', update)
   }, [])
   return path
+}
+
+/** The path and a count of page changes: every change (a link, Back, the same page again) bumps `visit`, so the
+ * shell can start the page afresh and move focus to it. */
+export function useLocation(): { path: string; visit: number } {
+  const [state, setState] = useState(() => ({ path: window.location.pathname, visit: 0 }))
+  useEffect(() => {
+    const update = () => setState((s) => ({ path: window.location.pathname, visit: s.visit + 1 }))
+    window.addEventListener('popstate', update)
+    return () => window.removeEventListener('popstate', update)
+  }, [])
+  return state
 }
 
 /** The order token in /orders/<uuid>, or null. */

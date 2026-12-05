@@ -17,7 +17,10 @@ const HOME: StoreHome = {
   ],
 }
 
-beforeEach(() => window.history.pushState(null, '', '/'))
+beforeEach(() => {
+  window.sessionStorage.clear()
+  window.history.pushState(null, '', '/')
+})
 
 describe('home page', () => {
   it('shows the hero, Trending designs of both kinds, the photo products and the workshop', async () => {
@@ -40,6 +43,27 @@ describe('home page', () => {
     // a card with no link is not a link, and says what is coming
     expect(within(workshop).getByText('Kids’ toys').closest('a')).toBeNull()
     expect(within(workshop).getByText('Coming soon')).toBeInTheDocument()
+  })
+
+  it('points back to an order under way in this tab', async () => {
+    window.sessionStorage.setItem('msm.store.quote', JSON.stringify({ token: 'abc', sizeId: 2 }))
+    mockApi({ 'GET /store/home/': { body: HOME } })
+    render(<App />)
+    const banner = screen.getByRole('region', { name: 'Your order so far' })
+    expect(banner).toHaveTextContent('your lithophane under way')
+    expect(within(banner).getByRole('link', { name: 'Continue' })).toHaveAttribute('href', '/photo/lithophane')
+    await screen.findByRole('list', { name: 'Trending designs' })
+  })
+
+  it('a link to the page already open starts it afresh, without a second history entry', async () => {
+    mockApi({ 'GET /store/home/': { body: HOME } })
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByRole('list', { name: 'Trending designs' })
+    const before = window.history.length
+    await user.click(within(screen.getByRole('navigation', { name: 'Shop' })).getByRole('link', { name: 'Home' }))
+    expect(window.history.length).toBe(before)
+    expect(screen.getByRole('main')).toHaveFocus()
   })
 
   it('leaves out Trending and the workshop when there is nothing to show', async () => {
