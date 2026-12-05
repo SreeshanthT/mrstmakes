@@ -144,9 +144,9 @@ class MinimumProfitTests(TestCase):
 
     def test_a_larger_percentage_wins(self):
         Setting.objects.update_or_create(key="min_profit_per_unit", defaults={"value": "100.00"})
-        p = self.price(grams=1000, minutes=600)  # cost to cover 1006.00 + ... -> 30 % is far above 100
+        p = self.price(grams=1000, minutes=600)  # 1 kg over 10 h: 30 % of the cost to cover is far above 100
         self.assertGreater(p["profit"], Decimal("100.00"))
-        self.assertEqual(p["profit"], (p["full_unit_cost"] + p["shipping"]) * Decimal("0.30"))
+        self.assertEqual(p["profit"], services.money((p["full_unit_cost"] + p["shipping"]) * Decimal("0.30")))
 
     def test_zero_turns_it_off(self):
         self.assertEqual(self.price()["profit"], Decimal("35.88"))

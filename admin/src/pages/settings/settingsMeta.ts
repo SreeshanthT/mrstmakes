@@ -68,7 +68,7 @@ export const SETTING_META: Record<string, SettingMeta> = {
     hint: 'Optional flat extra. Printer wear is already charged per print hour from each printer’s figures.',
   },
   shipping_cost_per_unit: { label: 'Shipping cost', group: 'Costs', unit: '₹ per unit' },
-  profit_pct: { label: 'Profit', group: 'Pricing', unit: '%', hint: 'Added on top of the full cost for suggested prices.' },
+  profit_pct: { label: 'Profit', group: 'Pricing', unit: '%', hint: 'Added on top of the full cost for suggested prices; never less than the minimum profit below.' },
   min_profit_per_unit: {
     label: 'Minimum profit',
     group: 'Pricing',
