@@ -89,7 +89,7 @@ class LifecycleTests(QuoteFixture):
         self.assertTrue(quote.photo_key.startswith(f"store/honeycomb/{quote.token}/checked/"))
         self.assertFalse(storage.exists(f"store/honeycomb/{quote.token}/photo.jpg"))  # sealed and moved
         prepared = Image.open(io.BytesIO(storage.read_bytes(quote.prepared_key)))
-        self.assertEqual(prepared.mode, "LA")
+        self.assertEqual(prepared.mode, "RGBA")  # tone, line-art ink, subject mask (#308)
         data = self.poll(quote).data
         self.assertEqual(data["status"], "ready")
         self.assertIn("token=", data["prepared_url"])

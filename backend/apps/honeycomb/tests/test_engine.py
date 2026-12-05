@@ -46,8 +46,8 @@ class EngineTests(SimpleTestCase):
         super().setUpClass()
         cls.la = prepared()
 
-    def test_prepare_gives_grey_and_a_subject_mask(self):
-        self.assertEqual(self.la.mode, "LA")
+    def test_prepare_gives_grey_ink_and_a_subject_mask(self):
+        self.assertEqual(self.la.mode, "RGBA")  # R tone, G line-art ink, A subject (#308)
         mask = self.la.getchannel("A")
         self.assertGreater(mask.getextrema()[1], 127)  # the person
         self.assertEqual(mask.getextrema()[0], 0)  # and background

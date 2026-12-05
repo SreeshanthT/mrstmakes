@@ -198,6 +198,27 @@ Placement works for any shape. It starts 42% of the art width either side of cen
 
 Constants passed to the browser: `detail_cell`, `defaults`, `limits`, `min_wall`, `bg_wall`, `gamma`, `dark_exp` (to be served by the store's honeycomb options endpoint, P2.10 "Quotes"). Any new rule must be coded in both `engine.py` and the browser port, and the parity test (P2.10 "Store page") keeps them together.
 
+## Line art (two colours; #308)
+
+A second style, `style = "line"`, from the honeycomb app (commit `4136eff`): a black ink-style drawing and frame over an even **white** honeycomb mesh. It prints in black and white PLA on the AMS as **one object with two parts**.
+
+- **Preparing:** `prepare` returns an RGBA image: R the tone (as before), **G the ink**, A the subject mask. `ink_map` finds the ink: a bilateral filter flattens skin; the difference of two Gaussian blurs marks the dark side of every edge; very dark areas count too; and the silhouette gets an outline. Prepared images from before line art (LA) get their ink on the fly (`upgrade_prepared`) when they are built in this style.
+- **Strokes:** `line_mask` samples the ink on a 0.25 mm grid (`LINE_STEP`) with the same zoom and pan as the cells. A square is ink when it reaches `line_threshold` (more `lines`, lower threshold). Specks under 1 mm² go, and every stroke grows by `LINE_GROW 0.4 + weight` mm, so it is at least 0.8 mm wide.
+- **Mesh:** `mesh_cells` lays an even honeycomb of `mesh` mm (across flats) with 0.9 mm walls over the art box.
+- **Parts** (`line_geometry`, `_line_bodies`); the front face is on the bed:
+
+  | Part | Contents | Thickness (mm) |
+  |---|---|---|
+  | **Black** | strokes and frame | front 0–1.6 (`LINE_T`) |
+  | **Black** | the frame ring, with the keyholes | 1.6–6 |
+  | **White** | the mesh around the strokes | 0–1.6 |
+  | **White** | mesh plus a backing under every stroke, which holds the drawing together | 1.6–2.5 (`LATTICE_T`) |
+
+  Files: `<label>_black.stl` and `<label>_white.stl`, per panel for two panels (`..._panel_top_black.stl` and so on), plus the black joiner.
+- **Settings:** `lines` 0.7 (0–1), `weight` 0.1 (0–0.6 mm), `mesh` 4.5 (3.5–6 mm). `zoom` and `pan` are shared; `detail`, `brightness` and `contrast` do nothing in this style.
+- **Estimate inputs:** `line_stats(mask, cells, spec)`: `black_mm2` (the stroke squares inside the art, on the same grid the browser uses), `mesh_mm2` (the mesh walls of the cells inside the art, the `cell_stats` rule), `art_mm2` and `frame_mm2`.
+- **Printing:** import both STLs of a piece together and answer Yes to "Load as a single object with multiple parts". Black part: black PLA; white part: white PLA. Colour changes happen only in the first ~13 layers; keep the prime tower on. The README in the zip says the same.
+
 ## Print profiles (#243)
 
 Honeycomb pieces are sliced with two seeded print profiles, which are the honeycomb defaults (Print profiles page):

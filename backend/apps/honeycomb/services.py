@@ -665,6 +665,12 @@ def _customer_quote(token, *, lock=False):
     return quote
 
 
+def _priced_styles(settings: dict) -> dict:
+    """The styles the price knows. Line art (#308) builds in the engine, but its two-colour price and white filament
+    come in #309: until then every piece is priced and built as the single-colour honeycomb."""
+    return {**settings, "style": "honeycomb"}
+
+
 def _start_pricing(quote, size: FrameSize, raw_settings: dict, *, lattice_mm2: Decimal, wall_mm: Decimal) -> None:
     """Fix the piece (frame, spec snapshot, cleaned settings, estimate), drop any earlier price and its files, and
     queue the build. The caller holds the quote's lock."""
@@ -675,7 +681,7 @@ def _start_pricing(quote, size: FrameSize, raw_settings: dict, *, lattice_mm2: D
     from . import tasks
     from .models import HoneycombQuote
 
-    settings = engine.clean_settings({**(raw_settings or {}), "frame": size.pk})
+    settings = _priced_styles(engine.clean_settings({**(raw_settings or {}), "frame": size.pk}))
     orient = settings["orient"]
     if orient not in size.orientations():
         raise NotFound("This frame is not offered in that orientation.")
@@ -1307,7 +1313,7 @@ def _clean_design_settings(raw) -> dict:
     """The engine settings a design is built with; the frame and orientation are the design's own fields."""
     if raw is not None and not isinstance(raw, dict):
         raise _invalid({"settings": ["Must be an object."]})
-    cleaned = engine.clean_settings(raw or {})
+    cleaned = _priced_styles(engine.clean_settings(raw or {}))
     cleaned.pop("frame", None)
     cleaned.pop("orient", None)
     return cleaned

@@ -8,8 +8,12 @@ One pipeline shared by the live browser preview (the store's TypeScript port of 
 and the server-side final render / STL build. Keep the two in sync: any change
 to the cell rules here must be mirrored in the browser.
 
-The art is a single black lattice (frame + honeycomb) that hangs directly on a
-white wall. Every cell keeps a wall, so the whole piece is one connected part.
+Two styles (docs/honeycomb.md):
+- honeycomb: a single black lattice (frame + honeycomb) that hangs directly on a
+  white wall. Every cell keeps a wall, so the whole piece is one connected part.
+- line: a black ink-style line drawing and frame over an even white honeycomb mesh,
+  printed in two colours (AMS). The mesh holds every stroke in place (#308, from the
+  honeycomb app's commit 4136eff).
 """
 from __future__ import annotations
 
@@ -19,7 +23,7 @@ import zipfile
 from dataclasses import dataclass
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
 R3 = math.sqrt(3)
 C30 = math.cos(math.pi / 6)
@@ -34,6 +38,13 @@ DARK_EXP = 1.5
 
 # Detail level -> subject cell size across flats (mm). Background cells are 3x.
 DETAIL_CELL = {1: 4.5, 2: 4.0, 3: 3.5, 4: 3.0, 5: 2.75}
+
+# Line-art style (two colours: black drawing + frame, white mesh)
+STYLES = ("honeycomb", "line")
+LINE_T = 1.6         # black strokes, front layers; the white mesh fills around them and runs behind
+LINE_STEP = 0.25     # mm per grid square when turning the ink map into strokes
+LINE_GROW = 0.4      # every stroke grows by this radius, so strokes are at least 0.8 mm wide
+LINE_MIN_AREA = 1.0  # mm2: specks smaller than this are dropped before growing
 
 SHAPES = ("rect", "hexagon", "circle")
 ORIENTS = ("portrait", "landscape")
@@ -111,16 +122,19 @@ def spec_problem(spec: dict) -> str | None:
     return None
 
 
-DEFAULTS = {"orient": "portrait", "detail": 4, "brightness": 0.12, "contrast": 1.5,
-            "zoom": 1.0, "panx": 0.0, "pany": -0.2}
+DEFAULTS = {"style": "honeycomb", "orient": "portrait", "detail": 4, "brightness": 0.12, "contrast": 1.5,
+            "zoom": 1.0, "panx": 0.0, "pany": -0.2, "lines": 0.7, "weight": 0.1, "mesh": 4.5}
 LIMITS = {"detail": (1, 5), "brightness": (-0.4, 0.4), "contrast": (0.8, 2.2),
-          "zoom": (1.0, 2.5), "panx": (-1.0, 1.0), "pany": (-1.0, 1.0)}
+          "zoom": (1.0, 2.5), "panx": (-1.0, 1.0), "pany": (-1.0, 1.0),
+          "lines": (0.0, 1.0), "weight": (0.0, 0.6), "mesh": (3.5, 6.0)}
 
 
 def clean_settings(raw: dict | None) -> dict:
     """Validate client settings; unknown keys dropped, values clamped. The frame is checked by the view."""
     raw = raw or {}
     out = dict(DEFAULTS)
+    if raw.get("style") in STYLES:
+        out["style"] = raw["style"]
     if raw.get("orient") in ORIENTS:
         out["orient"] = raw["orient"]
     try:
@@ -152,8 +166,47 @@ def _rembg_session():
     return _SESSION
 
 
+def ink_map(gray: np.ndarray, alpha: np.ndarray) -> np.ndarray:
+    """Line-art strength (uint8, 255 = surely ink) from a grey image (0..1 floats) and subject mask.
+
+    Difference of two blurs finds the dark side of every edge (hair strands, eyes, lips, folds);
+    very dark areas (pupils, deep hair) count as ink too, and the silhouette gets an outline.
+    Nothing outside the subject is inked.
+    """
+    import cv2
+    gray = gray.astype(np.float32)
+    w = gray.shape[1]
+    g = cv2.bilateralFilter(gray, 0, 0.08, max(2.0, w / 300))       # flatten skin, keep edges
+    lo, hi = np.percentile(g[alpha], [2, 98])
+    g = np.clip((g - lo) / max(hi - lo, 1e-3), 0, 1)
+    s = max(1.0, w / 700)
+    g1 = cv2.GaussianBlur(g, (0, 0), s)
+    g2 = cv2.GaussianBlur(g, (0, 0), s * 1.6)
+    edge = np.clip(g2 - g1, 0, None)
+    edge = edge / max(float(np.percentile(edge[alpha], 99)), 1e-4)
+    dark = np.clip((0.22 - g1) / 0.22, 0, 1)
+    ink = np.clip(np.maximum(edge, dark * 0.9), 0, 1)
+    k = max(1, int(round(w / 400)))
+    ring = cv2.morphologyEx(alpha.astype(np.uint8), cv2.MORPH_GRADIENT, np.ones((2 * k + 1, 2 * k + 1), np.uint8)) > 0
+    ink[ring & alpha] = 1.0
+    ink[~alpha] = 0
+    return np.round(ink * 255).astype(np.uint8)
+
+
+def upgrade_prepared(img: Image.Image) -> Image.Image:
+    """Older uploads were 'LA' (no ink channel): add one from the grey, as RGBA."""
+    if img.mode == "RGBA":
+        return img
+    a = np.array(img.convert("LA"))
+    alpha = a[..., 1] > 127
+    if not alpha.any():
+        alpha[:] = True
+    ink = ink_map(a[..., 0].astype(np.float32) / 255, alpha)
+    return Image.fromarray(np.dstack([a[..., 0], ink, np.zeros_like(ink), a[..., 1]]), "RGBA")
+
+
 def prepare(photo: Image.Image, max_side: int = 1600, cutout: Image.Image | None = None) -> Image.Image:
-    """Return an 'LA' image: L = tone-mapped grey, A = subject mask.
+    """Return an 'RGBA' image: R = tone-mapped grey, G = line-art ink, B unused, A = subject mask.
 
     `cutout` lets tests skip rembg by passing a ready RGBA cut-out.
     """
@@ -171,6 +224,7 @@ def prepare(photo: Image.Image, max_side: int = 1600, cutout: Image.Image | None
     if alpha.sum() < 0.02 * alpha.size:   # no person found: use the whole photo
         alpha[:] = True
     gray = cv2.cvtColor(np.array(photo), cv2.COLOR_RGB2GRAY)
+    ink = ink_map(gray.astype(np.float32) / 255, alpha)
     sigma = max(1.0, photo.width / 650)
     blur = cv2.GaussianBlur(gray, (0, 0), sigma)
     gray = cv2.addWeighted(gray, 1.8, blur, -0.8, 0)
@@ -178,8 +232,8 @@ def prepare(photo: Image.Image, max_side: int = 1600, cutout: Image.Image | None
     lum = gray.astype(np.float32) / 255
     lo, hi = np.percentile(lum[alpha], [2, 98])
     lum = np.clip((lum - lo) / max(hi - lo, 1e-3), 0, 1)
-    la = np.dstack([(lum * 255).astype(np.uint8), (alpha * 255).astype(np.uint8)])
-    return Image.fromarray(la, "LA")
+    out = np.dstack([(lum * 255).astype(np.uint8), ink, np.zeros_like(ink), (alpha * 255).astype(np.uint8)])
+    return Image.fromarray(out, "RGBA")
 
 
 # --------------------------------------------------------------------------
@@ -197,7 +251,8 @@ class Sampler:
     def __init__(self, la: Image.Image, aw: float, ah: float, s: dict):
         a = np.array(la)
         self.L = a[..., 0].astype(np.float32) / 255
-        self.A = a[..., 1] > 127
+        self.A = a[..., -1] > 127
+        self.I = a[..., 1] if la.mode == "RGBA" else None   # ink (line style)
         ih, iw = self.L.shape
         self.k = max(aw / iw, ah / ih) * s["zoom"]          # mm per pixel
         dw, dh = iw * self.k, ih * self.k
@@ -251,6 +306,111 @@ def make_cells(la: Image.Image, s: dict, spec: dict) -> list[Cell]:
                 x += d
             row += 1
     return cells
+
+
+def mesh_cells(spec: dict, d: float) -> list[Cell]:
+    """Even honeycomb over the whole art box: cell size d across flats, BG_WALL walls."""
+    aw, ah = spec["art"]
+    r0, a = d / R3, d / 2
+    vh = 1.5 * r0
+    cells: list[Cell] = []
+    row = 0
+    while row * vh <= ah + r0:
+        y = row * vh
+        x = a if row % 2 else 0.0
+        while x <= aw + a:
+            cells.append(Cell(x, y, r0, r0 - BG_WALL / C30))
+            x += d
+        row += 1
+    return cells
+
+def line_threshold(s: dict) -> int:
+    """'More lines' lowers the ink level a grid square needs to become a stroke (0..255)."""
+    return int(math.floor(255 * (0.8 - 0.65 * s["lines"]) + 0.5))
+
+def _disk(R: float) -> np.ndarray:
+    rr = int(math.ceil(R))
+    return np.array([[1 if dx * dx + dy * dy <= R * R + 1e-9 else 0 for dx in range(-rr, rr + 1)]
+                     for dy in range(-rr, rr + 1)], np.uint8)
+
+def line_mask(img: Image.Image, s: dict, spec: dict) -> np.ndarray:
+    """Strokes on a LINE_STEP grid over the art box (uint8 0/1, row = y). Mirrored in honeycomb.js.
+
+    1. sample the ink at each square's centre, 2. keep squares at or above the threshold,
+    3. drop specks under LINE_MIN_AREA (8-connected), 4. grow by LINE_GROW + weight (disk).
+    """
+    import cv2
+    aw, ah = spec["art"]
+    g = LINE_STEP
+    nx, ny = int(math.ceil(aw / g)), int(math.ceil(ah / g))
+    samp = Sampler(img, aw, ah, s)
+    ink = samp.I if samp.I is not None else upgrade_prepared(img).getchannel("G")
+    ink = np.asarray(ink)
+    px = np.floor(((np.arange(nx) + 0.5) * g - samp.ox) / samp.k).astype(np.int64)
+    py = np.floor(((np.arange(ny) + 0.5) * g - samp.oy) / samp.k).astype(np.int64)
+    vx = (px >= 0) & (px < samp.iw)
+    vy = (py >= 0) & (py < samp.ih)
+    v = ink[np.clip(py, 0, samp.ih - 1)][:, np.clip(px, 0, samp.iw - 1)]
+    v = np.where(vy[:, None] & vx[None, :], v, 0)
+    on = (v >= line_threshold(s)).astype(np.uint8)
+    n, lab, st, _ = cv2.connectedComponentsWithStats(on, connectivity=8)
+    small = st[:, cv2.CC_STAT_AREA] < LINE_MIN_AREA / (g * g)
+    small[0] = False
+    on[small[lab]] = 0
+    return cv2.dilate(on, _disk((LINE_GROW + s["weight"]) / g))
+
+def mask_geometry(mask: np.ndarray, g: float = LINE_STEP):
+    """Grid mask -> shapely (multi)polygon in mm (each square is g x g, top-left at the origin)."""
+    import cv2
+    from shapely.geometry import LineString, Point, Polygon
+    from shapely.ops import unary_union
+
+    contours, hier = cv2.findContours(mask.astype(np.uint8), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+    if hier is None:
+        return Polygon()
+    hier = hier[0]
+    mm = lambda c: [((p[0][0] + 0.5) * g, (p[0][1] + 0.5) * g) for p in c]
+    polys = []
+    for i, c in enumerate(contours):
+        if hier[i][3] != -1:
+            continue
+        shell = mm(c)
+        if len(shell) < 3:
+            polys.append((Point(shell[0]) if len(shell) == 1 else LineString(shell)).buffer(1e-3))
+            continue
+        holes, j = [], hier[i][2]
+        while j != -1:
+            h = mm(contours[j])
+            if len(h) >= 3:
+                holes.append(h)
+            j = hier[j][0]
+        polys.append(Polygon(shell, holes).buffer(0))
+    # contours run through square centres: grow by half a square to the real edges
+    return unary_union(polys).buffer(g / 2, join_style=2)
+
+
+def line_stats(mask: np.ndarray, cells: list[Cell], spec: dict) -> dict:
+    """What the line-art estimate needs (docs/honeycomb.md "Line art"), so the browser gets exactly the same numbers
+    from its own mask and mesh: black_mm2, the stroke squares (LINE_STEP grid) whose centre is inside the art (front
+    LINE_T, black); mesh_mm2, the mesh walls of the cells whose centre is inside the art (the rule of cell_stats;
+    the white front layer is this minus the strokes over it); art_mm2, the art (the white backing behind it all);
+    frame_mm2, the frame ring."""
+    art = spec["art_poly"]
+    g = LINE_STEP
+    iy, ix = np.nonzero(mask)
+    x, y = (ix + 0.5) * g, (iy + 0.5) * g
+    inside = np.zeros(x.shape, bool)
+    n = len(art)
+    for i in range(n):  # the ray casting of _inside, for every stroke square at once
+        x1, y1 = art[i]
+        x2, y2 = art[i - 1]
+        if y1 == y2:
+            continue
+        cross = ((y1 > y) != (y2 > y)) & (x < (x2 - x1) * (y - y1) / (y2 - y1) + x1)
+        inside ^= cross
+    mesh = sum(HEX_AREA * (c.ro * c.ro - c.ri * c.ri) for c in cells if _inside(art, c.x, c.y))
+    return {"black_mm2": round(int(inside.sum()) * g * g, 1), "mesh_mm2": round(mesh, 1),
+            "art_mm2": round(_area(art), 1), "frame_mm2": round(_area(spec["outer_poly"]) - _area(art), 1)}
 
 
 def _inside(poly, x, y) -> bool:
@@ -322,26 +482,65 @@ def lattice_geometry(cells: list[Cell], spec: dict):
     return parts[0], frame, dropped
 
 
+def _opening(geom, r=0.225):
+    return geom.buffer(-r, join_style=2).buffer(r, join_style=2)
+
+
+def line_geometry(mask: np.ndarray, cells: list[Cell], spec: dict) -> dict:
+    """Two-colour line art. Returns shapely parts (mm, art origin top-left, y down):
+    lines (black, front LINE_T), frame (black ring), white_front (mesh around the strokes,
+    front LINE_T), white_back (mesh + under every stroke, LINE_T to LATTICE_T), dropped."""
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union
+
+    art = Polygon(spec["art_poly"])
+    frame = Polygon(spec["outer_poly"]).difference(art)
+    mesh = unary_union([Polygon(_hex(c.x, c.y, c.ro + 0.01), [_hex(c.x, c.y, c.ri)]) for c in cells]).intersection(art)
+    lines = mask_geometry(mask).intersection(art)
+    whole = _opening(unary_union([mesh, lines, frame]).buffer(0))
+    parts = sorted(getattr(whole, "geoms", [whole]), key=lambda p: -p.area)
+    dropped = sum(1 for p in parts[1:] if p.area > 0.5)
+    keep = parts[0]
+    lines = _opening(lines.intersection(keep))
+    back = keep.intersection(art)
+    front = _opening(back.intersection(mesh).difference(lines))
+    return {"lines": lines, "frame": frame, "white_front": front, "white_back": back, "dropped": dropped}
+
+
 # --------------------------------------------------------------------------
 # Renders
 # --------------------------------------------------------------------------
-def render_preview(geom, spec: dict, scale: int = 6) -> Image.Image:
-    """Black lattice on a white wall, as the client saw it."""
+def render_preview(geom, spec: dict, scale: int = 6, white=None) -> Image.Image:
+    """Black lattice (and, for line art, the white mesh under it) on a white wall, as the client saw it."""
     ow, oh = spec["outer"]
     ox, oy = spec["origin"]
     pad = 14
     W, H = int((ow + 2 * pad) * scale), int((oh + 2 * pad) * scale)
-    mask = Image.new("L", (W, H), 0)
-    dm = ImageDraw.Draw(mask)
     T = lambda cs: [((x - ox + pad) * scale, (y - oy + pad) * scale) for x, y in cs]
-    dm.polygon(T(geom.exterior.coords), fill=255)
-    for h in geom.interiors:
-        dm.polygon(T(h.coords), fill=0)
+
+    from shapely.geometry import Polygon
+
+    def raster(g):
+        m = Image.new("L", (W, H), 0)
+        dm = ImageDraw.Draw(m)
+        # biggest first: a stroke can sit inside another polygon's hole (the silhouette outline)
+        polys = [p for p in getattr(g, "geoms", [g]) if p.geom_type == "Polygon" and not p.is_empty]
+        for p in sorted(polys, key=lambda p: -Polygon(p.exterior).area):
+            dm.polygon(T(p.exterior.coords), fill=255)
+            for h in p.interiors:
+                dm.polygon(T(h.coords), fill=0)
+        return m
+
+    mask = raster(geom)
+    wmask = raster(white) if white is not None else None
     img = Image.new("RGB", (W, H), (246, 245, 241))
     sh = Image.new("L", (W, H), 0)
-    sh.paste(mask, (int(0.6 * scale), int(1.0 * scale)))
-    sh = sh.filter(ImageFilter.GaussianBlur(scale * 0.7)).point(lambda v: int(v * 0.35))
+    sh.paste(mask if wmask is None else ImageChops.lighter(mask, wmask), (int(0.6 * scale), int(1.0 * scale)))
+    soft, depth = (0.45, 0.55) if wmask is not None else (0.7, 0.35)   # white mesh needs a crisper shadow to read
+    sh = sh.filter(ImageFilter.GaussianBlur(scale * soft)).point(lambda v: int(v * depth))
     img.paste((90, 88, 84), mask=sh)
+    if wmask is not None:
+        img.paste((255, 255, 255), mask=wmask)
     img.paste((18, 18, 18), mask=mask)
     if spec["panels"] == 2:
         aw, ah = spec["art"]
@@ -445,47 +644,71 @@ def _cutters(points):
     return out
 
 
+def _line_bodies(g, keyholes):
+    """Black (strokes + frame) and white (mesh) bodies for line art. They touch but never overlap."""
+    from manifold3d import Manifold
+    from shapely.ops import unary_union
+    black = (Manifold.extrude(_cs(unary_union([g["lines"], g["frame"]])), LINE_T)
+             + Manifold.extrude(_cs(g["frame"]), FRAME_T - LINE_T + 0.01).translate((0, 0, LINE_T - 0.01)))
+    if keyholes is not None:
+        black = black - keyholes
+    white = (Manifold.extrude(_cs(g["white_front"]), LINE_T + 0.01)
+             + Manifold.extrude(_cs(g["white_back"]), LATTICE_T - LINE_T).translate((0, 0, LINE_T)))
+    return {"_black": black, "_white": white}
+
+
 def build_parts(la: Image.Image, settings: dict, spec: dict, order_label: str = "honeycomb") -> tuple[dict, Image.Image, dict]:
-    """Return ({file name: STL bytes}, preview image, stats) for one order: each part is sliced on its own plate."""
+    """Return ({file name: STL bytes}, preview image, stats) for one order: each part is sliced on its own plate.
+    Line art has two parts per panel, <label>..._black.stl and <label>..._white.stl, printed as one object."""
     import trimesh
     from shapely.geometry import box
+    from shapely.ops import unary_union
 
     s = clean_settings(settings)
-    cells = make_cells(la, s, spec)
-    geom, frame, dropped = lattice_geometry(cells, spec)
     aw, ah = spec["art"]
-    preview = render_preview(geom, spec)
+    if s["style"] == "line":
+        if la.mode != "RGBA":
+            la = upgrade_prepared(la)  # a prepared image from before line art: add its ink
+        cells = mesh_cells(spec, s["mesh"])
+        g = line_geometry(line_mask(la, s, spec), cells, spec)
+        dropped, frame = g.pop("dropped"), g["frame"]
+        preview = render_preview(unary_union([g["lines"], frame]), spec, white=g["white_back"])
+        bodies = lambda gg, k: _line_bodies(gg, k)  # noqa: E731
+    else:
+        cells = make_cells(la, s, spec)
+        geom, frame, dropped = lattice_geometry(cells, spec)
+        g = {"geom": geom, "frame": frame}
+        preview = render_preview(geom, spec)
+        bodies = lambda gg, k: {"": _body(gg["geom"], gg["frame"], k)}  # noqa: E731
     keys = find_keyholes(spec, frame)
     ox, oy = spec["origin"]
     ow, oh = spec["outer"]
-    big = box(ox - 1, oy - 1, ox + ow + 1, oy + oh + 1)
+    clip = lambda b: {k: v.intersection(b) for k, v in g.items()}  # noqa: E731
 
     files = {}
+
+    def add(name, parts, shift=(0, 0, 0)):
+        for suffix, man in parts.items():
+            mesh = _to_trimesh(man)
+            mesh.apply_translation(shift)
+            files[f"{order_label}{name}{suffix}.stl"] = mesh
+
     if spec["panels"] == 1:
-        files[f"{order_label}.stl"] = _to_trimesh(_body(geom, frame, _cutters(keys)))
+        add("", bodies(g, _cutters(keys)))
     elif spec["split"] == "h":
         cut = ah / 2
-        top_box = box(ox - 1, oy - 1, ox + ow + 1, cut)
-        bot_box = box(ox - 1, cut, ox + ow + 1, oy + oh + 1)
-        files[f"{order_label}_panel_top.stl"] = _to_trimesh(_body(geom.intersection(top_box), frame.intersection(top_box), _cutters(keys)))
-        bottom = _to_trimesh(_body(geom.intersection(bot_box), frame.intersection(bot_box), None))
-        bottom.apply_translation((0, cut, 0))
-        files[f"{order_label}_panel_bottom.stl"] = bottom
+        add("_panel_top", bodies(clip(box(ox - 1, oy - 1, ox + ow + 1, cut)), _cutters(keys)))
+        add("_panel_bottom", bodies(clip(box(ox - 1, cut, ox + ow + 1, oy + oh + 1)), None), (0, cut, 0))
     else:
         cut = aw / 2
-        l_box = box(ox - 1, oy - 1, cut, oy + oh + 1)
-        r_box = box(cut, oy - 1, ox + ow + 1, oy + oh + 1)
         lk = [k for k in keys if k[0] < cut]
         rk = [k for k in keys if k[0] >= cut]
-        files[f"{order_label}_panel_left.stl"] = _to_trimesh(_body(geom.intersection(l_box), frame.intersection(l_box), _cutters(lk)))
-        right = _to_trimesh(_body(geom.intersection(r_box), frame.intersection(r_box), _cutters(rk)))
-        right.apply_translation((-cut, 0, 0))
-        files[f"{order_label}_panel_right.stl"] = right
+        add("_panel_left", bodies(clip(box(ox - 1, oy - 1, cut, oy + oh + 1)), _cutters(lk)))
+        add("_panel_right", bodies(clip(box(cut, oy - 1, ox + ow + 1, oy + oh + 1)), _cutters(rk)), (-cut, 0, 0))
     if spec["panels"] == 2:
         files[f"{order_label}_joiner_x2.stl"] = trimesh.creation.box(extents=(9, 60, 2.0))
-    del big
 
-    stats = {"cells": len(cells), "loose_bits_removed": dropped, "outer_mm": list(spec["outer"]),
+    stats = {"style": s["style"], "cells": len(cells), "loose_bits_removed": dropped, "outer_mm": list(spec["outer"]),
              "shape": spec["shape"], "orient": spec["orient"], "keyholes": len(keys),
              "keyhole_spacing_mm": round(abs(keys[1][0] - keys[0][0]), 1) if len(keys) == 2 else None,
              "parts": {}, "settings": s}
@@ -522,13 +745,30 @@ SHAPE_NAMES = {"rect": "rectangle", "hexagon": "hexagon", "circle": "circle/oval
 
 
 def _readme(spec, s, stats):
-    lines = [
-        "Mr. ST Makes - honeycomb wall art", "",
-        f"Frame: {spec.get('label') or ''} {SHAPE_NAMES[spec['shape']]}, {spec['orient']}, "
-        f"{spec['outer'][0]:.0f} x {spec['outer'][1]:.0f} mm. Detail {s['detail']} ({DETAIL_CELL[s['detail']]} mm face cells).", "",
-        "Print (Bambu Studio, Bambu Lab A1):",
-        "- One colour: black PLA (matte looks best). Front face is already on the bed (z = 0).",
-        "- 0.4 mm nozzle, 0.2 mm layers, Arachne walls with Detect thin walls on, 2 walls, 15% infill, no supports.",
+    frame = (f"Frame: {spec.get('label') or ''} {SHAPE_NAMES[spec['shape']]}, {spec['orient']}, "
+             f"{spec['outer'][0]:.0f} x {spec['outer'][1]:.0f} mm.")
+    if s.get("style") == "line":
+        lines = [
+            "Mr. ST Makes - line art on honeycomb", "",
+            f"{frame} Line art, {s['mesh']:g} mm white mesh.", "",
+            "Print (Bambu Studio, Bambu Lab A1 with AMS lite), two colours:",
+            "- Import the *_black.stl and *_white.stl of a piece together and answer Yes to",
+            "  'Load as a single object with multiple parts'. Set the black part to black PLA",
+            "  and the white part to white PLA (matte looks best). Front face is on the bed (z = 0).",
+            f"- Black: frame + strokes (front {LINE_T} mm). White: mesh around the strokes and a",
+            f"  backing under every stroke up to {LATTICE_T} mm, which holds the drawing together.",
+            "- Colour changes only happen in the first ~13 layers; keep the prime tower on.",
+            "- 0.4 mm nozzle, 0.2 mm layers, Arachne walls with Detect thin walls on, 2 walls, 15% infill, no supports.",
+        ]
+    else:
+        lines = [
+            "Mr. ST Makes - honeycomb wall art", "",
+            f"{frame} Detail {s['detail']} ({DETAIL_CELL[s['detail']]} mm face cells).", "",
+            "Print (Bambu Studio, Bambu Lab A1):",
+            "- One colour: black PLA (matte looks best). Front face is already on the bed (z = 0).",
+            "- 0.4 mm nozzle, 0.2 mm layers, Arachne walls with Detect thin walls on, 2 walls, 15% infill, no supports.",
+        ]
+    lines += [
         "- Elephant foot compensation 0.15 mm, first layer line width 0.42 mm, Avoid crossing walls on.",
         "- Clean the plate; add a brim only if corners lift.",
     ]
