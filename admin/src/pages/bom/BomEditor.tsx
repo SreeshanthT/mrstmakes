@@ -22,7 +22,13 @@ interface Loaded {
  * component × quantity; the total goes into every piece's price. `base` is the size's API path, e.g.
  * `/lithophane-sizes/3/`.
  */
-export default function BomEditor({ base, canEdit, showCost }: { base: string; canEdit: boolean; showCost: boolean }) {
+export default function BomEditor({ base, canEdit, showCost, onChanged }: {
+  base: string
+  canEdit: boolean
+  showCost: boolean
+  /** after every saved change, e.g. to refresh a list showing the parts cost */
+  onChanged?: () => void
+}) {
   const { data, error, loading, reload } = useApiData(async (signal): Promise<Loaded> => {
     const [bom, components] = await Promise.all([
       api.get<Bom>(`${base}bom/`, { signal }),
@@ -50,6 +56,7 @@ export default function BomEditor({ base, canEdit, showCost }: { base: string; c
     setActionError(null)
     try {
       setBom(await call())
+      onChanged?.()
       return true
     } catch (err) {
       setActionError(err)
@@ -81,7 +88,7 @@ export default function BomEditor({ base, canEdit, showCost }: { base: string; c
     <section aria-label="What goes with it" className="test-slice">
       <h3>What goes with it</h3>
       <p className="muted">
-        Bought parts every piece needs, such as the LED strip, USB port and switch. Their cost goes into the price.
+        Bought parts every piece needs, such as the LED strip, USB port and switch, and what they cost per piece.
       </p>
       <ErrorBanner message={error ? formErrorMessage(error) : null} onRetry={reload} />
       <ErrorBanner message={formErrorMessage(actionError, ['component', 'qty'])} />

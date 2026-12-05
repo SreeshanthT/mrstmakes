@@ -62,6 +62,7 @@ export default function SizeForm({
   profiles,
   onSaved,
   onCancel,
+  onBomChanged,
 }: {
   size?: LithophaneSize
   products: Product[]
@@ -69,6 +70,8 @@ export default function SizeForm({
   profiles?: SlicerProfile[]
   onSaved: () => void
   onCancel: () => void
+  /** the bill of materials changed: the list's parts cost is stale */
+  onBomChanged?: () => void
 }) {
   const user = useUser()
   const [values, setValues] = useState<Values>(() => initial(size))
@@ -203,6 +206,7 @@ export default function SizeForm({
           base={`/lithophane-sizes/${size.id}/`}
           canEdit={can(user, PERM.changeSize)}
           showCost={can(user, PERM.viewCosts)}
+          onChanged={onBomChanged}
         />
       )}
       {size && (

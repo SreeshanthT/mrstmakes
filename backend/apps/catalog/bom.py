@@ -27,9 +27,11 @@ def line_cost(line) -> Decimal:
     return (line.component.unit_cost * line.qty).quantize(PAISA, rounding=ROUND_HALF_UP)
 
 
-def components_cost(owner) -> Decimal:
-    """The bought parts of one piece: unit cost x quantity, each line rounded to paise, added up."""
-    return sum((line_cost(line) for line in lines(owner) if line.kind == BomLine.Kind.COMPONENT), Decimal("0.00"))
+def components_cost(owner, rows=None) -> Decimal:
+    """The bought parts of one piece: unit cost x quantity, each line rounded to paise, added up. Reads
+    `owner.bom_lines` (prefetched with their components on the size lists), or the `rows` already loaded."""
+    rows = owner.bom_lines.all() if rows is None else rows
+    return sum((line_cost(line) for line in rows if line.kind == BomLine.Kind.COMPONENT), Decimal("0.00"))
 
 
 def _snapshot(line) -> dict:
@@ -75,8 +77,9 @@ def add_line(*, actor, owner, component_id, qty, sort_order=None) -> BomLine:
     try:
         with transaction.atomic():
             line.save()
-    except IntegrityError as exc:
-        if "bom_line_component_once" not in str(exc):
+    except IntegrityError:
+        # added at the same moment by someone else (the unique constraint), whatever the database calls it
+        if not BomLine.objects.filter(**{field: owner}, component=component).exists():
             raise
         raise _duplicate(component) from None
     audit.log(actor, "create", TABLE, line.pk, None, _snapshot(line))

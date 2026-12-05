@@ -68,7 +68,8 @@ class LithophaneSizeAdmin(AuditedAdmin):
                     "sort_order"]
     list_filter = ["active", "orientation"]
     search_fields = ["name"]
-    readonly_fields = ["orientation"]
+    # the add-on price is a bill-of-materials line since #318 (prices move over to the list in #320)
+    readonly_fields = ["orientation", "addon_price"]
 
 
 @admin.register(DesignSlice)

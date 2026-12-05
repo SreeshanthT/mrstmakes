@@ -62,6 +62,7 @@ export default function FrameSizeForm({
   profiles,
   onSaved,
   onCancel,
+  onBomChanged,
 }: {
   size?: FrameSize
   products: Product[]
@@ -69,6 +70,8 @@ export default function FrameSizeForm({
   profiles?: SlicerProfile[]
   onSaved: () => void
   onCancel: () => void
+  /** the bill of materials changed: the list's parts cost is stale */
+  onBomChanged?: () => void
 }) {
   const user = useUser()
   const [values, setValues] = useState<Values>(() => initial(size))
@@ -208,6 +211,7 @@ export default function FrameSizeForm({
           base={`/honeycomb/frame-sizes/${size.id}/`}
           canEdit={can(user, PERM.changeFrameSize)}
           showCost={can(user, PERM.viewCosts)}
+          onChanged={onBomChanged}
         />
       )}
       {size && (

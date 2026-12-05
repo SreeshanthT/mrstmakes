@@ -195,7 +195,8 @@ class PartAliasViewSet(viewsets.GenericViewSet):
 class LithophaneSizeViewSet(BomActionsMixin, NoDeleteViewSet):
     """/lithophane-sizes/: the flat sizes the store offers (docs/06). Made inactive, never deleted."""
 
-    queryset = LithophaneSize.objects.select_related("product").order_by("sort_order", "id")
+    queryset = LithophaneSize.objects.select_related("product").prefetch_related("bom_lines__component") \
+        .order_by("sort_order", "id")
     serializer_class = LithophaneSizeSerializer
     perms_by_action = {**crud_perms("catalog", "lithophanesize"), "test_slice": "catalog.change_lithophanesize",
                        **bom_perms("catalog", "lithophanesize")}

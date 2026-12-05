@@ -22,7 +22,7 @@ describe('bill of materials on a size', () => {
     let bom: Bom = { lines: [line({})], components_cost: '24.00' }
     const { calls } = mockApi({
       'GET /me/': { body: OWNER },
-      'GET /lithophane-sizes/': { body: page([A5]) },
+      'GET /lithophane-sizes/': () => ({ body: page([{ ...A5, components_cost: bom.components_cost }]) }),
       'GET /products/': { body: page([]) },
       'GET /lithophane-sizes/1/bom/': () => ({ body: bom }),
       'GET /components/?active=true': { body: page([LED, USB]) },
@@ -69,6 +69,8 @@ describe('bill of materials on a size', () => {
     await user.click(within(section).getByRole('button', { name: 'Remove USB-C port' }))
     await waitFor(() => expect(within(section).queryByRole('cell', { name: 'USB-C port' })).not.toBeInTheDocument())
     expect(within(section).getByRole('row', { name: /Components cost/ })).toHaveTextContent('₹40.00')
+    // the list's parts cost follows the changes
+    await waitFor(() => expect(screen.getByRole('table', { name: 'Lithophane sizes' })).toHaveTextContent('₹40.00'))
   })
 
   it('shows an API error from adding', async () => {
@@ -114,6 +116,7 @@ describe('bill of materials on a frame', () => {
     const section = await screen.findByRole('region', { name: 'What goes with it' })
     expect(await within(section).findByLabelText('Quantity of Wall hook')).toHaveValue('1.000')
     expect(within(section).queryByText(/Components cost/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('columnheader', { name: 'Parts cost' })).not.toBeInTheDocument()
     expect(within(within(section).getByLabelText('Component')).getByRole('option', { name: 'LED strip' }))
       .toBeInTheDocument()
   })

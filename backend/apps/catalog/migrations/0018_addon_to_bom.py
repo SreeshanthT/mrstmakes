@@ -7,23 +7,25 @@ from decimal import Decimal
 from django.db import migrations
 
 
+NOTE = "From the add-on price before bills of materials (#318)"
+
+
+def _fits(row, price) -> bool:
+    """A component that can stand for this add-on: an active piece at the same price."""
+    return row is not None and row.active and row.unit == "pc" and row.unit_cost == price
+
+
 def _component(Component, name, price, owner_name):
-    same = Component.objects.filter(name__iexact=name).first()
-    if same is None:
-        return Component.objects.create(name=name, unit="pc", unit_cost=price,
-                                        notes="From the add-on price before bills of materials (#318)")
-    if same.unit_cost == price:
-        return same
-    alt = f"{name} ({owner_name})"[:120]
-    existing = Component.objects.filter(name__iexact=alt).first()
-    if existing is not None and existing.unit_cost == price:
-        return existing
-    n = 2
-    while Component.objects.filter(name__iexact=alt).exists():
-        alt = f"{name} ({owner_name}) {n}"[:120]
-        n += 1
-    return Component.objects.create(name=alt, unit="pc", unit_cost=price,
-                                    notes="From the add-on price before bills of materials (#318)")
+    """The component for one add-on: one already there with this name (any case) when it fits, else a new one,
+    named after the add-on or, when that name is taken, the add-on and the size, numbered if need be."""
+    base = f"{name} ({owner_name})"[:110]
+    for candidate in [name[:120], base] + [f"{base} {n}" for n in range(2, 1000)]:
+        same = Component.objects.filter(name__iexact=candidate).first()
+        if _fits(same, price):
+            return same
+        if same is None:
+            return Component.objects.create(name=candidate, unit="pc", unit_cost=price, notes=NOTE)
+    raise RuntimeError(f"No free component name for the add-on {name!r}")
 
 
 def forward(apps, schema_editor):

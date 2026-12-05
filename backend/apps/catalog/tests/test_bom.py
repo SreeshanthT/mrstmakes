@@ -113,6 +113,12 @@ class BomApiTests(APITestCase):
         res = self.client.get(f"/api/v1/lithophane-sizes/{self.size.pk}/")
         self.assertEqual(res.data["components_cost"], "0.00")
 
+    def test_a_huge_sort_order_is_a_400(self):
+        self.client.force_authenticate(make_user())
+        res = self.client.post(self.urls[0], {"component": self.led.pk, "qty": "1", "sort_order": 3000000000},
+                               format="json")
+        self.assertEqual((res.status_code, list(res.data["error"]["fields"])), (400, ["sort_order"]))
+
     def test_addon_price_is_read_only(self):
         self.client.force_authenticate(make_user())
         res = self.client.patch(f"/api/v1/lithophane-sizes/{self.size.pk}/", {"addon_price": "99"}, format="json")
@@ -158,9 +164,14 @@ class AddonMigrationTests(TransactionTestCase):
                                    ("C", "Wooden stand", "180"), ("D", "", "25"), ("E", "Box", "0")):
             sizes[name] = Size.objects.create(name=name, width_mm=100, height_mm=150, orientation="portrait",
                                               addon_name=addon, addon_price=Decimal(price), product=product)
-        frame = Frame.objects.first()
-        frame.addon_name, frame.addon_price = "Wall hook", Decimal("20")
-        frame.save()
+        hc = Product.objects.create(sku="HC-X", name="H", category="honeycomb", tracking_level="unit")
+        Frame.objects.create(name="Test frame", shape="rect", art_width_mm=120, art_height_mm=150, product=hc,
+                             addon_name="Wall hook", addon_price=Decimal("20"))
+        # an inactive component of the same name is not reused
+        Component = apps.get_model("catalog", "Component")
+        Component.objects.create(name="Box", unit="pc", unit_cost=Decimal("0"), active=False)
+        Size.objects.create(name="F", width_mm=100, height_mm=150, orientation="portrait", addon_name="Box",
+                            addon_price=Decimal("30"), product=product)
 
         executor = MigrationExecutor(connection)
         executor.migrate(self.AFTER)
@@ -174,5 +185,17 @@ class AddonMigrationTests(TransactionTestCase):
             "B": ("Wooden stand", Decimal("150.00"), Decimal("1.000")),  # same name, same price: one component
             "C": ("Wooden stand (C)", Decimal("180.00"), Decimal("1.000")),
             "D": ("Add-on", Decimal("25.00"), Decimal("1.000")),
+            "F": ("Box (F)", Decimal("30.00"), Decimal("1.000")),
             "frame": ("Wall hook", Decimal("20.00"), Decimal("1.000")),
         })
+        # back: the lines go, the components stay; forward again reuses them
+        executor = MigrationExecutor(connection)
+        executor.migrate(self.BEFORE)
+        apps = executor.loader.project_state(self.BEFORE).apps
+        self.assertFalse(apps.get_model("catalog", "BomLine").objects.exists())
+        count = apps.get_model("catalog", "Component").objects.count()
+        executor = MigrationExecutor(connection)
+        executor.migrate(self.AFTER)
+        apps = executor.loader.project_state(self.AFTER).apps
+        self.assertEqual(apps.get_model("catalog", "BomLine").objects.count(), 6)
+        self.assertEqual(apps.get_model("catalog", "Component").objects.count(), count)

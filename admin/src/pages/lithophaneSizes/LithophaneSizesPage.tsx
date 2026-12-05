@@ -50,7 +50,7 @@ export default function LithophaneSizesPage() {
   })
   const [editing, setEditing] = useState<Editing>(null)
 
-  const columns: Column<LithophaneSize>[] = [
+  const allColumns: Column<LithophaneSize>[] = [
     {
       key: 'name',
       header: 'Size',
@@ -80,6 +80,8 @@ export default function LithophaneSizesPage() {
     { key: 'product', header: 'Product', render: (s) => s.product_sku },
     { key: 'order', header: 'Order', align: 'right', render: (s) => s.sort_order },
   ]
+  // the parts cost is a cost figure: only with core.view_costs (#318)
+  const columns = allColumns.filter((c) => c.key !== 'parts' || can(user, PERM.viewCosts))
   if (mayChange) columns.push({
     key: 'edit',
     header: '',
@@ -108,6 +110,7 @@ export default function LithophaneSizesPage() {
           products={data.products}
           profiles={data.profiles ?? undefined}
           onSaved={saved}
+          onBomChanged={reload}
           onCancel={() => setEditing(null)}
         />
       )}

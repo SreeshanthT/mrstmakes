@@ -15,7 +15,8 @@ from .serializers import DesignPriceSerializer, FrameSizeSerializer, HoneycombDe
 class FrameSizeViewSet(BomActionsMixin, NoDeleteViewSet):
     """/honeycomb/frame-sizes/: the frames the store offers (docs/06). Made inactive, never deleted."""
 
-    queryset = FrameSize.objects.select_related("product").order_by("sort_order", "id")
+    queryset = FrameSize.objects.select_related("product").prefetch_related("bom_lines__component") \
+        .order_by("sort_order", "id")
     serializer_class = FrameSizeSerializer
     perms_by_action = {**crud_perms("honeycomb", "framesize"), "test_slice": "honeycomb.change_framesize",
                        **bom_perms("honeycomb", "framesize")}

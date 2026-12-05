@@ -19,18 +19,19 @@ def bom_perms(app_label: str, model: str) -> dict:
 class BomLineInput(serializers.Serializer):
     component = serializers.IntegerField()
     qty = serializers.DecimalField(max_digits=10, decimal_places=3)
-    sort_order = serializers.IntegerField(min_value=0, required=False)
+    sort_order = serializers.IntegerField(min_value=0, max_value=100000, required=False)
 
 
 class BomLineChange(serializers.Serializer):
     qty = serializers.DecimalField(max_digits=10, decimal_places=3, required=False)
-    sort_order = serializers.IntegerField(min_value=0, required=False)
+    sort_order = serializers.IntegerField(min_value=0, max_value=100000, required=False)
 
 
 def bom_answer(owner, context) -> dict:
     costs = can_see_costs(context)
     rows = []
-    for line in bom.lines(owner):
+    loaded = list(bom.lines(owner))
+    for line in loaded:
         row = {"id": line.id, "kind": line.kind, "component": line.component_id,
                "component_name": line.component.name, "unit": line.component.unit,
                "component_active": line.component.active, "qty": format(line.qty, "f"),
@@ -40,7 +41,7 @@ def bom_answer(owner, context) -> dict:
         rows.append(row)
     answer = {"lines": rows}
     if costs:
-        answer["components_cost"] = str(bom.components_cost(owner))
+        answer["components_cost"] = str(bom.components_cost(owner, loaded))
     return answer
 
 
