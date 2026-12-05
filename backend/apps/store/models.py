@@ -88,3 +88,37 @@ class LithophaneQuote(TimeStamped):
 
     def __str__(self):
         return f"Quote {self.token} ({self.status})"
+
+
+class StoreShowcase(TimeStamped):
+    """A card in the store home page's "More from the workshop" row (docs/05 "store_showcase"; #300): custom
+    printables, product lines coming soon, and so on. The Owner keeps them in the admin panel. Made inactive,
+    never deleted."""
+
+    class Badge(models.TextChoices):
+        NONE = "none"
+        NEW = "new"
+        COMING_SOON = "coming_soon"
+
+    title = models.CharField(max_length=80)
+    text = models.CharField(max_length=300, blank=True)
+    # storage keys: never returned, links only
+    image_key = models.CharField(max_length=300, blank=True)
+    image_pending_key = models.CharField(max_length=300, blank=True)
+    link = models.CharField(max_length=200, blank=True)  # a store path, e.g. /photo/honeycomb; empty = no link
+    badge = models.CharField(max_length=12, choices=Badge.choices, default=Badge.NONE)
+    sort = models.PositiveIntegerField(default=0)  # 1, 2, ... first; 0 = no position, after them
+    active = models.BooleanField(default=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=Q(badge__in=["none", "new", "coming_soon"]),
+                                   name="store_showcase_badge_valid"),
+            # the same rule as the API: a path in this store only (no "//", "\\", spaces or other sites)
+            models.CheckConstraint(condition=Q(link="") | (Q(link__regex=r"^/[A-Za-z0-9._~/?=&%#-]*$")
+                                                           & ~Q(link__startswith="//")),
+                                   name="store_showcase_link_is_a_store_path"),
+        ]
+
+    def __str__(self):
+        return self.title

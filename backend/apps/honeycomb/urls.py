@@ -6,6 +6,7 @@ from . import store_views, views
 router = DefaultRouter()
 router.register("honeycomb/frame-sizes", views.FrameSizeViewSet, basename="honeycomb-frame-size")
 router.register("honeycomb/units", views.UnitViewSet, basename="honeycomb-unit")
+router.register("honeycomb/designs", views.HoneycombDesignViewSet, basename="honeycomb-design")
 
 urlpatterns = [
     path("store/honeycomb/options/", store_views.OptionsView.as_view(), name="store-honeycomb-options"),

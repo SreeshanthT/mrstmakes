@@ -50,6 +50,7 @@ function routes(polls: Quote[], extra = {}) {
 }
 
 beforeEach(() => {
+  window.history.pushState(null, '', '/photo/lithophane') // the lithophane shop (#301)
   window.sessionStorage.clear()
   vi.useFakeTimers({ shouldAdvanceTime: true })
 })

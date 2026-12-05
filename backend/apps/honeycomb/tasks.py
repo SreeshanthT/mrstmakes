@@ -38,3 +38,9 @@ def build_unit(unit_id: int) -> str:
 def purge_honeycomb_photos() -> dict:
     """Nightly: delete honeycomb units' photos and the files made from them once their time is up."""
     return services.purge_unit_photos()
+
+
+@shared_task
+def prepare_design(design_id: int, request: int) -> str:
+    """Prepare a ready-made design's artwork, then price it at every frame (honeycomb queue, as prepare_photo)."""
+    return services.run_prepare_design(design_id, request)

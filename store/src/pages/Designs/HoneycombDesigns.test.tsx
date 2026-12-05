@@ -1,0 +1,112 @@
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, it } from 'vitest'
+import App from '../../App'
+import type { HoneycombDesign } from '../../api/designs'
+import type { HcQuote } from '../../api/honeycomb'
+import { apiError, mockApi } from '../../test/api'
+
+const LOTUS: HoneycombDesign = {
+  id: 4, kind: 'honeycomb', name: 'Lotus', description: 'A soft lotus.', image_url: '/media/lotus.jpg',
+  orient: 'portrait',
+  frames: [
+    { frame: { id: 1, name: 'Small', shape: 'rect', addon_name: '' }, price: '1899.00' },
+    { frame: { id: 3, name: 'Large', shape: 'hexagon', addon_name: 'Hanging kit' }, price: '2999.00' },
+  ],
+}
+const TOKEN = '7d8e3e2a-1f4b-4e0a-9d6f-8a1b2c3d4e5f'
+const PRICED: HcQuote = {
+  token: TOKEN, status: 'priced', expires_at: '2026-12-09T10:00:00Z', prepared_url: null,
+  frame: { id: 3, name: 'Large', shape: 'hexagon' }, settings: null, est_price: '2999.00', final_price: '2999.00',
+  needs_acceptance: false, message: '',
+}
+const LIST = 'GET /store/designs/?kind=honeycomb'
+
+beforeEach(() => window.sessionStorage.clear())
+
+describe('honeycomb designs', () => {
+  it('has its own tab in Shop designs, with each design and its lowest price', async () => {
+    window.history.pushState(null, '', '/designs/honeycomb')
+    mockApi({ [LIST]: { body: [LOTUS] } })
+    render(<App />)
+    const list = await screen.findByRole('list', { name: 'Honeycomb designs' })
+    const card = within(list).getByRole('link', { name: /Lotus/ })
+    expect(card).toHaveAttribute('href', '/designs/honeycomb/4')
+    expect(card).toHaveTextContent('from ₹1,899')
+    const tabs = screen.getByRole('navigation', { name: 'Product line' })
+    expect(within(tabs).getByRole('link', { name: 'Honeycomb portrait' })).toHaveAttribute('aria-current', 'page')
+  })
+
+  it('opens a design, picks a frame and orders it straight into checkout, no upload', async () => {
+    window.history.pushState(null, '', '/designs/honeycomb')
+    const { calls } = mockApi({
+      [LIST]: { body: [LOTUS] },
+      'POST /store/honeycomb/quotes/': { status: 201, body: PRICED },
+    })
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(await screen.findByRole('link', { name: /Lotus/ }))
+    expect(window.location.pathname).toBe('/designs/honeycomb/4')
+    expect(await screen.findByRole('heading', { level: 1, name: 'Lotus' })).toHaveFocus()
+    await user.click(screen.getByRole('radio', { name: /Large hexagon, with hanging kit/ }))
+    expect(screen.getByText('Price', { selector: '.estimate-label' }).parentElement).toHaveTextContent('₹2,999')
+    await user.click(screen.getByRole('button', { name: 'Order this design' }))
+    const form = await screen.findByRole('form', { name: 'Checkout' })
+    expect(within(form).getByText(/I agree to the/)).toBeInTheDocument()
+    expect(within(form).queryByText(/use my photo/)).not.toBeInTheDocument()
+    expect(calls.find((c) => c.method === 'POST')!.body).toEqual({ design: 4, frame: 3, turnstile_token: 'test-pass' })
+    expect(calls.find((c) => c.path === '/store/designs/')!.query).toBe('kind=honeycomb')
+  })
+
+  it('a reload goes back to the checkout of the design being ordered', async () => {
+    window.sessionStorage.setItem('msm.store.honeycombDesign',
+      JSON.stringify({ token: TOKEN, design: 4, name: 'Lotus', frame: 'Large hexagon' }))
+    window.history.pushState(null, '', '/designs/honeycomb/4')
+    const { calls } = mockApi({ [LIST]: { body: [LOTUS] }, [`GET /store/honeycomb/quotes/${TOKEN}/`]: { body: PRICED } })
+    render(<App />)
+    expect(await screen.findByRole('form', { name: 'Checkout' })).toBeInTheDocument()
+    expect(calls.some((c) => c.method === 'POST')).toBe(false)
+  })
+
+  it('an order for a design taken off sale since can still be finished', async () => {
+    window.sessionStorage.setItem('msm.store.honeycombDesign',
+      JSON.stringify({ token: TOKEN, design: 4, name: 'Lotus', frame: 'Large hexagon' }))
+    window.history.pushState(null, '', '/designs/honeycomb/4')
+    mockApi({ [LIST]: { body: [] }, [`GET /store/honeycomb/quotes/${TOKEN}/`]: { body: { ...PRICED, status: 'ordered' } } })
+    render(<App />)
+    expect(await screen.findByRole('form', { name: 'Checkout' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Lotus' })).toBeInTheDocument()
+  })
+
+  it('says when the design has gone off sale in that frame', async () => {
+    window.history.pushState(null, '', '/designs/honeycomb/4')
+    mockApi({
+      [LIST]: { body: [LOTUS] },
+      'POST /store/honeycomb/quotes/': apiError(404, 'not_found', 'This design is not on sale in that frame.'),
+    })
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: 'Order this design' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('no longer on sale in that frame')
+  })
+
+  it('a link to a design no longer on sale says so', async () => {
+    window.history.pushState(null, '', '/designs/honeycomb/99')
+    mockApi({ [LIST]: { body: [LOTUS] } })
+    render(<App />)
+    expect(await screen.findByRole('heading', { name: 'This design is not on sale' })).toBeInTheDocument()
+  })
+
+  it('a Trending link opens a lithophane design straight away', async () => {
+    window.history.pushState(null, '', '/designs/lithophane?d=9')
+    mockApi({
+      'GET /store/designs/': { body: [{ id: 9, name: 'Starry night', description: '', image_url: '/media/s.png',
+        sizes: [{ size: { id: 2, name: '10 x 15 cm', width_mm: '100.0', height_mm: '150.0', orientation: 'portrait',
+          addon_name: '' }, price: '499.00' }] }] },
+      'GET /store/lithophane/options/': { body: { currency: 'INR', turnaround_days: 7, sizes: [] } },
+    })
+    render(<App />)
+    expect(await screen.findByRole('heading', { level: 1, name: 'Starry night' })).toBeInTheDocument()
+    expect(window.location.search).toBe('') // used once
+  })
+})

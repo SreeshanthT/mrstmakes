@@ -43,6 +43,7 @@ class FakeWorker {
 let worker: FakeWorker
 
 beforeEach(() => {
+  window.history.pushState(null, '', '/photo/lithophane') // the lithophane shop (#301)
   worker = new FakeWorker()
   setWorkerFactory(() => worker as unknown as Worker)
   vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 1200, height: 1200, close() {} })))

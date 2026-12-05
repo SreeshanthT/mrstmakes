@@ -12,6 +12,7 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.core.cache import cache
+from django.db import transaction
 from django.db.models import Count, Max
 
 from apps.core.exceptions import DomainError
@@ -949,6 +950,8 @@ def place_store_order(*, quote_token, name, phone, email, address: dict) -> tupl
             if quote.price_accepted_at is None:
                 raise DomainError("price_not_accepted", "Accept the final price before ordering",
                                   {"final_price": str(quote.final_price)})
+            if is_honeycomb:
+                honeycomb.check_design_still_on_sale(quote)
             if not is_honeycomb and quote.design_id and not _published_designs().filter(pk=quote.design_id).exists():
                 raise DomainError("design_unavailable", "This design is no longer on sale.",
                                   {"design": quote.design_id})
@@ -1296,9 +1299,10 @@ def _sellable_slices(design_ids):
 
 def store_designs() -> list:
     """The designs on sale, each with its price per size it is ready at (override, else suggested). No costs."""
+    from apps.catalog.services import store_order
     from apps.core import storage
 
-    designs = list(_published_designs().exclude(design_image_key="").order_by("name", "id"))
+    designs = list(_published_designs().exclude(design_image_key="").order_by(*store_order()))
     by_design = {}
     for row in _sellable_slices([d.pk for d in designs]):
         by_design.setdefault(row.product_id, []).append(row)
@@ -1361,3 +1365,159 @@ def create_design_quote(*, design_id, size_id):
         for key in written:
             _delete_quiet(key)
         raise
+
+
+# ---- the store home page (docs/06 "GET /store/home/", "/store-showcase/"; #300) ------------------------------------
+
+SHOWCASE_FIELDS = ("title", "text", "link", "badge", "sort", "active")
+SHOWCASE_IMAGE_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
+HOME_LINK_SECONDS = 300
+
+
+def _showcase_snapshot(item) -> dict:
+    return {f: getattr(item, f) for f in SHOWCASE_FIELDS}
+
+
+def _clean_showcase(changes: dict) -> dict:
+    import re
+    import unicodedata
+
+    out = dict(changes)
+    for field in ("title", "text"):
+        if field in out:
+            out[field] = " ".join(unicodedata.normalize("NFC", out[field] or "").split())
+    if "title" in out and not out["title"]:
+        raise DomainError("validation_error", "Some inputs are not valid", {"title": ["This field may not be blank."]},
+                          status_code=400)
+    if "link" in out:
+        link = (out["link"] or "").strip()
+        # a path in this store only: never another site, so a card cannot send customers away
+        if link and not re.fullmatch(r"/(?!/)[A-Za-z0-9\-._~/?=&%#]*", link):
+            raise DomainError("validation_error", "Some inputs are not valid",
+                              {"link": ["Use a path in the store, e.g. /photo/honeycomb, or leave it empty."]},
+                              status_code=400)
+        out["link"] = link
+    return out
+
+
+@transaction.atomic
+def create_showcase(*, actor, **values):
+    from apps.core import audit
+
+    from .models import StoreShowcase
+
+    item = StoreShowcase(**_clean_showcase({"title": "", **values}))
+    item.save()
+    audit.log(actor, "create", "store_showcase", item.pk, None, _showcase_snapshot(item))
+    return item
+
+
+def _locked_showcase(item_id):
+    from rest_framework.exceptions import NotFound
+
+    from .models import StoreShowcase
+
+    item = StoreShowcase.objects.select_for_update().filter(pk=item_id).first()
+    if item is None:
+        raise NotFound("Showcase item not found.")
+    return item
+
+
+@transaction.atomic
+def update_showcase(*, actor, item_id, **changes):
+    from apps.core import audit
+
+    item = _locked_showcase(item_id)
+    before = _showcase_snapshot(item)
+    for field, value in _clean_showcase(changes).items():
+        if field in SHOWCASE_FIELDS:
+            setattr(item, field, value)
+    item.save()
+    after = _showcase_snapshot(item)
+    changed = [k for k in after if before[k] != after[k]]
+    if changed:
+        audit.log(actor, "update", "store_showcase", item.pk, {k: before[k] for k in changed},
+                  {k: after[k] for k in changed})
+    return item
+
+
+@transaction.atomic
+def start_showcase_image(*, actor, item_id, content_type) -> tuple:
+    """New picture, step 1: a pending key and a signed link to PUT the file to; the current picture stays."""
+    import secrets
+
+    from apps.core import audit, storage
+
+    if content_type not in SHOWCASE_IMAGE_TYPES:
+        raise DomainError("validation_error", "Unsupported image type.",
+                          {"content_type": [f"Must be one of {', '.join(sorted(SHOWCASE_IMAGE_TYPES))}."]},
+                          status_code=400)
+    item = _locked_showcase(item_id)
+    storage.delete_after_commit(item.image_pending_key)
+    item.image_pending_key = f"store/showcase/{item.pk}/{secrets.token_hex(8)}.{SHOWCASE_IMAGE_TYPES[content_type]}"
+    item.save(update_fields=["image_pending_key", "updated_at"])
+    audit.log(actor, "update", "store_showcase", item.pk, {}, {"image": "upload started"})
+    return item, storage.upload_url(item.image_pending_key, content_type)
+
+
+@transaction.atomic
+def confirm_showcase_image(*, actor, item_id):
+    """Step 2: the uploaded file becomes the picture; the old one is deleted after commit."""
+    from apps.core import audit, storage
+
+    item = _locked_showcase(item_id)
+    if not item.image_pending_key:
+        raise DomainError("no_pending_image", "Ask for an upload link first.", {})
+    if not storage.exists(item.image_pending_key):
+        raise DomainError("image_missing", "The new picture has not arrived; upload it again.", {})
+    storage.delete_after_commit(item.image_key)
+    replaced = bool(item.image_key)
+    item.image_key, item.image_pending_key = item.image_pending_key, ""
+    item.save(update_fields=["image_key", "image_pending_key", "updated_at"])
+    audit.log(actor, "update", "store_showcase", item.pk, {}, {"image": "replaced" if replaced else "added"})
+    return item
+
+
+def showcase_queryset():
+    from django.db.models import Case, IntegerField, Value, When
+
+    from .models import StoreShowcase
+
+    unplaced = Case(When(sort=0, then=Value(1)), default=Value(0), output_field=IntegerField())
+    return StoreShowcase.objects.order_by(unplaced, "sort", "title", "id")
+
+
+def store_home() -> dict:
+    """The home page: `featured`, the designs the Owner picked for Trending, both kinds, by position (1, 2, ...,
+    then 0 = none) then name, each with its lowest price; and `showcase`, the active workshop cards by position.
+    Only what is on sale; no costs, no keys."""
+    from apps.catalog.services import store_order
+    from apps.core import storage
+    from apps.honeycomb import services as honeycomb
+
+    featured = []
+    designs = list(_published_designs().filter(store_featured=True).exclude(design_image_key="")
+                   .order_by(*store_order()))
+    by_design = {}
+    for row in _sellable_slices([d.pk for d in designs]):
+        by_design.setdefault(row.product_id, []).append(row.price)
+    for design in designs:
+        prices = by_design.get(design.pk)
+        if prices:
+            featured.append({"kind": "lithophane", "id": design.pk, "name": design.name,
+                             "description": design.store_description,
+                             "image_url": storage.download_url(design.design_image_key, HOME_LINK_SECONDS),
+                             "from_price": str(min(prices)), "_sort": design.store_sort})
+    for design in honeycomb.store_designs(featured_only=True):
+        featured.append({"kind": "honeycomb", "id": design["id"], "name": design["name"],
+                         "description": design["description"], "image_url": design["image_url"],
+                         "from_price": min((f["price"] for f in design["frames"]), key=Decimal),
+                         "_sort": design["sort"]})
+    featured.sort(key=lambda d: (d["_sort"] == 0, d["_sort"], d["name"].lower(), d["kind"], d["id"]))
+    for d in featured:
+        del d["_sort"]
+    showcase = [{"id": item.pk, "title": item.title, "text": item.text, "link": item.link or None,
+                 "badge": item.badge,
+                 "image_url": storage.download_url(item.image_key, HOME_LINK_SECONDS) if item.image_key else None}
+                for item in showcase_queryset().filter(active=True)]
+    return {"featured": featured, "showcase": showcase}

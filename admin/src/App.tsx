@@ -21,6 +21,10 @@ import NewOrderPage from './pages/orders/NewOrderPage'
 import OrderPage from './pages/orders/OrderPage'
 import OrdersPage from './pages/orders/OrdersPage'
 import PrintersPage from './pages/printers/PrintersPage'
+import DesignPage from './pages/designs/DesignPage'
+import DesignsPage from './pages/designs/DesignsPage'
+import HoneycombDesignPage from './pages/designs/HoneycombDesignPage'
+import StoreHomePage from './pages/storeHome/StoreHomePage'
 import ProductPage from './pages/products/ProductPage'
 import ProductsPage from './pages/products/ProductsPage'
 import WastePage from './pages/reports/WastePage'
@@ -131,6 +135,38 @@ export default function App() {
                 <RequirePerm perm={PERM.viewProducts}>
                   <ProductPage />
                 </RequirePerm>
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="designs"
+            element={
+              <RequirePerm perm={PERM.viewProducts} or={PERM.viewHoneycombDesigns}>
+                <DesignsPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="designs/lithophane/:id"
+            element={
+              <RequirePerm perm={PERM.viewProducts}>
+                <DesignPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="designs/honeycomb/:id"
+            element={
+              <RequirePerm perm={PERM.viewHoneycombDesigns}>
+                <HoneycombDesignPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="store-home"
+            element={
+              <RequirePerm perm={PERM.viewShowcase}>
+                <StoreHomePage />
               </RequirePerm>
             }
           />

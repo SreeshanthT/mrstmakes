@@ -15,6 +15,8 @@ export const ICONS: Record<string, ReactNode> = {
   honeycomb: <><path d="M5.5 2h5L13 6.3l-2.5 4.3h-5L3 6.3z" /><path d="M8 10.6V14M3 6.3H1M13 6.3h2" /></>,
   waste: <><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.7 9h5.6l.7-9" /></>,
   users: <><circle cx="6" cy="5.5" r="2.5" /><path d="M1.5 14c.5-2.5 2.3-4 4.5-4s4 1.5 4.5 4" /><path d="M11 3.2a2.4 2.4 0 0 1 0 4.6M12.5 10.3c1 .6 1.8 1.9 2 3.7" /></>,
+  designs: <><rect x="2" y="2" width="12" height="12" rx="1.5" /><circle cx="6" cy="6" r="1.5" /><path d="M2.5 12l3.5-3.5 2.5 2.5 2-2 3 3" /></>,
+  home: <><path d="M2 7.5 8 2.5l6 5" /><path d="M3.5 6.5V14h9V6.5" /><path d="M6.5 14v-4h3v4" /></>,
   settings: <><circle cx="8" cy="8" r="2.2" /><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4" /></>,
 }
 
@@ -28,6 +30,8 @@ export interface Item {
   perm: Perm
   also?: Perm
   end?: boolean
+  /** another permission that shows the item on its own (a page with one tab per permission) */
+  or?: Perm
   /** the item needs the production screens as a whole (batches, products and printers) */
   production?: boolean
 }
@@ -58,6 +62,13 @@ export const GROUPS: { title: string; items: Item[] }[] = [
     items: [
       { to: '/honeycomb', label: 'Pieces', name: 'Honeycomb', icon: 'honeycomb', perm: PERM.viewHoneycomb },
       { to: '/frame-sizes', label: 'Frame sizes', icon: 'sizes', perm: PERM.viewFrameSizes },
+    ],
+  },
+  {
+    title: 'Store',
+    items: [{ to: '/designs', label: 'Ready-made designs', icon: 'designs', perm: PERM.viewProducts, also: PERM.changeProduct,
+      or: PERM.viewHoneycombDesigns },
+      { to: '/store-home', label: 'Home page', name: 'Store home page', icon: 'home', perm: PERM.viewShowcase },
     ],
   },
   { title: 'Reports', items: [{ to: '/reports/waste', label: 'Waste', icon: 'waste', perm: PERM.viewCosts }] },

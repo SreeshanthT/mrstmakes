@@ -72,8 +72,10 @@ Every table also has `id`, `created_at` and `updated_at` (see conventions). Only
 | design_image_pending_key | text | New artwork asked for but not confirmed yet (`/design-image/confirm/` swaps it in once the file is there) |
 | store_published | boolean, default false | Shown in the store's designs tab; needs artwork |
 | store_description | text (up to 1000) | The line the store shows under the design |
+| store_featured | boolean, default false | Shown in the store home page's "Trending" row; only while on sale |
+| store_sort | integer ≥ 0, default 0 | Position in the store and on the home page: 1, 2, … first, then the designs without one (0), each by name |
 
-Check constraints: `is_design` only on a `lithophane` product with `unit` tracking; `store_published` only on a design. Publishing also needs artwork and at least one `ready` design slice of an active size (checked by the API).
+Check constraints: `is_design` only on a `lithophane` product with `unit` tracking; `store_published` only on a design; `store_featured` only while `store_published`. A design created from the admin's Ready-made designs page gets the next free SKU `DSN-0001`, `DSN-0002`, …. Publishing also needs artwork and at least one `ready` design slice of an active size (checked by the API).
 
 **design_slice** (P2.6): a ready-made design sliced at one lithophane size
 
@@ -164,7 +166,9 @@ After payment, `sales.confirm_order` sends an item in the `honeycomb` category t
 | slice_profiles | jsonb | The slicer profile versions of the exact slice |
 | failure_reason | text | For staff and logs only; the customer sees a generic message |
 | prepare_started_at, price_started_at, expires_at | timestamptz | `price_started_at` marks the current price request (a step that finishes after a newer one, or after expiry, drops its files); `expires_at` = created + `HONEYCOMB_QUOTE_KEEP_HOURS` (env, default 48) |
-| is_test | bool | A staff test slice of a frame (reference portrait); never served on customer endpoints |
+| is_test | bool | A staff test slice of a frame (reference portrait), or a design's pricing quote; never served on customer endpoints |
+| sold_design_id | FK `honeycomb_design`, nullable | (#298) A customer's quote of a ready-made design; checkout checks the design is still on sale in that frame |
+| design_id | FK `honeycomb_design`, nullable | (#298) Set on a ready-made design's pricing quote at one frame: it never expires (100 years), the purge and a frame's last test slice skip it, and it is replaced (row and folder) when the design is priced again |
 
 **Preparing:** the task `apps.honeycomb.tasks.prepare_photo` runs on the `honeycomb` queue. It refuses a file that is not an image or is over 40 MP, runs `engine.prepare` (rembg, `u2net_human_seg`) and stores `checked/prepared.png`. A passing error is retried once. A quote still `preparing` 20 minutes after the worker began, or never begun after 6 hours, is `failed` on the next read, with an Owner alert.
 
@@ -175,6 +179,21 @@ After payment, `sales.confirm_order` sends an item in the `honeycomb` category t
 `price_accepted_at` is set at once when the final price is at most 10 % above the estimate. A failure, or no price 2 hours after the request, puts the quote back to `ready` (`failure_reason` starts with `[price]`), with an Owner alert. The customer can then try again with the same photo.
 
 **Purge:** `purge_honeycomb_quotes` runs nightly at 04:20 IST (also a management command). A quote never ordered loses every file made from the photo once it has expired, and is set `expired`. The whole folder `store/honeycomb/<token>/` is deleted (`storage.delete_folder`), so files a worker wrote before it died, without saving their keys, go too. Ordered quotes are left alone, because their files belong to the unit. A storage failure keeps the keys, is alerted, and is retried the next night.
+
+**honeycomb_design** (P2.12, `honeycomb` app; #298): a ready-made honeycomb artwork the shop sells. Made inactive, never deleted.
+
+| Column | Type | Notes |
+|---|---|---|
+| name, description | text (120, 1000) | Shown in the store |
+| art_key, art_pending_key, prepared_key | text | Storage keys under `catalog/honeycomb-designs/<id>/`; never returned, links only. The art is uploaded in two steps (pending, then confirmed) |
+| status | text | `no_art` → `preparing` (cut out on the honeycomb worker, `prepare_design`) → `ready`, or `failed` (with `failure_reason`; also when stuck preparing, as for quotes) |
+| prepare_started_at, prepare_request | timestamptz, int | The request number moves on with new art, so an older run drops its result |
+| orient, settings | text, jsonb | `portrait` or `landscape`, and the engine settings (cleaned; no frame or orientation) |
+| published, featured, sort, active | bool, bool, int, bool | On sale; on the store home page; position (1, 2, … first, 0 = none); active. Checks: `published` only when `ready`, `featured` only when `published` |
+
+**honeycomb_design_price** (#298): a design at one frame. `design_id`, `frame_id`, `quote_id` (the staff pricing `honeycomb_quote`, built and sliced like a customer piece), `price_override` (> 0, the Owner's price), `failure_reason` (pricing could not start, e.g. no pricing printer). Unique (design, frame). Its state and price are the quote's: `pricing`, `priced` (the price sold at is the override, else the quote's `final_price`) or `failed`. A design is on sale at a frame when it is published, active and `ready`, the frame is active, printable and offers its orientation, and the frame is priced.
+
+**Rules:** new art, a new orientation or new settings take the design off sale, clear the Owner's prices (they were set for other files) and price it again at every frame that offers its orientation; a frame not offered then loses its old pricing quote, so it never sells older files when offered again. Re-price also takes it off sale until the new prices are in; a frame whose new price cannot start keeps the old one and says why. On sale needs at least one priced frame (400 `design_not_ready`). The customer quote records the design (`honeycomb_quote.sold_design_id`); checkout refuses it with 409 `design_unavailable` once the design is no longer on sale in that frame. A customer's design quote (`POST /store/honeycomb/quotes/` with `design`) is a `honeycomb_quote` made `priced` and accepted at once, with copies of the art (as its photo), the prepared image, the parts zip, the sliced files and the print preview (as its client preview) under its own folder. Checkout, units and retention then treat it as a photo quote.
 
 **lithophane_size** (P2.2): the flat lithophane sizes the store offers. They are data, so a new size needs no code; made inactive, never deleted.
 
@@ -537,6 +556,16 @@ On confirm, a custom (unit-tracked) item gets one `lithophane_unit` per qty, sta
 | slice_profiles | jsonb | The `slicer_profile_version` ids its print file was sliced with, from the quote (or the design slice); empty for WhatsApp orders |
 
 Customer photos are personal data (DPDP Act 2023): they are kept only as long as the order needs them. A nightly job (`purge_lithophane_photos`, 04:00 IST; also a management command) deletes the photo **and the preview made from it** and stamps `photo_deleted_at`: for a cancelled order right away; for a delivered order (even one returned later) `lithophane_return_window_days` (setting, default 7) after the delivery; for an order that was never delivered because every parcel came back or was lost (RTO or lost, whether recorded by staff or only by the carrier webhook), one window after the last parcel reached that state. A setting that is not a whole number of days raises an Owner alert and the default is used, so photos are never kept by mistake. A file that cannot be deleted raises an Owner alert and is retried the next night.
+
+**store_showcase** (P2.12, `store` app; #300): a card in the store home page's "More from the workshop" row (custom printables, product lines coming soon). Made inactive, never deleted.
+
+| Column | Type | Notes |
+|---|---|---|
+| title, text | text (80, 300) | Shown on the card; the title is needed |
+| image_key, image_pending_key | text | Storage keys under `store/showcase/<id>/`; never returned, links only. The picture is uploaded in two steps (pending, then confirmed) |
+| link | text (200) | A path in the store (`/photo/honeycomb`), or empty for no link: `/` then letters, digits and `-._~/?=&%#` only, never `//` (the API and a check constraint), so it can never lead to another site |
+| badge | text | `none`, `new` or `coming_soon` |
+| sort, active | int, bool | Position (1, 2, … first, 0 = none, after them); only active cards show |
 
 **lithophane_quote** (P2.3, `store` app): one customer's web quote, from the photo upload to the order.
 

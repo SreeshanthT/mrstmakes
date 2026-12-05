@@ -40,6 +40,19 @@ flowchart LR
 
 Made to order: no stock lot is involved, and each lithophane is tracked per unit.
 
+## Store pages (#301)
+
+The store's top bar is **Home · Your photo · Shop designs**:
+
+| Path | Page |
+|---|---|
+| `/` | Home: what the workshop makes, **Trending** (the designs the Owner put on the home page, both kinds, `GET /store/home/`), the two made-from-your-photo products, **More from the workshop** (the Owner's cards: custom printables, lines coming soon), and how it works |
+| `/photo/lithophane`, `/photo/honeycomb` | **Your photo**, one tab per product, each tab its own link (`/photo` opens lithophane; the old `/honeycomb` moves to `/photo/honeycomb`) |
+| `/designs/lithophane`, `/designs/honeycomb` | **Shop designs**, the same tabs (`/designs` opens lithophane). `/designs/lithophane?d=<id>` opens one lithophane design; `/designs/honeycomb/<id>` one honeycomb design: pick a frame, Order (priced at once, no upload), then checkout |
+| `/orders/<token>`, `/privacy` | Order status, privacy and terms |
+
+Pages change without a reload, so Back works and every page can be shared as a link; a link to the page already open starts it afresh. When an order is under way in the tab (a lithophane, a honeycomb portrait or a ready-made honeycomb design), the home page offers **Continue**. A ready-made honeycomb design ordered and then taken off sale can still be paid from its page.
+
 ## Web lithophane order
 
 From phase 2 the customer can order on the website instead. The WhatsApp flow above stays for customers who prefer it.
@@ -63,13 +76,14 @@ flowchart LR
 - **Unpaid orders:** a website order still unpaid 24 hours after it was placed is cancelled at 04:00 IST. Its photo and sliced file are kept 3 more days (a late payment can still be made into an order by staff), then the quote purge deletes them. The same happens to a website order staff cancel by hand before any unit exists, unpaid or refunded.
 - The customer approved the 3D preview at checkout, so once paid the unit is created `approved`, with its own copy of the photo and preview, the size and the customer's settings: it skips the WhatsApp preview step and can go straight onto a plate. The sliced file is kept for the printer, and is deleted with the photo when the return window ends.
 - A ready-made design works the same way, without the photo upload.
+- **Setting up ready-made designs (admin panel, Store → Ready-made designs):** one tab per product line. Lithophane: New design (name, description), then artwork, Slice at every size, own prices, On sale. Honeycomb (#299): New design (name, description, orientation), then artwork; it is prepared and priced in every frame by itself (the page follows it), then own prices per frame, Re-price, On sale. On either, a design on sale can be shown on the store home page (Trending) with a position. Staff who see lithophane products and may change them, or who see honeycomb designs, get the menu item; each tab needs its own permission.
 - A quote that never becomes a paid order is deleted with its photo and sliced file when it expires (7 days). Photos of paid orders follow the lithophane retention rule (deleted after the return window, docs/05).
 
 ## Web honeycomb order (P2.10)
 
 Customers reach it from the website's "Honeycomb wall art" card (category 06), which links to the store.
 
-The store page `/honeycomb`:
+The store page `/photo/honeycomb` (the old `/honeycomb` still works and moves there):
 1. The customer ticks consent and chooses a portrait. Turnstile runs, then the photo is sent straight to storage and submitted.
 2. The honeycomb worker (the `honeycomb` service) cuts the person out. The page polls until the prepared photo is there.
 3. The customer picks a shape, size and orientation and adjusts detail, brightness, contrast and zoom. Dragging the picture moves the face. The live preview draws the same cells the print will have (`store/src/honeycomb/cells.ts`, kept equal to the engine by a parity test).

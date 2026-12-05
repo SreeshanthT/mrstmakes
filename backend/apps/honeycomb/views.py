@@ -7,8 +7,8 @@ from apps.core.permissions import crud_perms
 from apps.core.viewsets import NoDeleteViewSet
 
 from . import services
-from .models import FrameSize, HoneycombUnit
-from .serializers import FrameSizeSerializer
+from .models import FrameSize, HoneycombDesign, HoneycombUnit
+from .serializers import DesignPriceSerializer, FrameSizeSerializer, HoneycombDesignSerializer
 
 
 class FrameSizeViewSet(NoDeleteViewSet):
@@ -103,3 +103,78 @@ class UnitViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gen
     def rebuild(self, request, pk=None):
         unit = services.start_rebuild(actor=request.user, unit_id=self.get_object().pk)
         return Response(_unit_detail(self.get_queryset().get(pk=unit.pk)), status=202)
+
+
+DESIGN_PERMS = crud_perms("honeycomb", "honeycombdesign")
+
+
+class HoneycombDesignViewSet(NoDeleteViewSet):
+    """/honeycomb/designs/: the shop's ready-made honeycomb artworks (docs/06; #298). Made inactive, never deleted."""
+
+    queryset = HoneycombDesign.objects.all()
+    serializer_class = HoneycombDesignSerializer
+    perms_by_action = {**DESIGN_PERMS, "art": DESIGN_PERMS["partial_update"],
+                       "confirm_art": DESIGN_PERMS["partial_update"], "prices": DESIGN_PERMS["retrieve"],
+                       "set_price": DESIGN_PERMS["partial_update"], "reprice": DESIGN_PERMS["partial_update"]}
+
+    def get_queryset(self):
+        return services.design_queryset()
+
+    def _answer(self, design, status=200):
+        design = services.refresh_design(self.get_queryset().get(pk=design.pk))
+        return Response(self.get_serializer(design).data, status=status)
+
+    def list(self, request, *args, **kwargs):
+        rows = [services.refresh_design(d) for d in self.get_queryset()]
+        page = self.paginate_queryset(rows)
+        data = self.get_serializer(page if page is not None else rows, many=True).data
+        return self.get_paginated_response(data) if page is not None else Response(data)
+
+    def retrieve(self, request, *args, **kwargs):
+        return self._answer(self.get_object())
+
+    def create(self, request, *args, **kwargs):
+        data = self.get_serializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        v = {k: data.validated_data[k] for k in ("name", "description", "orient", "settings")
+             if k in data.validated_data}
+        return self._answer(services.create_design(actor=request.user, **v), status=201)
+
+    def update(self, request, *args, **kwargs):
+        design = self.get_object()
+        data = self.get_serializer(design, data=request.data, partial=True)
+        data.is_valid(raise_exception=True)
+        return self._answer(services.update_design(actor=request.user, design_id=design.pk, **data.validated_data))
+
+    @action(detail=True, methods=["post"])
+    def art(self, request, pk=None):
+        """New artwork, step 1: a signed link to PUT the file to. The current art stays until step 2."""
+        design, upload_url = services.start_design_art(actor=request.user, design_id=self.get_object().pk,
+                                                       content_type=str(request.data.get("content_type", "")))
+        return Response({**self.get_serializer(design).data, "upload_url": upload_url})
+
+    @action(detail=True, methods=["post"], url_path="art/confirm")
+    def confirm_art(self, request, pk=None):
+        """Step 2: the uploaded file becomes the art; it is prepared, then priced at every frame."""
+        return self._answer(services.confirm_design_art(actor=request.user, design_id=self.get_object().pk),
+                            status=202)
+
+    @action(detail=True, methods=["get"])
+    def prices(self, request, pk=None):
+        return Response(services.design_prices(self.get_object()))
+
+    @prices.mapping.patch
+    def set_price(self, request, pk=None):
+        """The Owner's own price at one frame: {"frame", "price_override"} (null goes back to the sliced price)."""
+        design = self.get_object()
+        data = DesignPriceSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        services.set_design_price(actor=request.user, design_id=design.pk, frame_id=data.validated_data["frame"],
+                                  price_override=data.validated_data["price_override"])
+        return Response(services.design_prices(design))
+
+    @action(detail=True, methods=["post"])
+    def reprice(self, request, pk=None):
+        design = self.get_object()
+        services.reprice_design(actor=request.user, design_id=design.pk)
+        return Response(services.design_prices(design), status=202)

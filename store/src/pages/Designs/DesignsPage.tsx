@@ -1,9 +1,10 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, ApiError, errorMessage } from '../../api/client'
 import { designs, type Design } from '../../api/designs'
 import type { LithophaneOptions } from '../../api/types'
 import { formatPrice } from '../../format'
 import { turnstileToken } from '../../turnstile'
+import Link from '../../Link'
 import { useApi } from '../../useApi'
 import QuoteStatus from '../Create/QuoteStatus'
 import { readSavedQuote, saveQuote } from '../Create/quoteSession'
@@ -100,8 +101,9 @@ function DesignDetail({ design, options, onBack }: {
   )
 }
 
-/** The ready-made designs on sale (docs/06 "GET /store/designs/"). */
-export default function DesignsPage() {
+/** The ready-made lithophane designs on sale (docs/06 "GET /store/designs/"). `?d=<id>` opens one (a home page
+ * Trending card links there); `tabs` is the product-line switch shown under the heading. */
+export default function DesignsPage({ tabs = null }: { tabs?: ReactNode }) {
   const list = useApi((signal) => designs.list(signal))
   const options = useApi((signal) => api.get<LithophaneOptions>('/store/lithophane/options/', { signal }))
   const [open, setOpen] = useState<Design | null>(null)
@@ -109,6 +111,18 @@ export default function DesignsPage() {
   // a quote from before a reload (a design or a photo): show where it is, never start a second one
   const [resume, setResume] = useState(readSavedQuote)
   const grid = useRef<HTMLUListElement>(null)
+  // a link straight to one design: opened once the list is in
+  const [wanted, setWanted] = useState(() => Number(new URLSearchParams(window.location.search).get('d')) || null)
+  if (wanted !== null && list.data) {
+    const found = list.data.find((d) => d.id === wanted)
+    setWanted(null)
+    // used once: a reload or a shared link later is the list (or the design then open), not this one again
+    window.history.replaceState(null, '', window.location.pathname)
+    if (found) {
+      setOpener(found.id)
+      setOpen(found)
+    }
+  }
   useEffect(() => {
     if (!open && opener !== null) grid.current?.querySelector<HTMLElement>(`[data-design="${opener}"]`)?.focus()
   }, [open, opener])
@@ -131,6 +145,7 @@ export default function DesignsPage() {
     <section aria-label="Shop designs">
       <h1>Ready-made designs</h1>
       <p className="lead">Our own artwork, made as a lithophane that glows when lit from behind.</p>
+      {tabs}
       {list.error ? (
         <div className="banner" role="alert">
           <p>{errorMessage(list.error)}</p>
@@ -139,7 +154,7 @@ export default function DesignsPage() {
       ) : list.loading && !list.data ? (
         <p role="status">Loading designs…</p>
       ) : list.data && list.data.length === 0 ? (
-        <p>No designs are on sale right now. You can still <a href="/">make one from your photo</a>.</p>
+        <p>No designs are on sale right now. You can still <Link href="/photo/lithophane">make one from your photo</Link>.</p>
       ) : (
         <ul ref={grid} className="designs" aria-label="Designs">
           {list.data?.map((d) => (

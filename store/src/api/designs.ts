@@ -1,5 +1,6 @@
 /** Ready-made designs (docs/06 "GET /store/designs/"): the list, and a quote for one design at one size. */
 import { api } from './client'
+import type { HcQuote } from './honeycomb'
 import type { Quote } from './quotes'
 
 export interface DesignSize {
@@ -26,4 +27,22 @@ export const designs = {
   /** ready at once: no upload, no slicing */
   quote: (design: number, size: number, turnstileToken: string) =>
     api.post<Quote>('/store/lithophane/quotes/', { design, size, turnstile_token: turnstileToken }),
+}
+
+/** GET /store/designs/?kind=honeycomb: a ready-made honeycomb design with its price in each frame. */
+export interface HoneycombDesign {
+  id: number
+  kind: 'honeycomb'
+  name: string
+  description: string
+  image_url: string
+  orient: 'portrait' | 'landscape'
+  frames: { frame: { id: number; name: string; shape: 'rect' | 'hexagon' | 'circle'; addon_name: string }; price: string }[]
+}
+
+export const honeycombDesigns = {
+  list: (signal?: AbortSignal) => api.get<HoneycombDesign[]>('/store/designs/?kind=honeycomb', { signal }),
+  /** priced and accepted at once: no upload */
+  quote: (design: number, frame: number, turnstileToken: string) =>
+    api.post<HcQuote>('/store/honeycomb/quotes/', { design, frame, turnstile_token: turnstileToken }),
 }

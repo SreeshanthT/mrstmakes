@@ -235,3 +235,21 @@ class StoreDesignSerializer(serializers.Serializer):
     image_url = serializers.CharField()
     sizes = StoreDesignPriceSerializer(many=True)
 
+
+
+class StoreShowcaseSerializer(serializers.ModelSerializer):
+    """A home page workshop card for staff (docs/06 "/store-showcase/"). The image key never appears."""
+
+    image_url = serializers.SerializerMethodField()
+
+    class Meta:
+        from .models import StoreShowcase
+
+        model = StoreShowcase
+        fields = ["id", "title", "text", "link", "badge", "sort", "active", "image_url", "created_at", "updated_at"]
+        read_only_fields = ["created_at", "updated_at"]
+
+    def get_image_url(self, item):
+        from apps.core import storage
+
+        return storage.download_url(item.image_key, 300) if item.image_key else None

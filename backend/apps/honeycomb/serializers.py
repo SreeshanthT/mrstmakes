@@ -4,7 +4,7 @@ from apps.catalog.models import Product
 from apps.production.models import SlicerProfile
 
 from . import services
-from .models import FrameSize
+from .models import FrameSize, HoneycombDesign
 
 
 class FrameSizeSerializer(serializers.ModelSerializer):
@@ -45,3 +45,34 @@ class FrameSizeSerializer(serializers.ModelSerializer):
 
     def get_problem(self, size):
         return self._problem(size)
+
+
+class HoneycombDesignSerializer(serializers.ModelSerializer):
+    """A ready-made honeycomb design for staff (docs/06 "/honeycomb/designs/"). Keys never appear: `art_url` and
+    `prepared_url` are short-lived links."""
+
+    art_url = serializers.SerializerMethodField()
+    prepared_url = serializers.SerializerMethodField()
+    settings = serializers.DictField(required=False)
+
+    class Meta:
+        model = HoneycombDesign
+        fields = ["id", "name", "description", "orient", "settings", "status", "failure_reason", "published",
+                  "featured", "sort", "active", "art_url", "prepared_url", "created_at", "updated_at"]
+        read_only_fields = ["status", "failure_reason", "created_at", "updated_at"]
+
+    def _link(self, key):
+        from apps.core import storage
+
+        return storage.download_url(key, services.DESIGN_LINK_SECONDS) if key else None
+
+    def get_art_url(self, design):
+        return self._link(design.art_key)
+
+    def get_prepared_url(self, design):
+        return self._link(design.prepared_key)
+
+
+class DesignPriceSerializer(serializers.Serializer):
+    frame = serializers.IntegerField(min_value=1)
+    price_override = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=1, allow_null=True)
