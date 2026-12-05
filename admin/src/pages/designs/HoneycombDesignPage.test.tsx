@@ -111,10 +111,14 @@ describe('ready-made honeycomb designs', () => {
   }, 20000)
 
   it('shows each frame with its price or why it failed, and saves an own price', async () => {
-    const { calls } = mockApi(routes(LOTUS, [SMALL, LARGE], {
-      'PATCH /honeycomb/designs/4/prices/': (c: Call) => ({
-        body: [{ ...SMALL, price_override: (c.body as { price_override: string }).price_override, price: '1499.00' }, LARGE],
-      }),
+    // the server keeps the own price: the page reads the prices again after saving (#304)
+    let prices = [SMALL, LARGE]
+    const { calls } = mockApi(routes(LOTUS, [], {
+      'GET /honeycomb/designs/4/prices/': () => ({ body: prices }),
+      'PATCH /honeycomb/designs/4/prices/': (c: Call) => {
+        prices = [{ ...SMALL, price_override: (c.body as { price_override: string }).price_override, price: '1499.00' }, LARGE]
+        return { body: prices }
+      },
     }))
     const { user } = renderApp('/designs/honeycomb/4', { token: 't' })
     const table = await screen.findByRole('table', { name: 'Design prices' })
