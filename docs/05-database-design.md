@@ -557,6 +557,16 @@ On confirm, a custom (unit-tracked) item gets one `lithophane_unit` per qty, sta
 
 Customer photos are personal data (DPDP Act 2023): they are kept only as long as the order needs them. A nightly job (`purge_lithophane_photos`, 04:00 IST; also a management command) deletes the photo **and the preview made from it** and stamps `photo_deleted_at`: for a cancelled order right away; for a delivered order (even one returned later) `lithophane_return_window_days` (setting, default 7) after the delivery; for an order that was never delivered because every parcel came back or was lost (RTO or lost, whether recorded by staff or only by the carrier webhook), one window after the last parcel reached that state. A setting that is not a whole number of days raises an Owner alert and the default is used, so photos are never kept by mistake. A file that cannot be deleted raises an Owner alert and is retried the next night.
 
+**store_showcase** (P2.12, `store` app; #300): a card in the store home page's "More from the workshop" row (custom printables, product lines coming soon). Made inactive, never deleted.
+
+| Column | Type | Notes |
+|---|---|---|
+| title, text | text (80, 300) | Shown on the card; the title is needed |
+| image_key, image_pending_key | text | Storage keys under `store/showcase/<id>/`; never returned, links only. The picture is uploaded in two steps (pending, then confirmed) |
+| link | text (200) | A path in the store (`/photo/honeycomb`), or empty for no link. Never another site (checked by the API and a check constraint) |
+| badge | text | `none`, `new` or `coming_soon` |
+| sort, active | int, bool | Position (1, 2, … first, 0 = none, after them); only active cards show |
+
 **lithophane_quote** (P2.3, `store` app): one customer's web quote, from the photo upload to the order.
 
 | Column | Type | Notes |

@@ -24,6 +24,7 @@ import PrintersPage from './pages/printers/PrintersPage'
 import DesignPage from './pages/designs/DesignPage'
 import DesignsPage from './pages/designs/DesignsPage'
 import HoneycombDesignPage from './pages/designs/HoneycombDesignPage'
+import StoreHomePage from './pages/storeHome/StoreHomePage'
 import ProductPage from './pages/products/ProductPage'
 import ProductsPage from './pages/products/ProductsPage'
 import WastePage from './pages/reports/WastePage'
@@ -158,6 +159,14 @@ export default function App() {
             element={
               <RequirePerm perm={PERM.viewHoneycombDesigns}>
                 <HoneycombDesignPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="store-home"
+            element={
+              <RequirePerm perm={PERM.viewShowcase}>
+                <StoreHomePage />
               </RequirePerm>
             }
           />

@@ -51,6 +51,7 @@ const OWNER_PERMS = [
   'catalog.change_printer', 'core.change_setting', 'core.view_costs',
   'inventory.adjust_partstocklot',
   'core.view_setting', 'auth.view_user', 'auth.add_user', 'auth.change_user',
+  'store.view_storeshowcase', 'store.add_storeshowcase', 'store.change_storeshowcase',
   ...SUPPORT_PERMS.filter((p) => !PRODUCTION_PERMS.includes(p)),
 ].sort()
 
