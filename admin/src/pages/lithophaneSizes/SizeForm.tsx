@@ -4,11 +4,14 @@ import type { LithophaneSize, Product, SlicerProfile } from '../../api/types'
 import { Button } from '../../ui/Button'
 import { ErrorBanner } from '../../ui/ErrorBanner'
 import { Field } from '../../ui/Field'
+import { useUser } from '../../auth/AuthContext'
+import { can, PERM } from '../../auth/permissions'
 import { Panel } from '../../ui/Panel'
+import BomEditor from '../bom/BomEditor'
 import TestSlice from './TestSlice'
 
 const TEXT_FIELDS = [
-  'name', 'width_mm', 'height_mm', 'min_thickness_mm', 'max_thickness_mm', 'border_mm', 'addon_name', 'addon_price',
+  'name', 'width_mm', 'height_mm', 'min_thickness_mm', 'max_thickness_mm', 'border_mm', 'addon_name',
   'product', 'sort_order', 'process_profile', 'filament_profile',
 ] as const
 type Name = (typeof TEXT_FIELDS)[number]
@@ -24,7 +27,6 @@ function initial(s?: LithophaneSize): Values {
     max_thickness_mm: s?.max_thickness_mm ?? '3.00',
     border_mm: s?.border_mm ?? '3.0',
     addon_name: s?.addon_name ?? '',
-    addon_price: s?.addon_price ?? '0.00',
     product: s ? String(s.product) : '',
     sort_order: String(s?.sort_order ?? 0),
     process_profile: s?.process_profile ? String(s.process_profile) : '',
@@ -68,6 +70,7 @@ export default function SizeForm({
   onSaved: () => void
   onCancel: () => void
 }) {
+  const user = useUser()
   const [values, setValues] = useState<Values>(() => initial(size))
   const [local, setLocal] = useState<Partial<Record<Name, string[]>>>({})
   const [error, setError] = useState<unknown>(null)
@@ -138,9 +141,6 @@ export default function SizeForm({
           <Field label="Add-on" errors={errors('addon_name')} hint="Optional, e.g. Wooden stand">
             <input value={values.addon_name} onChange={set('addon_name')} />
           </Field>
-          <Field label="Add-on price (₹)" errors={errors('addon_price')} hint="Added to every quote for this size">
-            <input inputMode="decimal" value={values.addon_price} onChange={set('addon_price')} />
-          </Field>
           <Field label="Product" errors={errors('product')} hint="Unit-tracked lithophane products only">
             <select value={values.product} onChange={set('product')} required>
               <option value="">Choose…</option>
@@ -198,6 +198,13 @@ export default function SizeForm({
           </Button>
         </div>
       </form>
+      {size && (
+        <BomEditor
+          base={`/lithophane-sizes/${size.id}/`}
+          canEdit={can(user, PERM.changeSize)}
+          showCost={can(user, PERM.viewCosts)}
+        />
+      )}
       {size && (
         <TestSlice
           size={size}

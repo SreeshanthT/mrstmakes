@@ -9,6 +9,7 @@ from apps.core.permissions import crud_perms
 from apps.core.viewsets import NoDeleteViewSet
 
 from . import services
+from .bom_views import BomActionsMixin, bom_perms
 from .models import Component, DesignSlice, FilamentSpool, LithophaneSize, PartAlias, Printer, Product, ProductPart
 from .serializers import (
     ComponentSerializer, DesignCreateSerializer, DesignPriceSerializer, DesignRowSerializer, DesignSliceSerializer, FilamentSpoolSerializer, LithophaneSizeSerializer,
@@ -191,12 +192,13 @@ class PartAliasViewSet(viewsets.GenericViewSet):
         return Response(status=204)
 
 
-class LithophaneSizeViewSet(NoDeleteViewSet):
+class LithophaneSizeViewSet(BomActionsMixin, NoDeleteViewSet):
     """/lithophane-sizes/: the flat sizes the store offers (docs/06). Made inactive, never deleted."""
 
     queryset = LithophaneSize.objects.select_related("product").order_by("sort_order", "id")
     serializer_class = LithophaneSizeSerializer
-    perms_by_action = {**crud_perms("catalog", "lithophanesize"), "test_slice": "catalog.change_lithophanesize"}
+    perms_by_action = {**crud_perms("catalog", "lithophanesize"), "test_slice": "catalog.change_lithophanesize",
+                       **bom_perms("catalog", "lithophanesize")}
 
     @action(detail=True, methods=["post"], url_path="test-slice")
     def test_slice(self, request, pk=None):

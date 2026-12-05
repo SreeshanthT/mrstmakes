@@ -4,6 +4,7 @@ from rest_framework.response import Response
 
 from apps.core import storage
 from apps.core.permissions import crud_perms
+from apps.catalog.bom_views import BomActionsMixin, bom_perms
 from apps.core.viewsets import NoDeleteViewSet
 
 from . import services
@@ -11,12 +12,13 @@ from .models import FrameSize, HoneycombDesign, HoneycombUnit
 from .serializers import DesignPriceSerializer, FrameSizeSerializer, HoneycombDesignSerializer
 
 
-class FrameSizeViewSet(NoDeleteViewSet):
+class FrameSizeViewSet(BomActionsMixin, NoDeleteViewSet):
     """/honeycomb/frame-sizes/: the frames the store offers (docs/06). Made inactive, never deleted."""
 
     queryset = FrameSize.objects.select_related("product").order_by("sort_order", "id")
     serializer_class = FrameSizeSerializer
-    perms_by_action = {**crud_perms("honeycomb", "framesize"), "test_slice": "honeycomb.change_framesize"}
+    perms_by_action = {**crud_perms("honeycomb", "framesize"), "test_slice": "honeycomb.change_framesize",
+                       **bom_perms("honeycomb", "framesize")}
 
     @action(detail=True, methods=["post"], url_path="test-slice")
     def test_slice(self, request, pk=None):

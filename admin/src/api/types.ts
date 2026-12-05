@@ -417,7 +417,10 @@ export interface LithophaneSize {
   max_thickness_mm: string
   border_mm: string
   addon_name: string
+  /** read-only since #318: the add-on became a bill-of-materials line */
   addon_price: string
+  /** the bill of materials' bought parts; only with core.view_costs */
+  components_cost?: string | null
   /** a unit-tracked lithophane product */
   product: number
   product_sku: string
@@ -707,7 +710,10 @@ export interface FrameSize {
   allow_portrait: boolean
   allow_landscape: boolean
   addon_name: string
+  /** read-only since #318: the add-on became a bill-of-materials line */
   addon_price: string
+  /** the bill of materials' bought parts; only with core.view_costs */
+  components_cost?: string | null
   /** a unit-tracked honeycomb product */
   product: number
   product_sku: string
@@ -819,4 +825,25 @@ export interface ShowcaseItem {
   image_url: string | null
   created_at: string
   updated_at: string
+}
+
+/** One line of a bill of materials (GET {size}/bom/; #318). Costs only with core.view_costs. */
+export interface BomLine {
+  id: number
+  kind: 'component'
+  component: number
+  component_name: string
+  unit: 'pc' | 'm' | 'g'
+  component_active: boolean
+  qty: string
+  sort_order: number
+  unit_cost?: string
+  line_cost?: string
+}
+
+/** A size's or frame's bill of materials. */
+export interface Bom {
+  lines: BomLine[]
+  /** only with core.view_costs */
+  components_cost?: string
 }
