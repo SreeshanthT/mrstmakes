@@ -1509,7 +1509,7 @@ def store_home() -> dict:
                              "image_url": storage.download_url(design.design_image_key, HOME_LINK_SECONDS),
                              "from_price": str(min(prices)), "_sort": design.store_sort})
     for design in honeycomb.store_designs(featured_only=True):
-        featured.append({"kind": "honeycomb", "id": design["id"], "name": design["name"],
+        featured.append({"kind": "honeycomb", "id": design["id"], "name": design["name"], "style": design["style"],
                          "description": design["description"], "image_url": design["image_url"],
                          "from_price": min((f["price"] for f in design["frames"]), key=Decimal),
                          "_sort": design["sort"]})

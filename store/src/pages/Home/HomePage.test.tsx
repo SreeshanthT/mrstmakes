@@ -7,7 +7,8 @@ import { apiError, mockApi } from '../../test/api'
 
 const HOME: StoreHome = {
   featured: [
-    { kind: 'honeycomb', id: 4, name: 'Lotus', description: '', image_url: '/media/a.jpg', from_price: '1899.00' },
+    { kind: 'honeycomb', id: 4, name: 'Lotus', description: '', image_url: '/media/a.jpg', from_price: '1899.00',
+      style: 'line' },
     { kind: 'lithophane', id: 9, name: 'Starry night', description: '', image_url: '/media/b.png', from_price: '349.00' },
   ],
   showcase: [
@@ -32,7 +33,7 @@ describe('home page', () => {
     const trending = await screen.findByRole('list', { name: 'Trending designs' })
     const cards = within(trending).getAllByRole('link')
     expect(cards.map((a) => a.getAttribute('href'))).toEqual(['/designs/honeycomb/4', '/designs/lithophane?d=9'])
-    expect(cards[0]).toHaveTextContent('Honeycomb')
+    expect(cards[0]).toHaveTextContent('Line art') // a honeycomb design in line art (#311)
     expect(cards[0]).toHaveTextContent('from ₹1,899')
     expect(cards[1]).toHaveTextContent('Lithophane')
     const photo = screen.getByRole('list', { name: 'Made from your photo' })

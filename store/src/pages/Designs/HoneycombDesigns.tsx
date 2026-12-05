@@ -57,7 +57,7 @@ function Detail({ design }: { design: HoneycombDesign }) {
       setStep('quoting')
       const made = await honeycombDesigns.quote(design.id, chosen.frame.id, turnstile)
       const frame = `${chosen.frame.name} ${SHAPE[chosen.frame.shape] ?? ''}`.trim()
-      save({ token: made.token, design: design.id, name: design.name, frame })
+      save({ token: made.token, design: design.id, name: design.name, frame, style: design.style })
       setQuote({ token: made.token, price: made.final_price ?? chosen.price, frame })
     } catch (err) {
       setProblem(err instanceof ApiError && err.status === 404
@@ -144,7 +144,7 @@ function ResumeOrder({ saved, onGone }: { saved: SavedDesignQuote; onGone: () =>
   if (!quote?.final_price) return <p role="status">Opening your order…</p>
   return (
     <section aria-label={saved.name || 'Your order'}>
-      <p className="eyebrow">Honeycomb portrait</p>
+      <p className="eyebrow">{saved.style === 'line' ? 'Line art · two colours' : 'Honeycomb portrait'}</p>
       <h1>{saved.name || 'Your honeycomb order'}</h1>
       <div className="create-side">
         <p className="estimate-price"><span className="estimate-label">Price</span> {formatPrice(quote.final_price)}</p>

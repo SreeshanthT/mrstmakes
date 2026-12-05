@@ -57,7 +57,6 @@ function OwnPrice({ row, designId, canChange, onSaved }: {
   )
 }
 
-/** Name, description and orientation, saved together. A new orientation prices the design again. */
 /** A design's style and line settings as the form edits them (strings while typed). */
 function lineValues(design: HoneycombDesign) {
   const st = design.settings ?? {}
@@ -69,6 +68,11 @@ function lineValues(design: HoneycombDesign) {
   }
 }
 
+/** The line settings' ranges (engine.LIMITS): a value outside, or none, is refused here, not clamped there. */
+const LINE_LIMITS = { lines: [0, 1], weight: [0, 0.6], mesh: [3.5, 6] } as const
+
+/** Name, description, orientation, style and line settings, saved together. A new orientation, style or line
+ * setting prices the design again. */
 function DetailsForm({ design, hasOwnPrices, onSaved }: {
   design: HoneycombDesign
   hasOwnPrices: boolean
@@ -83,6 +87,14 @@ function DetailsForm({ design, hasOwnPrices, onSaved }: {
   const pictureChanged = values.orient !== design.orient || values.style !== saved.style
     || (values.style === 'line' && (['lines', 'weight', 'mesh'] as const).some((k) => Number(values[k]) !== Number(saved[k])))
   const changed = values.name.trim() !== design.name || values.description.trim() !== design.description || pictureChanged
+  const lineErrors: Partial<Record<keyof typeof LINE_LIMITS, string>> = {}
+  if (values.style === 'line') {
+    for (const [k, [low, high]] of Object.entries(LINE_LIMITS) as [keyof typeof LINE_LIMITS, readonly [number, number]][]) {
+      const v = Number(values[k])
+      if (values[k].trim() === '' || !Number.isFinite(v) || v < low || v > high) lineErrors[k] = `From ${low} to ${high}.`
+    }
+  }
+  const lineOk = Object.keys(lineErrors).length === 0
 
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -93,7 +105,7 @@ function DetailsForm({ design, hasOwnPrices, onSaved }: {
     setError(null)
     const body: Record<string, unknown> = { name: values.name.trim(), description: values.description.trim(),
       orient: values.orient }
-    if (values.style !== saved.style || values.style === 'line') {
+    if (pictureChanged && (values.style !== saved.style || values.style === 'line')) {
       body.settings = { ...design.settings, style: values.style,
         ...(values.style === 'line'
           ? { lines: Number(values.lines), weight: Number(values.weight), mesh: Number(values.mesh) } : {}) }
@@ -136,15 +148,17 @@ function DetailsForm({ design, hasOwnPrices, onSaved }: {
         </Field>
         {values.style === 'line' && (
           <>
-            <Field label="Lines" hint="0 to 1: more draws more lines.">
+            <Field label="Lines" hint="0 to 1: more draws more lines." errors={lineErrors.lines ? [lineErrors.lines] : []}>
               <input type="number" min={0} max={1} step={0.05} inputMode="decimal" value={values.lines}
                 onChange={(e) => setValues({ ...values, lines: e.target.value })} />
             </Field>
-            <Field label="Line weight (mm)" hint="0 to 0.6: added to every stroke.">
+            <Field label="Line weight (mm)" hint="0 to 0.6: added to every stroke."
+              errors={lineErrors.weight ? [lineErrors.weight] : []}>
               <input type="number" min={0} max={0.6} step={0.05} inputMode="decimal" value={values.weight}
                 onChange={(e) => setValues({ ...values, weight: e.target.value })} />
             </Field>
-            <Field label="Mesh (mm)" hint="3.5 to 6: the white honeycomb's cell size.">
+            <Field label="Mesh (mm)" hint="3.5 to 6: the white honeycomb's cell size."
+              errors={lineErrors.mesh ? [lineErrors.mesh] : []}>
               <input type="number" min={3.5} max={6} step={0.25} inputMode="decimal" value={values.mesh}
                 onChange={(e) => setValues({ ...values, mesh: e.target.value })} />
             </Field>
@@ -152,7 +166,7 @@ function DetailsForm({ design, hasOwnPrices, onSaved }: {
         )}
       </div>
       <div className="form-actions">
-        <Button type="submit" busy={busy} disabled={!changed || !values.name.trim()}>Save details</Button>
+        <Button type="submit" busy={busy} disabled={!changed || !values.name.trim() || !lineOk}>Save details</Button>
       </div>
     </form>
   )
