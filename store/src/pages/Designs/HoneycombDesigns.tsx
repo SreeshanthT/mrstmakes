@@ -76,7 +76,7 @@ function Detail({ design }: { design: HoneycombDesign }) {
   return (
     <section aria-label={design.name}>
       <Link href="/designs/honeycomb" className="link-button">← All honeycomb designs</Link>
-      <p className="eyebrow">Honeycomb portrait</p>
+      <p className="eyebrow">{design.style === 'line' ? 'Line art · two colours' : 'Honeycomb portrait'}</p>
       <h1 ref={heading} tabIndex={-1}>{design.name}</h1>
       {design.description && <p className="lead">{design.description}</p>}
       <div className="create-grid">
@@ -197,7 +197,10 @@ export default function HoneycombDesigns({ id }: { id: number | null }) {
       {designs.map((d) => (
         <li key={d.id} className="product-card">
           <Link href={`/designs/honeycomb/${d.id}`} className="product-link">
-            <span className="product-media"><img src={d.image_url} alt="" loading="lazy" /></span>
+            <span className="product-media">
+              <img src={d.image_url} alt="" loading="lazy" />
+              {d.style === 'line' && <span className="chip">Line art · two colours</span>}
+            </span>
             <span className="product-body">
               <span className="product-name">{d.name}</span>
               <span className="product-price">from {formatPrice(fromPrice(d))}</span>

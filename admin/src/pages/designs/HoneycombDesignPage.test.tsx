@@ -209,6 +209,32 @@ describe('ready-made honeycomb designs', () => {
     await waitFor(() => expect(screen.queryByText(/Could not refresh/)).not.toBeInTheDocument())
   }, 20000)
 
+  it('sets a design to line art with its settings, asking first when it is on sale', async () => {
+    let design: HoneycombDesign = { ...LOTUS, published: true, settings: { detail: 4 } }
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const { calls } = mockApi(routes(LOTUS, [SMALL], {
+      'GET /honeycomb/designs/4/': () => ({ body: design }),
+      'PATCH /honeycomb/designs/4/': (c: Call) => {
+        design = { ...design, ...(c.body as object), published: false }
+        return { body: design }
+      },
+    }))
+    try {
+      const { user } = renderApp('/designs/honeycomb/4', { token: 't' })
+      await user.selectOptions(await screen.findByLabelText('Style'), 'line')
+      await user.clear(screen.getByLabelText('Mesh (mm)'))
+      await user.type(screen.getByLabelText('Mesh (mm)'), '5')
+      await user.click(screen.getByRole('button', { name: 'Save details' }))
+      await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true))
+      expect(confirm).toHaveBeenCalledWith(expect.stringContaining('style'))
+      expect(calls.find((c) => c.method === 'PATCH')!.body).toMatchObject({
+        settings: { detail: 4, style: 'line', lines: 0.7, weight: 0.1, mesh: 5 },
+      })
+    } finally {
+      confirm.mockRestore()
+    }
+  })
+
   it('keeps an inactive design off sale', async () => {
     mockApi(routes({ ...LOTUS, active: false }, [SMALL]))
     renderApp('/designs/honeycomb/4', { token: 't' })

@@ -767,7 +767,8 @@ export interface HoneycombDesign {
   name: string
   description: string
   orient: 'portrait' | 'landscape'
-  settings: Record<string, number>
+  /** the engine settings; `style` "line" is two-colour line art (#311) with `lines`, `weight` and `mesh` */
+  settings: Record<string, number | string>
   status: 'no_art' | 'preparing' | 'ready' | 'failed'
   failure_reason: string
   published: boolean
