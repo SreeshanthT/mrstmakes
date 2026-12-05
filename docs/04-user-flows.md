@@ -93,6 +93,8 @@ The store page `/photo/honeycomb` (the old `/honeycomb` still works and moves th
 
 A photo that cannot be prepared, or a price that cannot be worked out, shows a plain message, and the customer can try again.
 
+- **Line art (#310):** in card 2 the customer can pick **Style: Line art**: black ink lines and frame over a white honeycomb, printed in two colours. It has its own sliders and its own "from" price; the order and checkout are the same.
+
 ## Staff: batch to shipment
 
 A batch is one product's production run toward a target quantity. Staff plan it, assign printers to it, and every print on those printers becomes a **print run** of the batch, with its own times, filament, cost and part counts. Each run is QC'd; when enough good parts exist, the batch is closed and the complete products become stock. Picking, packing and shipping then run against that stock.

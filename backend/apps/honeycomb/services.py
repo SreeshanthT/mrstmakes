@@ -610,6 +610,11 @@ def line_estimate(size: FrameSize, orient: str, *, black_mm2: Decimal, mesh) -> 
     fit the art."""
     spec = size.spec(orient)
     art = Decimal(str(engine._area(spec["art_poly"])))
+    # the strokes are counted in whole grid squares: along a curved edge a full count can pass the exact area by
+    # up to a row of squares round the outline; that much is taken as the whole art, more is refused
+    slack = Decimal(str(engine._perimeter(spec["art_poly"]) * engine.LINE_STEP))
+    if Decimal(0) <= black_mm2 <= art + slack:
+        black_mm2 = min(black_mm2, art)
     if not (Decimal(0) <= black_mm2 <= art):
         raise DomainError("bad_estimate", "These figures do not fit this frame; reload the page and try again",
                           {"black_mm2": [f"Not possible for {size.name}."]}, status_code=400)

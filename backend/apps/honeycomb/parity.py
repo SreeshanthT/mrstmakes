@@ -10,6 +10,18 @@ from pathlib import Path
 from . import engine
 
 FIXTURE = Path(__file__).resolve().parent / "tests" / "fixtures" / "cells.json"
+LINE_FIXTURE = Path(__file__).resolve().parent / "tests" / "fixtures" / "lines.json"
+# the reference portrait with its line-art ink (engine.upgrade_prepared of prepared.png), so the browser reads the
+# very ink the engine does (#310)
+LINE_REFERENCE = "apps/honeycomb/reference/prepared_rgba.png"
+LINE_CASES = [
+    ("line portrait", "rect", 120, 150, 12, {"style": "line"}),
+    ("line hexagon, more lines", "hexagon", 180, 208, 12, {"style": "line", "lines": 0.9, "mesh": 3.5}),
+    ("line landscape zoom and weight", "rect", 180, 225, 12,
+     {"style": "line", "orient": "landscape", "zoom": 1.5, "panx": -0.3, "pany": 0.4, "weight": 0.5, "lines": 0.4}),
+    ("line two panels", "rect", 228, 285, 12, {"style": "line", "mesh": 6}),
+    ("line circle, few lines", "circle", 200, 200, 12, {"style": "line", "lines": 0.1, "weight": 0.0}),
+]
 REFERENCE = "apps/honeycomb/reference/prepared.png"  # relative to backend/
 # (name, shape, art width, art height, frame, settings)
 CASES = [
@@ -52,7 +64,32 @@ def build() -> dict:
     return {"image": "backend/" + REFERENCE, "engine": numbers, "cases": cases}
 
 
+def build_lines() -> dict:
+    """Line-art cases: the stroke mask on its grid (size, squares on, per-row and per-column counts) and the
+    estimate's black_mm2, plus the mesh's stats, for the browser's lineMask, lineStats and meshCells."""
+    from django.conf import settings
+    from PIL import Image
+
+    with Image.open(Path(settings.BASE_DIR) / LINE_REFERENCE) as image:
+        prepared = image.copy()
+    cases = []
+    for name, shape, w, h, frame, raw in LINE_CASES:
+        s = engine.clean_settings(raw)
+        spec = engine.make_spec(shape, w, h, frame, s["orient"])
+        mask = engine.line_mask(prepared, s, spec)
+        cells = engine.mesh_cells(spec, s["mesh"])
+        cases.append({"name": name, "settings": s, "spec": spec, "ny": int(mask.shape[0]), "nx": int(mask.shape[1]),
+                      "on": int(mask.sum()), "rows": [int(v) for v in mask.sum(axis=1)],
+                      "cols": [int(v) for v in mask.sum(axis=0)],
+                      "black_mm2": engine.line_stats(mask, cells, spec)["black_mm2"],
+                      "mesh": engine.cell_stats(cells, spec)})
+    numbers = {"line_step": engine.LINE_STEP, "line_grow": engine.LINE_GROW, "line_min_area": engine.LINE_MIN_AREA,
+               "bg_wall": engine.BG_WALL}
+    return {"image": "backend/" + LINE_REFERENCE, "engine": numbers, "cases": cases}
+
+
 def write() -> Path:
     FIXTURE.parent.mkdir(parents=True, exist_ok=True)
     FIXTURE.write_text(json.dumps(build(), indent=1) + "\n", encoding="utf-8")
+    LINE_FIXTURE.write_text(json.dumps(build_lines(), indent=1) + "\n", encoding="utf-8")
     return FIXTURE

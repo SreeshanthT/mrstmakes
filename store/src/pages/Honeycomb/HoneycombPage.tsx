@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ApiError, errorMessage } from '../../api/client'
 import { honeycomb, type Frame, type HcQuote, type HcStatus } from '../../api/honeycomb'
 import { upload } from '../../api/quotes'
 import { formatPrice } from '../../format'
 import {
-  cellStats, draw, makeCells, panBy, type EngineNumbers, type Prepared, type Settings, type Spec,
+  buildArt, cellStats, draw, lineStats, panBy, type EngineNumbers, type Prepared, type Settings, type Spec,
 } from '../../honeycomb/cells'
 import { canvasPng, loadPrepared } from '../../honeycomb/loadPrepared'
 import { rememberHoneycombQuote, savedHoneycombQuote } from '../../honeycomb/session'
@@ -29,10 +29,24 @@ type Price =
   | { state: 'priced'; quote: HcQuote }
   | { state: 'problem'; message: string }
 
-const SLIDERS: { key: keyof Settings; label: string; step: number; text: (v: number) => string }[] = [
-  { key: 'detail', label: 'Detail', step: 1, text: (v) => `Detail ${v} of 5` },
-  { key: 'brightness', label: 'Brightness', step: 0.05, text: (v) => `Brightness ${v > 0 ? '+' : ''}${v.toFixed(2)}` },
-  { key: 'contrast', label: 'Contrast', step: 0.05, text: (v) => `Contrast ${v.toFixed(2)}` },
+type Slider = { key: keyof Settings; label: string; step: number; text: (v: number) => string; ends?: [string, string] }
+
+/** The picture's own sliders: the honeycomb's tones, or line art's strokes and mesh (#310). */
+const STYLE_SLIDERS: Record<'honeycomb' | 'line', Slider[]> = {
+  honeycomb: [
+    { key: 'detail', label: 'Detail', step: 1, text: (v) => `Detail ${v} of 5`, ends: ['Bolder', 'Finer'] },
+    { key: 'brightness', label: 'Brightness', step: 0.05, text: (v) => `Brightness ${v > 0 ? '+' : ''}${v.toFixed(2)}` },
+    { key: 'contrast', label: 'Contrast', step: 0.05, text: (v) => `Contrast ${v.toFixed(2)}` },
+  ],
+  line: [
+    { key: 'lines', label: 'Lines', step: 0.02, text: (v) => `Lines ${Math.round(v * 100)} %`, ends: ['Fewer', 'More'] },
+    { key: 'weight', label: 'Line weight', step: 0.05, text: (v) => `Line weight ${v.toFixed(2)} mm`,
+      ends: ['Thin', 'Bold'] },
+    { key: 'mesh', label: 'Mesh', step: 0.25, text: (v) => `Mesh cells ${v.toFixed(2)} mm`, ends: ['Fine', 'Open'] },
+  ],
+}
+
+const SLIDERS: Slider[] = [
   { key: 'zoom', label: 'Zoom', step: 0.05, text: (v) => `Zoom ${v.toFixed(2)} times` },
   { key: 'panx', label: 'Sideways', step: 0.05, text: (v) => `${Math.round(Math.abs(v) * 100)} % ${v < 0 ? 'left' : 'right'}` },
   { key: 'pany', label: 'Up or down', step: 0.05, text: (v) => `${Math.round(Math.abs(v) * 100)} % ${v < 0 ? 'up' : 'down'}` },
@@ -207,8 +221,18 @@ function Designer({ frames, engine, etaDays, prepared, token, resume, onStartAga
     : { ...engine.defaults, orient: frame.orientations[0].orient })
   const orientation = frame.orientations.find((o) => o.orient === settings.orient) ?? frame.orientations[0]
   const spec: Spec = orientation
-  const cells = useMemo(() => makeCells(prepared, settings, engine, spec), [prepared, settings, engine, spec])
-  const stats = useMemo(() => cellStats(cells, spec), [cells, spec])
+  // line art needs the photo's ink (prepared since #308) and a white filament for this frame (#309)
+  // a piece already priced (or ordered) in line art stays line art, whatever the frame offers now
+  const pricedLine = !!resumedFrame && resume?.settings?.style === 'line' && frame.id === resumedFrame.id &&
+    (resume.status === 'priced' || resume.status === 'ordered')
+  const lineReady = !!prepared.I && !!engine.line_step && (frame.line_from_price != null || pricedLine)
+  const style: 'honeycomb' | 'line' = settings.style === 'line' && lineReady ? 'line' : 'honeycomb'
+  const shown = useMemo(() => ({ ...settings, style }), [settings, style])
+  // the preview follows a drag or a slider without redrawing every step in between (line art is heavy)
+  const drawn = useDeferredValue(shown)
+  const art = useMemo(() => buildArt(prepared, drawn, engine, spec), [prepared, drawn, engine, spec])
+  const stats = useMemo(() => cellStats(art.cells, spec), [art, spec])
+  const black = useMemo(() => (art.style === 'line' ? lineStats(art.mask, spec).black_mm2 : null), [art, spec])
   const [estimate, setEstimate] = useState<{ price: string } | { problem: string } | null>(null)
   const [price, setPrice] = useState<Price>(() =>
     resumedFrame && resume && (resume.status === 'priced' || resume.status === 'ordered') && resume.final_price
@@ -228,7 +252,7 @@ function Designer({ frames, engine, etaDays, prepared, token, resume, onStartAga
   }, [])
 
   // the piece as set up now; a final price belongs to one piece only
-  const pieceKey = `${frame.id}|${JSON.stringify(settings)}`
+  const pieceKey = `${frame.id}|${JSON.stringify(shown)}`
   const currentKey = useRef(pieceKey)
   currentKey.current = pieceKey
   const pricedKey = useRef<string | null>(price.state === 'priced' ? pieceKey : null)
@@ -256,8 +280,10 @@ function Designer({ frames, engine, etaDays, prepared, token, resume, onStartAga
     setEstimate(null)
     const timer = setTimeout(() => {
       honeycomb
-        .estimate({ frame: frame.id, orient: orientation.orient, lattice_mm2: stats.lattice_mm2,
-          wall_mm: stats.wall_mm }, controller.signal)
+        .estimate(black !== null
+          ? { frame: frame.id, orient: orientation.orient, style: 'line', mesh: shown.mesh, black_mm2: black }
+          : { frame: frame.id, orient: orientation.orient, lattice_mm2: stats.lattice_mm2, wall_mm: stats.wall_mm },
+        controller.signal)
         .then((answer) => setEstimate({ price: answer.price }))
         .catch((err: unknown) => {
           if (err instanceof DOMException && err.name === 'AbortError') return
@@ -270,7 +296,7 @@ function Designer({ frames, engine, etaDays, prepared, token, resume, onStartAga
       clearTimeout(timer)
       controller.abort()
     }
-  }, [frame.id, orientation.orient, stats.lattice_mm2, stats.wall_mm])
+  }, [frame.id, orientation.orient, stats.lattice_mm2, stats.wall_mm, black, shown.mesh])
 
   // the stage's content width (its padding left out), again when the window changes
   useEffect(() => {
@@ -299,8 +325,8 @@ function Designer({ frames, engine, etaDays, prepared, token, resume, onStartAga
     el.style.width = `${ow * scale}px`
     el.style.height = `${oh * scale}px`
     ctx.clearRect(0, 0, el.width, el.height)
-    draw(ctx, cells, spec, el.width / ow, { seam: true })
-  }, [cells, spec, width])
+    draw(ctx, art, spec, el.width / ow, { seam: true })
+  }, [art, spec, width])
 
   function pickShape(shape: Frame['shape']) {
     const next = frames.find((f) => f.shape === shape && f.orientations.some((o) => o.orient === settings.orient))
@@ -313,6 +339,9 @@ function Designer({ frames, engine, etaDays, prepared, token, resume, onStartAga
     if (!next.orientations.some((o) => o.orient === settings.orient)) {
       setSettings((s) => ({ ...s, orient: next.orientations[0].orient }))
     }
+    // a frame without line art takes the piece back to the honeycomb, for good: a later frame does not
+    // switch it back on its own
+    if (next.line_from_price == null && settings.style === 'line') setSettings((s) => ({ ...s, style: 'honeycomb' }))
   }
 
   function set<K extends keyof Settings>(key: K, value: Settings[K]) {
@@ -344,7 +373,7 @@ function Designer({ frames, engine, etaDays, prepared, token, resume, onStartAga
     if (!ctx) return null
     ctx.fillStyle = WALL
     ctx.fillRect(0, 0, out.width, out.height)
-    draw(ctx, cells, spec, out.width / ow)
+    draw(ctx, art, spec, out.width / ow)
     return canvasPng(out)
   }
 
@@ -355,8 +384,9 @@ function Designer({ frames, engine, etaDays, prepared, token, resume, onStartAga
       // a price still being worked out (the page lost track of it): follow it, do not ask again
       let quote: HcQuote = await honeycomb.get(token)
       if (quote.status !== 'pricing') {
-        const asked = await honeycomb.price(token, { frame: frame.id, settings, lattice_mm2: stats.lattice_mm2,
-          wall_mm: stats.wall_mm })
+        const asked = await honeycomb.price(token, black !== null
+          ? { frame: frame.id, settings: shown, black_mm2: black }
+          : { frame: frame.id, settings: shown, lattice_mm2: stats.lattice_mm2, wall_mm: stats.wall_mm })
         const png = await previewPng()
         if (png) await upload(asked.preview_upload_url, png, 'image/png').catch(() => undefined) // kept with the order
         quote = asked
@@ -391,7 +421,9 @@ function Designer({ frames, engine, etaDays, prepared, token, resume, onStartAga
 
   const sizes = frames.filter((f) => f.shape === frame.shape)
   const [ow, oh] = spec.outer
-  const meta = `${Math.round(ow)} × ${Math.round(oh)} mm · ${stats.cells.toLocaleString('en-IN')} cells` +
+  const fromOf = (f: Frame) => (style === 'line' ? f.line_from_price ?? null : f.from_price)
+  const meta = `${Math.round(ow)} × ${Math.round(oh)} mm · ` +
+    (style === 'line' ? 'two colours: black lines on white' : `${stats.cells.toLocaleString('en-IN')} cells`) +
     (spec.panels === 2 ? ' · printed in two panels' : '')
   return (
     <Studio
@@ -427,11 +459,11 @@ function Designer({ frames, engine, etaDays, prepared, token, resume, onStartAga
               <button key={f.id} type="button" role="radio" className="hc-size" disabled={locked}
                 aria-checked={f.id === frame.id} onClick={() => pickFrame(f)}
                 aria-label={`${f.name} · ${Math.round(o.outer_mm[0])} × ${Math.round(o.outer_mm[1])} mm` +
-                  (o.panels === 2 ? ' · 2 panels' : '') + (f.from_price ? ` · from ${formatPrice(f.from_price)}` : '')}>
+                  (o.panels === 2 ? ' · 2 panels' : '') + (fromOf(f) ? ` · from ${formatPrice(fromOf(f)!)}` : '')}>
                 <b>{f.name}</b>
                 <span>{Math.round(o.outer_mm[0])} × {Math.round(o.outer_mm[1])} mm</span>
                 {o.panels === 2 && <span>2 panels</span>}
-                {f.from_price && <em>from {formatPrice(f.from_price)}</em>}
+                {fromOf(f) && <em>from {formatPrice(fromOf(f)!)}</em>}
               </button>
             )
           })}
@@ -451,9 +483,32 @@ function Designer({ frames, engine, etaDays, prepared, token, resume, onStartAga
             ))}
           </div>
         )}
-        {SLIDERS.map(({ key, label, step, text }) => {
+        {engine.line_step && (
+          <>
+            <div className="hc-orient hc-style" role="radiogroup" aria-label="Style">
+              {(['honeycomb', 'line'] as const).map((st) => {
+                const unavailable = st === 'line' && !lineReady
+                return (
+                  // aria-disabled keeps an unavailable style reachable, with the reason read out beside it
+                  <button key={st} type="button" role="radio" className="hc-ori" disabled={locked}
+                    aria-disabled={unavailable || undefined} aria-describedby="hc-style-note"
+                    aria-checked={style === st} onClick={() => !unavailable && set('style', st)}>
+                    {st === 'honeycomb' ? 'Honeycomb' : 'Line art'}
+                  </button>
+                )
+              })}
+            </div>
+            <p className="hc-meta hc-style-note" id="hc-style-note" aria-live="polite">
+              {!prepared.I ? 'Upload your photo again to use line art.'
+                : frame.line_from_price == null ? 'Line art is not available in this frame yet.'
+                  : style === 'line' ? 'Black lines on a white honeycomb, printed in two colours.'
+                    : 'One black honeycomb; the face is drawn by the size of its cells.'}
+            </p>
+          </>
+        )}
+        {[...STYLE_SLIDERS[style], ...SLIDERS].map(({ key, label, step, text, ends }) => {
           const [low, high] = engine.limits[key] ?? [-1, 1]
-          const value = settings[key] as number
+          const value = (settings[key] ?? engine.defaults[key]) as number
           const id = `hc-${key}`
           const input = (
             <input id={id} type="range" min={low} max={high} step={step} value={value} aria-valuetext={text(value)}
@@ -462,15 +517,15 @@ function Designer({ frames, engine, etaDays, prepared, token, resume, onStartAga
           return (
             <div key={key} className="hc-row">
               <label htmlFor={id}>{label}</label>
-              {key === 'detail' ? (
-                <div className="hc-rng"><span>Bolder</span>{input}<span>Finer</span></div>
+              {ends ? (
+                <div className="hc-rng"><span>{ends[0]}</span>{input}<span>{ends[1]}</span></div>
               ) : input}
             </div>
           )
         })}
         <div className="hc-inline">
           <button type="button" className="hc-btn hc-ghost" disabled={locked}
-            onClick={() => setSettings({ ...engine.defaults, orient: settings.orient })}>
+            onClick={() => setSettings({ ...engine.defaults, orient: settings.orient, style: settings.style })}>
             Reset adjustments
           </button>
           <span className="hc-meta">{meta}</span>

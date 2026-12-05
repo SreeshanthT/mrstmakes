@@ -53,6 +53,10 @@ class LineEstimateTests(PriceFixture):
         self.assertEqual((few.status_code, many.status_code), (200, 200), (few.data, many.data))
         self.assertLess(Decimal(few.data["price"]), Decimal(many.data["price"]))
         self.assertEqual(self.estimate(style="line", black_mm2=art * 1.1).data["error"]["code"], "bad_estimate")
+        # whole grid squares can pass a curved outline a little: up to a row of squares counts as the whole art
+        full = self.estimate(style="line", black_mm2=art)
+        over = self.estimate(style="line", black_mm2=art + 50)
+        self.assertEqual((over.status_code, over.data["price"]), (200, full.data["price"]))
         res = self.estimate(style="line")
         self.assertEqual(res.status_code, 400)
         self.assertIn("black_mm2", res.data["error"]["fields"])

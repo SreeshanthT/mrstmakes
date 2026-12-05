@@ -1,5 +1,6 @@
 /**
- * Honeycomb lattice cells: the browser's copy of backend/apps/honeycomb/engine.py (make_cells, cell_stats), so
+ * Honeycomb lattice cells and line art: the browser's copy of backend/apps/honeycomb/engine.py (make_cells,
+ * cell_stats; mesh_cells, line_threshold, line_mask, line_stats for the two-colour line art, #310), so
  * the live preview and the instant estimate match what gets printed. Keep the rules identical: the parity test
  * (cells.parity.test.ts) runs the engine's fixtures through this file (docs/honeycomb.md).
  */
@@ -8,13 +9,17 @@ const R3 = Math.sqrt(3)
 const C30 = Math.cos(Math.PI / 6)
 const HEX_AREA = (3 * R3) / 2 // area of a hexagon of circumradius 1
 
-/** The prepared photo: L = tone 0..1, A = subject (1) or background (0), row by row. */
+/** The prepared photo: L = tone 0..1, A = subject (1) or background (0), I = line-art ink 0..255, row by row.
+ * I is absent for a photo prepared before line art (a grey and mask image): it cannot be drawn as line art. */
 export interface Prepared {
   w: number
   h: number
   L: Float32Array
   A: Uint8Array
+  I?: Uint8Array
 }
+
+export type Style = 'honeycomb' | 'line'
 
 export interface Settings {
   orient: 'portrait' | 'landscape'
@@ -24,6 +29,11 @@ export interface Settings {
   zoom: number
   panx: number
   pany: number
+  /** line art (#310); absent means the honeycomb */
+  style?: Style
+  lines?: number
+  weight?: number
+  mesh?: number
 }
 
 /** The numbers the server sends with the options (engine.py constants). */
@@ -37,6 +47,12 @@ export interface EngineNumbers {
   dark_exp: number
   lattice_t: number
   frame_t: number
+  /** line art (#309) */
+  styles?: Style[]
+  line_step?: number
+  line_grow?: number
+  line_min_area?: number
+  line_t?: number
 }
 
 export type Point = [number, number]
@@ -80,6 +96,8 @@ function makeSampler(img: Prepared, aw: number, ah: number, s: Settings) {
   }
   return {
     k,
+    ox,
+    oy,
     subject(x: number, y: number) {
       const i = px(x, y)
       return i >= 0 && img.A[i] === 1
@@ -206,14 +224,39 @@ function polyPath(ctx: CanvasRenderingContext2D, pts: Point[], k: number, revers
   ctx.closePath()
 }
 
-/** Draw the piece (frame and lattice) in black; `k` is canvas pixels per mm; the seam marks two-panel pieces. */
+/** The strokes as a small image (one pixel per grid square), drawn scaled; null where there is no canvas. */
+function maskCanvas(mask: LineMask, ink: [number, number, number]): HTMLCanvasElement | null {
+  const c = document.createElement('canvas')
+  c.width = mask.nx
+  c.height = mask.ny
+  const g = c.getContext('2d')
+  if (!g) return null
+  const im = g.createImageData(mask.nx, mask.ny)
+  const d = im.data
+  for (let i = 0; i < mask.on.length; i++) {
+    if (!mask.on[i]) continue
+    d[i * 4] = ink[0]
+    d[i * 4 + 1] = ink[1]
+    d[i * 4 + 2] = ink[2]
+    d[i * 4 + 3] = 255
+  }
+  g.putImageData(im, 0, 0)
+  return c
+}
+
+/**
+ * Draw the piece; `k` is canvas pixels per mm; the seam marks two-panel pieces. Honeycomb: frame and lattice in
+ * black. Line art: the white mesh with a soft shadow, the black strokes over it, and the black frame.
+ */
 export function draw(
   ctx: CanvasRenderingContext2D,
-  cells: Cell[],
+  art: Art | Cell[],
   spec: Spec,
   k: number,
-  opts: { ink?: string; seam?: boolean } = {},
+  opts: { ink?: string; white?: string; seam?: boolean } = {},
 ) {
+  const piece: Art = Array.isArray(art) ? { style: 'honeycomb', cells: art } : art
+  const cells = piece.cells
   const [aw, ah] = spec.art
   const [ox, oy] = spec.origin
   const [ow, oh] = spec.outer
@@ -234,7 +277,22 @@ export function draw(
     hexPath(ctx, c.x, c.y, c.ro + 0.01, k, false)
     if (c.ri > 0) hexPath(ctx, c.x, c.y, c.ri, k, true)
   }
-  ctx.fill('nonzero')
+  if (piece.style === 'line') {
+    ctx.save()
+    ctx.fillStyle = opts.white ?? '#ffffff'
+    ctx.shadowColor = 'rgba(60,58,54,.35)'
+    ctx.shadowBlur = 0.5 * k
+    ctx.shadowOffsetX = 0.4 * k
+    ctx.shadowOffsetY = 0.7 * k
+    ctx.fill('nonzero')
+    ctx.restore()
+    const m = piece.mask
+    const strokes = maskCanvas(m, [20, 20, 20])
+    if (strokes) {
+      ctx.imageSmoothingEnabled = true
+      ctx.drawImage(strokes, 0, 0, m.nx * m.g * k, m.ny * m.g * k)
+    }
+  } else ctx.fill('nonzero')
   ctx.restore()
   if (spec.panels === 2 && opts.seam) {
     ctx.strokeStyle = 'rgba(200,60,60,.75)'
@@ -251,6 +309,169 @@ export function draw(
     ctx.stroke()
   }
   ctx.restore()
+}
+
+/** engine.mesh_cells: an even honeycomb of `d` mm (across flats) with background walls over the art box. */
+export function meshCells(spec: Spec, d: number, E: Pick<EngineNumbers, 'bg_wall'>): Cell[] {
+  const [aw, ah] = spec.art
+  const r0 = d / R3
+  const vh = 1.5 * r0
+  const a = d / 2
+  const ri = r0 - E.bg_wall / C30
+  const cells: Cell[] = []
+  for (let row = 0; row * vh <= ah + r0; row++) {
+    for (let x = row % 2 ? a : 0; x <= aw + a; x += d) cells.push({ x, y: row * vh, ro: r0, ri })
+  }
+  return cells
+}
+
+/** engine.line_threshold: more lines, a lower ink level a grid square needs to be a stroke (0..255). */
+export const lineThreshold = (lines: number) => Math.floor(255 * (0.8 - 0.65 * lines) + 0.5)
+
+/** The strokes on the line_step grid: nx by ny squares, row by row, 1 = black (engine.line_mask). */
+export interface LineMask {
+  nx: number
+  ny: number
+  g: number
+  on: Uint8Array
+}
+
+export type LineNumbers = Required<Pick<EngineNumbers, 'line_step' | 'line_grow' | 'line_min_area'>>
+
+/**
+ * engine.line_mask: sample the ink at each square's centre, keep squares at or above the threshold, drop
+ * 8-connected specks under line_min_area, then grow every stroke by a disk of line_grow + weight.
+ */
+export function lineMask(img: Prepared, s: Settings, E: LineNumbers, spec: Spec): LineMask {
+  const [aw, ah] = spec.art
+  const g = E.line_step
+  const nx = Math.ceil(aw / g)
+  const ny = Math.ceil(ah / g)
+  const n = nx * ny
+  const ink = img.I
+  const on = new Uint8Array(n)
+  if (ink) {
+    const sm = makeSampler(img, aw, ah, s)
+    const thr = lineThreshold(s.lines ?? 0.7)
+    const colPx = new Int32Array(nx)
+    for (let i = 0; i < nx; i++) {
+      const p = Math.floor(((i + 0.5) * g - sm.ox) / sm.k)
+      colPx[i] = p >= 0 && p < img.w ? p : -1
+    }
+    for (let j = 0; j < ny; j++) {
+      const py = Math.floor(((j + 0.5) * g - sm.oy) / sm.k)
+      if (py < 0 || py >= img.h) continue
+      const base = py * img.w
+      for (let i = 0; i < nx; i++) if (colPx[i] >= 0 && ink[base + colPx[i]] >= thr) on[j * nx + i] = 1
+    }
+  }
+  // drop 8-connected specks smaller than line_min_area
+  const minCells = E.line_min_area / (g * g)
+  const seen = new Uint8Array(n)
+  const stack = new Int32Array(n)
+  const comp = new Int32Array(n)
+  for (let start = 0; start < n; start++) {
+    if (!on[start] || seen[start]) continue
+    let top = 0
+    let cnt = 0
+    stack[top++] = start
+    seen[start] = 1
+    while (top) {
+      const c = stack[--top]
+      comp[cnt++] = c
+      const cy = (c / nx) | 0
+      const cx = c - cy * nx
+      for (let dy = -1; dy <= 1; dy++) {
+        const y = cy + dy
+        if (y < 0 || y >= ny) continue
+        for (let dx = -1; dx <= 1; dx++) {
+          const x = cx + dx
+          if (x < 0 || x >= nx) continue
+          const q = y * nx + x
+          if (on[q] && !seen[q]) {
+            seen[q] = 1
+            stack[top++] = q
+          }
+        }
+      }
+    }
+    if (cnt < minCells) for (let i = 0; i < cnt; i++) on[comp[i]] = 0
+  }
+  // grow by a disk: the disk is a stack of row spans; a square is on when the row dy away has a stroke within
+  // that span's half-width (each square's distance to the nearest stroke in its own row, found once)
+  const R = (E.line_grow + (s.weight ?? 0.1)) / g
+  const rr = Math.ceil(R)
+  const BIG = 65535
+  const dist = new Uint16Array(n)
+  for (let j = 0; j < ny; j++) {
+    const row = j * nx
+    let d = BIG
+    for (let i = 0; i < nx; i++) {
+      d = on[row + i] ? 0 : Math.min(BIG, d + 1)
+      dist[row + i] = d
+    }
+    d = BIG
+    for (let i = nx - 1; i >= 0; i--) {
+      d = on[row + i] ? 0 : Math.min(BIG, d + 1)
+      if (d < dist[row + i]) dist[row + i] = d
+    }
+  }
+  const out = new Uint8Array(n)
+  for (let dy = -rr; dy <= rr; dy++) {
+    let hw = -1
+    for (let dx = 0; dx <= rr; dx++) if (dx * dx + dy * dy <= R * R + 1e-9) hw = dx
+    if (hw < 0) continue
+    for (let j = Math.max(0, -dy); j < Math.min(ny, ny - dy); j++) {
+      const so = (j + dy) * nx
+      const to = j * nx
+      for (let i = 0; i < nx; i++) if (dist[so + i] <= hw) out[to + i] = 1
+    }
+  }
+  return { nx, ny, g, on: out }
+}
+
+/**
+ * engine.line_stats' black_mm2: the stroke squares whose centre is inside the art, as the estimate needs. Row by
+ * row: the art's edges are crossed once per row (the ray casting of `inside`, each square right of an odd number
+ * of crossings), not once per square, so a large circle frame stays quick.
+ */
+export function lineStats(mask: LineMask, spec: Spec): { black_mm2: number } {
+  const poly = spec.art_poly
+  const n = poly.length
+  let black = 0
+  const xs: number[] = []
+  for (let j = 0; j < mask.ny; j++) {
+    const y = (j + 0.5) * mask.g
+    xs.length = 0
+    for (let e = 0; e < n; e++) {
+      const [x1, y1] = poly[e]
+      const [x2, y2] = poly[(e - 1 + n) % n]
+      if (y1 > y !== y2 > y) xs.push(((x2 - x1) * (y - y1)) / (y2 - y1) + x1)
+    }
+    if (!xs.length) continue
+    xs.sort((a, b) => a - b)
+    const row = j * mask.nx
+    for (let i = 0; i < mask.nx; i++) {
+      if (!mask.on[row + i]) continue
+      const x = (i + 0.5) * mask.g
+      // inside when an odd number of crossings lie to the right (x < crossing), as `inside` counts them
+      let right = 0
+      for (let k = xs.length - 1; k >= 0 && x < xs[k]; k--) right++
+      if (right % 2 === 1) black++
+    }
+  }
+  return { black_mm2: round1(black * mask.g * mask.g) }
+}
+
+/** What the preview draws: the honeycomb's cells, or line art's white mesh and black strokes. */
+export type Art = { style: 'honeycomb'; cells: Cell[] } | { style: 'line'; cells: Cell[]; mask: LineMask }
+
+export function buildArt(img: Prepared, s: Settings, E: EngineNumbers, spec: Spec): Art {
+  if (s.style === 'line' && E.line_step && E.line_grow !== undefined && E.line_min_area !== undefined) {
+    const numbers: LineNumbers = { line_step: E.line_step, line_grow: E.line_grow, line_min_area: E.line_min_area }
+    return { style: 'line', cells: meshCells(spec, s.mesh ?? 4.5, E), mask: lineMask(img, s, numbers, spec) }
+  }
+  return { style: 'honeycomb', cells: makeCells(img, s, E, spec) }
 }
 
 /** The pan a drag of (dx, dy) mm moves the face by, clamped to the photo's overflow (-1..1). */
