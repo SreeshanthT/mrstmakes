@@ -1,0 +1,195 @@
+import { useEffect, useRef, useState } from 'react'
+import { ApiError, errorMessage } from '../../api/client'
+import { honeycombDesigns, type HoneycombDesign } from '../../api/designs'
+import { honeycomb, type HcQuote } from '../../api/honeycomb'
+import { formatPrice } from '../../format'
+import Link from '../../Link'
+import { turnstileToken } from '../../turnstile'
+import { useApi } from '../../useApi'
+import CheckoutForm from '../Checkout/CheckoutForm'
+
+const KEY = 'msm.store.honeycombDesign'
+const SHAPE: Record<string, string> = { rect: 'rectangle', hexagon: 'hexagon', circle: 'circle' }
+
+interface Saved {
+  token: string
+  design: number
+  frame: string
+}
+
+/** The design quote being ordered in this tab, so a reload goes back to its checkout (not a second quote). */
+function readSaved(design: number): Saved | null {
+  try {
+    const saved = JSON.parse(window.sessionStorage.getItem(KEY) ?? 'null') as Saved | null
+    return saved && saved.design === design && typeof saved.token === 'string' ? saved : null
+  } catch {
+    return null
+  }
+}
+
+function save(saved: Saved | null): void {
+  try {
+    if (saved) window.sessionStorage.setItem(KEY, JSON.stringify(saved))
+    else window.sessionStorage.removeItem(KEY)
+  } catch {
+    // blocked storage: a reload just starts over
+  }
+}
+
+const fromPrice = (d: HoneycombDesign) =>
+  d.frames.reduce((low, f) => (Number(f.price) < Number(low) ? f.price : low), d.frames[0]?.price ?? '0')
+
+/** One honeycomb design: its frames with prices, then Order (priced and accepted at once) and checkout. */
+function Detail({ design }: { design: HoneycombDesign }) {
+  const [frameId, setFrameId] = useState(design.frames[0]?.frame.id ?? 0)
+  const [step, setStep] = useState<'idle' | 'checking' | 'quoting'>('idle')
+  const [problem, setProblem] = useState<string | null>(null)
+  const [quote, setQuote] = useState<{ token: string; price: string; frame: string } | null>(null)
+  const [resuming, setResuming] = useState(() => readSaved(design.id))
+  const box = useRef<HTMLDivElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => heading.current?.focus(), [])
+  const chosen = design.frames.find((f) => f.frame.id === frameId) ?? design.frames[0]
+
+  // a quote from before a reload: back to its checkout while it can still be ordered
+  useEffect(() => {
+    if (!resuming) return
+    let live = true
+    honeycomb.get(resuming.token).then((q: HcQuote) => {
+      if (!live) return
+      if ((q.status === 'priced' || q.status === 'ordered') && q.final_price) {
+        setQuote({ token: q.token, price: q.final_price, frame: resuming.frame })
+      } else {
+        save(null)
+      }
+      setResuming(null)
+    }).catch(() => {
+      if (!live) return
+      save(null)
+      setResuming(null)
+    })
+    return () => {
+      live = false
+    }
+  }, [resuming])
+
+  async function order() {
+    if (!chosen) return
+    setProblem(null)
+    try {
+      setStep('checking')
+      const turnstile = await turnstileToken(box.current)
+      setStep('quoting')
+      const made = await honeycombDesigns.quote(design.id, chosen.frame.id, turnstile)
+      const frame = `${chosen.frame.name} ${SHAPE[chosen.frame.shape] ?? ''}`.trim()
+      save({ token: made.token, design: design.id, frame })
+      setQuote({ token: made.token, price: made.final_price ?? chosen.price, frame })
+    } catch (err) {
+      setProblem(err instanceof ApiError && err.status === 404
+        ? 'This design is no longer on sale in that frame. Please choose another.'
+        : err instanceof ApiError || !(err instanceof Error) ? errorMessage(err) : err.message)
+    } finally {
+      setStep('idle')
+    }
+  }
+
+  const startAgain = () => {
+    save(null)
+    setQuote(null)
+  }
+
+  return (
+    <section aria-label={design.name}>
+      <Link href="/designs/honeycomb" className="link-button">← All honeycomb designs</Link>
+      <p className="eyebrow">Honeycomb portrait</p>
+      <h1 ref={heading} tabIndex={-1}>{design.name}</h1>
+      {design.description && <p className="lead">{design.description}</p>}
+      <div className="create-grid">
+        <div>
+          <img className="design-art" src={design.image_url} alt={`${design.name} artwork`} />
+        </div>
+        <div className="create-side">
+          {resuming ? (
+            <p role="status">Opening your order…</p>
+          ) : quote ? (
+            <div className="checkout-wrap">
+              <p className="estimate-price"><span className="estimate-label">Price</span> {formatPrice(quote.price)}</p>
+              <CheckoutForm quoteToken={quote.token} price={quote.price} productName="Honeycomb wall art"
+                sizeName={quote.frame} design={design.name} onStartAgain={startAgain}
+                clearSession={() => save(null)} />
+            </div>
+          ) : design.frames.length === 0 ? (
+            <p>This design is not on sale in any frame right now.</p>
+          ) : (
+            <>
+              <fieldset className="size-choice">
+                <legend>Frame</legend>
+                {design.frames.map(({ frame, price }) => (
+                  <label key={frame.id}>
+                    <input type="radio" name="design-frame" value={frame.id} checked={frame.id === chosen.frame.id}
+                      onChange={() => setFrameId(frame.id)} />
+                    {frame.name} {SHAPE[frame.shape] ?? ''}{frame.addon_name && `, with ${frame.addon_name.toLowerCase()}`}
+                    {' '}<strong>{formatPrice(price)}</strong>
+                  </label>
+                ))}
+              </fieldset>
+              <p className="estimate-price"><span className="estimate-label">Price</span> {formatPrice(chosen.price)}</p>
+              <div ref={box} className="turnstile" />
+              <button type="button" className="btn btn-primary" disabled={step !== 'idle'} onClick={() => void order()}>
+                Order this design
+              </button>
+              {step !== 'idle' && (
+                <p role="status">{step === 'checking' ? 'Checking you are not a robot…' : 'Getting your price…'}</p>
+              )}
+              {problem && <p className="problem" role="alert">{problem}</p>}
+              <p className="muted">Printed to order in the frame you pick: no photo needed.</p>
+            </>
+          )}
+        </div>
+      </div>
+    </section>
+  )
+}
+
+/** Ready-made honeycomb designs (docs/06 "GET /store/designs/?kind=honeycomb"); `id` opens one. */
+export default function HoneycombDesigns({ id }: { id: number | null }) {
+  const list = useApi((signal) => honeycombDesigns.list(signal))
+  if (list.error) {
+    return (
+      <div className="banner" role="alert">
+        <p>{errorMessage(list.error)}</p>
+        <button type="button" className="btn btn-secondary" onClick={list.reload}>Try again</button>
+      </div>
+    )
+  }
+  if (list.loading && !list.data) return <p role="status">Loading designs…</p>
+  const designs = list.data ?? []
+  if (id !== null) {
+    const design = designs.find((d) => d.id === id)
+    if (design) return <Detail key={design.id} design={design} />
+    return (
+      <section aria-label="Design not found">
+        <h1>This design is not on sale</h1>
+        <p>It may have been taken off the shop. <Link href="/designs/honeycomb">See the honeycomb designs on sale</Link>.</p>
+      </section>
+    )
+  }
+  if (designs.length === 0) {
+    return <p>No honeycomb designs are on sale right now. You can still <Link href="/photo/honeycomb">make one from your photo</Link>.</p>
+  }
+  return (
+    <ul className="product-grid" aria-label="Honeycomb designs">
+      {designs.map((d) => (
+        <li key={d.id} className="product-card">
+          <Link href={`/designs/honeycomb/${d.id}`} className="product-link">
+            <span className="product-media"><img src={d.image_url} alt="" loading="lazy" /></span>
+            <span className="product-body">
+              <span className="product-name">{d.name}</span>
+              <span className="product-price">from {formatPrice(fromPrice(d))}</span>
+            </span>
+          </Link>
+        </li>
+      ))}
+    </ul>
+  )
+}

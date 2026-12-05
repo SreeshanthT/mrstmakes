@@ -1,6 +1,6 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import App from './App'
 import type { LithophaneOptions } from './api/types'
 import { apiError, mockApi } from './test/api'
@@ -23,6 +23,9 @@ const OPTIONS: LithophaneOptions = {
 }
 
 describe('store shell', () => {
+  // the lithophane shop is "Your photo" (#301); the home page has its own tests
+  beforeEach(() => window.history.pushState(null, '', '/photo/lithophane'))
+
   it('shows the sizes from the API with their "from" prices', async () => {
     const { calls } = mockApi({ 'GET /store/lithophane/options/': { body: OPTIONS } })
     render(<App />)

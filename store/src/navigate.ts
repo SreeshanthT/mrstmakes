@@ -22,3 +22,35 @@ export function orderToken(path: string): string | null {
   const match = /^\/orders\/([0-9a-f-]{36})\/?$/i.exec(path)
   return match ? match[1] : null
 }
+
+/** Swap the current entry for another path (an old link that moved), without adding to the history. */
+export function replacePath(path: string): void {
+  window.history.replaceState(null, '', path)
+  window.dispatchEvent(new PopStateEvent('popstate'))
+}
+
+export type PhotoKind = 'lithophane' | 'honeycomb'
+
+/** What a path shows (docs/04 "Store pages"). Unknown paths show the home page. */
+export type Place =
+  | { page: 'home' }
+  | { page: 'photo'; kind: PhotoKind }
+  | { page: 'designs'; kind: PhotoKind; id: number | null }
+  | { page: 'order'; token: string }
+  | { page: 'privacy' }
+  | { page: 'moved'; to: string }
+
+export function placeOf(path: string): Place {
+  const token = orderToken(path)
+  if (token) return { page: 'order', token }
+  const p = path.replace(/\/+$/, '') || '/'
+  if (p === '/privacy') return { page: 'privacy' }
+  if (p === '/honeycomb') return { page: 'moved', to: '/photo/honeycomb' } // the page before #301
+  if (p === '/photo' || p === '/photo/lithophane') return { page: 'photo', kind: 'lithophane' }
+  if (p === '/photo/honeycomb') return { page: 'photo', kind: 'honeycomb' }
+  if (p === '/designs' || p === '/designs/lithophane') return { page: 'designs', kind: 'lithophane', id: null }
+  if (p === '/designs/honeycomb') return { page: 'designs', kind: 'honeycomb', id: null }
+  const design = /^\/designs\/honeycomb\/(\d{1,9})$/.exec(p)
+  if (design) return { page: 'designs', kind: 'honeycomb', id: Number(design[1]) }
+  return { page: 'home' }
+}
