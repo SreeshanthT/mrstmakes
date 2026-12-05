@@ -21,8 +21,10 @@ function changedProfiles(test: SizeTest): string {
     .join(', ')
 }
 
-/** Words for a cost step key, e.g. printer_wear -> Printer wear */
-const label = (key: string) => key.charAt(0).toUpperCase() + key.slice(1).replace(/_/g, ' ')
+/** Words for a cost step key, e.g. printer_wear -> Printer wear. Profit is the percentage or the minimum profit
+ * in Settings, whichever is larger (#316), so its label says so. */
+const label = (key: string) =>
+  key === 'profit' ? 'Profit (%, at least the minimum)' : key.charAt(0).toUpperCase() + key.slice(1).replace(/_/g, ' ')
 
 /**
  * Slice the bundled sample photo at this size, the way a customer's photo is sliced, to check the price

@@ -515,7 +515,8 @@ def _price_tail(steps: dict, channel, store_gst_rate=None) -> dict:
     full_unit_cost = sum(steps.values(), Decimal("0"))
     shipping = money(_setting("shipping_cost_per_unit"))
     cost_to_cover = full_unit_cost + shipping
-    profit = money(cost_to_cover * _setting("profit_pct") / 100)
+    # the percentage of the cost, but never less than the minimum profit per unit (0 turns the floor off)
+    profit = max(money(cost_to_cover * _setting("profit_pct") / 100), money(_setting("min_profit_per_unit")))
     raw_price = (cost_to_cover + profit) / (keep_rate - fee_rate)  # fees are a share of the selling price
     suggested = round_to_ending(raw_price, ending)
     # The channel charges its commission on the price the product actually sells at.

@@ -12,7 +12,9 @@ from apps.sales import services
 from apps.sales.models import Channel
 
 SETTINGS = {"wear_per_unit": "1.00", "packing_cost": "10.00", "own_time_per_unit": "0",
-            "shipping_cost_per_unit": "50.00", "profit_pct": "30", "gst_on_fees_pct": "18", "price_ending": "9"}
+            "shipping_cost_per_unit": "50.00", "profit_pct": "30", "gst_on_fees_pct": "18", "price_ending": "9",
+            # these worked examples test the percentage; MinimumProfitTests test the floor
+            "min_profit_per_unit": "0"}
 PARTS = ("full_unit_cost", "shipping", "profit", "commission", "gst_on_commission", "rounding")
 
 
@@ -124,3 +126,37 @@ class PriceFromEstimateTests(TestCase):
         p = services.price_from_estimate(grams=50, minutes=120, printer=self.printer, cost_per_kg=Decimal("900"),
                                          channel=self.website)
         self.assertEqual(p["electricity"], Decimal("1.60"))
+
+
+class MinimumProfitTests(TestCase):
+    """Profit is the larger of profit_pct of the cost to cover and min_profit_per_unit (#316)."""
+
+    setUp = PriceFromEstimateTests.setUp
+    price = PriceFromEstimateTests.price
+
+    def test_the_floor_lifts_a_small_profit(self):
+        Setting.objects.update_or_create(key="min_profit_per_unit", defaults={"value": "100.00"})
+        p = self.price()  # 30 % of 119.60 is 35.88
+        self.assertEqual(p["profit"], Decimal("100.00"))
+        # (119.60 + 100) / (1 - 0.02 x 1.18) = 224.91 -> 229
+        self.assertEqual(p["suggested_price"], Decimal("229.00"))
+        self.assertEqual(sum(p[k] for k in PARTS + ("store_gst",)), p["suggested_price"])
+
+    def test_a_larger_percentage_wins(self):
+        Setting.objects.update_or_create(key="min_profit_per_unit", defaults={"value": "100.00"})
+        p = self.price(grams=1000, minutes=600)  # 1 kg over 10 h: 30 % of the cost to cover is far above 100
+        self.assertGreater(p["profit"], Decimal("100.00"))
+        self.assertEqual(p["profit"], services.money((p["full_unit_cost"] + p["shipping"]) * Decimal("0.30")))
+
+    def test_zero_turns_it_off(self):
+        self.assertEqual(self.price()["profit"], Decimal("35.88"))
+
+    def test_the_default_is_100(self):
+        Setting.objects.filter(key="min_profit_per_unit").delete()
+        self.assertEqual(self.price()["profit"], Decimal("100.00"))
+
+    def test_a_bad_value_is_refused(self):
+        Setting.objects.update_or_create(key="min_profit_per_unit", defaults={"value": "-5"})
+        with self.assertRaises(DomainError) as ctx:
+            self.price()
+        self.assertEqual((ctx.exception.code, ctx.exception.fields["key"]), ("invalid_setting", "min_profit_per_unit"))

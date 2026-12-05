@@ -9,6 +9,7 @@ from .models import Setting
 
 DEFAULTS = {
     "profit_pct": "30",
+    "min_profit_per_unit": "100.00",  # profit is at least this per unit, whatever profit_pct gives; 0 = off
     "packing_cost": "10.00",
     "own_time_per_unit": "0.00",
     "wear_per_unit": "0.00",  # optional flat extra per unit; printer wear (parts too) is charged per print hour
@@ -63,6 +64,7 @@ def get_decimal(key: str) -> Decimal:
 # kind, min, max per setting. Every key in DEFAULTS must have a rule (tested).
 SETTING_RULES = {
     "profit_pct": ("decimal", Decimal("0"), Decimal("1000")),
+    "min_profit_per_unit": ("decimal", Decimal("0"), Decimal("100000")),
     "packing_cost": ("decimal", Decimal("0"), Decimal("100000")),
     "own_time_per_unit": ("decimal", Decimal("0"), Decimal("100000")),
     "wear_per_unit": ("decimal", Decimal("0"), Decimal("100000")),

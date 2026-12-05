@@ -198,7 +198,7 @@ describe('lithophane sizes page', () => {
               token: 't-1', status: 'ready', est_price: '899.00', final_grams: '41.20', final_minutes: 275,
               final_price: '949.00', sliced_3mf_url: '/media/store/quotes/t-1/checked/sliced.gcode.3mf?token=x',
               failure_reason: '', created_at: '2026-12-01T10:00:00Z',
-              price_steps: { filament: '37.08', electricity: '3.67', suggested_price: '949.00' },
+              price_steps: { filament: '37.08', electricity: '3.67', profit: '100.00', suggested_price: '949.00' },
             },
           }
           return { status: 202, body: { token: 't-1', status: 'slicing' } }
@@ -217,6 +217,7 @@ describe('lithophane sizes page', () => {
     expect(within(panel).getByRole('link', { name: 'Download .3mf' })).toHaveAttribute('href', expect.stringContaining('sliced'))
     expect(within(panel).getByText('Filament')).toBeInTheDocument()
     expect(within(panel).getByText('₹37.08')).toBeInTheDocument()
+    expect(within(panel).getByText('Profit (%, at least the minimum)')).toBeInTheDocument()
     expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1)
   }, 10000)
 
