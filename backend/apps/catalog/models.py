@@ -40,7 +40,8 @@ class Product(TimeStamped):
     design_image_pending_key = models.CharField(max_length=300, blank=True, db_default="")
     store_published = models.BooleanField(default=False, db_default=False)
     store_description = models.CharField(max_length=1000, blank=True, db_default="")
-    # the store home page's "Trending" row: designs the Owner picks, by position (low first)
+    # the store home page's "Trending" row: designs the Owner picks; a position orders them (1 first; 0 = none,
+    # shown after the numbered ones)
     store_featured = models.BooleanField(default=False, db_default=False)
     store_sort = models.PositiveIntegerField(default=0, db_default=0)
 

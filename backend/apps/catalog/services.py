@@ -371,6 +371,14 @@ def create_design(*, actor, name, store_description="", retries=5):
     raise AssertionError("unreachable")
 
 
+def store_order() -> list:
+    """The store's order for designs: positions 1, 2, … first, then those without one (0), each by name."""
+    from django.db.models import Case, IntegerField, Value, When
+
+    unplaced = Case(When(store_sort=0, then=Value(1)), default=Value(0), output_field=IntegerField())
+    return [unplaced, "store_sort", "name", "id"]
+
+
 def design_rows():
     """The designs (not deleted) by store position, then name, each with `ready_sizes` (ready at an active size)
     and `from_price` (the lowest of those prices: the override, else the suggestion)."""
@@ -384,7 +392,7 @@ def design_rows():
             .annotate(ready_sizes=Count("design_slices", filter=ready),
                       from_price=Min(Coalesce("design_slices__price_override", "design_slices__suggested_price"),
                                      filter=ready))
-            .order_by("store_sort", "name", "id"))
+            .order_by(*store_order()))
 
 
 # ---- design slices (docs/06 "POST /products/{id}/slice-design/") ---------------------------------------------

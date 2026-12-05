@@ -57,6 +57,7 @@ class DesignListTests(APITestCase):
         star = services.create_design(actor=self.owner, name="Star")
         Product.objects.filter(pk=moon.pk).update(store_sort=2)
         Product.objects.filter(pk=star.pk).update(store_sort=1)
+        services.create_design(actor=self.owner, name="Aardvark")  # no position (0): after the numbered ones
         DesignSlice.objects.create(product=moon, size=a5, status="ready", grams=40, minutes=100, suggested_price=349)
         DesignSlice.objects.create(product=moon, size=a4, status="ready", grams=60, minutes=150, suggested_price=499,
                                    price_override=299)
@@ -69,7 +70,7 @@ class DesignListTests(APITestCase):
         res = self.client.get(URL)
         self.assertEqual(res.status_code, 200)
         rows = res.data["results"]
-        self.assertEqual([r["name"] for r in rows], ["Star", "Moon"])
+        self.assertEqual([r["name"] for r in rows], ["Star", "Moon", "Aardvark"])
         self.assertEqual((rows[0]["ready_sizes"], rows[0]["from_price"]), (0, None))
         self.assertEqual((rows[1]["ready_sizes"], rows[1]["from_price"]), (2, "299.00"))
         self.assertNotIn("design_image_key", rows[1])

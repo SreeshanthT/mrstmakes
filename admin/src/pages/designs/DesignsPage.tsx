@@ -84,7 +84,7 @@ export default function DesignsPage() {
     { key: 'sizes', header: 'Sizes ready', align: 'right', render: (d) => d.ready_sizes },
     { key: 'from', header: 'From', align: 'right', render: (d) => (d.from_price ? formatMoney(d.from_price) : '—') },
     { key: 'sale', header: 'In the store', render: (d) => (d.store_published ? 'On sale' : 'Hidden') },
-    { key: 'home', header: 'Home page', render: (d) => (d.store_featured ? `Trending #${d.store_sort ?? 0}` : '—') },
+    { key: 'home', header: 'Home page', render: (d) => (d.store_featured ? (d.store_sort ? `Trending #${d.store_sort}` : 'Trending') : '—') },
   ]
 
   return (

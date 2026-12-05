@@ -81,6 +81,14 @@ describe('ready-made designs', () => {
     await user.tab()
     await waitFor(() => expect(calls.filter((c) => c.method === 'PATCH').map((c) => c.body))
       .toEqual([{ store_featured: true }, { store_sort: 4 }]))
+    // not a whole number from 0: back to the saved position, nothing sent
+    const saved = await screen.findByDisplayValue('4')
+    await waitFor(() => expect(saved).toBeEnabled())
+    await user.clear(saved)
+    await user.type(saved, '-1')
+    await user.tab()
+    expect(screen.getByLabelText('Position')).toHaveValue(4)
+    expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(2)
   })
 
   it('keeps the home page switch off until the design is on sale', async () => {

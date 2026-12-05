@@ -73,7 +73,7 @@ Every table also has `id`, `created_at` and `updated_at` (see conventions). Only
 | store_published | boolean, default false | Shown in the store's designs tab; needs artwork |
 | store_description | text (up to 1000) | The line the store shows under the design |
 | store_featured | boolean, default false | Shown in the store home page's "Trending" row; only while on sale |
-| store_sort | integer ≥ 0, default 0 | Position in the store and on the home page (low first, then name) |
+| store_sort | integer ≥ 0, default 0 | Position in the store and on the home page: 1, 2, … first, then the designs without one (0), each by name |
 
 Check constraints: `is_design` only on a `lithophane` product with `unit` tracking; `store_published` only on a design; `store_featured` only while `store_published`. A design created from the admin's Ready-made designs page gets the next free SKU `DSN-0001`, `DSN-0002`, …. Publishing also needs artwork and at least one `ready` design slice of an active size (checked by the API).
 

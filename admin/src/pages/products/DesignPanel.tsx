@@ -253,13 +253,22 @@ export function DesignPanel({ product, canChange, onChanged }: {
             Show on the store home page (Trending)
           </label>
           {!product.store_published && <p className="muted">Put it on sale first to show it on the home page.</p>}
-          <Field label="Position" hint="Lower comes first, in the store and on the home page.">
+          <Field label="Position" hint="1 comes first, in the store and on the home page; 0 means no position (after the numbered ones).">
             <input key={product.store_sort ?? 0} type="number" min={0} inputMode="numeric"
               defaultValue={product.store_sort ?? 0} disabled={!canChange || busy !== null}
               onBlur={(e) => {
-                const next = Number(e.target.value)
-                if (e.target.value === '' || next === (product.store_sort ?? 0)) return
-                void run('sort', () => patch({ store_sort: next }), 'Position saved.')
+                const box = e.target
+                const stored = product.store_sort ?? 0
+                const next = Number(box.value)
+                if (box.value.trim() === '' || !Number.isInteger(next) || next < 0) {
+                  box.value = String(stored) // only whole numbers from 0: back to the saved position
+                  return
+                }
+                if (next === stored) return
+                void run('sort', () => patch({ store_sort: next }).catch((err: unknown) => {
+                  box.value = String(stored)
+                  throw err
+                }), 'Position saved.')
               }} />
           </Field>
         </>
