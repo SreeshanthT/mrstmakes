@@ -69,6 +69,12 @@ export const SETTING_META: Record<string, SettingMeta> = {
   },
   shipping_cost_per_unit: { label: 'Shipping cost', group: 'Costs', unit: '₹ per unit' },
   profit_pct: { label: 'Profit', group: 'Pricing', unit: '%', hint: 'Added on top of the full cost for suggested prices.' },
+  min_profit_per_unit: {
+    label: 'Minimum profit',
+    group: 'Pricing',
+    unit: '₹ per unit',
+    hint: 'Profit is at least this much per unit, whatever the percentage gives. 0 turns it off.',
+  },
   price_ending: {
     label: 'Price ending',
     group: 'Pricing',

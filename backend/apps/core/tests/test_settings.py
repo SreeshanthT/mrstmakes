@@ -48,6 +48,13 @@ class SettingsApiTests(APITestCase):
         self.assertFalse(Setting.objects.filter(key="gst_on_fees_pct").exists())
         self.assertFalse(AuditLog.objects.filter(row_id="gst_on_fees_pct").exists())
 
+    def test_minimum_profit(self):
+        """#316: ₹100 by default, editable, 0 allowed, never negative."""
+        self.assertEqual(self.client.get(URL).data["min_profit_per_unit"]["value"], "100.00")
+        self.assertEqual(self.patch({"min_profit_per_unit": "150"}).data["min_profit_per_unit"]["value"], "150.00")
+        self.assertEqual(self.patch({"min_profit_per_unit": 0}).data["min_profit_per_unit"]["value"], "0.00")
+        self.assertEqual(self.patch({"min_profit_per_unit": "-1"}).status_code, 400)
+
     def test_bad_values_are_400_and_nothing_is_saved(self):
         res = self.patch({
             "packing_cost": "12", "colour_of_sky": "blue", "electricity_rate_per_kwh": "8", "profit_pct": "cheap",

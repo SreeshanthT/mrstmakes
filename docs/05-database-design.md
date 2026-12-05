@@ -629,7 +629,7 @@ Printing is blocked until `approved_at` is set. A rejected unit goes back to `pr
 
 | Column | Type | Notes |
 |---|---|---|
-| key | text, unique | For example `profit_pct`, `packing_cost`, `own_time_per_unit` (the electricity rate moves to `electricity_tariff` in P1.8) |
+| key | text, unique | For example `profit_pct`, `min_profit_per_unit`, `packing_cost`, `own_time_per_unit` (the electricity rate moves to `electricity_tariff` in P1.8) |
 | value | text | Parsed by the app; typed per key |
 | updated_by | FK | Staff user |
 
@@ -713,7 +713,7 @@ Batches printed before P1.8 get one backfilled run each: their start, end, spool
 
 | Full unit cost | cost per good unit + extra flat wear (`wear_per_unit`) + packing + own time |
 | Cost to cover | full unit cost + `shipping_cost_per_unit` |
-| Profit | cost to cover x `profit_pct` / 100 |
+| Profit | the larger of cost to cover x `profit_pct` / 100 and `min_profit_per_unit` (default ₹100; 0 turns the floor off), so a cheap item still earns a set amount |
 | Raw price | (cost to cover + profit) / (1 - c x (1 + g)), with c = `channel.commission_pct` / 100 and g = `gst_on_fees_pct` / 100 |
 | Commission | suggested price x c: the channel takes a share of the price the product sells at (that is why the raw price is grossed up rather than adding a percentage of cost) |
 | GST on commission | commission x g (marketplaces charge GST on their fees) |
@@ -768,10 +768,11 @@ With s = 0 this is the suggested-price formula. If `1 / (1 + s)` is not more tha
 
 Worked example (it is a test, `test_price_from_estimate`):
 - Inputs: 50 g of PLA at 900 per kg and 120 minutes on a 100 W printer at 8 per kWh. The printer wears 6.00 per hour, and the store channel takes 2 %.
-- Settings: wear 1, packing 10, shipping 50, profit 30 %, GST on fees 18 %, price ending 9.
+- Settings: wear 1, packing 10, shipping 50, profit 30 %, minimum profit 0 (off), GST on fees 18 %, price ending 9.
 - Costs: filament 45.00, electricity 1.60 and printer wear 12.00, so the full unit cost is 69.60. The cost to cover is 119.60 and the profit 35.88.
 - Price: (119.60 + 35.88) / (1 − 0.0236) = 159.24, rounded up to **169**. The commission is 3.38, GST on it 0.61 and the rounding 9.53.
 - With `store_gst_pct` 18: (119.60 + 35.88) / (1/1.18 − 0.0236) = 188.72, rounded up to **189**, of which store GST is 28.83.
+- With the default minimum profit of 100: 35.88 is less, so the profit is 100.00 and the price (119.60 + 100) / (1 − 0.0236) = 224.91, rounded up to **229**.
 
 `unit_cost` on the stock lot stores the product cost (without waste, which is reported on its own). The suggested price is computed on screen and when a listing is edited; it is not stored, so the number the owner sets in `channel_listing.price` is always the real one.
 

@@ -12,6 +12,7 @@ const SETTINGS: Settings = {
   packing_cost: row('10.00'),
   profit_pct: row('35.00', { default: '30', updated_by: 'owner', updated_at: '2026-01-10T04:30:00Z' }),
   price_ending: row('9', { kind: 'integer', max: '9' }),
+  min_profit_per_unit: row('100.00', { max: '100000' }),
   spool_low_grams: row('100', { kind: 'integer', max: '10000' }),
   brand_new_key: row('1'),
 }
@@ -25,6 +26,8 @@ describe('settings', () => {
     const pricing = screen.getByRole('group', { name: 'Pricing' })
     expect(within(pricing).getByLabelText('Profit (%)')).toHaveValue('35.00')
     expect(within(pricing).getByText(/Changed by owner/)).toBeInTheDocument()
+    expect(within(pricing).getByLabelText('Minimum profit (₹ per unit)')).toHaveValue('100.00')
+    expect(within(pricing).getByText(/0 turns it off/)).toBeInTheDocument()
     expect(within(screen.getByRole('group', { name: 'Other' })).getByLabelText('brand_new_key')).toHaveValue('1')
     expect(screen.getByRole('navigation', { name: 'Main' })).toHaveTextContent('Settings')
   })
