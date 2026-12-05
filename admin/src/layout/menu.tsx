@@ -29,6 +29,8 @@ export interface Item {
   perm: Perm
   also?: Perm
   end?: boolean
+  /** another permission that shows the item on its own (a page with one tab per permission) */
+  or?: Perm
   /** the item needs the production screens as a whole (batches, products and printers) */
   production?: boolean
 }
@@ -63,7 +65,8 @@ export const GROUPS: { title: string; items: Item[] }[] = [
   },
   {
     title: 'Store',
-    items: [{ to: '/designs', label: 'Ready-made designs', icon: 'designs', perm: PERM.viewProducts, also: PERM.changeProduct }],
+    items: [{ to: '/designs', label: 'Ready-made designs', icon: 'designs', perm: PERM.viewProducts, also: PERM.changeProduct,
+      or: PERM.viewHoneycombDesigns }],
   },
   { title: 'Reports', items: [{ to: '/reports/waste', label: 'Waste', icon: 'waste', perm: PERM.viewCosts }] },
   {
