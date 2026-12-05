@@ -17,6 +17,9 @@ class FrameSizeSerializer(serializers.ModelSerializer):
                                                          required=False)
     filament_profile = serializers.PrimaryKeyRelatedField(queryset=SlicerProfile.objects.all(), allow_null=True,
                                                           required=False)
+    # line art (#309): the white part's filament; null = the honeycomb white default
+    white_filament_profile = serializers.PrimaryKeyRelatedField(queryset=SlicerProfile.objects.all(),
+                                                                allow_null=True, required=False)
     orientations = serializers.SerializerMethodField()
     problem = serializers.SerializerMethodField()
     last_test = serializers.SerializerMethodField()
@@ -30,7 +33,7 @@ class FrameSizeSerializer(serializers.ModelSerializer):
         model = FrameSize
         fields = ["id", "name", "shape", "art_width_mm", "art_height_mm", "frame_width_mm", "allow_portrait",
                   "allow_landscape", "addon_name", "addon_price", "product", "product_sku", "process_profile",
-                  "filament_profile", "active", "sort_order", "orientations", "problem", "last_test", "created_at",
+                  "filament_profile", "white_filament_profile", "active", "sort_order", "orientations", "problem", "last_test", "created_at",
                   "updated_at"]
         read_only_fields = ["created_at", "updated_at"]
         validators = []  # the name check (any case, per shape) and the rules are in services

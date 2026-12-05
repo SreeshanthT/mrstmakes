@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { FrameSize, FrameSizeTest, Product } from '../../api/types'
 import { apiError, mockApi, page } from '../../test/api'
@@ -7,7 +7,7 @@ import { OWNER, PRODUCTION, renderApp, SUPPORT } from '../../test/render'
 const MEDIUM: FrameSize = {
   id: 2, name: 'Medium', shape: 'rect', art_width_mm: '180.0', art_height_mm: '228.0', frame_width_mm: '12.0',
   allow_portrait: true, allow_landscape: true, addon_name: '', addon_price: '0.00', product: 5,
-  product_sku: 'HONEYCOMB', process_profile: null, filament_profile: null, active: true, sort_order: 2,
+  product_sku: 'HONEYCOMB', process_profile: null, filament_profile: null, white_filament_profile: null, active: true, sort_order: 2,
   orientations: [
     { orient: 'portrait', outer_mm: [204, 252], panels: 1, split: 'h', origin: [-12, -12],
       art_poly: [[0, 0], [180, 0], [180, 228], [0, 228]], outer_poly: [[-12, -12], [192, -12], [192, 240], [-12, 240]] },
@@ -97,6 +97,23 @@ describe('frame sizes page', () => {
       addon_name: '', addon_price: '0.00', product: 5, sort_order: '0', allow_portrait: true,
       allow_landscape: false, active: true,
     })
+  })
+
+  it('gives a frame its own white filament for line art', async () => {
+    const white = { id: 21, name: 'Matte white PLA', kind: 'filament' as const, base_preset: 'filament_pla_matte.json',
+      active: true, current: null, updated_at: '2026-12-05T10:00:00Z' }
+    const { calls } = mockApi(routes(OWNER, {
+      'GET /slicer-profiles/': { body: [white] },
+      'PATCH /honeycomb/frame-sizes/2/': (call: { body: unknown }) => ({ body: { ...MEDIUM, ...(call.body as object) } }),
+    }))
+    const { user } = renderApp('/frame-sizes', { token: 't' })
+    await user.click(await screen.findByRole('button', { name: 'Edit frame Medium' }))
+    const form = screen.getByRole('region', { name: 'Edit frame Medium' })
+    const picker = within(form).getByLabelText('White filament (line art)')
+    expect(within(picker).getAllByRole('option').map((o) => o.textContent)).toEqual(['Honeycomb default', 'Matte white PLA'])
+    await user.selectOptions(picker, '21')
+    await user.click(within(form).getByRole('button', { name: /Save/ }))
+    await waitFor(() => expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ white_filament_profile: 21 }))
   })
 
   it('needs an orientation, and shows the printer check the API refuses with', async () => {

@@ -32,6 +32,9 @@ class FrameSize(TimeStamped):
                                         on_delete=models.PROTECT, related_name="+")
     filament_profile = models.ForeignKey("production.SlicerProfile", null=True, blank=True,
                                          on_delete=models.PROTECT, related_name="+")
+    # line art (#309): the white part's filament; empty = the honeycomb white default
+    white_filament_profile = models.ForeignKey("production.SlicerProfile", null=True, blank=True,
+                                               on_delete=models.PROTECT, related_name="+")
     active = models.BooleanField(default=True)
     sort_order = models.PositiveIntegerField(default=0)
 

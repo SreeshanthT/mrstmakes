@@ -332,6 +332,8 @@ export interface PreviousTest {
 }
 
 export type ProfileKind = 'machine' | 'process' | 'filament'
+/** a slice record's kinds: the white part of line art has its own filament (#309) */
+export type SlicedKind = ProfileKind | 'filament_white'
 /** A slicer value as the slicer stores it: text, or a list of text for per-extruder settings. */
 export type SlicerValue = string | string[]
 
@@ -377,7 +379,8 @@ export type ProfileDefaults = Record<
   | 'lithophane_process_profile'
   | 'lithophane_filament_profile'
   | 'honeycomb_process_profile'
-  | 'honeycomb_filament_profile',
+  | 'honeycomb_filament_profile'
+  | 'honeycomb_white_filament_profile',
   number | null
 >
 
@@ -673,7 +676,7 @@ export interface FrameSizeTest {
   final_price: string | null
   final_minutes: number | null
   final_grams: string | null
-  slice_profiles: { kind: ProfileKind; name: string; number: number }[]
+  slice_profiles: { kind: SlicedKind; name: string; number: number }[]
   /** a 5-minute link to the parts zip */
   zip_url: string | null
   failure_reason: string
@@ -699,6 +702,8 @@ export interface FrameSize {
   product_sku: string
   process_profile: number | null
   filament_profile: number | null
+  /** line art (#309): the white part's filament; null = the honeycomb white default */
+  white_filament_profile: number | null
   active: boolean
   sort_order: number
   orientations: FrameOrientation[]
@@ -744,7 +749,7 @@ export interface HoneycombUnitDetail extends HoneycombUnit {
     built_at?: string
     failed_at?: string
   }
-  slice_profiles: { kind: ProfileKind; name: string; number: number }[]
+  slice_profiles: { kind: SlicedKind; name: string; number: number }[]
   /** 5-minute links; null when missing or deleted */
   files: {
     photo: string | null

@@ -36,6 +36,9 @@ DEFAULTS = {
     "honeycomb_minutes_a": "6.047845",
     "honeycomb_minutes_b": "1.035711",  # minutes per gram
     "honeycomb_minutes_c": "0.013887",  # minutes per mm of wall
+    # line art (#309): the AMS changes colour in the front layers; time and purged filament per piece
+    "honeycomb_ams_minutes": "20",
+    "honeycomb_ams_purge_g": "15",
     # Store payments (docs/04 "Web order"): offline = collected outside the app (WhatsApp/Instagram)
     "store_payment_mode": "offline",
     "store_contact_whatsapp": "",  # digits with the country code, e.g. 919876543210
@@ -85,6 +88,8 @@ SETTING_RULES = {
     "honeycomb_minutes_a": ("precise", Decimal("-1000"), Decimal("1000")),
     "honeycomb_minutes_b": ("precise", Decimal("-100"), Decimal("100")),
     "honeycomb_minutes_c": ("precise", Decimal("-10"), Decimal("10")),
+    "honeycomb_ams_minutes": ("precise", Decimal("0"), Decimal("600")),
+    "honeycomb_ams_purge_g": ("precise", Decimal("0"), Decimal("500")),
     # ("choice", choices, None) and ("text", pattern, max length) are the non-numeric kinds
     "store_payment_mode": ("choice", PAYMENT_MODES, None),
     "store_contact_whatsapp": ("text", r"[0-9]{10,15}", 15),

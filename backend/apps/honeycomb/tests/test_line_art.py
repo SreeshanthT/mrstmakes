@@ -51,14 +51,6 @@ class LineSettingsTests(SimpleTestCase):
         self.assertGreaterEqual(max(ys), 150)
 
 
-class NotPricedYetTests(SimpleTestCase):
-    def test_quotes_and_designs_stay_single_colour_until_the_price_knows_two(self):
-        from apps.honeycomb import services
-
-        self.assertEqual(services._priced_styles(engine.clean_settings({"style": "line"}))["style"], "honeycomb")
-        self.assertEqual(services._clean_design_settings({"style": "line", "mesh": 5})["style"], "honeycomb")
-
-
 class LineArtTests(SimpleTestCase):
     """The full build: OpenCV, shapely, manifold3d and trimesh (the honeycomb worker image; CI)."""
 
