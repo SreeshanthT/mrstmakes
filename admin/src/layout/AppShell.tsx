@@ -61,7 +61,8 @@ export default function AppShell() {
   }
 
   const visible = (item: Item) =>
-    can(user, item.perm) && (!item.also || can(user, item.also)) && (!item.production || canUseProduction(user))
+    ((can(user, item.perm) && (!item.also || can(user, item.also))) || (!!item.or && can(user, item.or)))
+    && (!item.production || canUseProduction(user))
   const groups = GROUPS.map((g) => ({ ...g, items: g.items.filter(visible) })).filter((g) => g.items.length > 0)
   const place = placeOf(location.pathname)
 

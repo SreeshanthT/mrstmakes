@@ -29,6 +29,7 @@ export const PRODUCTION_PERMS = [
   'catalog.change_product', 'catalog.change_productpart', 'catalog.view_filamentspool', 'catalog.view_lithophanesize',
   'catalog.view_printer',
   'catalog.view_product', 'honeycomb.add_framesize', 'honeycomb.change_framesize', 'honeycomb.view_framesize', 'honeycomb.change_honeycombunit', 'honeycomb.view_honeycombunit',
+  'honeycomb.view_honeycombdesign', 'honeycomb.add_honeycombdesign', 'honeycomb.change_honeycombdesign',
   'catalog.view_productpart', 'fulfilment.reject_lithophane',
   'fulfilment.view_lithophaneunit', 'inventory.view_partstocklot', 'inventory.view_stocklot',
   'production.add_printbatch', 'production.add_slicerprofile', 'production.change_slicerprofile',

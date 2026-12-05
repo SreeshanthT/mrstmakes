@@ -755,3 +755,35 @@ export interface HoneycombUnitDetail extends HoneycombUnit {
     sliced: { part: string; url: string | null }[]
   }
 }
+
+/** GET /honeycomb/designs/: a ready-made honeycomb design (#298). Links last 5 minutes; keys never appear. */
+export interface HoneycombDesign {
+  id: number
+  name: string
+  description: string
+  orient: 'portrait' | 'landscape'
+  settings: Record<string, number>
+  status: 'no_art' | 'preparing' | 'ready' | 'failed'
+  failure_reason: string
+  published: boolean
+  featured: boolean
+  /** 1, 2, ... first; 0 = no position */
+  sort: number
+  active: boolean
+  art_url: string | null
+  prepared_url: string | null
+  created_at: string
+  updated_at: string
+}
+
+/** GET /honeycomb/designs/{id}/prices/: the design at one frame. */
+export interface HoneycombDesignPrice {
+  frame: { id: number; name: string; shape: string; offered: boolean }
+  status: 'pricing' | 'priced' | 'failed'
+  suggested_price: string | null
+  price_override: string | null
+  /** what it sells at (own price, else the sliced one); null unless priced */
+  price: string | null
+  zip_url: string | null
+  failure_reason: string
+}
