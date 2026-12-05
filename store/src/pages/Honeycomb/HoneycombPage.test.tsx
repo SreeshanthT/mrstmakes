@@ -293,3 +293,72 @@ describe('honeycomb page', () => {
     expect(screen.getByRole('button', { name: 'Get the final price' })).toBeEnabled()
   })
 })
+
+// line art (#310): the options as the server sends them since #309, and a prepared photo with its ink
+const LINE_ENGINE: EngineNumbers = {
+  ...ENGINE,
+  defaults: { ...ENGINE.defaults, style: 'honeycomb', lines: 0.7, weight: 0.1, mesh: 4.5 },
+  limits: { ...ENGINE.limits, lines: [0, 1], weight: [0, 0.6], mesh: [3.5, 6] },
+  styles: ['honeycomb', 'line'], line_step: 0.25, line_grow: 0.4, line_min_area: 1, line_t: 1.6,
+}
+const LINE_OPTIONS: HoneycombOptions = {
+  ...OPTIONS, engine: LINE_ENGINE,
+  frames: [{ ...SMALL, line_from_price: '2299.00' }, { ...CIRCLE, line_from_price: null }],
+}
+function inked(): Prepared {
+  const p = prepared()
+  const I = new Uint8Array(p.w * p.h)
+  for (let y = 0; y < p.h; y++) for (let x = 0; x < p.w; x++) I[y * p.w + x] = Math.abs(x - 30) < 3 && p.A[y * p.w + x] ? 255 : 0
+  return { ...p, I }
+}
+
+describe('honeycomb line art', () => {
+  it('switches to line art: two colours, its own sliders, the strokes priced', async () => {
+    vi.mocked(loadPrepared).mockImplementation(async () => inked())
+    const get = polls([quote(), READY])
+    const { calls } = mockApi(routes(get, { 'GET /store/honeycomb/options/': { body: LINE_OPTIONS } }))
+    const user = await design()
+    const style = screen.getByRole('radiogroup', { name: 'Style' })
+    expect(within(style).getByRole('radio', { name: 'Honeycomb' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('slider', { name: 'Detail' })).toBeInTheDocument()
+    await user.click(within(style).getByRole('radio', { name: 'Line art' }))
+    expect(within(style).getByRole('radio', { name: 'Line art' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.queryByRole('slider', { name: 'Detail' })).not.toBeInTheDocument()
+    for (const name of ['Lines', 'Line weight', 'Mesh']) expect(screen.getByRole('slider', { name })).toBeInTheDocument()
+    expect(screen.getByText(/two colours: black lines on white/)).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: /Small .* from ₹2,299/ })).toBeInTheDocument()
+    await tick(ESTIMATE_DEBOUNCE_MS + 50)
+    const body = calls.filter((c) => c.path === '/store/honeycomb/estimate/').at(-1)!.body as Record<string, unknown>
+    expect(body).toMatchObject({ frame: 1, orient: 'portrait', style: 'line', mesh: 4.5 })
+    expect(body.black_mm2).toBeGreaterThan(0)
+    expect(body).not.toHaveProperty('lattice_mm2')
+    get.next([READY, quote({ status: 'pricing' })])
+    await user.click(screen.getByRole('button', { name: 'Get the final price' }))
+    await tick(50)
+    const price = calls.find((c) => c.path === `${Q}/price/`)!.body as Record<string, unknown>
+    expect(price).toMatchObject({ frame: 1, settings: { style: 'line', mesh: 4.5, lines: 0.7 } })
+    expect(price.black_mm2).toBeGreaterThan(0)
+  })
+
+  it('needs a photo with its ink: an older one asks to upload again', async () => {
+    vi.mocked(loadPrepared).mockImplementation(async () => prepared()) // grey and mask only
+    mockApi(routes(polls([quote(), READY]), { 'GET /store/honeycomb/options/': { body: LINE_OPTIONS } }))
+    await design()
+    expect(within(screen.getByRole('radiogroup', { name: 'Style' })).getByRole('radio', { name: 'Line art' }))
+      .toBeDisabled()
+    expect(screen.getByText('Upload your photo again to use line art.')).toBeInTheDocument()
+  })
+
+  it('a frame with no line-art price cannot be line art', async () => {
+    vi.mocked(loadPrepared).mockImplementation(async () => inked())
+    const { calls } = mockApi(routes(polls([quote(), READY]), { 'GET /store/honeycomb/options/': { body: LINE_OPTIONS } }))
+    const user = await design()
+    await user.click(within(screen.getByRole('radiogroup', { name: 'Style' })).getByRole('radio', { name: 'Line art' }))
+    await user.click(within(screen.getByRole('radiogroup', { name: 'Frame shape' })).getByRole('radio', { name: /Circle/ }))
+    expect(screen.getByText('Line art is not available in this frame yet.')).toBeInTheDocument()
+    expect(within(screen.getByRole('radiogroup', { name: 'Style' })).getByRole('radio', { name: 'Honeycomb' }))
+      .toHaveAttribute('aria-checked', 'true')
+    await tick(ESTIMATE_DEBOUNCE_MS + 50)
+    expect(calls.filter((c) => c.path === '/store/honeycomb/estimate/').at(-1)!.body).not.toHaveProperty('style')
+  })
+})

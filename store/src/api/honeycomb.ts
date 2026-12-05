@@ -15,6 +15,8 @@ export interface Frame {
   addon_price: string
   /** the price of a reference portrait at the default settings, or null while the shop cannot price */
   from_price: string | null
+  /** the same in line art (#309); null while line art cannot be made in this frame (no white filament) */
+  line_from_price?: string | null
   orientations: FrameOrientation[]
 }
 
@@ -49,9 +51,12 @@ export const honeycomb = {
     api.post<{ token: string; photo_upload_url: string; expires_at: string }>(`${base}/quotes/`, body),
   submit: (token: string) => api.post<{ token: string; status: HcStatus }>(`${base}/quotes/${token}/submit/`),
   get: (token: string, signal?: AbortSignal) => api.get<HcQuote>(`${base}/quotes/${token}/`, { signal }),
-  estimate: (body: { frame: number; orient: string; lattice_mm2: number; wall_mm: number }, signal?: AbortSignal) =>
+  /** honeycomb: the cell stats; line art (#309): the strokes' area and the mesh size */
+  estimate: (body: { frame: number; orient: string; lattice_mm2?: number; wall_mm?: number; style?: 'line';
+    mesh?: number; black_mm2?: number }, signal?: AbortSignal) =>
     api.post<{ price: string; eta_days: number; currency: string }>(`${base}/estimate/`, body, { signal }),
-  price: (token: string, body: { frame: number; settings: Settings; lattice_mm2: number; wall_mm: number }) =>
+  price: (token: string, body: { frame: number; settings: Settings; lattice_mm2?: number; wall_mm?: number;
+    black_mm2?: number }) =>
     api.post<HcQuote & { preview_upload_url: string }>(`${base}/quotes/${token}/price/`, body),
   accept: (token: string) => api.post<HcQuote>(`${base}/quotes/${token}/accept/`),
 }
