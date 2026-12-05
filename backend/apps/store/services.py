@@ -1298,7 +1298,7 @@ def store_designs() -> list:
     """The designs on sale, each with its price per size it is ready at (override, else suggested). No costs."""
     from apps.core import storage
 
-    designs = list(_published_designs().exclude(design_image_key="").order_by("name", "id"))
+    designs = list(_published_designs().exclude(design_image_key="").order_by("store_sort", "name", "id"))
     by_design = {}
     for row in _sellable_slices([d.pk for d in designs]):
         by_design.setdefault(row.product_id, []).append(row)

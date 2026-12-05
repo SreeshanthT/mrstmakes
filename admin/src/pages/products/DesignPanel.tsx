@@ -245,6 +245,23 @@ export function DesignPanel({ product, canChange, onChanged }: {
                 e.target.checked ? 'On sale in the store.' : 'Taken off the store.')} />
             On sale in the store
           </label>
+          <label className="checkbox">
+            <input type="checkbox" checked={!!product.store_featured}
+              disabled={!canChange || busy !== null || !product.store_published}
+              onChange={(e) => void run('featured', () => patch({ store_featured: e.target.checked }),
+                e.target.checked ? 'Shown on the store home page.' : 'Taken off the home page.')} />
+            Show on the store home page (Trending)
+          </label>
+          {!product.store_published && <p className="muted">Put it on sale first to show it on the home page.</p>}
+          <Field label="Position" hint="Lower comes first, in the store and on the home page.">
+            <input key={product.store_sort ?? 0} type="number" min={0} inputMode="numeric"
+              defaultValue={product.store_sort ?? 0} disabled={!canChange || busy !== null}
+              onBlur={(e) => {
+                const next = Number(e.target.value)
+                if (e.target.value === '' || next === (product.store_sort ?? 0)) return
+                void run('sort', () => patch({ store_sort: next }), 'Position saved.')
+              }} />
+          </Field>
         </>
       )}
     </section>

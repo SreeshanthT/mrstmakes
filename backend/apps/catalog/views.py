@@ -10,7 +10,7 @@ from apps.core.viewsets import NoDeleteViewSet
 from . import services
 from .models import DesignSlice, FilamentSpool, LithophaneSize, PartAlias, Printer, Product, ProductPart
 from .serializers import (
-    DesignPriceSerializer, DesignSliceSerializer, FilamentSpoolSerializer, LithophaneSizeSerializer,
+    DesignCreateSerializer, DesignPriceSerializer, DesignRowSerializer, DesignSliceSerializer, FilamentSpoolSerializer, LithophaneSizeSerializer,
     PartAliasSerializer, PrinterSerializer, ProductPartSerializer, ProductSerializer,
 )
 
@@ -25,7 +25,8 @@ class ProductViewSet(NoDeleteViewSet):
     perms_by_action = {**crud_perms("catalog", "product"), "parts": PART_PERMS["view"], "add_part": PART_PERMS["add"],
                        "design_image": "catalog.change_product", "confirm_design_image": "catalog.change_product",
                        "slice_design": "catalog.change_product", "design_slices": "catalog.view_product",
-                       "set_design_price": "catalog.change_product"}
+                       "set_design_price": "catalog.change_product", "designs": "catalog.view_product",
+                       "create_design": "catalog.add_product"}
 
     def perform_create(self, serializer):
         product = serializer.save()
@@ -38,6 +39,23 @@ class ProductViewSet(NoDeleteViewSet):
         services.audit_product_change(actor=self.request.user, product=product, before=before)
         if not product.is_design:
             services.drop_design_image(actor=self.request.user, product=product)
+
+    @action(detail=False, methods=["get"])
+    def designs(self, request):
+        """The ready-made designs for the admin list: store position, sizes ready and the lowest price."""
+        rows = services.design_rows()
+        page = self.paginate_queryset(rows)
+        if page is not None:
+            return self.get_paginated_response(DesignRowSerializer(page, many=True).data)
+        return Response(DesignRowSerializer(rows, many=True).data)
+
+    @designs.mapping.post
+    def create_design(self, request):
+        """A new design by name: the unit-tracked lithophane product behind it is made with its own SKU."""
+        data = DesignCreateSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        product = services.create_design(actor=request.user, **data.validated_data)
+        return Response(ProductSerializer(product).data, status=201)
 
     @action(detail=True, methods=["get"])
     def parts(self, request, pk=None):

@@ -267,6 +267,17 @@ export interface Product {
   store_description?: string
   /** a short-lived link to the artwork; null without one */
   design_image_url?: string | null
+  /** on the store home page's "Trending" row (only while on sale), and the position there (low first) */
+  store_featured?: boolean
+  store_sort?: number
+}
+
+/** GET /products/designs/: a design for the Ready-made designs list. */
+export interface DesignRow extends Product {
+  /** sizes it is ready to sell at */
+  ready_sizes: number
+  /** its lowest price at those sizes; null when none */
+  from_price: string | null
 }
 
 /** GET /products/{id}/design-slices/: a design at one size. Grams and minutes only with core.view_costs. */

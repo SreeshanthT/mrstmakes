@@ -72,8 +72,10 @@ Every table also has `id`, `created_at` and `updated_at` (see conventions). Only
 | design_image_pending_key | text | New artwork asked for but not confirmed yet (`/design-image/confirm/` swaps it in once the file is there) |
 | store_published | boolean, default false | Shown in the store's designs tab; needs artwork |
 | store_description | text (up to 1000) | The line the store shows under the design |
+| store_featured | boolean, default false | Shown in the store home page's "Trending" row; only while on sale |
+| store_sort | integer ≥ 0, default 0 | Position in the store and on the home page (low first, then name) |
 
-Check constraints: `is_design` only on a `lithophane` product with `unit` tracking; `store_published` only on a design. Publishing also needs artwork and at least one `ready` design slice of an active size (checked by the API).
+Check constraints: `is_design` only on a `lithophane` product with `unit` tracking; `store_published` only on a design; `store_featured` only while `store_published`. A design created from the admin's Ready-made designs page gets the next free SKU `DSN-0001`, `DSN-0002`, …. Publishing also needs artwork and at least one `ready` design slice of an active size (checked by the API).
 
 **design_slice** (P2.6): a ready-made design sliced at one lithophane size
 

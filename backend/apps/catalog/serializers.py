@@ -40,6 +40,12 @@ class ProductSerializer(serializers.ModelSerializer):
         if publishing and not (self.instance and self.instance.design_image_key):
             raise DomainError("publish_needs_image", "Upload the design's artwork before showing it in the store.",
                               {"store_published": ["Upload the artwork first."]}, status_code=400)
+        # the home page shows only designs on sale; taking one off sale takes it off the home page too
+        if attrs.get("store_featured") and not publishing:
+            raise DomainError("feature_needs_publish", "Put the design on sale before showing it on the home page.",
+                              {"store_featured": ["Put it on sale first."]}, status_code=400)
+        if not publishing and (self.instance is not None and self.instance.store_featured):
+            attrs["store_featured"] = False
         becoming_published = attrs.get("store_published") and not (self.instance and self.instance.store_published)
         # checked when it goes on sale: a published design being sliced again stays editable meanwhile
         if becoming_published and not self.instance.design_slices.filter(status="ready", size__active=True).exists():
@@ -169,6 +175,17 @@ class LithophaneSizeSerializer(serializers.ModelSerializer):
                   "process_profile", "filament_profile", "last_test", "created_at", "updated_at"]
         read_only_fields = ["orientation", "created_at", "updated_at"]
         validators = []  # the name check (any case) and the rules are in services.create_size / update_size
+
+
+class DesignRowSerializer(ProductSerializer):
+    """GET /products/designs/: a design with how many sizes are ready to sell and its lowest price."""
+    ready_sizes = serializers.IntegerField(read_only=True)
+    from_price = serializers.DecimalField(max_digits=12, decimal_places=2, read_only=True, allow_null=True)
+
+
+class DesignCreateSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=160)
+    store_description = serializers.CharField(max_length=1000, required=False, allow_blank=True, default="")
 
 
 class DesignSliceSerializer(serializers.Serializer):
