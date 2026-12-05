@@ -166,7 +166,8 @@ After payment, `sales.confirm_order` sends an item in the `honeycomb` category t
 | slice_profiles | jsonb | The slicer profile versions of the exact slice |
 | failure_reason | text | For staff and logs only; the customer sees a generic message |
 | prepare_started_at, price_started_at, expires_at | timestamptz | `price_started_at` marks the current price request (a step that finishes after a newer one, or after expiry, drops its files); `expires_at` = created + `HONEYCOMB_QUOTE_KEEP_HOURS` (env, default 48) |
-| is_test | bool | A staff test slice of a frame (reference portrait); never served on customer endpoints |
+| is_test | bool | A staff test slice of a frame (reference portrait), or a design's pricing quote; never served on customer endpoints |
+| design_id | FK `honeycomb_design`, nullable | (#298) Set on a ready-made design's pricing quote at one frame: it never expires (100 years), the purge and a frame's last test slice skip it, and it is replaced (row and folder) when the design is priced again |
 
 **Preparing:** the task `apps.honeycomb.tasks.prepare_photo` runs on the `honeycomb` queue. It refuses a file that is not an image or is over 40 MP, runs `engine.prepare` (rembg, `u2net_human_seg`) and stores `checked/prepared.png`. A passing error is retried once. A quote still `preparing` 20 minutes after the worker began, or never begun after 6 hours, is `failed` on the next read, with an Owner alert.
 
@@ -177,6 +178,21 @@ After payment, `sales.confirm_order` sends an item in the `honeycomb` category t
 `price_accepted_at` is set at once when the final price is at most 10 % above the estimate. A failure, or no price 2 hours after the request, puts the quote back to `ready` (`failure_reason` starts with `[price]`), with an Owner alert. The customer can then try again with the same photo.
 
 **Purge:** `purge_honeycomb_quotes` runs nightly at 04:20 IST (also a management command). A quote never ordered loses every file made from the photo once it has expired, and is set `expired`. The whole folder `store/honeycomb/<token>/` is deleted (`storage.delete_folder`), so files a worker wrote before it died, without saving their keys, go too. Ordered quotes are left alone, because their files belong to the unit. A storage failure keeps the keys, is alerted, and is retried the next night.
+
+**honeycomb_design** (P2.12, `honeycomb` app; #298): a ready-made honeycomb artwork the shop sells. Made inactive, never deleted.
+
+| Column | Type | Notes |
+|---|---|---|
+| name, description | text (120, 1000) | Shown in the store |
+| art_key, art_pending_key, prepared_key | text | Storage keys under `catalog/honeycomb-designs/<id>/`; never returned, links only. The art is uploaded in two steps (pending, then confirmed) |
+| status | text | `no_art` → `preparing` (cut out on the honeycomb worker, `prepare_design`) → `ready`, or `failed` (with `failure_reason`; also when stuck preparing, as for quotes) |
+| prepare_started_at, prepare_request | timestamptz, int | The request number moves on with new art, so an older run drops its result |
+| orient, settings | text, jsonb | `portrait` or `landscape`, and the engine settings (cleaned; no frame or orientation) |
+| published, featured, sort, active | bool, bool, int, bool | On sale; on the store home page; position (1, 2, … first, 0 = none); active. Checks: `published` only when `ready`, `featured` only when `published` |
+
+**honeycomb_design_price** (#298): a design at one frame. `design_id`, `frame_id`, `quote_id` (the staff pricing `honeycomb_quote`, built and sliced like a customer piece), `price_override` (> 0, the Owner's price), `failure_reason` (pricing could not start, e.g. no pricing printer). Unique (design, frame). Its state and price are the quote's: `pricing`, `priced` (the price sold at is the override, else the quote's `final_price`) or `failed`. A design is on sale at a frame when it is published, active and `ready`, the frame is active, printable and offers its orientation, and the frame is priced.
+
+**Rules:** new art, a new orientation or new settings take the design off sale and price it again at every frame that offers its orientation. On sale needs at least one priced frame (400 `design_not_ready`). A customer's design quote (`POST /store/honeycomb/quotes/` with `design`) is a `honeycomb_quote` made `priced` and accepted at once, with copies of the art (as its photo), the prepared image, the parts zip, the sliced files and the print preview (as its client preview) under its own folder. Checkout, units and retention then treat it as a photo quote.
 
 **lithophane_size** (P2.2): the flat lithophane sizes the store offers. They are data, so a new size needs no code; made inactive, never deleted.
 

@@ -36,6 +36,16 @@ Quotes never ordered lose their files and are set `expired` after `HONEYCOMB_QUO
 
 A unit's photo and every file made from it are deleted by the lithophane photo rule: once the order's return window after delivery has passed, or at once for a cancelled order (`purge_honeycomb_photos`, nightly 04:25 IST). docs/05 "honeycomb_unit" has the details.
 
+## Ready-made designs (#298)
+
+The shop's own artworks, sold in any frame with no upload. In the admin panel (Store → Ready-made designs → Honeycomb) the Owner or Production Manager:
+
+1. creates a design (name, description, portrait or landscape);
+2. uploads the artwork. It is prepared on the honeycomb worker like a customer photo, then priced at every active frame that offers its orientation. Each frame is a staff pricing quote through the same build and slice chain, so a design's price is a customer piece's price;
+3. checks the prices per frame (and the parts zip), sets an own price where wanted, and puts it on sale, optionally on the store home page.
+
+The customer picks the design and a frame and orders. The quote is priced and accepted at once, and from checkout on it is a normal honeycomb piece (unit, print files, retention). New art, a new orientation or new settings take a design off sale until it is priced again; after a frame, profile or pricing change, use Re-price. Details: docs/05 "honeycomb_design", docs/06 "/honeycomb/designs/".
+
 ## Import from the old app (#252)
 
 `python manage.py import_honeycomb <old DATA_DIR> [--dry-run]` brings the old app's frames, orders and files over once (`apps/honeycomb/importer.py`).

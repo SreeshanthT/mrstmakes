@@ -109,6 +109,9 @@ class HoneycombQuote(TimeStamped):
     prepare_started_at = models.DateTimeField(null=True, blank=True)  # the worker began (not just queued)
     price_started_at = models.DateTimeField(null=True, blank=True)  # a final price was asked for (#247)
     is_test = models.BooleanField(default=False)  # a staff test slice of a frame: never served to customers
+    # a staff pricing quote of a ready-made design at one frame (is_test too): never served, purged or expired
+    design = models.ForeignKey("HoneycombDesign", null=True, blank=True, on_delete=models.SET_NULL,
+                               related_name="pricing_quotes")
     expires_at = models.DateTimeField()
 
     class Meta:
@@ -125,6 +128,75 @@ class HoneycombQuote(TimeStamped):
 
     def __str__(self):
         return f"Honeycomb quote {self.token} ({self.status})"
+
+
+class HoneycombDesign(TimeStamped):
+    """A ready-made honeycomb artwork the shop sells (docs/05 "honeycomb_design"; #298): the Owner uploads the art,
+    it is prepared like a customer photo, then priced at every frame that offers its orientation. A customer picks
+    a frame and orders it with no upload. Made inactive, never deleted."""
+
+    class Status(models.TextChoices):
+        NO_ART = "no_art"
+        PREPARING = "preparing"
+        READY = "ready"
+        FAILED = "failed"
+
+    class Orient(models.TextChoices):
+        PORTRAIT = "portrait"
+        LANDSCAPE = "landscape"
+
+    name = models.CharField(max_length=120)
+    description = models.CharField(max_length=1000, blank=True)
+    # storage keys: never returned, links only
+    art_key = models.CharField(max_length=300, blank=True)
+    art_pending_key = models.CharField(max_length=300, blank=True)  # asked for, not confirmed yet
+    prepared_key = models.CharField(max_length=300, blank=True)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.NO_ART)
+    failure_reason = models.CharField(max_length=500, blank=True)
+    prepare_started_at = models.DateTimeField(null=True, blank=True)
+    prepare_request = models.PositiveIntegerField(default=0)  # a run of older art drops its result
+    orient = models.CharField(max_length=10, choices=Orient.choices, default=Orient.PORTRAIT)
+    settings = models.JSONField(default=dict, blank=True)  # engine settings (cleaned), the orientation apart
+    published = models.BooleanField(default=False)
+    featured = models.BooleanField(default=False)  # the store home page's "Trending" row
+    sort = models.PositiveIntegerField(default=0)  # 1, 2, ... first; 0 = no position, after them
+    active = models.BooleanField(default=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=models.Q(status__in=["no_art", "preparing", "ready", "failed"]),
+                                   name="hc_design_status_valid"),
+            models.CheckConstraint(condition=models.Q(orient__in=["portrait", "landscape"]),
+                                   name="hc_design_orient_valid"),
+            models.CheckConstraint(condition=models.Q(published=False) | models.Q(status="ready"),
+                                   name="hc_design_published_is_ready"),
+            models.CheckConstraint(condition=models.Q(featured=False) | models.Q(published=True),
+                                   name="hc_design_featured_is_published"),
+        ]
+
+    def __str__(self):
+        return self.name
+
+
+class HoneycombDesignPrice(TimeStamped):
+    """A design at one frame: the staff pricing quote that built and sliced it, and the Owner's own price. Its
+    state and price are the quote's (docs/05 "honeycomb_design_price")."""
+
+    design = models.ForeignKey(HoneycombDesign, on_delete=models.CASCADE, related_name="prices")
+    frame = models.ForeignKey(FrameSize, on_delete=models.PROTECT, related_name="design_prices")
+    quote = models.ForeignKey(HoneycombQuote, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    price_override = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    failure_reason = models.CharField(max_length=500, blank=True)  # pricing could not start (staff only)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["design", "frame"], name="hc_design_price_one_per_frame"),
+            models.CheckConstraint(condition=models.Q(price_override__gt=0) | models.Q(price_override__isnull=True),
+                                   name="hc_design_price_override_positive"),
+        ]
+
+    def __str__(self):
+        return f"{self.design} in {self.frame}"
 
 
 class HoneycombUnit(TimeStamped):

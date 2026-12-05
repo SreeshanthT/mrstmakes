@@ -27,6 +27,7 @@ DEFAULT_ROLES = {
         "production.view_slicerprofile", "production.add_slicerprofile", "production.change_slicerprofile",
         "honeycomb.view_framesize", "honeycomb.add_framesize", "honeycomb.change_framesize",
         "honeycomb.view_honeycombunit", "honeycomb.change_honeycombunit",
+        "honeycomb.view_honeycombdesign", "honeycomb.add_honeycombdesign", "honeycomb.change_honeycombdesign",
     ),
     PACKING: (
         "catalog.view_product", "sales.view_salesorder", "sales.ship_salesorder",
