@@ -90,7 +90,9 @@ export default function HomePage() {
                 <Link href={designHref(d)} className="product-link">
                   <span className="product-media">
                     <img src={d.image_url} alt="" loading="lazy" />
-                    <span className="chip">{d.kind === 'honeycomb' ? 'Honeycomb' : 'Lithophane'}</span>
+                    <span className="chip">
+                      {d.kind === 'lithophane' ? 'Lithophane' : d.style === 'line' ? 'Line art' : 'Honeycomb'}
+                    </span>
                   </span>
                   <span className="product-body">
                     <span className="product-name">{d.name}</span>

@@ -224,6 +224,21 @@ class DesignRuleTests(DesignFixture):
         self.assertEqual(small["status"], "priced")
         self.assertIn("Could not price again", small["failure_reason"])
 
+    def test_line_art_style_prices_again_and_shows_in_the_store(self):
+        design = self.on_sale()
+        HoneycombDesignPrice.objects.filter(design=design).update(price_override=Decimal("1999"))
+        with mock.patch(SLICER, return_value=answer()), self.captureOnCommitCallbacks(execute=True):
+            res = self.client.patch(f"{DESIGNS}{design.pk}/", {"settings": {"style": "line", "mesh": 5}},
+                                    format="json")
+        self.assertEqual((res.status_code, res.data["published"], res.data["settings"]["style"]), (200, False, "line"))
+        self.assertFalse(HoneycombDesignPrice.objects.filter(design=design, price_override__isnull=False).exists())
+        quote = HoneycombDesignPrice.objects.get(design=design, frame=self.small).quote
+        self.assertEqual((quote.settings["style"], quote.settings["mesh"]), ("line", 5.0))
+        self.client.patch(f"{DESIGNS}{design.pk}/", {"published": True}, format="json")
+        self.client.force_authenticate(None)
+        data = self.client.get(f"{STORE}designs/?kind=honeycomb").data
+        self.assertEqual(data[0]["style"], "line")
+
     def test_new_art_takes_it_off_sale_until_priced_again(self):
         design = self.on_sale()
         design = self.upload_art(design)

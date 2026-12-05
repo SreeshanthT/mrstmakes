@@ -111,10 +111,14 @@ describe('ready-made honeycomb designs', () => {
   }, 20000)
 
   it('shows each frame with its price or why it failed, and saves an own price', async () => {
-    const { calls } = mockApi(routes(LOTUS, [SMALL, LARGE], {
-      'PATCH /honeycomb/designs/4/prices/': (c: Call) => ({
-        body: [{ ...SMALL, price_override: (c.body as { price_override: string }).price_override, price: '1499.00' }, LARGE],
-      }),
+    // the server keeps the own price: the page reads the prices again after saving (#304)
+    let prices = [SMALL, LARGE]
+    const { calls } = mockApi(routes(LOTUS, [], {
+      'GET /honeycomb/designs/4/prices/': () => ({ body: prices }),
+      'PATCH /honeycomb/designs/4/prices/': (c: Call) => {
+        prices = [{ ...SMALL, price_override: (c.body as { price_override: string }).price_override, price: '1499.00' }, LARGE]
+        return { body: prices }
+      },
     }))
     const { user } = renderApp('/designs/honeycomb/4', { token: 't' })
     const table = await screen.findByRole('table', { name: 'Design prices' })
@@ -208,6 +212,53 @@ describe('ready-made honeycomb designs', () => {
     await waitFor(() => expect(reads).toBeGreaterThanOrEqual(3), { timeout: 12000 })
     await waitFor(() => expect(screen.queryByText(/Could not refresh/)).not.toBeInTheDocument())
   }, 20000)
+
+  it('sets a design to line art with its settings, asking first when it is on sale', async () => {
+    let design: HoneycombDesign = { ...LOTUS, published: true, settings: { detail: 4 } }
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const { calls } = mockApi(routes(LOTUS, [SMALL], {
+      'GET /honeycomb/designs/4/': () => ({ body: design }),
+      'PATCH /honeycomb/designs/4/': (c: Call) => {
+        design = { ...design, ...(c.body as object), published: false }
+        return { body: design }
+      },
+    }))
+    try {
+      const { user } = renderApp('/designs/honeycomb/4', { token: 't' })
+      await user.selectOptions(await screen.findByLabelText('Style'), 'line')
+      await user.clear(screen.getByLabelText('Mesh (mm)'))
+      await user.type(screen.getByLabelText('Mesh (mm)'), '5')
+      await user.click(screen.getByRole('button', { name: 'Save details' }))
+      await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true))
+      expect(confirm).toHaveBeenCalledWith(expect.stringContaining('style'))
+      expect(calls.find((c) => c.method === 'PATCH')!.body).toMatchObject({
+        settings: { detail: 4, style: 'line', lines: 0.7, weight: 0.1, mesh: 5 },
+      })
+    } finally {
+      confirm.mockRestore()
+    }
+  })
+
+  it('refuses an empty or out-of-range line setting, and a name-only save sends no settings', async () => {
+    const line: HoneycombDesign = { ...LOTUS, settings: { style: 'line', lines: 0.7, weight: 0.1, mesh: 4.5 } }
+    const { calls } = mockApi(routes(line, [SMALL], {
+      'PATCH /honeycomb/designs/4/': (c: Call) => ({ body: { ...line, ...(c.body as object) } }),
+    }))
+    const { user } = renderApp('/designs/honeycomb/4', { token: 't' })
+    const mesh = await screen.findByLabelText('Mesh (mm)')
+    await user.clear(mesh)
+    expect(screen.getByRole('button', { name: 'Save details' })).toBeDisabled()
+    await user.type(mesh, '10')
+    expect(screen.getByText('From 3.5 to 6.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Save details' })).toBeDisabled()
+    await user.clear(mesh)
+    await user.type(mesh, '4.5')
+    await user.clear(screen.getByLabelText('Name'))
+    await user.type(screen.getByLabelText('Name'), 'Lotus bloom')
+    await user.click(screen.getByRole('button', { name: 'Save details' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true))
+    expect(calls.find((c) => c.method === 'PATCH')!.body).not.toHaveProperty('settings')
+  })
 
   it('keeps an inactive design off sale', async () => {
     mockApi(routes({ ...LOTUS, active: false }, [SMALL]))

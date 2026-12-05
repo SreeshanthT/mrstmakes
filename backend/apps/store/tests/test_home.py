@@ -127,6 +127,7 @@ class HomeTests(Fixture):
         self.assertEqual(moon["from_price"], "349.00")
         self.assertTrue(moon["image_url"])
         self.assertEqual(data["featured"][0]["from_price"], "1899.00")
+        self.assertEqual(data["featured"][0]["style"], "honeycomb")
         self.assertNotIn("key", str(data))
         self.assertNotIn("sort", data["featured"][0])
 

@@ -1801,6 +1801,7 @@ def store_designs(featured_only=False) -> list[dict]:
         if not frames:
             continue
         out.append({"id": design.pk, "kind": "honeycomb", "name": design.name, "description": design.description,
+                    "style": (design.settings or {}).get("style", "honeycomb"),
                     "image_url": storage.download_url(design.art_key, DESIGN_LINK_SECONDS), "orient": design.orient,
                     "frames": [{"frame": {"id": row.frame_id, "name": row.frame.name, "shape": row.frame.shape,
                                           "addon_name": row.frame.addon_name}, "price": _money(price)}

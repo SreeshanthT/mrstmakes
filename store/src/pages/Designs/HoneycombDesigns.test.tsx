@@ -37,6 +37,17 @@ describe('honeycomb designs', () => {
     expect(within(tabs).getByRole('link', { name: 'Honeycomb portrait' })).toHaveAttribute('aria-current', 'page')
   })
 
+  it('says when a design is line art, on its card and its page', async () => {
+    window.history.pushState(null, '', '/designs/honeycomb')
+    mockApi({ [LIST]: { body: [{ ...LOTUS, style: 'line' }] } })
+    const user = userEvent.setup()
+    render(<App />)
+    const card = await screen.findByRole('link', { name: /Lotus/ })
+    expect(card).toHaveTextContent('Line art · two colours')
+    await user.click(card)
+    expect(await screen.findByText('Line art · two colours', { selector: '.eyebrow' })).toBeInTheDocument()
+  })
+
   it('opens a design, picks a frame and orders it straight into checkout, no upload', async () => {
     window.history.pushState(null, '', '/designs/honeycomb')
     const { calls } = mockApi({

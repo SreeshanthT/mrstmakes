@@ -57,28 +57,61 @@ function OwnPrice({ row, designId, canChange, onSaved }: {
   )
 }
 
-/** Name, description and orientation, saved together. A new orientation prices the design again. */
+/** A design's style and line settings as the form edits them (strings while typed). */
+function lineValues(design: HoneycombDesign) {
+  const st = design.settings ?? {}
+  return {
+    style: (st.style === 'line' ? 'line' : 'honeycomb') as 'honeycomb' | 'line',
+    lines: String(st.lines ?? 0.7),
+    weight: String(st.weight ?? 0.1),
+    mesh: String(st.mesh ?? 4.5),
+  }
+}
+
+/** The line settings' ranges (engine.LIMITS): a value outside, or none, is refused here, not clamped there. */
+const LINE_LIMITS = { lines: [0, 1], weight: [0, 0.6], mesh: [3.5, 6] } as const
+
+/** Name, description, orientation, style and line settings, saved together. A new orientation, style or line
+ * setting prices the design again. */
 function DetailsForm({ design, hasOwnPrices, onSaved }: {
   design: HoneycombDesign
   hasOwnPrices: boolean
   onSaved: (d: HoneycombDesign) => void
 }) {
-  const [values, setValues] = useState({ name: design.name, description: design.description, orient: design.orient })
+  const saved = lineValues(design)
+  const [values, setValues] = useState({ name: design.name, description: design.description, orient: design.orient,
+    ...saved })
   const [error, setError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
-  const changed = values.name.trim() !== design.name || values.description.trim() !== design.description
-    || values.orient !== design.orient
+  // the picture itself: orientation, style and the line settings price the design again
+  const pictureChanged = values.orient !== design.orient || values.style !== saved.style
+    || (values.style === 'line' && (['lines', 'weight', 'mesh'] as const).some((k) => Number(values[k]) !== Number(saved[k])))
+  const changed = values.name.trim() !== design.name || values.description.trim() !== design.description || pictureChanged
+  const lineErrors: Partial<Record<keyof typeof LINE_LIMITS, string>> = {}
+  if (values.style === 'line') {
+    for (const [k, [low, high]] of Object.entries(LINE_LIMITS) as [keyof typeof LINE_LIMITS, readonly [number, number]][]) {
+      const v = Number(values[k])
+      if (values[k].trim() === '' || !Number.isFinite(v) || v < low || v > high) lineErrors[k] = `From ${low} to ${high}.`
+    }
+  }
+  const lineOk = Object.keys(lineErrors).length === 0
 
   async function submit(event: FormEvent) {
     event.preventDefault()
-    if (values.orient !== design.orient && (design.published || hasOwnPrices)
-      && !window.confirm('A new orientation prices the design again in every frame: it goes off sale until then, '
-        + 'and your own prices are cleared. Go on?')) return
+    if (pictureChanged && (design.published || hasOwnPrices)
+      && !window.confirm('A new orientation, style or line setting prices the design again in every frame: it goes '
+        + 'off sale until then, and your own prices are cleared. Go on?')) return
     setBusy(true)
     setError(null)
+    const body: Record<string, unknown> = { name: values.name.trim(), description: values.description.trim(),
+      orient: values.orient }
+    if (pictureChanged && (values.style !== saved.style || values.style === 'line')) {
+      body.settings = { ...design.settings, style: values.style,
+        ...(values.style === 'line'
+          ? { lines: Number(values.lines), weight: Number(values.weight), mesh: Number(values.mesh) } : {}) }
+    }
     try {
-      onSaved(await api.patch<HoneycombDesign>(`/honeycomb/designs/${design.id}/`,
-        { name: values.name.trim(), description: values.description.trim(), orient: values.orient }))
+      onSaved(await api.patch<HoneycombDesign>(`/honeycomb/designs/${design.id}/`, body))
     } catch (err) {
       setError(err)
     } finally {
@@ -89,7 +122,7 @@ function DetailsForm({ design, hasOwnPrices, onSaved }: {
   return (
     <form className="panel" aria-label="Details" onSubmit={(e) => void submit(e)} noValidate>
       <h2>Details</h2>
-      <ErrorBanner message={formErrorMessage(error, ['name', 'description', 'orient'])} />
+      <ErrorBanner message={formErrorMessage(error, ['name', 'description', 'orient', 'settings'])} />
       <div className="form-grid">
         <Field label="Name" errors={fieldErrors(error, 'name')}>
           <input value={values.name} maxLength={120} onChange={(e) => setValues({ ...values, name: e.target.value })} />
@@ -105,9 +138,35 @@ function DetailsForm({ design, hasOwnPrices, onSaved }: {
             <option value="landscape">Landscape</option>
           </select>
         </Field>
+        <Field label="Style" errors={fieldErrors(error, 'settings')}
+          hint="Line art: black lines on a white honeycomb, printed in two colours on the AMS.">
+          <select value={values.style}
+            onChange={(e) => setValues({ ...values, style: e.target.value as 'honeycomb' | 'line' })}>
+            <option value="honeycomb">Honeycomb</option>
+            <option value="line">Line art</option>
+          </select>
+        </Field>
+        {values.style === 'line' && (
+          <>
+            <Field label="Lines" hint="0 to 1: more draws more lines." errors={lineErrors.lines ? [lineErrors.lines] : []}>
+              <input type="number" min={0} max={1} step={0.05} inputMode="decimal" value={values.lines}
+                onChange={(e) => setValues({ ...values, lines: e.target.value })} />
+            </Field>
+            <Field label="Line weight (mm)" hint="0 to 0.6: added to every stroke."
+              errors={lineErrors.weight ? [lineErrors.weight] : []}>
+              <input type="number" min={0} max={0.6} step={0.05} inputMode="decimal" value={values.weight}
+                onChange={(e) => setValues({ ...values, weight: e.target.value })} />
+            </Field>
+            <Field label="Mesh (mm)" hint="3.5 to 6: the white honeycomb's cell size."
+              errors={lineErrors.mesh ? [lineErrors.mesh] : []}>
+              <input type="number" min={3.5} max={6} step={0.25} inputMode="decimal" value={values.mesh}
+                onChange={(e) => setValues({ ...values, mesh: e.target.value })} />
+            </Field>
+          </>
+        )}
       </div>
       <div className="form-actions">
-        <Button type="submit" busy={busy} disabled={!changed || !values.name.trim()}>Save details</Button>
+        <Button type="submit" busy={busy} disabled={!changed || !values.name.trim() || !lineOk}>Save details</Button>
       </div>
     </form>
   )
@@ -242,7 +301,8 @@ export default function HoneycombDesignPage() {
       )}
 
       {canChange && (
-        <DetailsForm key={`${design.id}|${design.name}|${design.description}|${design.orient}`} design={design}
+        <DetailsForm key={`${design.id}|${design.name}|${design.description}|${design.orient}|${JSON.stringify(design.settings)}`}
+          design={design}
           hasOwnPrices={hasOwnPrices} onSaved={(saved) => {
             setDesign(saved)
             reload() // a new orientation is priced again: follow it

@@ -57,7 +57,7 @@ function Detail({ design }: { design: HoneycombDesign }) {
       setStep('quoting')
       const made = await honeycombDesigns.quote(design.id, chosen.frame.id, turnstile)
       const frame = `${chosen.frame.name} ${SHAPE[chosen.frame.shape] ?? ''}`.trim()
-      save({ token: made.token, design: design.id, name: design.name, frame })
+      save({ token: made.token, design: design.id, name: design.name, frame, style: design.style })
       setQuote({ token: made.token, price: made.final_price ?? chosen.price, frame })
     } catch (err) {
       setProblem(err instanceof ApiError && err.status === 404
@@ -76,7 +76,7 @@ function Detail({ design }: { design: HoneycombDesign }) {
   return (
     <section aria-label={design.name}>
       <Link href="/designs/honeycomb" className="link-button">← All honeycomb designs</Link>
-      <p className="eyebrow">Honeycomb portrait</p>
+      <p className="eyebrow">{design.style === 'line' ? 'Line art · two colours' : 'Honeycomb portrait'}</p>
       <h1 ref={heading} tabIndex={-1}>{design.name}</h1>
       {design.description && <p className="lead">{design.description}</p>}
       <div className="create-grid">
@@ -144,7 +144,7 @@ function ResumeOrder({ saved, onGone }: { saved: SavedDesignQuote; onGone: () =>
   if (!quote?.final_price) return <p role="status">Opening your order…</p>
   return (
     <section aria-label={saved.name || 'Your order'}>
-      <p className="eyebrow">Honeycomb portrait</p>
+      <p className="eyebrow">{saved.style === 'line' ? 'Line art · two colours' : 'Honeycomb portrait'}</p>
       <h1>{saved.name || 'Your honeycomb order'}</h1>
       <div className="create-side">
         <p className="estimate-price"><span className="estimate-label">Price</span> {formatPrice(quote.final_price)}</p>
@@ -197,7 +197,10 @@ export default function HoneycombDesigns({ id }: { id: number | null }) {
       {designs.map((d) => (
         <li key={d.id} className="product-card">
           <Link href={`/designs/honeycomb/${d.id}`} className="product-link">
-            <span className="product-media"><img src={d.image_url} alt="" loading="lazy" /></span>
+            <span className="product-media">
+              <img src={d.image_url} alt="" loading="lazy" />
+              {d.style === 'line' && <span className="chip">Line art · two colours</span>}
+            </span>
             <span className="product-body">
               <span className="product-name">{d.name}</span>
               <span className="product-price">from {formatPrice(fromPrice(d))}</span>
