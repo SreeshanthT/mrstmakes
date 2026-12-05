@@ -22,7 +22,7 @@ Live copy: https://claude.ai/artifact/UJbCKpN27NQJTJkHHTA1be
 flowchart TB
   subgraph CP[Catalog and production]
     product; product_part; part_alias; printer; printer_assignment
-    print_batch; print_run; print_run_line; print_run_spool_usage; filament_spool
+    print_batch; print_run; print_run_line; print_run_spool_usage; filament_spool; component
   end
   subgraph INV[Inventory]
     stock_lot; stock_movement; stock_reservation
@@ -195,6 +195,18 @@ After payment, `sales.confirm_order` sends an item in the `honeycomb` category t
 **honeycomb_design_price** (#298): a design at one frame. `design_id`, `frame_id`, `quote_id` (the staff pricing `honeycomb_quote`, built and sliced like a customer piece), `price_override` (> 0, the Owner's price), `failure_reason` (pricing could not start, e.g. no pricing printer). Unique (design, frame). Its state and price are the quote's: `pricing`, `priced` (the price sold at is the override, else the quote's `final_price`) or `failed`. A design is on sale at a frame when it is published, active and `ready`, the frame is active, printable and offers its orientation, and the frame is priced.
 
 **Rules:** new art, a new orientation or new settings take the design off sale, clear the Owner's prices (they were set for other files) and price it again at every frame that offers its orientation; a frame not offered then loses its old pricing quote, so it never sells older files when offered again. Re-price also takes it off sale until the new prices are in; a frame whose new price cannot start keeps the old one and says why. On sale needs at least one priced frame (400 `design_not_ready`). The customer quote records the design (`honeycomb_quote.sold_design_id`); checkout refuses it with 409 `design_unavailable` once the design is no longer on sale in that frame. A customer's design quote (`POST /store/honeycomb/quotes/` with `design`) is a `honeycomb_quote` made `priced` and accepted at once, with copies of the art (as its photo), the prepared image, the parts zip, the sliced files and the print preview (as its client preview) under its own folder. Checkout, units and retention then treat it as a photo quote.
+
+**component** (P2.14): a bought part that goes into a finished piece, such as the LED strip, USB port and switch of a lithophane frame. Bills of materials on lithophane sizes and honeycomb frames pick from these, so a new cost reaches every price that uses it. Made inactive, never deleted.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| id | PK | |
+| name | varchar(120) | Unique in any case (`lower(name)`); spaces tidied |
+| unit | varchar(4) | `pc` (piece), `m` (metre) or `g` (gram): what `unit_cost` is per |
+| unit_cost | decimal(10,2) | 0 or more. Read only with `core.view_costs`; every change is audited with its old value |
+| notes | varchar(500) | Optional: supplier, rating |
+| active | bool | An inactive component cannot be added to a bill of materials |
+| created_at, updated_at | timestamptz | |
 
 **lithophane_size** (P2.2): the flat lithophane sizes the store offers. They are data, so a new size needs no code; made inactive, never deleted.
 
@@ -793,6 +805,7 @@ Example with parts: a run printing 4 Heads of 20 g and 8 Legs of 5 g costs 60.00
 | shipment | awb |
 | lithophane_unit | unit_code |
 | lithophane_size | lower(name) |
+| component | lower(name) |
 | lithophane_quote | token |
 | sync_event | (source, external_id) |
 | product_part | (product_id, lower(name)) |

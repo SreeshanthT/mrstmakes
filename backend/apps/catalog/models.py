@@ -321,3 +321,40 @@ class DesignSlice(TimeStamped):
 
     def __str__(self):
         return f"{self.product.sku} at {self.size.name}"
+
+
+class Component(TimeStamped):
+    """A bought part that goes into a finished piece, at its cost per unit (docs/05 "component"): an LED strip
+    per metre, a USB port or a switch per piece. Bills of materials pick them; made inactive, never deleted."""
+
+    class Unit(models.TextChoices):
+        PIECE = "pc"
+        METRE = "m"
+        GRAM = "g"
+
+    name = models.CharField(max_length=120)
+    unit = models.CharField(max_length=4, choices=Unit.choices, default=Unit.PIECE)
+    unit_cost = models.DecimalField(max_digits=10, decimal_places=2, validators=[MinValueValidator(0)])
+    notes = models.CharField(max_length=500, blank=True)
+    active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["name", "id"]
+        constraints = [
+            models.UniqueConstraint(Lower("name"), name="component_name_unique"),
+            models.CheckConstraint(condition=models.Q(unit__in=["pc", "m", "g"]), name="component_unit_valid"),
+            models.CheckConstraint(condition=models.Q(unit_cost__gte=0), name="component_cost_not_negative"),
+        ]
+
+    def __str__(self):
+        return f"{self.name} ({self.unit_cost}/{self.unit})"
+
+    def clean(self):
+        """Django admin: tidy the name as the services do, so "LED  strip" cannot sit beside "LED strip"."""
+        import unicodedata
+
+        super().clean()
+        self.name = " ".join(unicodedata.normalize("NFC", self.name or "").split())
+        self.notes = " ".join((self.notes or "").split())
+        if self.name and Component.objects.filter(name__iexact=self.name).exclude(pk=self.pk).exists():
+            raise ValidationError({"name": "A component with this name already exists (any case)."})

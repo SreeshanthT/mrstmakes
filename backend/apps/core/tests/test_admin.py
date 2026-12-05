@@ -14,7 +14,7 @@ from apps.sales import services as sales
 from apps.sales.models import Channel, Customer
 
 OUR_APPS = ("core", "catalog", "production", "inventory", "sales", "fulfilment", "store", "honeycomb")
-EDITABLE = {"catalog.product", "catalog.printer", "catalog.filamentspool", "catalog.lithophanesize", "sales.channel",
+EDITABLE = {"catalog.product", "catalog.printer", "catalog.filamentspool", "catalog.lithophanesize", "catalog.component", "sales.channel",
             "sales.customer"}
 
 
