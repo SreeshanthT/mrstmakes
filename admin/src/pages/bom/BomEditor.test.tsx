@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import type { Bom, BomLine, Component, FrameSize, LithophaneSize } from '../../api/types'
+import type { Bom, Component, ComponentBomLine, FrameSize, LithophaneSize, PrintedBomLine } from '../../api/types'
 import { apiError, mockApi, page, type Call } from '../../test/api'
 import { OWNER, PRODUCTION, renderApp } from '../../test/render'
 
@@ -12,7 +12,7 @@ const A5: LithophaneSize = {
 const LED: Component = { id: 11, name: 'LED strip', unit: 'm', unit_cost: '40.00', notes: '', active: true }
 const USB: Component = { id: 12, name: 'USB-C port', unit: 'pc', unit_cost: '12.00', notes: '', active: true }
 
-const line = (over: Partial<BomLine>): BomLine => ({
+const line = (over: Partial<ComponentBomLine>): ComponentBomLine => ({
   id: 1, kind: 'component', component: 11, component_name: 'LED strip', unit: 'm', component_active: true,
   qty: '0.600', sort_order: 1, unit_cost: '40.00', line_cost: '24.00', ...over,
 })
@@ -90,6 +90,118 @@ describe('bill of materials on a size', () => {
     await user.selectOptions(within(section).getByLabelText('Component'), '11')
     await user.click(within(section).getByRole('button', { name: 'Add to the list' }))
     expect(await within(section).findByText('A quantity above 0, with at most 3 decimal places.')).toBeInTheDocument()
+  })
+})
+
+const printed = (over: Partial<PrintedBomLine>): PrintedBomLine => ({
+  id: 5, kind: 'printed', name: 'Front frame', source: 'typed', grams: '50.00', minutes: 120, has_file: false,
+  sort_order: 2, filament_cost_per_kg: null, line_cost: '58.60', ...over,
+})
+
+describe('printed parts', () => {
+  const routes = (extra: Record<string, unknown>) => ({
+    'GET /me/': { body: OWNER },
+    'GET /lithophane-sizes/': { body: page([A5]) },
+    'GET /products/': { body: page([]) },
+    'GET /components/?active=true': { body: page([LED]) },
+    ...extra,
+  })
+
+  async function open(user: ReturnType<typeof renderApp>['user']) {
+    await user.click(await screen.findByRole('button', { name: 'Edit size 15 x 20 cm' }))
+    return screen.findByRole('region', { name: 'What goes with it' })
+  }
+
+  it('adds a typed part and shows the printed and total costs', async () => {
+    let bom: Bom = { lines: [line({})], components_cost: '24.00', printed_cost: '0.00', total_cost: '24.00', cost_problem: null }
+    const { calls } = mockApi(routes({
+      'GET /lithophane-sizes/1/bom/': () => ({ body: bom }),
+      'POST /lithophane-sizes/1/bom/': () => {
+        bom = { ...bom, lines: [...bom.lines, printed({ filament_cost_per_kg: '1200.00', line_cost: '73.60' })],
+          printed_cost: '73.60', total_cost: '97.60' }
+        return { status: 201, body: bom }
+      },
+      'PATCH /lithophane-sizes/1/bom/5/': () => {
+        bom = { ...bom, lines: [bom.lines[0], printed({ grams: '40.00', line_cost: '61.60' })], printed_cost: '61.60',
+          total_cost: '85.60' }
+        return { body: bom }
+      },
+    }))
+    const { user } = renderApp('/lithophane-sizes', { token: 't' })
+    const section = await open(user)
+    const form = within(section).getByRole('form', { name: 'Add a printed part' })
+    const add = within(form).getByRole('button', { name: 'Add printed part' })
+    expect(add).toBeDisabled()
+    await user.type(within(form).getByLabelText('Printed part'), ' Front frame ')
+    await user.type(within(form).getByLabelText('Grams'), '50')
+    await user.type(within(form).getByLabelText('Minutes'), '120')
+    await user.type(within(form).getByLabelText('Filament ₹ per kg'), '1200')
+    await user.click(add)
+    expect(await within(section).findByLabelText('Grams of Front frame')).toHaveValue('50.00')
+    expect(calls.find((c) => c.method === 'POST')!.body).toEqual({
+      kind: 'printed', name: 'Front frame', source: 'typed', grams: '50', minutes: '120', filament_cost_per_kg: '1200',
+    })
+    expect(within(section).getByRole('row', { name: /Printed parts cost/ })).toHaveTextContent('₹73.60')
+    expect(within(section).getByRole('row', { name: /^Total/ })).toHaveTextContent('₹97.60')
+    expect(within(form).getByLabelText('Printed part')).toHaveValue('')
+
+    const grams = within(section).getByLabelText('Grams of Front frame')
+    await user.clear(grams)
+    await user.type(grams, '40')
+    await user.click(within(section).getByRole('button', { name: 'Save numbers of Front frame' }))
+    await waitFor(() => expect(within(section).getByRole('row', { name: /^Total/ })).toHaveTextContent('₹85.60'))
+    expect(calls.find((c) => c.method === 'PATCH')!.body).toEqual({ grams: '40', minutes: '120' })
+  })
+
+  it('adds a part from a sliced file: add, link, PUT, confirm', async () => {
+    let bom: Bom = { lines: [], components_cost: '0.00', printed_cost: '0.00', total_cost: '0.00', cost_problem: null }
+    const waiting = printed({ source: 'file', grams: null, minutes: null, line_cost: null })
+    const { calls } = mockApi(routes({
+      'GET /lithophane-sizes/1/bom/': () => ({ body: bom }),
+      'POST /lithophane-sizes/1/bom/': () => {
+        bom = { ...bom, lines: [waiting] }
+        return { status: 201, body: bom }
+      },
+      'POST /lithophane-sizes/1/bom/5/file/': { body: { upload_url: '/media/catalog/bom/5/new.3mf?token=p' } },
+      'PUT /media/catalog/bom/5/new.3mf': { status: 200 },
+      'POST /lithophane-sizes/1/bom/5/file/confirm/': () => {
+        bom = { ...bom, lines: [printed({ source: 'file', has_file: true })], printed_cost: '58.60', total_cost: '58.60' }
+        return { body: bom }
+      },
+    }))
+    const { user } = renderApp('/lithophane-sizes', { token: 't' })
+    const section = await open(user)
+    const form = within(section).getByRole('form', { name: 'Add a printed part' })
+    await user.type(within(form).getByLabelText('Printed part'), 'Front frame')
+    await user.click(within(form).getByLabelText('Upload a sliced .3mf'))
+    expect(within(form).queryByLabelText('Grams')).not.toBeInTheDocument()
+    await user.upload(within(form).getByLabelText('Sliced file'), new File(['PK'], 'frame.3mf'))
+    await user.click(within(form).getByRole('button', { name: 'Add printed part' }))
+    expect(await within(section).findByText('from the sliced file')).toBeInTheDocument()
+    expect(within(section).getByLabelText('Grams of Front frame')).toHaveValue('50.00')
+    expect(within(section).getByText(/Replace file/)).toBeInTheDocument()
+    const order = calls.filter((c) => c.method !== 'GET').map((c) => `${c.method} ${c.path}`)
+    expect(order).toEqual(['POST /lithophane-sizes/1/bom/', 'POST /lithophane-sizes/1/bom/5/file/',
+      'PUT /media/catalog/bom/5/new.3mf', 'POST /lithophane-sizes/1/bom/5/file/confirm/'])
+    expect(calls.find((c) => c.method === 'POST' && c.path === '/lithophane-sizes/1/bom/')!.body).toEqual({ kind: 'printed', name: 'Front frame', source: 'file' })
+    expect(calls.find((c) => c.path === '/lithophane-sizes/1/bom/5/file/')!.body)
+      .toEqual({ content_type: 'application/octet-stream' })
+  })
+
+  it('shows a refused file and why a part cannot be costed', async () => {
+    mockApi(routes({
+      'GET /lithophane-sizes/1/bom/': { body: { lines: [printed({ line_cost: null })], components_cost: '0.00',
+        printed_cost: null, total_cost: null, cost_problem: 'Choose the printer that prices store quotes in Settings' } },
+      'POST /lithophane-sizes/1/bom/5/file/': { body: { upload_url: '/media/catalog/bom/5/new.3mf?token=p' } },
+      'PUT /media/catalog/bom/5/new.3mf': { status: 200 },
+      'POST /lithophane-sizes/1/bom/5/file/confirm/': apiError(400, 'no_estimate', 'This file has no slicer estimate.'),
+    }))
+    const { user } = renderApp('/lithophane-sizes', { token: 't' })
+    const section = await open(user)
+    expect(await within(section).findByRole('note')).toHaveTextContent('Choose the printer that prices store quotes')
+    expect(within(section).getByRole('row', { name: /Printed parts cost/ })).toHaveTextContent('—')
+    await user.upload(within(section).getByLabelText(/Upload .3mf for Front frame/), new File(['x'], 'frame.3mf'))
+    expect(await within(section).findByText('This file has no slicer estimate.')).toBeInTheDocument()
   })
 })
 

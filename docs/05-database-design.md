@@ -208,20 +208,25 @@ After payment, `sales.confirm_order` sends an item in the `honeycomb` category t
 | active | bool | An inactive component cannot be added to a bill of materials |
 | created_at, updated_at | timestamptz | |
 
-**bom_line** (P2.14): one line of a bill of materials: what a lithophane size or a honeycomb frame needs besides its own print (the LED strip, USB port and switch of a lithophane frame; a wall hook). The bought parts' total is `components_cost`; prices include it from #320. A line is configuration, so removing it deletes it (the audit log keeps it).
+**bom_line** (P2.14): one line of a bill of materials: what a lithophane size or a honeycomb frame needs besides its own print. Either a bought **component** × quantity (the LED strip, USB port and switch of a lithophane frame; a wall hook) or a **printed** part made here (the photo frame itself, a back cover), whose grams and minutes the admin types in or reads from its sliced Bambu `.3mf`. The totals are `components_cost` and `printed_cost`; prices include them from #320. A line is configuration, so removing it deletes it (and a printed part's file; the audit log keeps it).
 
 | Column | Type | Notes |
 | --- | --- | --- |
 | id | PK | |
 | lithophane_size_id | FK, nullable, cascade | Exactly one of this and `frame_size_id` is set (check) |
 | frame_size_id | FK, nullable, cascade | `honeycomb.frame_size` |
-| kind | varchar(12) | `component` (a bought part × quantity); printed parts come in #319 |
-| component_id | FK, nullable, protect | Required for `component` lines; active when added; once per size or frame (unique) |
-| qty | decimal(10,3) | Above 0, at most 3 decimal places (0.6 m of LED strip) |
+| kind | varchar(12) | `component` (a bought part × quantity) or `printed` (#319) |
+| component_id | FK, nullable, protect | Required for `component` lines, empty for printed parts; active when added; once per size or frame (unique) |
+| qty | decimal(10,3) | Above 0, at most 3 decimal places (0.6 m of LED strip); always 1 for a printed part |
+| name | varchar(80) | Printed parts only, required: e.g. `Front frame`; once per size or frame, ignoring case (unique) |
+| source | varchar(8) | Printed parts only: `typed` (grams and minutes typed in, both required) or `file` (read from the sliced `.3mf`; empty until a file is read) |
+| grams, minutes | decimal(10,2), int, nullable | Printed parts only, 0 or more. From a file: every plate's time and every filament's grams added up (`production.slice_totals.read_totals`) |
+| filament_cost_per_kg | decimal(10,2), nullable | Printed parts only; empty uses the `lithophane_cost_per_kg` setting. A cost: read only with `core.view_costs` |
+| sliced_3mf_key, pending_3mf_key | varchar(255) | The stored sliced file and the upload in progress (`catalog/bom/{line}/…`); never returned by the API. Typing numbers or removing the part deletes the file |
 | sort_order | int | The list order; a new line goes last |
 | created_at, updated_at | timestamptz | |
 
-Line cost = `component.unit_cost × qty`, rounded to paise; `components_cost` adds the lines. **Migration of the add-on** (`catalog/0018`): each size and frame with `addon_price > 0` got a component named after its `addon_name` (or "Add-on") at that price and a line × 1; an equal name at an equal price shares one component, the same name at another price gets the size's name added.
+Component line cost = `component.unit_cost × qty`, rounded to paise; `components_cost` adds them. **Printed part cost** = the print steps of "Price from an estimate" without the price tail (`sales.print_cost`): filament (grams × the line's cost per kg) + electricity by the tariff in force + printer wear for its minutes, on the store pricing printer (`store_pricing_printer`). Worked example: 50 g, 120 min, 900 / kg, a 100 W printer at 6.00 / h of wear, 8 / kWh: 45.00 + 1.60 + 12.00 = **58.60**. `printed_cost` adds the parts; a file part still waiting for its file counts 0. **Migration of the add-on** (`catalog/0018`): each size and frame with `addon_price > 0` got a component named after its `addon_name` (or "Add-on") at that price and a line × 1; an equal name at an equal price shares one component, the same name at another price gets the size's name added.
 
 **lithophane_size** (P2.2): the flat lithophane sizes the store offers. They are data, so a new size needs no code; made inactive, never deleted.
 

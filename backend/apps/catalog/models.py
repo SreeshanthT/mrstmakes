@@ -361,12 +361,18 @@ class Component(TimeStamped):
 
 
 class BomLine(TimeStamped):
-    """One line of a bill of materials (docs/05 "bom_line"; #318): what a lithophane size or a honeycomb frame
-    needs besides its own print, priced into every piece. Belongs to exactly one of them; it is configuration,
-    so a removed line is deleted (the audit log keeps it)."""
+    """One line of a bill of materials (docs/05 "bom_line"; #318, #319): what a lithophane size or a honeycomb frame
+    needs besides its own print, priced into every piece. A bought component x qty, or a printed part (such as
+    the photo frame) with the grams and minutes typed in or read from its sliced .3mf. Belongs to exactly one
+    size or frame; it is configuration, so a removed line is deleted (the audit log keeps it)."""
 
     class Kind(models.TextChoices):
         COMPONENT = "component"  # a bought part x qty
+        PRINTED = "printed"  # a part printed here, costed like a print
+
+    class Source(models.TextChoices):
+        TYPED = "typed", "Typed in"
+        FILE = "file", "Sliced .3mf"
 
     lithophane_size = models.ForeignKey(LithophaneSize, null=True, blank=True, on_delete=models.CASCADE,
                                         related_name="bom_lines")
@@ -375,7 +381,16 @@ class BomLine(TimeStamped):
     kind = models.CharField(max_length=12, choices=Kind.choices, default=Kind.COMPONENT)
     component = models.ForeignKey(Component, null=True, blank=True, on_delete=models.PROTECT,
                                   related_name="bom_lines")
-    qty = models.DecimalField(max_digits=10, decimal_places=3)
+    qty = models.DecimalField(max_digits=10, decimal_places=3, default=1)
+    # printed parts only
+    name = models.CharField(max_length=80, blank=True, default="")
+    source = models.CharField(max_length=8, choices=Source.choices, blank=True, default="")
+    grams = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    minutes = models.PositiveIntegerField(null=True, blank=True)
+    filament_cost_per_kg = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True,
+                                               help_text="Empty uses the lithophane_cost_per_kg setting.")
+    sliced_3mf_key = models.CharField(max_length=255, blank=True, default="")  # never returned by the API
+    pending_3mf_key = models.CharField(max_length=255, blank=True, default="")
     sort_order = models.PositiveIntegerField(default=0)
 
     class Meta:
@@ -385,15 +400,37 @@ class BomLine(TimeStamped):
                 condition=(models.Q(lithophane_size__isnull=False, frame_size__isnull=True)
                            | models.Q(lithophane_size__isnull=True, frame_size__isnull=False)),
                 name="bom_line_one_owner"),
-            models.CheckConstraint(condition=models.Q(kind__in=["component"]), name="bom_line_kind_valid"),
+            models.CheckConstraint(condition=models.Q(kind__in=["component", "printed"]), name="bom_line_kind_valid"),
             models.CheckConstraint(condition=~models.Q(kind="component") | models.Q(component__isnull=False),
                                    name="bom_line_component_needs_component"),
+            models.CheckConstraint(
+                condition=~models.Q(kind="component") | models.Q(
+                    name="", source="", grams__isnull=True, minutes__isnull=True, filament_cost_per_kg__isnull=True,
+                    sliced_3mf_key="", pending_3mf_key=""),
+                name="bom_line_component_has_no_print"),
+            models.CheckConstraint(
+                condition=~models.Q(kind="printed") | (models.Q(component__isnull=True, source__in=["typed", "file"],
+                                                                qty=1) & ~models.Q(name="")),
+                name="bom_line_printed_valid"),
+            models.CheckConstraint(
+                condition=~models.Q(source="typed") | models.Q(grams__isnull=False, minutes__isnull=False),
+                name="bom_line_typed_has_numbers"),
+            models.CheckConstraint(
+                condition=(models.Q(grams__isnull=True) | models.Q(grams__gte=0))
+                & (models.Q(filament_cost_per_kg__isnull=True) | models.Q(filament_cost_per_kg__gte=0)),
+                name="bom_line_print_numbers_not_negative"),
             models.CheckConstraint(condition=models.Q(qty__gt=0), name="bom_line_qty_positive"),
             models.UniqueConstraint("lithophane_size", "component", condition=models.Q(lithophane_size__isnull=False),
                                     name="bom_line_component_once_per_size"),
             models.UniqueConstraint("frame_size", "component", condition=models.Q(frame_size__isnull=False),
                                     name="bom_line_component_once_per_frame"),
+            models.UniqueConstraint(Lower("name"), "lithophane_size",
+                                    condition=models.Q(kind="printed", lithophane_size__isnull=False),
+                                    name="bom_line_printed_name_once_per_size"),
+            models.UniqueConstraint(Lower("name"), "frame_size",
+                                    condition=models.Q(kind="printed", frame_size__isnull=False),
+                                    name="bom_line_printed_name_once_per_frame"),
         ]
 
     def __str__(self):
-        return f"{self.component} x {self.qty}"
+        return self.name if self.kind == self.Kind.PRINTED else f"{self.component} x {self.qty}"

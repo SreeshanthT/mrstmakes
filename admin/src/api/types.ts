@@ -827,8 +827,8 @@ export interface ShowcaseItem {
   updated_at: string
 }
 
-/** One line of a bill of materials (GET {size}/bom/; #318). Costs only with core.view_costs. */
-export interface BomLine {
+/** A bought component x qty on a bill of materials (GET {size}/bom/; #318). Costs only with core.view_costs. */
+export interface ComponentBomLine {
   id: number
   kind: 'component'
   component: number
@@ -841,9 +841,31 @@ export interface BomLine {
   line_cost?: string
 }
 
-/** A size's or frame's bill of materials. */
+/** A printed part on a bill of materials (#319): grams and minutes typed in, or read from its sliced .3mf. */
+export interface PrintedBomLine {
+  id: number
+  kind: 'printed'
+  name: string
+  source: 'typed' | 'file'
+  /** null while a file part waits for its sliced file */
+  grams: string | null
+  minutes: number | null
+  has_file: boolean
+  sort_order: number
+  /** only with core.view_costs; null uses the lithophane filament cost setting */
+  filament_cost_per_kg?: string | null
+  /** only with core.view_costs; null while there are no numbers or it cannot be costed */
+  line_cost?: string | null
+}
+
+export type BomLine = ComponentBomLine | PrintedBomLine
+
+/** A size's or frame's bill of materials. The costs only with core.view_costs. */
 export interface Bom {
   lines: BomLine[]
-  /** only with core.view_costs */
   components_cost?: string
+  /** null when a printed part cannot be costed; `cost_problem` says why */
+  printed_cost?: string | null
+  total_cost?: string | null
+  cost_problem?: string | null
 }

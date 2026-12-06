@@ -1769,3 +1769,7 @@ input[type='search']:focus {
 .bom-qty input { width: 6em; }
 .bom-add { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: flex-end; }
 .bom-add .field { margin: 0; min-width: 10em; }
+.bom-file { cursor: pointer; }
+.bom-source { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.bom-source legend { font-weight: 600; margin-bottom: 4px; }
+.bom-source label { display: inline-flex; align-items: center; gap: 4px; }
