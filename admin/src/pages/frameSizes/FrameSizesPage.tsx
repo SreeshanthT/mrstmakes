@@ -23,6 +23,8 @@ interface FramesData {
   sizes: FrameSize[]
   /** unit-tracked honeycomb products (inactive ones too, so a size's current product can still be shown) */
   products: Product[]
+  /** batch-tracked accessories: the desk stands (#336) */
+  accessories: Product[]
   /** print profiles for the size's own process and filament choice; null without the right to see them */
   profiles: SlicerProfile[] | null
 }
@@ -50,6 +52,7 @@ export default function FrameSizesPage() {
     return {
       sizes: s,
       products: p.filter((x) => x.category === 'honeycomb' && x.tracking_level === 'unit'),
+      accessories: p.filter((x) => x.category === 'accessory' && x.tracking_level === 'batch'),
       profiles: pr,
     }
   })
@@ -138,8 +141,8 @@ export default function FrameSizesPage() {
         {!editing && mayAdd && <Button onClick={() => setEditing({ mode: 'add' })}>Add frame size</Button>}
       </PageHeader>
       <p className="muted">
-        The frames of each honeycomb product (Honeycomb on its desk stand, Black &amp; white, Line art), in the order
-        shown. Each piece is priced from its own slice; a size is never deleted: make it inactive.
+        The frames of each honeycomb product (Honeycomb, Black &amp; white, Line art), in the order shown. A frame's
+        desk stands are stocked products of their own, offered with any piece. Each piece is priced from its own slice; a size is never deleted: make it inactive.
       </p>
       <div className="filters">
         <Field label="Show">
@@ -174,6 +177,7 @@ export default function FrameSizesPage() {
           key={editing.mode === 'edit' ? editing.size.id : 'new'}
           size={editing.mode === 'edit' ? editing.size : undefined}
           products={data.products}
+          accessories={data.accessories}
           profiles={data.profiles ?? undefined}
           onSaved={saved}
           onBomChanged={reload}

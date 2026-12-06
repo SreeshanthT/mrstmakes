@@ -5,7 +5,7 @@ import { apiError, mockApi, page } from '../../test/api'
 import { OWNER, PRODUCTION, renderApp, SUPPORT } from '../../test/render'
 
 const MEDIUM: FrameSize = {
-  id: 2, name: 'Medium', style: 'honeycomb', stand_grams: '30.00', stand_minutes: 45, offer_problem: null,
+  id: 2, name: 'Medium', style: 'honeycomb', stand_portrait: null, stand_landscape: null, stands: [], offer_problem: null,
   shape: 'rect', art_width_mm: '180.0', art_height_mm: '228.0', frame_width_mm: '12.0',
   allow_portrait: true, allow_landscape: true, addon_name: '', product: 5,
   product_sku: 'HONEYCOMB', process_profile: null, filament_profile: null, white_filament_profile: null, active: true, sort_order: 2,
@@ -103,7 +103,7 @@ describe('frame sizes page', () => {
   it('gives a two-colour frame its own white filament', async () => {
     const white = { id: 21, name: 'Matte white PLA', kind: 'filament' as const, base_preset: 'filament_pla_matte.json',
       active: true, current: null, updated_at: '2026-12-05T10:00:00Z' }
-    const line = { ...MEDIUM, style: 'line' as const, stand_grams: null, stand_minutes: null }
+    const line = { ...MEDIUM, style: 'line' as const }
     const { calls } = mockApi(routes(OWNER, {
       'GET /honeycomb/frame-sizes/': { body: page([line]) },
       'GET /slicer-profiles/': { body: [white] },
@@ -112,7 +112,6 @@ describe('frame sizes page', () => {
     const { user } = renderApp('/frame-sizes', { token: 't' })
     await user.click(await screen.findByRole('button', { name: /^Edit frame Medium/ }))
     const form = screen.getByRole('region', { name: /^Edit frame Medium/ })
-    expect(within(form).queryByLabelText('Stand grams')).not.toBeInTheDocument()  // only the desk stand has one
     const picker = within(form).getByLabelText('White filament (two colours)')
     expect(within(picker).getAllByRole('option').map((o) => o.textContent)).toEqual(['Honeycomb default', 'Matte white PLA'])
     await user.selectOptions(picker, '21')
@@ -120,37 +119,36 @@ describe('frame sizes page', () => {
     await waitFor(() => expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ white_filament_profile: 21 }))
   })
 
-  it('enters the desk stand, shows why a frame is not offered and filters by product', async () => {
-    const noStand = { ...MEDIUM, id: 7, name: 'Small', stand_grams: null, stand_minutes: null,
-      offer_problem: "Enter the stand's grams and minutes: every piece of this frame is printed with its desk stand." }
-    const duo = { ...MEDIUM, id: 8, name: 'Medium', style: 'duo' as const, stand_grams: null, stand_minutes: null }
+  it('makes the desk stand products, links them, shows why a frame is not offered and filters by product', async () => {
+    const noWhite = { ...MEDIUM, id: 7, name: 'Small', style: 'line' as const,
+      offer_problem: 'Choose a white filament profile: this frame prints in two colours.' }
+    const duo = { ...MEDIUM, id: 8, name: 'Medium', style: 'duo' as const }
+    const stands = [{ orient: 'portrait' as const, product: 31, sku: 'STAND-2-P', name: 'Desk stand – Medium', has_stl: false },
+      { orient: 'landscape' as const, product: 32, sku: 'STAND-2-L', name: 'Desk stand – Medium L', has_stl: true }]
     const { calls } = mockApi(routes(OWNER, {
-      'GET /honeycomb/frame-sizes/': { body: page([noStand, duo]) },
-      'PATCH /honeycomb/frame-sizes/7/': (call: { body: unknown }) => ({ body: { ...noStand, ...(call.body as object) } }),
+      'GET /honeycomb/frame-sizes/': { body: page([MEDIUM, noWhite, duo]) },
+      'POST /honeycomb/frame-sizes/2/make-stands/': { status: 201, body: { ...MEDIUM, stands, made: ['STAND-2-P', 'STAND-2-L'] } },
     }))
     const { user } = renderApp('/frame-sizes', { token: 't' })
     const row = (await screen.findByText('Small')).closest('tr')!
-    expect(within(row).getByText(/Not offered: Enter the stand's grams/)).toBeInTheDocument()
-    expect(within(row).getByText('Honeycomb (desk stand)')).toBeInTheDocument()
+    expect(within(row).getByText(/Not offered: Choose a white filament/)).toBeInTheDocument()
     await user.selectOptions(screen.getByLabelText('Show'), 'duo')
     expect(screen.queryByText('Small')).not.toBeInTheDocument()
     expect(screen.getByRole('cell', { name: 'Black & white' })).toBeInTheDocument()
     await user.selectOptions(screen.getByLabelText('Show'), '')
-    await user.click(screen.getByRole('button', { name: /^Edit frame Small/ }))
-    const form = screen.getByRole('region', { name: 'Edit frame Small' })
-    expect(within(form).queryByLabelText('White filament (two colours)')).not.toBeInTheDocument()
-    await user.type(within(form).getByLabelText('Stand grams'), '31.5')
-    await user.click(within(form).getByRole('button', { name: /Save/ }))
-    expect(await within(form).findByText('Enter both grams and minutes.')).toBeInTheDocument()
-    await user.type(within(form).getByLabelText('Stand minutes'), '48')
-    await user.click(within(form).getByRole('button', { name: /Save/ }))
-    await waitFor(() => expect(calls.find((c) => c.method === 'PATCH')?.body)
-      .toEqual({ stand_grams: '31.5', stand_minutes: 48 }))
+    await user.click(screen.getAllByRole('button', { name: /^Edit frame Medium/ })[0])
+    const section = screen.getByRole('region', { name: 'Desk stands' })
+    expect(within(section).getByText('No stand yet.')).toBeInTheDocument()
+    await user.click(within(section).getByRole('button', { name: 'Make the stand products' }))
+    expect(await within(section).findByRole('link', { name: 'STAND-2-P Desk stand – Medium' }))
+      .toHaveAttribute('href', '/products/31')
+    expect(within(section).getByText(/STL being made/)).toBeInTheDocument()
+    expect(within(section).queryByRole('button', { name: 'Make the stand products' })).not.toBeInTheDocument()
+    expect(calls.some((c) => c.path === '/honeycomb/frame-sizes/2/make-stands/')).toBe(true)
   })
 
   it('copies a frame to another product and opens the copy', async () => {
-    const copy = { ...MEDIUM, id: 12, style: 'duo' as const, name: 'Medium B&W', stand_grams: null,
-      stand_minutes: null }
+    const copy = { ...MEDIUM, id: 12, style: 'duo' as const, name: 'Medium B&W' }
     const { calls } = mockApi(routes(OWNER, {
       'POST /honeycomb/frame-sizes/2/copy/': { status: 201,
         body: { ...copy, skipped_bom_lines: ['Wall hook (inactive component)'] } },

@@ -1,3 +1,4 @@
+import { Link } from 'react-router'
 import { useState, type ChangeEvent, type FormEvent } from 'react'
 import { api, fieldErrors, formErrorMessage } from '../../api/client'
 import type { FrameSize, Product, SlicerProfile } from '../../api/types'
@@ -12,7 +13,7 @@ import FrameTestSlice from './FrameTestSlice'
 import { SHAPES, STYLES } from './shapes'
 
 const TEXT_FIELDS = [
-  'name', 'style', 'stand_grams', 'stand_minutes', 'shape', 'art_width_mm', 'art_height_mm', 'frame_width_mm', 'addon_name', 'product',
+  'name', 'style', 'stand_portrait', 'stand_landscape', 'shape', 'art_width_mm', 'art_height_mm', 'frame_width_mm', 'addon_name', 'product',
   'sort_order', 'process_profile', 'filament_profile', 'white_filament_profile',
 ] as const
 type Name = (typeof TEXT_FIELDS)[number]
@@ -24,8 +25,8 @@ function initial(s?: FrameSize): Values {
   return {
     name: s?.name ?? '',
     style: s?.style ?? 'honeycomb',
-    stand_grams: s?.stand_grams ?? '',
-    stand_minutes: s?.stand_minutes == null ? '' : String(s.stand_minutes),
+    stand_portrait: s?.stand_portrait ? String(s.stand_portrait) : '',
+    stand_landscape: s?.stand_landscape ? String(s.stand_landscape) : '',
     shape: s?.shape ?? 'rect',
     art_width_mm: s?.art_width_mm ?? '',
     art_height_mm: s?.art_height_mm ?? '',
@@ -52,9 +53,6 @@ function localErrors(v: Values): Partial<Record<string, string[]>> {
   if (!(num(v.frame_width_mm) > 0)) errors.frame_width_mm = ['More than 0.']
   if (!v.allow_portrait && !v.allow_landscape) errors.allow_portrait = ['Offer at least one orientation.']
   if (!v.product) errors.product = ['Choose the honeycomb product this size is sold as.']
-  if (v.style === 'honeycomb' && (v.stand_grams.trim() === '') !== (v.stand_minutes.trim() === '')) {
-    errors[v.stand_grams.trim() === '' ? 'stand_grams' : 'stand_minutes'] = ['Enter both grams and minutes.']
-  }
   return errors
 }
 
@@ -62,9 +60,52 @@ function localErrors(v: Values): Partial<Record<string, string[]>> {
  * Add or edit a honeycomb frame size (Owner, Production Manager). There is no fixed price: each piece is priced
  * from its own slice, plus the add-on. A size is never deleted: untick Active to take it off the store.
  */
+/** The frame's desk stands (#336): stocked accessory products, one per orientation, and the button that makes them
+ * (their STLs are made from the frame on the honeycomb worker). */
+function Stands({ size, canEdit, onMade }: { size: FrameSize; canEdit: boolean; onMade?: () => void }) {
+  const [stands, setStands] = useState(size.stands ?? [])
+  const [error, setError] = useState<unknown>(null)
+  const [busy, setBusy] = useState(false)
+  const missing = size.orientations.some((o) => !stands.some((st) => st.orient === o.orient))
+
+  async function make() {
+    setBusy(true)
+    setError(null)
+    try {
+      const answer = await api.post<FrameSize>(`/honeycomb/frame-sizes/${size.id}/make-stands/`)
+      setStands(answer.stands)
+      onMade?.()
+    } catch (err) {
+      setError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section aria-label="Desk stands" className="test-slice">
+      <h3>Desk stands</h3>
+      <p className="muted">Sold with any piece of this frame as an option, while in stock, and on their own.</p>
+      <ErrorBanner message={error ? formErrorMessage(error) : null} />
+      {stands.length === 0 ? <p className="muted">No stand yet.</p> : (
+        <ul className="plain-list">
+          {stands.map((st) => (
+            <li key={st.orient}>
+              {st.orient}: <Link to={`/products/${st.product}`}>{st.sku} {st.name}</Link>
+              {!st.has_stl && <span className="muted"> (STL being made)</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {canEdit && missing && <Button variant="secondary" busy={busy} onClick={() => void make()}>Make the stand products</Button>}
+    </section>
+  )
+}
+
 export default function FrameSizeForm({
   size,
   products,
+  accessories = [],
   profiles,
   onSaved,
   onCancel,
@@ -72,6 +113,8 @@ export default function FrameSizeForm({
 }: {
   size?: FrameSize
   products: Product[]
+  /** stocked accessory products, for the stand pickers (#336) */
+  accessories?: Product[]
   /** print profiles to choose from; undefined hides the pickers (no right to see profiles) */
   profiles?: SlicerProfile[]
   onSaved: () => void
@@ -98,12 +141,8 @@ export default function FrameSizeForm({
     setError(null)
     if (Object.keys(found).length) return
     setBusy(true)
-    const desk = values.style === 'honeycomb'
     const tidy: Values = {
       ...values,
-      // only the desk-stand honeycomb has a stand: another product sends none
-      stand_grams: desk ? values.stand_grams.trim() : '',
-      stand_minutes: desk ? values.stand_minutes.trim() : '',
       name: values.name.trim(),
       addon_name: values.addon_name.trim(),
       sort_order: values.sort_order.trim() || '0',
@@ -113,14 +152,13 @@ export default function FrameSizeForm({
     // a new size sends a profile only when one is chosen: none means the honeycomb default
     const keys = (Object.keys(tidy) as (keyof Values)[]).filter((k) =>
       size ? tidy[k] !== before[k]
-        : !(k === 'process_profile' || k === 'filament_profile' || k === 'white_filament_profile') || tidy[k] !== '',
+        : !(['process_profile', 'filament_profile', 'white_filament_profile', 'stand_portrait', 'stand_landscape']
+          .includes(k)) || tidy[k] !== '',
     )
     const asId = (v: string) => (v === '' ? null : Number(v))
     const ids: (keyof Values)[] = ['product', 'process_profile', 'filament_profile', 'white_filament_profile',
-      'stand_minutes']
-    const body = Object.fromEntries(keys.filter((k) => size || !(k.startsWith('stand_') && tidy[k] === ''))
-      .map((k) => [k, ids.includes(k) ? asId(tidy[k] as string)
-        : k === 'stand_grams' && tidy[k] === '' ? null : tidy[k]]))
+      'stand_portrait', 'stand_landscape']
+    const body = Object.fromEntries(keys.map((k) => [k, ids.includes(k) ? asId(tidy[k] as string) : tidy[k]]))
     try {
       if (size) {
         if (keys.length) await api.patch(`/honeycomb/frame-sizes/${size.id}/`, body)
@@ -151,17 +189,6 @@ export default function FrameSizeForm({
               ))}
             </select>
           </Field>
-          {values.style === 'honeycomb' && (
-            <>
-              <Field label="Stand grams" errors={errors('stand_grams')}
-                hint="The desk stand printed with every piece: slice it once and enter its filament">
-                <input inputMode="decimal" value={values.stand_grams} onChange={set('stand_grams')} />
-              </Field>
-              <Field label="Stand minutes" errors={errors('stand_minutes')} hint="Its print time from the slicer">
-                <input inputMode="numeric" value={values.stand_minutes} onChange={set('stand_minutes')} />
-              </Field>
-            </>
-          )}
           <Field label="Shape" errors={errors('shape')}>
             <select value={values.shape} onChange={set('shape')}>
               {SHAPES.map((s) => (
@@ -225,6 +252,20 @@ export default function FrameSizeForm({
                 </Field>
               )
             })}
+          {(['portrait', 'landscape'] as const).filter((o) => o === 'portrait' || values.allow_landscape).map((o) => {
+            const name = `stand_${o}` as const
+            return (
+              <Field key={name} label={`Desk stand (${o})`} errors={errors(name)}
+                hint="The stocked stand that fits this frame; Make the stand products below makes it">
+                <select value={values[name]} onChange={set(name)}>
+                  <option value="">None</option>
+                  {accessories.filter((p) => p.active || String(p.id) === values[name]).map((p) => (
+                    <option key={p.id} value={p.id}>{p.sku} {p.name}</option>
+                  ))}
+                </select>
+              </Field>
+            )
+          })}
           <Field label="Order in the store" errors={errors('sort_order')} hint="Lower numbers come first">
             <input inputMode="numeric" value={values.sort_order} onChange={set('sort_order')} />
           </Field>
@@ -241,6 +282,7 @@ export default function FrameSizeForm({
           </Button>
         </div>
       </form>
+      {size && <Stands size={size} canEdit={can(user, PERM.changeFrameSize)} onMade={onBomChanged} />}
       {size && (
         <BomEditor
           base={`/honeycomb/frame-sizes/${size.id}/`}

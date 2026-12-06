@@ -44,3 +44,9 @@ def purge_honeycomb_photos() -> dict:
 def prepare_design(design_id: int, request: int) -> str:
     """Prepare a ready-made design's artwork, then price it at every frame (honeycomb queue, as prepare_photo)."""
     return services.run_prepare_design(design_id, request)
+
+
+@shared_task
+def build_stand(size_id: int, orient: str, product_id: int) -> str:
+    """Make a desk stand product's STL from its frame (honeycomb queue: manifold3d; #336)."""
+    return services.run_build_stand(size_id, orient, product_id)

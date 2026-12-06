@@ -118,6 +118,7 @@ CELERY_TASK_ROUTES = {"apps.store.tasks.slice_quote": {"queue": "slicer"},
                       "apps.honeycomb.tasks.prepare_design": {"queue": "honeycomb"},
                       "apps.honeycomb.tasks.build_quote": {"queue": "honeycomb"},
                       "apps.honeycomb.tasks.build_unit": {"queue": "honeycomb"},
+                      "apps.honeycomb.tasks.build_stand": {"queue": "honeycomb"},
                       "apps.honeycomb.tasks.slice_quote_parts": {"queue": "slicer"}}
 CELERY_BEAT_SCHEDULE = {
     # times are IST (CELERY_TIMEZONE); later issues add their nightly jobs here

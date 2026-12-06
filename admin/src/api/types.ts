@@ -752,15 +752,16 @@ export interface FrameSize {
   filament_profile: number | null
   /** line art (#309): the white part's filament; null = the honeycomb white default */
   white_filament_profile: number | null
-  /** the desk stand printed with every honeycomb-style piece (#327); null for the other products */
-  stand_grams: string | null
-  stand_minutes: number | null
+  /** the desk stands that fit it (#336): a stocked accessory product per orientation, or null */
+  stand_portrait: number | null
+  stand_landscape: number | null
+  stands: { orient: 'portrait' | 'landscape'; product: number; sku: string; name: string; has_stl: boolean }[]
   active: boolean
   sort_order: number
   orientations: FrameOrientation[]
   /** why the A1 cannot print it, or null */
   problem: string | null
-  /** why the store does not offer it (the printer, a missing stand or white filament), or null */
+  /** why the store does not offer it (the printer, or a two-colour frame without a white filament), or null */
   offer_problem: string | null
   last_test?: FrameSizeTest | null
 }

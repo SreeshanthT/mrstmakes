@@ -181,9 +181,9 @@ Placement works for any shape. It starts 42% of the art width either side of cen
 
 ### STL parts and package: `build_parts` / `package` / `build_package`
 
-1. Make the cells and geometry, render the preview PNG, and place the keyholes (line art and black & white; the all-black honeycomb is a desk piece with no keyholes and a stand, see "Desk stand", unless its settings say `"mount": "wall"`).
+1. Make the cells and geometry, render the preview PNG, and place the keyholes (every style; the desk stand is a product of its own, see "Desk stand").
 2. Extrude: geometry 0 → 2.5 mm, frame ring 2.5 → 6.0 mm. Union and subtract the keyholes with manifold3d. The result is always closed (watertight).
-3. **Panels:** for one-panel sizes, a single STL (two, `_black` and `_white`, for line art and black & white; plus `_stand.stl` for a desk piece). For two panels, cut the geometry at the art centre (left/right or top/bottom), add the keyholes to the panel(s) holding the top of the frame, move the second panel near the origin, and add `joiner_x2.stl` (9 × 60 × 2 mm, print two).
+3. **Panels:** for one-panel sizes, a single STL (two, `_black` and `_white`, for line art and black & white). For two panels, cut the geometry at the art centre (left/right or top/bottom), add the keyholes to the panel(s) holding the top of the frame, move the second panel near the origin, and add `joiner_x2.stl` (9 × 60 × 2 mm, print two).
 4. `build_parts` returns the STL bytes per part, the preview and the stats: the slicer slices each part on its own plate. `package` zips the STL(s), `preview.png` and `README.txt` with print settings, hanging or stand instructions and per-part grams and size. `build_package` is both together (the staff download).
 
 `stats` (to be saved on the honeycomb unit as `build_stats`, P2.10 "Checkout and units") has the style, cell count, `loose_bits_removed`, outer size, shape, orientation, keyhole count and spacing, `stand_mm` (the desk stand's length and depth, or null), and for each part whether it's watertight, its volume, grams of PLA (at 1.24 g/cm³) and bounding box.
@@ -238,17 +238,16 @@ A second style, `style = "line"`, from the honeycomb app (commit `4136eff`): a b
 
 ## Three products (#327)
 
-The honeycomb is sold as three products, each on its own store page with its own frames (`frame_size.style`): **Honeycomb** (all-black, on a desk stand), **Black & white** (`duo`) and **Line art** (`line`). The panel's Frame sizes page shows a Product column and filter, and **Copy** makes a frame for another product with the same values and bill of materials. A frame is offered only when the store can price it (`offer_problem`): a desk-stand frame needs its stand's numbers, a two-colour one a white filament. Ready-made designs are offered at the frames of their own style.
+The honeycomb is sold as three products, each on its own store page with its own frames (`frame_size.style`): **Honeycomb** (all-black; a desk stand can be added, #336), **Black & white** (`duo`) and **Line art** (`line`). The panel's Frame sizes page shows a Product column and filter, and **Copy** makes a frame for another product with the same values and bill of materials. A frame is offered only when the store can price it (`offer_problem`): a two-colour one needs a white filament. Ready-made designs are offered at the frames of their own style.
 
-## Desk stand (all-black honeycomb; #326)
+## Desk stand (a product of its own; #326, #336)
 
-The all-black honeycomb (`style = "honeycomb"`) now stands on a desk, where light from behind brings the face out, instead of hanging on a wall.
+A printed desk stand holds a piece upright on a desk, where light from behind brings the face out. Since #336 it is a **stocked product of its own**, not part of the piece: every piece (all three styles) keeps its keyholes and its parts file has no stand, and the customer may add the stand that fits the frame (#340).
 
-- **Parts:** the piece has **no keyholes**, and the parts file gains `<label>_stand.stl`. `build_parts` stats carry `stand_mm` (length, depth) and `keyholes: 0`; the README says how to print the stand and that it is a desk piece. The panel's unit page shows "Desk piece: stands in its printed stand (L × D mm), no keyholes."
+- **Products:** each frame links a stand per orientation it offers (`frame_size.stand_portrait`, `stand_landscape`: batch-tracked accessory products), because the slot follows the frame's bottom edge. In the panel's Frame sizes, **Make the stand products** creates "Desk stand – <frame> <shape>, <orientation>" (`STAND-<frame>-P|L`, size in its specs, black PLA, one per plate) and links it; the honeycomb worker makes its STL from the frame (`build_stand`). A copy of a frame keeps its stands. The stands are printed in batches, QC'd into stock and priced like any stocked product (#335, #338).
 - **Shape:** `make_stand(spec)` is a low tapered plinth (`STAND_H` 16 mm, `STAND_TAPER` 2 mm smaller on every side at the top, 6 mm rounded corners). Its slot follows the frame's own bottom edge (straight for rectangles, a V for pointy hexagons, curved for circles) with `STAND_CLEAR` 0.25 mm each side, sinks `STAND_SINK` 8 mm and leans back `STAND_TILT` 12°. Size: `stand_size(spec)` = length `clamp(outer width × 0.72, 100, 240)`, depth `clamp(outer height × 0.28, 60, 90)`.
 - **Print:** flat side down, black PLA, 3 walls, 25 % infill (heavier is steadier).
-- **Price:** the stand is not sliced with the piece. Its grams and minutes are typed on the frame (`stand_grams`, `stand_minutes`; #327): slice the stand once for that frame in Bambu Studio and enter them. The estimate, the "from" price and the exact price add them; a desk-stand frame without them is not offered.
-- **Pieces sold before:** quotes and units that existed when the stand came in were sold as wall art. Migration `honeycomb/0012` marks their settings `"mount": "wall"`, so a rebuild keeps their keyholes and adds no stand. New pricing cleans the settings, so a quote priced again is a desk piece.
+- **History:** from #326 to #336 the all-black honeycomb was printed with its stand and no keyholes, the stand's grams and minutes typed on the frame. A parts file built then may still hold `_stand.stl`; the exact price skips it.
 
 ## Print profiles (#243)
 
