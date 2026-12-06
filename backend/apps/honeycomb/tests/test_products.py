@@ -1,5 +1,5 @@
-"""Three honeycomb products (#327): each style has its own frames; the desk stand's typed grams and minutes and black
-& white's AMS allowance are in its prices. The engine builds for real; the slicer is mocked."""
+"""Three honeycomb products (#327): each style has its own frames; black & white's AMS allowance is in its
+prices (the desk stand is a product of its own, #336). The engine builds for real; the slicer is mocked."""
 from decimal import Decimal
 from unittest import mock
 
@@ -53,6 +53,51 @@ class FrameRuleTests(ProductFixture):
         # both made: asked again, nothing new
         res = self.client.post(f"{URL}{self.small.pk}/make-stands/")
         self.assertEqual((res.status_code, res.data["made"]), (200, []))
+
+    def test_a_stand_is_unlinked_when_it_no_longer_fits_and_a_failed_stl_is_built_again(self):
+        from apps.catalog.models import Product
+        from apps.core.models import AuditLog
+
+        # the first build fails: the stand is linked without an STL, and the button builds it again
+        with mock.patch.object(engine, "make_stand", side_effect=RuntimeError("boom")),                 self.captureOnCommitCallbacks(execute=True):
+            res = self.client.post(f"{URL}{self.small.pk}/make-stands/")
+        self.assertEqual(res.status_code, 201, res.data)
+        self.assertFalse(any(s["has_stl"] for s in self.client.get(f"{URL}{self.small.pk}/").data["stands"]))
+        self.assertTrue(AuditLog.objects.filter(table_name="catalog_product", after_json__stl_build="failed")
+                        .exists())
+        with self.captureOnCommitCallbacks(execute=True):
+            res = self.client.post(f"{URL}{self.small.pk}/make-stands/")
+        self.assertEqual((res.status_code, res.data["made"]), (200, []))
+        self.assertTrue(all(s["has_stl"] for s in self.client.get(f"{URL}{self.small.pk}/").data["stands"]))
+        # no longer offered in landscape: its stand is unlinked
+        res = self.client.patch(f"{URL}{self.small.pk}/", {"allow_landscape": False}, format="json")
+        self.assertEqual((res.data["stand_portrait"] is not None, res.data["stand_landscape"]), (True, None))
+        # a new size fits neither stand: both are unlinked, the products stay
+        res = self.client.patch(f"{URL}{self.small.pk}/", {"frame_width_mm": "14"}, format="json")
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual((res.data["stand_portrait"], res.data["stands"]), (None, []))
+        self.assertTrue(Product.objects.filter(sku=f"STAND-{self.small.pk}-P").exists())
+        # made again: a free SKU, whatever gaps the earlier ones left
+        Product.objects.create(sku=f"STAND-{self.small.pk}-P-3", name="Renamed", category="accessory")
+        Product.objects.filter(sku=f"STAND-{self.small.pk}-P").update(sku=f"STAND-{self.small.pk}-P-2")
+        Product.objects.create(sku=f"STAND-{self.small.pk}-P", name="Taken", category="accessory")
+        with mock.patch("apps.honeycomb.tasks.build_stand.delay"):
+            res = self.client.post(f"{URL}{self.small.pk}/make-stands/")
+        self.assertEqual(res.data["made"], [f"STAND-{self.small.pk}-P-4"])
+        # Support may not make stands; an inactive or unit-tracked product is no stand
+        stand = Product.objects.get(sku=f"STAND-{self.small.pk}-P-4")
+        for change in ({"active": False}, {"tracking_level": "unit"}):
+            with self.subTest(change):
+                Product.objects.filter(pk=stand.pk).update(**{"active": True, "tracking_level": "batch", **change})
+                res = self.client.patch(f"{URL}{self.small.pk}/", {"stand_portrait": None}, format="json")
+                res = self.client.patch(f"{URL}{self.small.pk}/", {"stand_portrait": stand.pk}, format="json")
+                self.assertEqual((res.status_code, list(res.data["error"]["fields"])), (400, ["stand_portrait"]))
+        self.client.force_authenticate(make_user("support", role="Support"))
+        self.assertEqual(self.client.post(f"{URL}{self.small.pk}/make-stands/").status_code, 403)
+
+    def test_build_stand_skips_what_is_gone(self):
+        self.assertEqual(services.run_build_stand(self.small.pk, "portrait", 999999), "skipped")
+        self.assertEqual(services.run_build_stand(999999, "portrait", self.small.product_id), "skipped")
 
     def test_stand_and_style_rules(self):
         duo = self.copy(self.small, "duo")

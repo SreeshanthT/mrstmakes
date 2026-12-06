@@ -71,7 +71,7 @@ class FrameSizeSerializer(serializers.ModelSerializer):
         return out
 
     def get_offer_problem(self, size):
-        """Why the store does not offer it (#327): the printer, a missing stand or white filament; or null."""
+        """Why the store does not offer it (#327): the printer or a missing white filament; or null."""
         return services.offer_problem(size)
 
 

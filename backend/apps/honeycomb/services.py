@@ -104,9 +104,11 @@ def _check(size: FrameSize, *, check_product: bool, check_profiles: bool = True,
         if pk and (profile is None or profile.kind != kind or not profile.active):
             errors[field] = [f"Choose an active {kind} profile, or none for the honeycomb default."]
     for field in ("stand_portrait", "stand_landscape") if check_stands else ():
-        stand = getattr(size, field)
-        if stand is not None and (stand.category != Product.Category.ACCESSORY or stand.deleted_at is not None
-                                  or stand.tracking_level != Product.Tracking.BATCH):
+        pk = getattr(size, f"{field}_id")
+        # under a lock, as the profiles are, so a stand removed at the same moment cannot be linked
+        stand = Product.objects.select_for_update().filter(pk=pk).first() if pk else None
+        if pk and (stand is None or stand.category != Product.Category.ACCESSORY or stand.deleted_at is not None
+                   or not stand.active or stand.tracking_level != Product.Tracking.BATCH):
             errors[field] = ["Choose a batch-tracked accessory product (a stand made with Make the stand products)."]
     if errors:
         raise _invalid(errors)
@@ -154,6 +156,7 @@ def update_size(*, actor, size_id, **changes) -> FrameSize:
     for field, value in changes.items():
         if field in SIZE_FIELDS:
             setattr(size, field, value)
+    _unlink_stale_stands(size, before)
     # the product and the profiles are checked when they are chosen, so a size can still be made inactive if
     # one of them changed since
     _check(size, check_product=size.product_id != product_before,
@@ -169,6 +172,24 @@ def update_size(*, actor, size_id, **changes) -> FrameSize:
     if "style" in changed:
         _reprice_designs_at(actor, size)
     return size
+
+
+GEOMETRY = ("shape", "art_width_mm", "art_height_mm", "frame_width_mm")
+
+
+def _unlink_stale_stands(size: FrameSize, before: dict) -> None:
+    """A stand is made for the frame's shape and size (its slot follows the bottom edge), so a new geometry unlinks
+    both stands, and an orientation no longer offered unlinks its own. The stand products stay in the catalogue with
+    their stock; Make the stand products makes ones that fit."""
+    now = snapshot(size)
+    if any(now[f] != before[f] for f in GEOMETRY):
+        size.stand_portrait = size.stand_landscape = None
+        return
+    offered = size.orientations()
+    if "portrait" not in offered:
+        size.stand_portrait = None
+    if "landscape" not in offered:
+        size.stand_landscape = None
 
 
 def _reprice_designs_at(actor, size: FrameSize) -> None:
@@ -225,7 +246,8 @@ def copy_size(*, actor, size_id, style, name=None) -> tuple[FrameSize, list[str]
 def make_stands(*, actor, size_id) -> list:
     """The desk stands of this frame as products of their own (#336): for each orientation it offers without a stand,
     a batch-tracked accessory "Desk stand – <frame>" with its size in the specs, linked to the frame; its STL is made
-    from the frame on the honeycomb worker (build_stand). Returns the products made."""
+    from the frame on the honeycomb worker (build_stand). A linked stand still without an STL (its build failed or
+    was lost) has it made again. Returns the products made."""
     from apps.catalog.models import Product
 
     from . import tasks
@@ -238,14 +260,19 @@ def make_stands(*, actor, size_id) -> list:
     made = []
     for orient in size.orientations():
         field = "stand_portrait" if orient == "portrait" else "stand_landscape"
-        if getattr(size, field) is not None:
+        linked = getattr(size, field)
+        if linked is not None:
+            if not linked.stl_key:
+                transaction.on_commit(lambda pk=linked.pk, o=orient: tasks.build_stand.delay(size.pk, o, pk))
             continue
         spec = size.spec(orient)
         length, depth = engine.stand_size(spec)
         label = size.get_shape_display().lower() + ("" if size.is_round else f", {orient}")
-        sku = f"STAND-{size.pk}-{orient[0].upper()}"
-        if Product.objects.filter(sku=sku).exists():  # made before and unlinked since: a fresh one
-            sku = f"{sku}-{Product.objects.filter(sku__startswith=sku).count() + 1}"
+        base = sku = f"STAND-{size.pk}-{orient[0].upper()}"
+        n = 1
+        while Product.objects.filter(sku=sku).exists():  # made before and unlinked since: a fresh one
+            n += 1
+            sku = f"{base}-{n}"
         product = Product.objects.create(
             sku=sku, name=f"Desk stand – {size.name} {label}"[:160], category=Product.Category.ACCESSORY,
             tracking_level=Product.Tracking.BATCH, filament_material="PLA", filament_colour="Black",
@@ -279,8 +306,10 @@ def run_build_stand(size_id: int, orient: str, product_id: int) -> str:
         mesh = engine._to_trimesh(engine.make_stand(size.spec(orient)))
         key = storage.put_bytes(f"catalog/products/{product.pk}/stand-{secrets.token_hex(6)}.stl",
                                 mesh.export(file_type="stl"), "model/stl")
-    except Exception:  # noqa: BLE001 - the panel shows the product without an STL; it can be made again
+    except Exception:  # noqa: BLE001 - the panel shows the stand without an STL; Make the stand products tries again
         logging.getLogger(__name__).exception("Stand STL for frame %s %s failed", size_id, orient)
+        audit.log(None, "update", "catalog_product", product.pk, None, {"stl_build": "failed",
+                                                                     "made_from_frame": size.pk})
         return "failed"
     with transaction.atomic():
         locked = Product.objects.select_for_update().get(pk=product.pk)
@@ -791,8 +820,8 @@ def checked_estimate(size: FrameSize, orient: str, *, lattice_mm2: Decimal | Non
     """Grams, minutes and price from the browser's figures, which must be possible for this frame
     (400 bad_estimate). The frame's product decides the style (#327); a request for another is a 400. Honeycomb
     and black & white: the cell stats; line art (#309): the strokes' area (the mesh is the server's own). The frame
-    area is the server's own: it does not depend on the photo. Black & white adds the AMS allowance; the desk-stand
-    honeycomb adds its stand's typed grams and minutes."""
+    area is the server's own: it does not depend on the photo. Black & white adds the AMS allowance. The desk stand is a
+    product of its own (#336), never in the piece's price."""
     from apps.sales.services import quote_price
 
     style = style or size.style

@@ -143,7 +143,8 @@ describe('frame sizes page', () => {
     expect(await within(section).findByRole('link', { name: 'STAND-2-P Desk stand – Medium' }))
       .toHaveAttribute('href', '/products/31')
     expect(within(section).getByText(/STL being made/)).toBeInTheDocument()
-    expect(within(section).queryByRole('button', { name: 'Make the stand products' })).not.toBeInTheDocument()
+    // the portrait stand has no STL yet: the button stays, to build it again if its build failed
+    expect(within(section).getByRole('button', { name: 'Make the stand products' })).toBeInTheDocument()
     expect(calls.some((c) => c.path === '/honeycomb/frame-sizes/2/make-stands/')).toBe(true)
   })
 

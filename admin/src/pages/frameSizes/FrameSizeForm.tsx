@@ -62,11 +62,12 @@ function localErrors(v: Values): Partial<Record<string, string[]>> {
  */
 /** The frame's desk stands (#336): stocked accessory products, one per orientation, and the button that makes them
  * (their STLs are made from the frame on the honeycomb worker). */
-function Stands({ size, canEdit, onMade }: { size: FrameSize; canEdit: boolean; onMade?: () => void }) {
+function Stands({ size, canEdit, onMade }: { size: FrameSize; canEdit: boolean; onMade?: (answer: FrameSize) => void }) {
   const [stands, setStands] = useState(size.stands ?? [])
   const [error, setError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
-  const missing = size.orientations.some((o) => !stands.some((st) => st.orient === o.orient))
+  // an orientation without a stand, or a stand whose STL build failed: the button makes (or builds) it
+  const missing = size.orientations.some((o) => !stands.some((st) => st.orient === o.orient && st.has_stl))
 
   async function make() {
     setBusy(true)
@@ -74,7 +75,7 @@ function Stands({ size, canEdit, onMade }: { size: FrameSize; canEdit: boolean; 
     try {
       const answer = await api.post<FrameSize>(`/honeycomb/frame-sizes/${size.id}/make-stands/`)
       setStands(answer.stands)
-      onMade?.()
+      onMade?.(answer)
     } catch (err) {
       setError(err)
     } finally {
@@ -133,6 +134,8 @@ export default function FrameSizeForm({
   const flag = (name: Flag) => (e: ChangeEvent<HTMLInputElement>) =>
     setValues((v) => ({ ...v, [name]: e.target.checked }))
   const errors = (name: string) => local[name] ?? fieldErrors(error, name)
+  // equal sides: one piece, offered upright only (FrameSize.is_round)
+  const round = Math.abs(Number(values.art_width_mm) - Number(values.art_height_mm)) < 0.5
 
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -252,7 +255,8 @@ export default function FrameSizeForm({
                 </Field>
               )
             })}
-          {(['portrait', 'landscape'] as const).filter((o) => o === 'portrait' || values.allow_landscape).map((o) => {
+          {(['portrait', 'landscape'] as const).filter((o) => (round ? o === 'portrait'
+            : o === 'portrait' ? values.allow_portrait : values.allow_landscape)).map((o) => {
             const name = `stand_${o}` as const
             return (
               <Field key={name} label={`Desk stand (${o})`} errors={errors(name)}
@@ -282,7 +286,12 @@ export default function FrameSizeForm({
           </Button>
         </div>
       </form>
-      {size && <Stands size={size} canEdit={can(user, PERM.changeFrameSize)} onMade={onBomChanged} />}
+      {size && <Stands size={size} canEdit={can(user, PERM.changeFrameSize)} onMade={(answer) => {
+        // the pickers show the stands just made
+        setValues((v) => ({ ...v, stand_portrait: answer.stand_portrait ? String(answer.stand_portrait) : '',
+          stand_landscape: answer.stand_landscape ? String(answer.stand_landscape) : '' }))
+        onBomChanged?.()
+      }} />}
       {size && (
         <BomEditor
           base={`/honeycomb/frame-sizes/${size.id}/`}
