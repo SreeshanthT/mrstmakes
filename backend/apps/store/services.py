@@ -987,6 +987,10 @@ def place_store_order(*, quote_token, name, phone, email, address: dict, account
         _refresh_state(quote_token)
     created = False
     with transaction.atomic():
+        from .models import StoreAccount
+
+        # the account first, then the quote: the same lock order as the cart's checkout (#339)
+        StoreAccount.objects.select_for_update().filter(pk=account.pk).first()
         quote = honeycomb.lock_for_order(quote_token) if is_honeycomb else _locked_quote(quote_token)
         if quote.status == S.ORDERED:
             order = _existing_order(quote, details, account)
@@ -1171,15 +1175,18 @@ def order_email(order, kind) -> dict | None:
         logging.getLogger("apps.core.alerts").error(
             "Owner alert: STORE_PUBLIC_URL is not set, so the %s of order %s was not sent", label, order.order_no)
         return None
-    items = []
-    for item in order.items.select_related("store_quote__size", "product"):
+    items, photo = [], False
+    for item in order.items.select_related("store_quote__size", "product", "honeycomb_quote"):
         size = item.store_quote.size if item.store_quote_id else None
         design = item.store_quote_id and item.store_quote.design_id
         name = (f"{item.product.name}, {size.name}" if design else f"Lithophane {size.name}") if size else item.product.name
-        items.append({"name": name,
+        items.append({"name": name, "qty": item.qty,
                       "addon": size.addon_name if size else ""})
+        # the photo note only when the customer's own photo is in it (a cart may hold only stocked things, #339)
+        photo = photo or bool(item.store_quote_id and not design) or bool(
+            item.honeycomb_quote_id and not item.honeycomb_quote.sold_design_id)
     context = {
-        "name": order.customer.name, "order_no": order.order_no, "items": items, "total": order.total,
+        "name": order.customer.name, "order_no": order.order_no, "items": items, "total": order.total, "photo": photo,
         "turnaround_days": _turnaround_days(),
         "status_url": f"{settings.STORE_PUBLIC_URL}/orders/{order.public_token}",
     }

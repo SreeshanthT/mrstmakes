@@ -35,16 +35,18 @@ class CartTests(CheckoutFixture):
     def add(self, **body):
         return self.client.post(CART, body, format="json")
 
-    def checkout(self, **over):
+    def checkout(self, client=None, **over):
+        client = client or self.client
+        body = {**SHIP, "total": client.get(CART).data["total"], **over}  # the total the customer saw
         with self.captureOnCommitCallbacks(execute=True):
-            return self.client.post(f"{CART}checkout/", {**SHIP, **over}, format="json")
+            return client.post(f"{CART}checkout/", body, format="json")
 
     def test_a_mixed_cart_becomes_one_order_with_its_stock_reserved(self, _received):
         self.assertEqual(self.add(product="DSK-001", qty=2).status_code, 201)
         self.add(quote=str(self.litho.token))
         res = self.add(quote=str(self.quote.token))
         self.assertEqual(res.status_code, 201, res.data)
-        self.assertEqual(res.data["total"], str(Decimal("499.00") * 2 + self.litho.final_price + self.quote.final_price))
+        self.assertEqual(Decimal(res.data["total"]), sum(Decimal(ln["line_total"]) for ln in res.data["lines"]))
         self.assertTrue(res.data["can_checkout"])
         res = self.checkout()
         self.assertEqual(res.status_code, 201, res.data)
@@ -52,9 +54,7 @@ class CartTests(CheckoutFixture):
         self.assertEqual(order.customer.store_account, self.account)
         self.assertEqual(sorted(OrderItem.objects.filter(order=order).values_list("product__sku", "qty")),
                          sorted([("DSK-001", 2), (self.litho.size.product.sku, 1), (self.quote.frame.product.sku, 1)]))
-        # each line's GST-inclusive price is split into net + GST to the paisa, never above it (as one quote's)
-        shown = Decimal("499.00") * 2 + self.litho.final_price + self.quote.final_price
-        self.assertTrue(shown - Decimal("0.03") <= order.total <= shown, order.total)
+        self.assertEqual(order.total, Decimal(res.data["total"]))
         # two units held at checkout; one left in the shop
         self.assertEqual(StockLot.objects.get(product=self.dino).reserved, 2)
         self.assertEqual(self.client.get("/api/v1/store/shop/DSK-001/").data["few_left"], True)
@@ -73,8 +73,7 @@ class CartTests(CheckoutFixture):
         other = APIClient()
         sign_in(other, "someone@example.com")
         other.post(CART, {"product": "DSK-001", "qty": 2}, format="json")
-        with self.captureOnCommitCallbacks(execute=True):
-            self.assertEqual(other.post(f"{CART}checkout/", SHIP, format="json").status_code, 201)
+        self.assertEqual(self.checkout(other).status_code, 201)
         cart = self.client.get(CART).data
         self.assertEqual((cart["lines"][0]["problem"], cart["can_checkout"]), ("Only 1 left.", False))
         res = self.checkout()
@@ -86,20 +85,90 @@ class CartTests(CheckoutFixture):
         self.client.patch(f"{CART}{line}/", {"qty": 1}, format="json")
         self.assertEqual(self.checkout().status_code, 201)
 
-    def test_a_changed_price_is_shown_and_must_be_seen_before_ordering(self, _received):
+    def test_the_order_is_refused_at_a_total_the_customer_did_not_see(self, _received):
         self.add(product="DSK-001")
         Product.objects.filter(pk=self.dino.pk).update(store_price=Decimal("549.00"))
-        res = self.checkout()
-        self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "price_changed"))
-        res = self.checkout()  # the new price was shown: ordered at it
+        res = self.checkout(total="499.00")  # the page still showed the old total
+        self.assertEqual((res.status_code, res.data["error"]["code"], res.data["error"]["fields"]["total"]),
+                         (409, "price_changed", "549.00"))
+        # reading changes nothing: the change stays flagged until it is ordered
+        for _ in range(2):
+            self.assertEqual(self.client.get(CART).data["lines"][0]["price_changed"], "499.00")
+        res = self.checkout()  # at the total now shown
         self.assertEqual(res.status_code, 201, res.data)
         self.assertEqual(SalesOrder.objects.get(order_no=res.data["order_no"]).total, Decimal("549.00"))
 
-    def test_the_price_change_is_flagged_once_on_read(self, _received):
+    def test_with_gst_the_cart_total_is_exactly_what_the_order_charges(self, _received):
+        from apps.core.models import Setting
+
+        Setting.objects.update_or_create(key="store_gst_pct", defaults={"value": "18"})
+        Product.objects.filter(pk=self.dino.pk).update(store_price=Decimal("599.00"))
+        self.add(product="DSK-001", qty=3)
+        self.add(quote=str(self.litho.token))
+        cart = self.client.get(CART).data
+        res = self.checkout()
+        self.assertEqual(res.status_code, 201, res.data)
+        self.assertEqual(SalesOrder.objects.get(order_no=res.data["order_no"]).total, Decimal(cart["total"]))
+        self.assertEqual(res.data["amount"], int(Decimal(cart["total"]) * 100))
+
+    def test_one_unpaid_cart_order_at_a_time_and_it_can_be_paid_again(self, _received):
+        from apps.core.models import Setting
+
+        Setting.objects.update_or_create(key="store_payment_mode", defaults={"value": "razorpay"})
         self.add(product="DSK-001")
-        Product.objects.filter(pk=self.dino.pk).update(store_price=Decimal("549.00"))
-        self.assertEqual(self.client.get(CART).data["lines"][0]["price_changed"], "499.00")
-        self.assertIsNone(self.client.get(CART).data["lines"][0]["price_changed"])
+        first = self.checkout().data
+        self.add(product="DSK-001")
+        res = self.checkout()
+        self.assertEqual((res.status_code, res.data["error"]["code"], res.data["error"]["fields"]["public_token"]),
+                         (409, "unpaid_order", first["public_token"]))
+        again = self.client.post(f"/api/v1/store/account/orders/{first['public_token']}/pay/", {}, format="json")
+        self.assertEqual((again.status_code, again.data["razorpay_order_id"]), (200, first["razorpay_order_id"]))
+        other = APIClient()
+        sign_in(other, "someone@example.com")
+        self.assertEqual(other.post(f"/api/v1/store/account/orders/{first['public_token']}/pay/", {},
+                                    format="json").status_code, 404)
+
+    def test_a_gateway_failure_keeps_the_order_to_pay_later(self, _received):
+        from apps.core.exceptions import DomainError
+        from apps.core.models import Setting
+
+        Setting.objects.update_or_create(key="store_payment_mode", defaults={"value": "razorpay"})
+        self.add(product="DSK-001")
+        with mock.patch("apps.store.services._open_payment",
+                        side_effect=DomainError("payment_unavailable", "The gateway is down.", {}, status_code=502)):
+            res = self.checkout()
+        self.assertEqual(res.status_code, 502)
+        token = res.data["error"]["fields"]["public_token"]
+        self.assertIn("pay it from your account", res.data["error"]["message"])
+        res = self.client.post(f"/api/v1/store/account/orders/{token}/pay/", {}, format="json")
+        self.assertEqual(res.status_code, 200, res.data)
+
+    def test_confirming_reserves_only_what_an_item_does_not_hold(self, _received):
+        self.add(product="DSK-001", qty=2)
+        order = SalesOrder.objects.get(order_no=self.checkout().data["order_no"])
+        item = order.items.get(product=self.dino)
+        StockReservation.objects.filter(order_item=item).update(qty=1)  # as if one unit were held
+        StockLot.objects.filter(product=self.dino).update(reserved=1)
+        sales.confirm_order(actor=None, order_id=order.pk)
+        self.assertEqual(sum(StockReservation.objects.filter(order_item=item, status="active")
+                             .values_list("qty", flat=True)), 2)
+        self.assertEqual(StockLot.objects.get(product=self.dino).reserved, 2)
+
+    def test_the_nightly_cancel_gives_the_stock_and_quotes_back(self, _received):
+        import datetime
+
+        from django.utils import timezone
+
+        from apps.store import services as store
+
+        self.add(product="DSK-001", qty=2)
+        self.add(quote=str(self.litho.token))
+        order = SalesOrder.objects.get(order_no=self.checkout().data["order_no"])
+        store.cancel_unpaid_store_orders(now=timezone.now() + datetime.timedelta(days=60))
+        order.refresh_from_db()
+        self.litho.refresh_from_db()
+        self.assertEqual((order.status, StockLot.objects.get(product=self.dino).reserved, self.litho.status),
+                         ("cancelled", 0, "expired"))
 
     def test_cancelling_an_unpaid_cart_order_gives_the_stock_back(self, _received):
         self.add(product="DSK-001", qty=2)
@@ -130,7 +199,8 @@ class CartTests(CheckoutFixture):
         other = APIClient()
         sign_in(other, "someone@example.com")
         self.assertEqual(other.delete(f"{CART}{line}/").status_code, 404)
-        self.assertEqual(other.post(f"{CART}checkout/", SHIP, format="json").data["error"]["code"], "cart_empty")
+        self.assertEqual(other.post(f"{CART}checkout/", {**SHIP, "total": "0"}, format="json").data["error"]["code"],
+                         "cart_empty")
         self.client.cookies.clear()
         self.assertEqual(self.client.get(CART).status_code, 401)
 

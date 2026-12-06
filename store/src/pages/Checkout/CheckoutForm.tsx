@@ -79,7 +79,8 @@ export default function CheckoutForm({ quoteToken, price, sizeName, onStartAgain
   placeOrder?: (body: Omit<NewOrder, 'quote'>) => Promise<Checkout>
 }) {
   // an order placed in this tab before a reload: offer to pay it, never ask for the details again
-  const [saved] = useState(() => readPlaced(quoteToken))
+  // (a cart's order is not kept in the tab: an unpaid one is paid from the account, #339)
+  const [saved] = useState(() => (placeOrder ? null : readPlaced(quoteToken)))
   const [values, setValues] = useState<CheckoutValues>(saved?.values ?? EMPTY)
   const [errors, setErrors] = useState<CheckoutErrors>({})
   const [step, setStep] = useState<Step>('idle')
@@ -186,7 +187,7 @@ export default function CheckoutForm({ quoteToken, price, sizeName, onStartAgain
       }
       const checkout = placeOrder ? await placeOrder(body) : await orders.create({ quote: quoteToken, ...body })
       setPlaced(checkout)
-      savePlaced({ quoteToken, checkout, values })
+      if (!placeOrder) savePlaced({ quoteToken, checkout, values })
       await openPayment(checkout)
     } catch (err) {
       if (err instanceof ApiError && err.code === 'already_paid') {

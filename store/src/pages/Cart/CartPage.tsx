@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useAccount } from '../../api/account'
-import { cartApi, cartChanged, readLocal, removeLocal, type Cart } from '../../api/cart'
-import { errorMessage } from '../../api/client'
+import { cartApi, cartChanged, readLocal, removeLocal, whenMerged, type Cart } from '../../api/cart'
+import { ApiError, errorMessage } from '../../api/client'
 import { formatPrice } from '../../format'
 import Link from '../../Link'
 import SignIn from '../Account/SignIn'
@@ -15,17 +15,18 @@ export default function CartPage() {
   const [error, setError] = useState<unknown>(null)
   const [local, setLocal] = useState(readLocal)
 
+  const [round, setRound] = useState(0)
   useEffect(() => {
     if (!me) return
     const controller = new AbortController()
-    cartApi.get(controller.signal).then((c) => {
+    whenMerged().then(() => cartApi.get(controller.signal)).then((c) => {
       setCart(c)
       cartChanged(c)
     }).catch((err: unknown) => {
       if (!(err instanceof DOMException && err.name === 'AbortError')) setError(err)
     })
     return () => controller.abort()
-  }, [me])
+  }, [me, round])
 
   async function change(step: () => Promise<Cart>) {
     setError(null)
@@ -64,7 +65,10 @@ export default function CartPage() {
   return (
     <section aria-label="Your cart" className="account-page">
       <h1>Your cart</h1>
-      {cart.lines.length === 0 ? <p>Your cart is empty. Have a look at <Link href="/shop">the shop</Link>.</p> : (
+      {cart.lines.length === 0 ? (
+        <p>Your cart is empty. Have a look at <Link href="/shop">the shop</Link>, or see your orders in{' '}
+          <Link href="/account">your account</Link>.</p>
+      ) : (
         <ul className="plain-list cart-lines" aria-label="In your cart">
           {cart.lines.map((l) => (
             <li key={l.id} className="cart-line">
@@ -97,12 +101,18 @@ export default function CartPage() {
         <>
           <p className="estimate-price"><span className="estimate-label">Total</span> {formatPrice(cart.total)}</p>
           {cart.can_checkout ? (
-            <CheckoutForm quoteToken="cart" price={cart.total} sizeName="" productName="Order"
-              design="cart" clearSession={() => undefined}
+            <CheckoutForm key={cart.total} quoteToken="cart" price={cart.total} sizeName="" productName="piece"
+              design={cart.photo ? null : 'cart'} clearSession={() => undefined}
               placeOrder={async (body) => {
-                const placed = await cartApi.checkout(body)
-                cartChanged({ lines: [], total: '0', can_checkout: false })
-                return placed
+                try {
+                  const placed = await cartApi.checkout({ ...body, total: cart.total })
+                  cartChanged({ lines: [], total: '0', can_checkout: false })
+                  return placed
+                } catch (err) {
+                  // a price or the stock changed meanwhile: show the cart as it is now
+                  if (err instanceof ApiError && err.status === 409) setRound((n) => n + 1)
+                  throw err
+                }
               }} />
           ) : (
             <p className="muted">Remove or change the lines marked above to order.</p>

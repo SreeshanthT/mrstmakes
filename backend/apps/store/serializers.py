@@ -315,6 +315,7 @@ class AccountOrderSerializer(serializers.Serializer):
     placed_at = serializers.DateTimeField()
     status = serializers.CharField()
     payment_status = serializers.CharField()
+    payment_mode = serializers.CharField()
     total = serializers.DecimalField(max_digits=12, decimal_places=2)
     items = serializers.ListField(child=serializers.DictField())
     shipments = serializers.ListField(child=serializers.DictField())
@@ -341,6 +342,8 @@ class CartCheckoutSerializer(ShipToSerializer):
 
     photo_consent = serializers.BooleanField()
     turnstile_token = serializers.CharField(max_length=2048, allow_blank=True)
+    # the total the customer saw: the order is refused when the cart now costs something else
+    total = serializers.DecimalField(max_digits=12, decimal_places=2)
 
     def validate_photo_consent(self, value):
         if value is not True:

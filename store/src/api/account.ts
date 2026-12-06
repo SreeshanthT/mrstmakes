@@ -25,6 +25,7 @@ export interface AccountOrder {
   placed_at: string
   status: string
   payment_status: string
+  payment_mode?: string
   total: string
   items: { name: string; qty: number }[]
   shipments: { carrier: string; awb: string; status: string; shipped_at: string | null }[]

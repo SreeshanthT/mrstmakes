@@ -26,6 +26,8 @@ export interface Cart {
   lines: CartLine[]
   total: string
   can_checkout: boolean
+  /** a line is made from the customer's own photo: the checkout asks to use it */
+  photo?: boolean
 }
 
 export type LocalLine = { product: string; qty: number } | { quote: string }
@@ -46,7 +48,8 @@ export const cartApi = {
   setQty: (id: number, qty: number) => api.patch<Cart>(`/store/cart/${id}/`, { qty }),
   remove: (id: number) => api.delete<Cart>(`/store/cart/${id}/`),
   merge: (lines: LocalLine[]) => api.post<Cart>('/store/cart/merge/', { lines }),
-  checkout: (body: Omit<NewOrder, 'quote'>) => api.post<Checkout>('/store/cart/checkout/', body),
+  /** `total`: the cart total the customer saw; another one is refused (409 price_changed) */
+  checkout: (body: Omit<NewOrder, 'quote'> & { total: string }) => api.post<Checkout>('/store/cart/checkout/', body),
   wishlist: (signal?: AbortSignal) => api.get<WishlistRow[]>('/store/account/wishlist/', { signal }),
   wish: (body: { product: string } | { honeycomb_design: number }) =>
     api.post<WishlistRow[]>('/store/account/wishlist/', body),
@@ -122,16 +125,23 @@ export function removeLocal(index: number): void {
   writeLocal(lines)
 }
 
-// at sign-in the browser's cart moves into the account
-onSignIn(async () => {
+// at sign-in the browser's cart moves into the account; readers wait for it (whenMerged), so none shows the
+// cart from before the merge
+let merging: Promise<void> = Promise.resolve()
+
+export function whenMerged(): Promise<void> {
+  return merging
+}
+
+onSignIn(() => {
   const lines = readLocal()
-  try {
-    const cart = lines.length ? await cartApi.merge(lines) : await cartApi.get()
-    if (lines.length) writeLocal([])
+  if (!lines.length) return
+  merging = cartApi.merge(lines).then((cart) => {
+    writeLocal([])
     cartChanged(cart)
-  } catch {
+  }).catch(() => {
     // kept in the browser; merged at the next sign-in
-  }
+  })
 })
 
 /** The number of things in the cart, for the header. */
@@ -146,7 +156,7 @@ export function useCartCount(): number {
   }, [])
   useEffect(() => {
     if (me === null) notify()
-    else if (me) cartApi.get().then(cartChanged).catch(() => undefined)
+    else if (me) whenMerged().then(() => cartApi.get()).then(cartChanged).catch(() => undefined)
   }, [me])
   return value
 }

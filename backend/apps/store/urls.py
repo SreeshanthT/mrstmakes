@@ -27,6 +27,8 @@ urlpatterns = [
     path("store/account/addresses/", views.AccountAddressesView.as_view(), name="store-account-addresses"),
     path("store/account/addresses/<int:pk>/", views.AccountAddressView.as_view(), name="store-account-address"),
     path("store/account/orders/", views.AccountOrdersView.as_view(), name="store-account-orders"),
+    path("store/account/orders/<uuid:token>/pay/", views.AccountOrderPayView.as_view(),
+         name="store-account-order-pay"),
     path("store/shop/", views.ShopView.as_view(), name="store-shop"),
     path("store/shop/<str:sku>/", views.ShopProductView.as_view(), name="store-shop-product"),
     path("store/cart/", views.CartView.as_view(), name="store-cart"),

@@ -75,6 +75,13 @@ def _quote_image(quote) -> str | None:
     return storage.download_url(key) if key else None
 
 
+def _from_photo(quote) -> bool:
+    """Made from the customer's own photo (not a ready-made design)."""
+    from apps.honeycomb.models import HoneycombQuote
+
+    return not (quote.sold_design_id if isinstance(quote, HoneycombQuote) else quote.design_id)
+
+
 def _quote_problem(quote) -> str | None:
     from .services import check_orderable
 
@@ -88,8 +95,12 @@ def _quote_problem(quote) -> str | None:
 # ---- the cart --------------------------------------------------------------------------------------------------
 
 def read_cart(account: StoreAccount) -> dict:
-    """Every line priced and checked now: {lines, total, can_checkout}. A price changed since the line was added is
-    flagged once, then remembered."""
+    """Every line priced and checked now: {lines, total, can_checkout, photo}. Reading changes nothing: a price
+    changed since the line was added is flagged (with the old one) until the line is ordered or removed. `total` is
+    exactly what the order charges; `photo` when a line is made from the customer's own photo (the consent)."""
+    from apps.core.services import get_decimal
+
+    gst_pct = get_decimal("store_gst_pct")
     from apps.catalog.shop import _photos
     from apps.core import storage
     from apps.inventory.services import available_by_product
@@ -101,7 +112,7 @@ def read_cart(account: StoreAccount) -> dict:
         from apps.catalog.shop import _listed
 
         listed = set(_listed().filter(pk__in=list(stock)).values_list("pk", flat=True))
-    out, total, ok = [], Decimal("0"), bool(lines)
+    out, total, ok, photo = [], Decimal("0"), bool(lines), False
     for line in lines:
         if line.product_id:
             p = line.product
@@ -126,19 +137,19 @@ def read_cart(account: StoreAccount) -> dict:
                        "detail": "", "image_url": None, "qty": 1}
             else:
                 price, problem = quote.final_price, _quote_problem(quote)
+                photo = photo or _from_photo(quote)
                 row = {"id": line.pk, "kind": "quote", "quote": str(line.quote_token), "name": _quote_name(quote),
                        "detail": _quote_detail(quote), "image_url": _quote_image(quote), "qty": 1}
         changed = price is not None and price != line.seen_price
+        line_total = charged(price, line.qty, gst_pct) if price is not None else None
         row.update(unit_price=str(price) if price is not None else None,
-                   line_total=str(price * line.qty) if price is not None else None,
+                   line_total=str(line_total) if line_total is not None else None,
                    problem=problem, price_changed=str(line.seen_price) if changed else None)
-        if changed:
-            StoreCartLine.objects.filter(pk=line.pk).update(seen_price=price)
-        if price is not None and problem is None:
-            total += price * line.qty
+        if line_total is not None:  # what the order would cost; `can_checkout` says whether it can be ordered now
+            total += line_total
         ok = ok and problem is None and price is not None
         out.append(row)
-    return {"lines": out, "total": str(total), "can_checkout": ok}
+    return {"lines": out, "total": str(total), "can_checkout": ok, "photo": photo}
 
 
 @transaction.atomic
@@ -210,10 +221,38 @@ def merge(account: StoreAccount, lines: list[dict]) -> int:
 
 # ---- checkout --------------------------------------------------------------------------------------------------
 
-def checkout(*, account: StoreAccount, name, phone, address: dict) -> dict:
-    """One order for the whole cart (see the module note). 400 `cart_empty`; 409 naming the line (`fields.line`):
-    `out_of_stock`, `not_on_sale`, `price_changed` (the cart shows the new price; checking out again takes it), or
-    a quote's own refusal. Returns the checkout details (as the single-quote order)."""
+def charged(price: Decimal, qty: int, gst_pct: Decimal) -> Decimal:
+    """What a line costs in the order, to the paisa: its GST-inclusive unit price split into net and GST
+    (`gst_split`), then the line's GST rounded as `create_order` rounds it. The cart's total is the sum, so it is
+    exactly what the order charges."""
+    from apps.sales.services import money
+
+    from .services import gst_split
+
+    net, _ = gst_split(price, gst_pct)
+    return net * qty + money(net * qty * gst_pct / 100)
+
+
+def _unpaid_cart_order(account):
+    """The account's cart order still waiting for payment, or None: one at a time, so unpaid orders never hold the
+    shop's stock without limit."""
+    from apps.sales.models import SalesOrder
+
+    from .services import WEBSITE
+
+    return (SalesOrder.objects.filter(customer__store_account=account, channel__code=WEBSITE,
+                                      channel_order_ref__startswith="C", status=SalesOrder.Status.NEW,
+                                      payment_status=SalesOrder.Payment.PENDING)
+            .order_by("-id").first())
+
+
+def checkout(*, account: StoreAccount, name, phone, address: dict, expected_total: Decimal) -> dict:
+    """One order for the whole cart (see the module note), at the total the customer saw (`expected_total`, the
+    cart's total): a different one is 409 `price_changed` (read the cart again). 400 `cart_empty`; 409
+    `unpaid_order` while an earlier cart order waits for payment (`fields.public_token`); 409 naming the line
+    (`fields.line`): `out_of_stock`, `not_on_sale`, `quote_gone` or a quote's own refusal. Locks: the account,
+    then the products in id order (as `confirm_order` locks lots), then the quotes. Returns the checkout details;
+    a payment gateway failure keeps the order (pay it from the account)."""
     from apps.catalog.models import Product
     from apps.catalog.shop import listable_problem
     from apps.core.services import get_decimal, store_payment_mode
@@ -243,56 +282,43 @@ def checkout(*, account: StoreAccount, name, phone, address: dict) -> dict:
 
     with transaction.atomic():
         StoreAccount.objects.select_for_update().filter(pk=account.pk).first()  # one checkout at a time
-        lines = list(StoreCartLine.objects.filter(account=account).order_by("id"))
+        lines = list(StoreCartLine.objects.filter(account=account))
         if not lines:
             raise DomainError("cart_empty", "Your cart is empty.", {}, status_code=400)
+        unpaid = _unpaid_cart_order(account)
+        if unpaid is not None:
+            raise DomainError("unpaid_order", f"Order {unpaid.order_no} is still waiting for payment: pay or cancel "
+                              "it in your account first.", {"public_token": str(unpaid.public_token)})
         channel = Channel.objects.filter(code=WEBSITE).first()
         if channel is None or not channel.active:
             raise DomainError("store_not_configured", "The Website channel is missing or inactive",
                               {"channel": WEBSITE})
         gst_pct = get_decimal("store_gst_pct")
-        items, quotes, changed = [], [], False
-        for line in lines:
-            if line.product_id:
-                product = Product.objects.select_for_update().get(pk=line.product_id)
-                why = listable_problem(product) if product.shop_published else "No longer on sale."
-                if why:
-                    raise refuse("not_on_sale", f"{product.name} is no longer on sale.", line.pk)
-                price = product.store_price
-                net, _gst = gst_split(price, gst_pct)
-                items.append((line, {"product": product, "qty": line.qty, "unit_price": net, "gst_rate": gst_pct}))
-            else:
-                quote = _find_quote(line.quote_token, lock=True)
-                if quote is None:
-                    raise refuse("quote_gone", "A quote in your cart is gone; remove it.", line.pk)
-                try:
-                    services.check_orderable(quote)
-                except DomainError as exc:
-                    raise refuse(exc, line=line.pk) from None
-                price = quote.final_price
-                net, _gst = gst_split(price, gst_pct)
-                items.append((line, {**services.quote_item(quote), "qty": 1, "unit_price": net, "gst_rate": gst_pct}))
-                quotes.append(quote)
-            if price != line.seen_price:
-                line.seen_price = price
-                line.save(update_fields=["seen_price", "updated_at"])
-                changed = True
-    if changed:  # refused after the transaction, so the new prices stay remembered
-        raise DomainError("price_changed", "A price in your cart changed; check the new total and order again.",
-                          {}, status_code=409)
-
-    with transaction.atomic():
-        StoreAccount.objects.select_for_update().filter(pk=account.pk).first()
-        # the lines may have changed between the two transactions: check them again, now to the end
-        lines = list(StoreCartLine.objects.filter(account=account).order_by("id"))
-        if [ln.pk for ln in lines] != [ln.pk for ln, _ in items]:
-            raise DomainError("cart_changed", "Your cart changed; check it and order again.", {}, status_code=409)
-        for line, item in items:
-            if line.product_id:
-                Product.objects.select_for_update().get(pk=line.product_id)
-            else:
-                quote = _find_quote(line.quote_token, lock=True)
+        product_lines = sorted((ln for ln in lines if ln.product_id), key=lambda ln: ln.product_id)
+        quote_lines = sorted((ln for ln in lines if not ln.product_id), key=lambda ln: str(ln.quote_token))
+        items, quotes, total = [], [], Decimal("0")
+        for line in product_lines:
+            product = Product.objects.select_for_update().get(pk=line.product_id)
+            if not product.shop_published or listable_problem(product):
+                raise refuse("not_on_sale", f"{product.name} is no longer on sale.", line.pk)
+            net, _gst = gst_split(product.store_price, gst_pct)
+            items.append((line, {"product": product, "qty": line.qty, "unit_price": net, "gst_rate": gst_pct}))
+            total += charged(product.store_price, line.qty, gst_pct)
+        for line in quote_lines:
+            quote = _find_quote(line.quote_token, lock=True)
+            if quote is None:
+                raise refuse("quote_gone", "A quote in your cart is gone; remove it.", line.pk)
+            try:
                 services.check_orderable(quote)
+            except DomainError as exc:
+                raise refuse(exc, line=line.pk) from None
+            net, _gst = gst_split(quote.final_price, gst_pct)
+            items.append((line, {**services.quote_item(quote), "qty": 1, "unit_price": net, "gst_rate": gst_pct}))
+            total += charged(quote.final_price, 1, gst_pct)
+            quotes.append(quote)
+        if total != expected_total:
+            raise DomainError("price_changed", "A price in your cart changed; check the new total and order again.",
+                              {"total": str(total)})
         customer = services._website_customer(name=name, phone=phone, email=account.email, address=address,
                                               account=account)
         accounts.remember_address(account, name=name, phone=phone, address=address)
@@ -301,13 +327,9 @@ def checkout(*, account: StoreAccount, name, phone, address: dict) -> dict:
                                    items=[item for _, item in items])
         order.payment_mode = store_payment_mode()
         order.save(update_fields=["payment_mode", "updated_at"])
-        by_product = {}
-        for order_item in order.items.select_related("product"):
-            by_product.setdefault(order_item.product_id, []).append(order_item)
-        for line, item in items:
-            if not line.product_id:
-                continue
-            order_item = by_product[line.product_id].pop(0)
+        order_items = {i.product_id: i for i in order.items.select_related("product")}
+        for line in product_lines:  # products in id order: the same lot order as confirm_order
+            order_item = order_items[line.product_id]
             try:
                 inventory.reserve(actor=None, order_item=order_item)
             except DomainError as exc:
@@ -318,12 +340,36 @@ def checkout(*, account: StoreAccount, name, phone, address: dict) -> dict:
                                   if left > 0 else f"{order_item.product.name} is out of stock.",
                                   {"line": line.pk, "available": left}) from None
         for quote in quotes:
-            services.mark_ordered(_find_quote(quote.token, lock=True))
+            services.mark_ordered(quote)
         StoreCartLine.objects.filter(account=account).delete()
         if order.payment_mode == SalesOrder.Mode.OFFLINE:
             transaction.on_commit(lambda pk=order.pk: services._queue_order_received(pk))
     if order.payment_mode == SalesOrder.Mode.OFFLINE:
         return services._checkout_view(SalesOrder.objects.select_related("customer").get(pk=order.pk))
+    try:
+        return services._checkout_view(services._open_payment(order.pk))
+    except DomainError as exc:
+        raise DomainError(exc.code, f"{exc.message} Your order {order.order_no} is saved: pay it from your account.",
+                          {**exc.fields, "public_token": str(order.public_token)},
+                          status_code=exc.status_code) from None
+
+
+def pay_order(*, account: StoreAccount, public_token) -> dict:
+    """Open the payment again for one of the account's own website orders still waiting for it (an online one; a
+    payment window closed, the gateway down at checkout). 404 for anyone else's."""
+    from apps.sales.models import SalesOrder
+
+    from . import services
+    from .services import WEBSITE
+
+    order = SalesOrder.objects.select_related("customer").filter(
+        public_token=public_token, channel__code=WEBSITE, customer__store_account=account).first()
+    if order is None:
+        raise NotFound("Order not found.")
+    if order.status != SalesOrder.Status.NEW or order.payment_status != SalesOrder.Payment.PENDING:
+        raise DomainError("not_payable", "This order is not waiting for payment.", {"status": order.status})
+    if order.payment_mode == SalesOrder.Mode.OFFLINE:
+        return services._checkout_view(order)
     return services._checkout_view(services._open_payment(order.pk))
 
 
@@ -362,6 +408,7 @@ def wishlist(account: StoreAccount) -> list[dict]:
     return out
 
 
+@transaction.atomic
 def add_to_wishlist(account: StoreAccount, *, product=None, honeycomb_design=None) -> None:
     from apps.catalog.shop import _listed
     from apps.honeycomb.models import HoneycombDesign
@@ -370,6 +417,7 @@ def add_to_wishlist(account: StoreAccount, *, product=None, honeycomb_design=Non
 
     if (product is None) == (honeycomb_design is None):
         raise _invalid({"product": ["Send a product or a honeycomb design."]})
+    StoreAccount.objects.select_for_update().filter(pk=account.pk).first()  # a double click adds it once
     if product is not None:
         found = _listed().filter(sku=product).first() or _published_designs().filter(sku=product).first()
         if found is None:

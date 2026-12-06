@@ -463,8 +463,20 @@ class CartCheckoutView(AccountView):
         data.is_valid(raise_exception=True)
         v = data.validated_data
         services.verify_turnstile(v["turnstile_token"], client_ip(request))
-        checkout = cart.checkout(account=request.user, name=v["name"], phone=v["phone"], address=v["address"])
+        checkout = cart.checkout(account=request.user, name=v["name"], phone=v["phone"], address=v["address"],
+                                 expected_total=v["total"])
         return Response(StoreCheckoutSerializer(checkout).data, status=201)
+
+
+class AccountOrderPayView(AccountView):
+    """POST /store/account/orders/<public_token>/pay/: open the payment again for one's own unpaid order."""
+
+    throttle_scope = "store_order"
+
+    def post(self, request, token):
+        from . import cart
+
+        return Response(StoreCheckoutSerializer(cart.pay_order(account=request.user, public_token=token)).data)
 
 
 class WishlistView(AccountView):

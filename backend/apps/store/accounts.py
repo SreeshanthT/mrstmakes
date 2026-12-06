@@ -299,7 +299,7 @@ def account_orders(account: StoreAccount) -> list[dict]:
               .prefetch_related("items__product", Prefetch("shipments", queryset=Shipment.objects.order_by("id")))
               [:50])
     return [{"order_no": o.order_no, "public_token": o.public_token, "placed_at": o.placed_at, "status": o.status,
-             "payment_status": o.payment_status, "total": o.total,
+             "payment_status": o.payment_status, "payment_mode": o.payment_mode or "razorpay", "total": o.total,
              "items": [{"name": i.product.name, "qty": i.qty} for i in o.items.all()],
              "shipments": [{"carrier": s.carrier, "awb": s.awb, "status": s.status, "shipped_at": s.shipped_at}
                            for s in o.shipments.all()]}

@@ -67,4 +67,28 @@ describe('the cart (#339)', () => {
     expect(calls.find((c) => c.path === '/store/cart/merge/')!.body).toEqual({ lines: [{ product: 'DSK-001', qty: 3 }] })
     await waitFor(() => expect(readLocal()).toEqual([]))
   })
+
+  it('asks to use the photo when a line is made from one, and shows the cart again after a refusal', async () => {
+    setAccount(ME)
+    let total = '998.00'
+    const { calls } = mockApi({
+      'GET /store/cart/': () => ({ body: { lines: [{ ...LINE, line_total: total }], total, can_checkout: true, photo: true } }),
+      'GET /store/payment/': { body: { mode: 'offline', whatsapp: '', instagram: '' } },
+      'POST /store/cart/checkout/': () => {
+        total = '1098.00'
+        return { status: 409, body: { error: { code: 'price_changed', message: 'A price in your cart changed.', fields: { total } } } }
+      },
+    })
+    const user = userEvent.setup()
+    render(<CartPage />)
+    expect(await screen.findByText(/You may use my photo to make this piece/)).toBeInTheDocument()
+    for (const [label, value] of [['Full name', 'Anu Thomas'], ['Mobile number', '9847012345'], ['Address', '12 MG Road'],
+      ['City or town', 'Kochi'], ['PIN code', '682011']]) await user.type(screen.getByLabelText(label), value)
+    await user.selectOptions(screen.getByLabelText('State'), 'Kerala')
+    await user.click(screen.getByRole('checkbox'))
+    await user.click(screen.getByRole('button', { name: /Place order/ }))
+    await waitFor(() => expect(calls.filter((c) => c.path === '/store/cart/' && c.method === 'GET').length).toBeGreaterThan(1))
+    expect((calls.find((c) => c.path === '/store/cart/checkout/')!.body as { total: string }).total).toBe('998.00')
+    expect(await screen.findByRole('button', { name: /Place order: ₹1,098/ })).toBeInTheDocument()
+  })
 })
