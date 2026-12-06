@@ -85,6 +85,39 @@ describe('honeycomb designs', () => {
     expect(calls.find((c) => c.path === '/store/designs/')!.query).toBe('kind=honeycomb')
   })
 
+  it('adds the desk stand to the order through the cart when ticked (#340)', async () => {
+    window.history.pushState(null, '', '/designs/honeycomb/4')
+    const stand = { sku: 'STAND-3-P', name: 'Desk stand – Large', price: '249.00', image_url: null }
+    const { calls } = mockApi({
+      [LIST]: { body: [{ ...LOTUS, frames: LOTUS.frames.map((f) => ({ ...f, stand })) }] },
+      'POST /store/honeycomb/quotes/': { status: 201, body: PRICED },
+      'POST /store/cart/': { status: 201, body: { lines: [], total: '0', can_checkout: false } },
+    })
+    const user = userEvent.setup()
+    render(<App />)
+    const card = await screen.findByRole('group', { name: 'Goes well with' })
+    await user.click(within(card).getByRole('checkbox'))
+    await user.click(screen.getByRole('button', { name: 'Order this design' }))
+    await user.click(await screen.findByRole('button', { name: 'Add the piece and the desk stand to the cart' }))
+    await screen.findByText(/Added to your cart/)
+    expect(screen.queryByRole('form', { name: 'Checkout' })).not.toBeInTheDocument()
+    expect(calls.filter((c) => c.path === '/store/cart/' && c.method === 'POST').map((c) => c.body))
+      .toEqual([{ quote: TOKEN }, { product: 'STAND-3-P', qty: 1 }])
+  })
+
+  it('a reload keeps the desk stand chosen, and it can be dropped (#340)', async () => {
+    window.sessionStorage.setItem('msm.store.honeycombDesign',
+      JSON.stringify({ token: TOKEN, design: 4, name: 'Lotus', frame: 'Large hexagon', stand: 'STAND-3-P' }))
+    window.history.pushState(null, '', '/designs/honeycomb/4')
+    mockApi({ [LIST]: { body: [LOTUS] }, [`GET /store/honeycomb/quotes/${TOKEN}/`]: { body: PRICED } })
+    const user = userEvent.setup()
+    render(<App />)
+    expect(await screen.findByRole('button', { name: 'Add the piece and the desk stand to the cart' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Order it without the stand' }))
+    expect(await screen.findByRole('form', { name: 'Checkout' })).toBeInTheDocument()
+    expect(JSON.parse(window.sessionStorage.getItem('msm.store.honeycombDesign')!).stand).toBeNull()
+  })
+
   it('a reload goes back to the checkout of the design being ordered', async () => {
     window.sessionStorage.setItem('msm.store.honeycombDesign',
       JSON.stringify({ token: TOKEN, design: 4, name: 'Lotus', frame: 'Large hexagon' }))

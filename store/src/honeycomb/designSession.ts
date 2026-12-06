@@ -10,6 +10,8 @@ export interface SavedDesignQuote {
   frame: string
   /** line art (#311): the label the checkout shows */
   style?: 'honeycomb' | 'duo' | 'line'
+  /** the desk stand chosen with it (#340): ordered together through the cart */
+  stand?: string | null
 }
 
 export function savedDesignQuote(design?: number): SavedDesignQuote | null {
@@ -18,7 +20,8 @@ export function savedDesignQuote(design?: number): SavedDesignQuote | null {
     if (!saved || typeof saved.token !== 'string' || typeof saved.design !== 'number') return null
     if (design !== undefined && saved.design !== design) return null
     return { token: saved.token, design: saved.design, name: saved.name ?? '', frame: saved.frame ?? '',
-      style: saved.style === 'line' || saved.style === 'duo' ? saved.style : 'honeycomb' }
+      style: saved.style === 'line' || saved.style === 'duo' ? saved.style : 'honeycomb',
+      stand: typeof saved.stand === 'string' ? saved.stand : null }
   } catch {
     return null
   }

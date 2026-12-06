@@ -64,7 +64,7 @@ function fromSaved(a: SavedAddress, consent: boolean): CheckoutValues {
  * shop. Closing the window keeps the order: Pay now opens it again.
  */
 export default function CheckoutForm({ quoteToken, price, sizeName, onStartAgain, design = null,
-  productName = 'Lithophane', clearSession = () => saveQuote(null), placeOrder }: {
+  productName = 'Lithophane', clearSession = () => saveQuote(null), placeOrder, onPlaced }: {
   quoteToken: string
   price: string
   sizeName: string
@@ -77,6 +77,8 @@ export default function CheckoutForm({ quoteToken, price, sizeName, onStartAgain
   design?: string | null
   /** how the order is placed (default: this one quote); the cart places every line at once (#339) */
   placeOrder?: (body: Omit<NewOrder, 'quote'>) => Promise<Checkout>
+  /** told once the order is placed (or was, before a reload): the page stops offering add-ons (#340) */
+  onPlaced?: () => void
 }) {
   // an order placed in this tab before a reload: offer to pay it, never ask for the details again
   // (a cart's order is not kept in the tab: an unpaid one is paid from the account, #339)
@@ -88,6 +90,9 @@ export default function CheckoutForm({ quoteToken, price, sizeName, onStartAgain
   const [contactUs, setContactUs] = useState(false)
   const [deadQuote, setDeadQuote] = useState(false)
   const [placed, setPlaced] = useState<Checkout | null>(saved?.checkout ?? null)
+  useEffect(() => {
+    if (placed) onPlaced?.()
+  }, [placed, onPlaced])
   const [unpaid, setUnpaid] = useState(Boolean(saved))
   // until the shop's answer arrives (or if it fails) the button reads as before; the order's answer decides
   const [mode, setMode] = useState<PaymentMode>('razorpay')
@@ -287,7 +292,7 @@ export default function CheckoutForm({ quoteToken, price, sizeName, onStartAgain
 
   // a single quote can also go into the cart, to order it with other things (#339)
   const toCart = placeOrder ? null : (
-    <AddToCart line={{ quote: quoteToken }} label="Add to cart instead" secondary />
+    <AddToCart lines={[{ quote: quoteToken }]} label="Add to cart instead" secondary />
   )
   if (me === undefined) return <p role="status">Checking whether you are signed in…</p>
   if (me === null) {

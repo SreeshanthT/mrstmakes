@@ -364,7 +364,44 @@ def store_options(style: str = "honeycomb") -> dict:
     if answer is None:
         answer = _build_options(fingerprint, style)
         cache.set(key, answer, OPTIONS_CACHE_SECONDS)
-    return answer
+    return _with_stands(answer)
+
+
+def stand_offers(frames) -> dict:
+    """{(frame id, orient): {sku, name, price, image_url}} for each frame's desk stand (#340) while it is listed in
+    the shop and in stock; a frame and orientation without one is missing (the store hides the option). Read live:
+    stock changes far more often than the cached options."""
+    from apps.catalog.shop import listed_products, photos_of
+    from apps.core import storage
+    from apps.inventory.services import available_by_product
+
+    wanted = {}
+    for f in frames:
+        for orient, pk in (("portrait", f.stand_portrait_id), ("landscape", f.stand_landscape_id)):
+            if pk:
+                wanted[(f.pk, orient)] = pk
+    if not wanted:
+        return {}
+    listed = {p.pk: p for p in listed_products().filter(pk__in=set(wanted.values())).prefetch_related("images")}
+    stock = available_by_product(list(listed))
+    out = {}
+    for key, pk in wanted.items():
+        product = listed.get(pk)
+        if product is None or stock.get(pk, 0) <= 0:
+            continue
+        photos = photos_of(product)
+        out[key] = {"sku": product.sku, "name": product.name, "price": str(product.store_price),
+                    "image_url": storage.download_url(photos[0].key) if photos else None}
+    return out
+
+
+def _with_stands(answer: dict) -> dict:
+    """The cached options with each frame's stands as they are now (#340)."""
+    ids = [f["id"] for f in answer["frames"]]
+    offers = stand_offers(FrameSize.objects.filter(pk__in=ids))
+    frames = [{**f, "stands": {o: offers.get((f["id"], o)) for o in ("portrait", "landscape")}}
+              for f in answer["frames"]]
+    return {**answer, "frames": frames}
 
 
 def _build_options(fingerprint: str, style: str) -> dict:
@@ -2022,18 +2059,26 @@ def store_designs(featured_only=False, style: str | None = None) -> list[dict]:
     if style is not None and style not in DESIGN_STYLES:
         raise _invalid({"style": [f"One of: {', '.join(DESIGN_STYLES)}."]})
     designs = _on_sale().filter(**({"featured": True} if featured_only else {})).order_by(*_store_order())
-    out = []
+    out, sellable = [], {}
     for design in designs:
         if style is not None and engine.clean_settings(design.settings or {})["style"] != style:
             continue
-        frames = _sellable(design)
+        sellable[design.pk] = _sellable(design)
+    offers = stand_offers(FrameSize.objects.filter(
+        pk__in={row.frame_id for rows in sellable.values() for row, _ in rows}))
+    for design in designs:
+        if design.pk not in sellable:
+            continue
+        frames = sellable[design.pk]
         if not frames:
             continue
         out.append({"id": design.pk, "kind": "honeycomb", "name": design.name, "description": design.description,
                     "style": (design.settings or {}).get("style", "honeycomb"),
                     "image_url": storage.download_url(design.art_key, DESIGN_LINK_SECONDS), "orient": design.orient,
                     "frames": [{"frame": {"id": row.frame_id, "name": row.frame.name, "shape": row.frame.shape,
-                                          "addon_name": row.frame.addon_name}, "price": _money(price)}
+                                          "addon_name": row.frame.addon_name}, "price": _money(price),
+                                # the desk stand that fits it in the design's orientation, while in stock (#340)
+                                "stand": offers.get((row.frame_id, design.orient))}
                                for row, price in frames],
                     **({"sort": design.sort} if featured_only else {})})  # the home page merges both kinds
     return out
