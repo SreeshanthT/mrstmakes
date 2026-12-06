@@ -91,5 +91,6 @@ class ComponentAdmin(AuditedAdmin):
 class BomLineAdmin(ReadOnlyAdmin):
     """Bills of materials are edited in the panel (sizes and frames), where the rules and the audit apply."""
 
-    list_display = ["lithophane_size", "frame_size", "component", "qty", "sort_order"]
-    search_fields = ["component__name", "lithophane_size__name", "frame_size__name"]
+    list_display = ["lithophane_size", "frame_size", "kind", "component", "name", "qty", "grams", "minutes",
+                    "sort_order"]
+    search_fields = ["component__name", "name", "lithophane_size__name", "frame_size__name"]

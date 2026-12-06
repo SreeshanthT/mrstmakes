@@ -435,11 +435,22 @@ def price_from_estimate(*, grams, minutes, printer, cost_per_kg, channel, extras
     costed like a run (filament, electricity by the tariff, printer wear) and then priced like
     `suggest_price`, with the own store's GST included (docs/05 "Price from an estimate").
     Every step as Decimals; the named steps add up to `suggested_price`."""
+    extras = _amount("extras", extras)
+    steps = {
+        **_print_steps(grams=grams, minutes=minutes, printer=printer, cost_per_kg=cost_per_kg, started_at=started_at),
+        **_unit_extras(),
+        "extras": money(extras),
+    }
+    return _price_tail(steps, channel, store_gst_rate=_setting("store_gst_pct") / 100)
+
+
+def _print_steps(*, grams, minutes, printer, cost_per_kg, started_at=None) -> dict:
+    """What one print costs to run: filament, electricity by the tariff in force, printer wear."""
     from apps.core import tariff
     from apps.production.services import time_costs
 
     grams, minutes = _amount("grams", grams), _amount("minutes", minutes)
-    extras, cost_per_kg = _amount("extras", extras), _amount("cost_per_kg", cost_per_kg)
+    cost_per_kg = _amount("cost_per_kg", cost_per_kg)
     start = started_at or timezone.now()
     in_force = tariff.tariff_at(start)
     if in_force is None:
@@ -447,20 +458,11 @@ def price_from_estimate(*, grams, minutes, printer, cost_per_kg, channel, extras
     end = start + datetime.timedelta(microseconds=int(minutes * 60_000_000))
     electricity, printer_wear = time_costs(start, end, printer.avg_watts, tariff.tariff_snapshot(in_force),
                                            printer.wear_rate_per_hour())
-    steps = {
-        "filament": money(grams / 1000 * cost_per_kg),
-        "electricity": electricity,
-        "printer_wear": printer_wear,
-        **_unit_extras(),
-        "extras": money(extras),
-    }
-    return _price_tail(steps, channel, store_gst_rate=_setting("store_gst_pct") / 100)
+    return {"filament": money(grams / 1000 * cost_per_kg), "electricity": electricity, "printer_wear": printer_wear}
 
 
-def quote_price(*, grams, minutes, extras=Decimal(0)) -> dict:
-    """The price of a store quote (a made-to-order lithophane) priced now, on the active Website channel and
-    the printer set in `store_pricing_printer`, with filament at `lithophane_cost_per_kg`. 409
-    store_not_configured when either is missing."""
+def store_pricing_printer():
+    """The active printer set in `store_pricing_printer`; 409 store_not_configured without one."""
     from apps.catalog.models import Printer
 
     printer_id = _setting("store_pricing_printer")
@@ -469,6 +471,24 @@ def quote_price(*, grams, minutes, extras=Decimal(0)) -> dict:
     if printer is None:
         raise DomainError("store_not_configured", "Choose the printer that prices store quotes in Settings",
                           {"key": "store_pricing_printer"})
+    return printer
+
+
+def print_cost(*, grams, minutes, cost_per_kg=None, started_at=None) -> dict:
+    """What a printed part costs to make now (docs/05 "bom_line"; #319): the print steps of `price_from_estimate`
+    on the store pricing printer, without the price tail. Filament at `cost_per_kg`, or `lithophane_cost_per_kg`
+    when None. {filament, electricity, printer_wear, total} as Decimals."""
+    steps = _print_steps(grams=grams, minutes=minutes, printer=store_pricing_printer(),
+                         cost_per_kg=_setting("lithophane_cost_per_kg") if cost_per_kg is None else cost_per_kg,
+                         started_at=started_at)
+    return {**steps, "total": sum(steps.values(), Decimal("0.00"))}
+
+
+def quote_price(*, grams, minutes, extras=Decimal(0)) -> dict:
+    """The price of a store quote (a made-to-order lithophane) priced now, on the active Website channel and
+    the printer set in `store_pricing_printer`, with filament at `lithophane_cost_per_kg`. 409
+    store_not_configured when either is missing."""
+    printer = store_pricing_printer()
     channel = Channel.objects.filter(code="website", active=True).first()
     if channel is None:
         raise DomainError("store_not_configured", "The Website channel is missing or inactive", {"channel": "website"})
