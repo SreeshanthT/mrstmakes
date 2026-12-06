@@ -57,6 +57,7 @@ export type Place =
   | { page: 'designs'; kind: PhotoKind; id: number | null }
   | { page: 'order'; token: string }
   | { page: 'privacy' }
+  | { page: 'account' }
   | { page: 'moved'; to: string }
 
 export function placeOf(path: string): Place {
@@ -64,6 +65,7 @@ export function placeOf(path: string): Place {
   if (token) return { page: 'order', token }
   const p = path.replace(/\/+$/, '') || '/'
   if (p === '/privacy') return { page: 'privacy' }
+  if (p === '/account') return { page: 'account' } // sign in, details, addresses, orders (#337)
   if (p === '/honeycomb') return { page: 'moved', to: '/photo/honeycomb' } // the page before #301
   if (p === '/photo' || p === '/photo/lithophane') return { page: 'photo', kind: 'lithophane' }
   if (p === '/photo/honeycomb') return { page: 'photo', kind: 'honeycomb' } // the three products (#328)

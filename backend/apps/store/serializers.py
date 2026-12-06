@@ -125,14 +125,12 @@ class AddressSerializer(serializers.Serializer):
     pin = serializers.RegexField(r"^[1-9][0-9]{5}$", error_messages={"invalid": "A 6-digit PIN code."})
 
 
-class StoreOrderCreateSerializer(serializers.Serializer):
-    quote = serializers.UUIDField()
+class ShipToSerializer(serializers.Serializer):
+    """Who and where a parcel goes: at checkout and in an account's address book (#337)."""
+
     name = serializers.CharField(max_length=120)
     phone = serializers.CharField(max_length=20)
-    email = serializers.EmailField(max_length=254)
     address = AddressSerializer()
-    photo_consent = serializers.BooleanField()
-    turnstile_token = serializers.CharField(max_length=2048, allow_blank=True)
 
     def validate_name(self, value):
         value = " ".join(value.split())
@@ -150,14 +148,6 @@ class StoreOrderCreateSerializer(serializers.Serializer):
             raise serializers.ValidationError("A 10-digit Indian mobile number.")
         return digits
 
-    def validate_email(self, value):
-        return value.strip().lower()
-
-    def validate_photo_consent(self, value):
-        if value is not True:
-            raise serializers.ValidationError("We need your consent to use the photo for your lithophane.")
-        return value
-
     def validate_address(self, value):
         """Stored the way the admin panel writes it (docs/05 "customer"): only the lines filled in."""
         clean = {k: " ".join(str(v).split()) for k, v in value.items()}
@@ -168,6 +158,25 @@ class StoreOrderCreateSerializer(serializers.Serializer):
             if not address[key]:
                 raise serializers.ValidationError({key: "This field may not be blank."})
         return address
+
+
+class StoreOrderCreateSerializer(ShipToSerializer):
+    """The email is the signed-in account's (#337): one sent is ignored."""
+
+    quote = serializers.UUIDField()
+    photo_consent = serializers.BooleanField()
+    turnstile_token = serializers.CharField(max_length=2048, allow_blank=True)
+
+    def validate_photo_consent(self, value):
+        if value is not True:
+            raise serializers.ValidationError("We need your consent to use the photo for your lithophane.")
+        return value
+
+
+class AddressBookSerializer(ShipToSerializer):
+    """An address in the book: read as it is stored, written as at checkout."""
+
+    is_default = serializers.BooleanField(required=False)
 
 
 class CheckoutPrefillSerializer(serializers.Serializer):
@@ -252,3 +261,56 @@ class StoreShowcaseSerializer(serializers.ModelSerializer):
         from apps.core import storage
 
         return storage.download_url(item.image_key, 300) if item.image_key else None
+
+
+# ---- customer accounts (#337) ----------------------------------------------------------------------------------
+
+class AccountSerializer(serializers.Serializer):
+    email = serializers.EmailField(read_only=True)
+    name = serializers.CharField(max_length=120, required=False, allow_blank=True)
+    phone = serializers.CharField(max_length=20, required=False, allow_blank=True)
+    has_password = serializers.SerializerMethodField()
+
+    def get_has_password(self, account):
+        return bool(account.password)
+
+    def validate_phone(self, value):
+        return ShipToSerializer().validate_phone(value) if value.strip() else ""
+
+
+class CodeRequestSerializer(serializers.Serializer):
+    email = serializers.EmailField(max_length=254)
+    turnstile_token = serializers.CharField(max_length=2048, allow_blank=True)
+
+
+class CodeVerifySerializer(serializers.Serializer):
+    email = serializers.EmailField(max_length=254)
+    code = serializers.CharField(max_length=12)
+
+
+class LoginSerializer(serializers.Serializer):
+    email = serializers.EmailField(max_length=254)
+    password = serializers.CharField(max_length=256, trim_whitespace=False)
+
+
+class PasswordSerializer(serializers.Serializer):
+    current_password = serializers.CharField(max_length=256, required=False, allow_blank=True, trim_whitespace=False)
+    new_password = serializers.CharField(max_length=256, trim_whitespace=False)
+
+
+def stored_address(address) -> dict:
+    """An address-book row as the store reads it (the same keys it sends)."""
+    return {"id": address.pk, "name": address.name, "phone": address.phone, "is_default": address.is_default,
+            "address": {"line1": address.line1, "line2": address.line2, "city": address.city,
+                        "state": address.state, "pin": address.pincode}}
+
+
+class AccountOrderSerializer(serializers.Serializer):
+    order_no = serializers.CharField()
+    public_token = serializers.UUIDField()
+    placed_at = serializers.DateTimeField()
+    status = serializers.CharField()
+    payment_status = serializers.CharField()
+    total = serializers.DecimalField(max_digits=12, decimal_places=2)
+    items = serializers.ListField(child=serializers.DictField())
+    shipments = serializers.ListField(child=serializers.DictField())

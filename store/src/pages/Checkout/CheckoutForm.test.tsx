@@ -1,6 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { setAccount } from '../../api/account'
 import type { Checkout } from '../../api/orders'
 import { apiError, mockApi } from '../../test/api'
 import { pay } from '../../razorpay'
@@ -22,7 +23,10 @@ const CHECKOUT: Checkout = {
   prefill: { name: 'Anu Thomas', email: 'anu@example.com', contact: '9847012345' },
 }
 
+const ACCOUNT = { email: 'anu@example.com', name: '', phone: '', has_password: false }
+
 beforeEach(() => {
+  setAccount(ACCOUNT) // ordering needs a signed-in account (#337)
   window.history.pushState(null, '', '/')
   window.sessionStorage.clear()
   payMock.mockReset()
@@ -34,7 +38,7 @@ afterEach(() => {
 
 async function fill(user: ReturnType<typeof userEvent.setup>, over: Record<string, string> = {}) {
   const values: Record<string, string> = {
-    'Full name': 'Anu Thomas', 'Mobile number': '+91 98470 12345', Email: 'anu@example.com',
+    'Full name': 'Anu Thomas', 'Mobile number': '+91 98470 12345',
     Address: '12 MG Road', 'City or town': 'Kochi', 'PIN code': '682011', ...over,
   }
   for (const [label, value] of Object.entries(values)) if (value) await user.type(screen.getByLabelText(label), value)
@@ -47,7 +51,7 @@ function renderForm(onStartAgain?: () => void) {
   return user
 }
 
-const VALUES = { name: 'Anu Thomas', phone: '9847012345', email: 'anu@example.com', line1: '12 MG Road', line2: '',
+const VALUES = { name: 'Anu Thomas', phone: '9847012345', line1: '12 MG Road', line2: '',
   city: 'Kochi', state: 'Kerala', pin: '682011', consent: true }
 
 describe('checkout form', () => {
@@ -76,7 +80,7 @@ describe('checkout form', () => {
     await user.click(screen.getByRole('button', { name: 'Pay ₹349' }))
     await waitFor(() => expect(window.location.pathname).toBe(`/orders/${ORDER_TOKEN}`))
     expect(calls.find((c) => c.method === 'POST')!.body).toEqual({
-      quote: QUOTE, name: 'Anu Thomas', phone: '9847012345', email: 'anu@example.com',
+      quote: QUOTE, name: 'Anu Thomas', phone: '9847012345',
       address: { line1: '12 MG Road', line2: '', city: 'Kochi', state: 'Kerala', pin: '682011' },
       photo_consent: true, turnstile_token: 'test-pass',
     })
@@ -137,12 +141,12 @@ describe('checkout form', () => {
 
   it('shows the server field errors under their fields', async () => {
     mockApi({ 'POST /store/orders/': apiError(400, 'validation_error', 'Some fields are not valid.',
-      { email: ['Enter a valid email address.'], address: { pin: ['A 6-digit PIN code.'] } }) })
+      { name: ['This field may not be blank.'], address: { pin: ['A 6-digit PIN code.'] } }) })
     const user = renderForm()
     await fill(user)
     await user.click(screen.getByRole('checkbox'))
     await user.click(screen.getByRole('button', { name: /Pay/ }))
-    expect(await screen.findByText('Enter a valid email address.')).toBeInTheDocument()
+    expect(await screen.findByText('This field may not be blank.')).toBeInTheDocument()
     expect(screen.getByText('A 6-digit PIN code.')).toBeInTheDocument()
     expect(payMock).not.toHaveBeenCalled()
   })
@@ -257,6 +261,42 @@ describe('errors', () => {
   })
 })
 
+describe('checkout and the account (#337)', () => {
+  it('asks a signed-out customer to sign in first, by an emailed code', async () => {
+    setAccount(null)
+    const { calls } = mockApi({
+      'POST /store/account/code/': { body: { sent: true } },
+      'POST /store/account/verify/': { body: { account: ACCOUNT } },
+    })
+    const user = renderForm()
+    expect(screen.getByRole('region', { name: 'Sign in to order' })).toBeInTheDocument()
+    expect(screen.queryByLabelText('Full name')).not.toBeInTheDocument()
+    await user.type(screen.getByLabelText('Email'), 'anu@example.com')
+    await user.click(screen.getByRole('button', { name: 'Email me a code' }))
+    await user.type(await screen.findByLabelText('Code'), '123456')
+    await user.click(screen.getByRole('button', { name: 'Sign in' }))
+    expect(await screen.findByLabelText('Full name')).toBeInTheDocument()  // signed in: the form
+    expect(screen.getByText(/Ordering as anu@example.com/)).toBeInTheDocument()
+    expect(calls.find((c) => c.path === '/store/account/verify/')!.body).toEqual({ email: 'anu@example.com', code: '123456' })
+  })
+
+  it('fills the form from the default saved address and can switch to a new one', async () => {
+    mockApi({ 'GET /store/account/addresses/': { body: [
+      { id: 4, name: 'Office', phone: '9847000000', is_default: false,
+        address: { line1: '1 Infopark', line2: '', city: 'Kakkanad', state: 'Kerala', pin: '682042' } },
+      { id: 3, name: 'Anu Thomas', phone: '9847012345', is_default: true,
+        address: { line1: '12 MG Road', line2: '', city: 'Kochi', state: 'Kerala', pin: '682011' } },
+    ] } })
+    const user = renderForm()
+    await waitFor(() => expect(screen.getByLabelText('Full name')).toHaveValue('Anu Thomas'))
+    expect(screen.getByLabelText('Saved address')).toHaveValue('3')
+    await user.selectOptions(screen.getByLabelText('Saved address'), '4')
+    expect(screen.getByLabelText('City or town')).toHaveValue('Kakkanad')
+    await user.selectOptions(screen.getByLabelText('Saved address'), '')
+    expect(screen.getByLabelText('Full name')).toHaveValue('')
+  })
+})
+
 describe('checkout checks', () => {
   it('cleans phone numbers like the server', () => {
     for (const raw of ['9847012345', '+919847012345', '09847012345', '98470-12345', '+91 98470 12345'])
@@ -266,7 +306,7 @@ describe('checkout checks', () => {
 
   it('needs every required field', () => {
     expect(Object.keys(validate(EMPTY)).sort()).toEqual(
-      ['city', 'consent', 'email', 'line1', 'name', 'phone', 'pin', 'state'])
+      ['city', 'consent', 'line1', 'name', 'phone', 'pin', 'state'])
   })
 
   it('in offline mode places the order and goes to the order page, with no payment window', async () => {

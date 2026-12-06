@@ -42,7 +42,7 @@ The public store API (`apps/store`, docs/06 "Public store API") needs:
 
 | Variable | Meaning |
 |---|---|
-| `STORE_ALLOWED_ORIGINS` | Comma-separated origins allowed to call `/api/v1/store/` from a browser (CORS): the store frontend and every origin the website is served from (its lithophane page reads sizes and designs), e.g. `https://store.mrstmakes.com,https://mrstmakes.com,https://www.mrstmakes.com` |
+| `STORE_ALLOWED_ORIGINS` | Comma-separated origins allowed to call `/api/v1/store/` from a browser (CORS): the store frontend and every origin the website is served from (its lithophane page reads sizes and designs), e.g. `https://store.mrstmakes.com,https://mrstmakes.com,https://www.mrstmakes.com`. Customer accounts (#337) sign in with a cookie the API sets (`SameSite=Lax`, `Secure`), so the store and the API must be on the **same site** (e.g. `store.mrstmakes.com` and `api.mrstmakes.com`) and served over HTTPS; the sign-in code email needs the same mail settings as the order emails |
 | `TURNSTILE_SECRET` | Cloudflare Turnstile secret key; without it quote and order creation is refused |
 | `TURNSTILE_ALLOW_FAKE` | `1` accepts the token `test-pass` (default on with `DJANGO_DEBUG`), only while `TURNSTILE_SECRET` is empty |
 | `TRUSTED_PROXY_COUNT` | How many proxies in front (nginx, a load balancer) append to `X-Forwarded-For`; default 0 uses `REMOTE_ADDR`. The throttle and the Turnstile check identify the client by it, never by a header the client chose |

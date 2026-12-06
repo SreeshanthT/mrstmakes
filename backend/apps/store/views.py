@@ -1,5 +1,6 @@
 """Public store endpoints (docs/06 "Public store API"): no login, throttled, Turnstile on the costly ones."""
 from rest_framework.decorators import action
+from rest_framework.parsers import JSONParser
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
@@ -7,7 +8,13 @@ from rest_framework.views import APIView
 from apps.core.permissions import PublicStorePermission, crud_perms
 from apps.core.viewsets import NoDeleteViewSet
 
-from . import services
+from . import accounts, services
+from .accounts import SignedInAccount, StoreAccountAuthentication
+from .models import StoreAccount
+from .serializers import (
+    AccountOrderSerializer, AccountSerializer, AddressBookSerializer, CodeRequestSerializer, CodeVerifySerializer,
+    LoginSerializer, PasswordSerializer, stored_address,
+)
 from .serializers import (
     DesignQuoteCreateSerializer, EstimateRequestSerializer, EstimateSerializer, LithophaneOptionsSerializer,
     QuoteCreatedSerializer, QuoteCreateSerializer, QuoteSerializer, StoreCheckoutSerializer, StoreDesignSerializer,
@@ -145,9 +152,13 @@ class QuoteAcceptView(PublicStoreView):
 
 
 class StoreOrderCreateView(PublicStoreView):
-    """POST /store/orders/: a website order from a ready quote, with its Razorpay order (docs/06)."""
+    """POST /store/orders/: a website order from a ready quote, with its Razorpay order (docs/06). Signed in only
+    (#337): the order is the account's, its email the account's."""
 
     throttle_scope = "store_order"
+    authentication_classes = [StoreAccountAuthentication]
+    permission_classes = [SignedInAccount]
+    parser_classes = [JSONParser]
 
     def post(self, request):
         data = StoreOrderCreateSerializer(data=request.data)
@@ -155,7 +166,8 @@ class StoreOrderCreateView(PublicStoreView):
         v = data.validated_data
         services.verify_turnstile(v["turnstile_token"], client_ip(request))  # before any work is done
         checkout, created = services.place_store_order(
-            quote_token=v["quote"], name=v["name"], phone=v["phone"], email=v["email"], address=v["address"])
+            quote_token=v["quote"], name=v["name"], phone=v["phone"], email=request.user.email,
+            address=v["address"], account=request.user)
         return Response(StoreCheckoutSerializer(checkout).data, status=201 if created else 200)
 
 
@@ -211,3 +223,143 @@ class StoreShowcaseViewSet(NoDeleteViewSet):
         """Step 2: the uploaded file becomes the picture."""
         item = services.confirm_showcase_image(actor=request.user, item_id=self.get_object().pk)
         return Response(self.get_serializer(item).data)
+
+
+# ---- customer accounts (docs/06 "/store/account/"; #337) -----------------------------------------------------
+
+class AccountView(PublicStoreView):
+    """Base for the account endpoints: the account cookie only (never a staff token), JSON only, so a form posted
+    from another site is refused before anything happens."""
+
+    authentication_classes = [StoreAccountAuthentication]
+    permission_classes = [SignedInAccount]
+    parser_classes = [JSONParser]
+    throttle_scope = "store_account"
+
+
+class SignInView(AccountView):
+    """The sign-in steps: open to anyone."""
+
+    permission_classes = [PublicStorePermission]
+    throttle_scope = "store_account_login"
+
+
+class AccountCodeView(SignInView):
+    """POST /store/account/code/: email a sign-in code. Always 200 (never says whether an account exists)."""
+
+    throttle_scope = "store_account_code"
+
+    def post(self, request):
+        data = CodeRequestSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        services.verify_turnstile(data.validated_data["turnstile_token"], client_ip(request))
+        accounts.send_code(data.validated_data["email"])
+        return Response({"sent": True})
+
+
+class AccountVerifyView(SignInView):
+    """POST /store/account/verify/: sign in with the emailed code (a first sign-in makes the account)."""
+
+    def post(self, request):
+        data = CodeVerifySerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        account = accounts.verify_code(data.validated_data["email"], data.validated_data["code"])
+        response = Response({"account": AccountSerializer(account).data})
+        accounts.start_session(response, account, "code")
+        return response
+
+
+class AccountLoginView(SignInView):
+    """POST /store/account/login/: sign in with email and password."""
+
+    def post(self, request):
+        data = LoginSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        account = accounts.login(data.validated_data["email"], data.validated_data["password"])
+        response = Response({"account": AccountSerializer(account).data})
+        accounts.start_session(response, account, "password")
+        return response
+
+
+class AccountLogoutView(SignInView):
+    """POST /store/account/logout/: this browser signs out (signed out already: the same answer)."""
+
+    def post(self, request):
+        response = Response({"account": None})
+        accounts.end_session(request, response)
+        return response
+
+
+class AccountMeView(AccountView):
+    """GET /store/account/: who is signed in ({"account": null} when nobody). PATCH: name and phone."""
+
+    permission_classes = [PublicStorePermission]
+    throttle_scope = "store_read"
+
+    def get(self, request):
+        signed_in = isinstance(request.user, StoreAccount)
+        return Response({"account": AccountSerializer(request.user).data if signed_in else None})
+
+    def patch(self, request):
+        SignedInAccount().has_permission(request, self)
+        data = AccountSerializer(data=request.data, partial=True)
+        data.is_valid(raise_exception=True)
+        account = accounts.update_profile(request.user, **data.validated_data)
+        return Response({"account": AccountSerializer(account).data})
+
+
+class AccountPasswordView(AccountView):
+    """POST /store/account/password/: set or change the password (the other sessions end)."""
+
+    throttle_scope = "store_account_login"
+
+    def post(self, request):
+        data = PasswordSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        accounts.set_password(request.user, request.auth, **data.validated_data)
+        return Response({"account": AccountSerializer(request.user).data})
+
+
+class AccountAddressesView(AccountView):
+    """GET /store/account/addresses/: the address book. POST: add one."""
+
+    def get(self, request):
+        return Response([stored_address(a) for a in request.user.addresses.all()])
+
+    def post(self, request):
+        data = AddressBookSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        address = accounts.save_address(request.user, _address_values(data.validated_data),
+                                        make_default=data.validated_data.get("is_default"))
+        return Response(stored_address(address), status=201)
+
+
+class AccountAddressView(AccountView):
+    """PATCH /store/account/addresses/<id>/: change it (or make it the default). DELETE: remove it."""
+
+    def patch(self, request, pk):
+        data = AddressBookSerializer(data=request.data, partial=True)
+        data.is_valid(raise_exception=True)
+        address = accounts.save_address(request.user, _address_values(data.validated_data), address_id=pk,
+                                        make_default=data.validated_data.get("is_default"))
+        return Response(stored_address(address))
+
+    def delete(self, request, pk):
+        accounts.remove_address(request.user, pk)
+        return Response(status=204)
+
+
+class AccountOrdersView(AccountView):
+    """GET /store/account/orders/: the account's own orders, newest first."""
+
+    def get(self, request):
+        return Response(AccountOrderSerializer(accounts.account_orders(request.user), many=True).data)
+
+
+def _address_values(v: dict) -> dict:
+    out = {k: v[k] for k in ("name", "phone") if k in v}
+    if "address" in v:
+        a = v["address"]
+        out.update(line1=a["line1"], line2=a.get("line2", ""), city=a["city"], state=a["state"],
+                   pincode=a["pincode"])
+    return out

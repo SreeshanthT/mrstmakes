@@ -1,5 +1,6 @@
 /**
- * Client for the public store API (/api/v1/store, docs/06 "Public store API"). There is no login. Every
+ * Client for the public store API (/api/v1/store, docs/06 "Public store API"). A signed-in customer's account
+ * cookie (HttpOnly, #337) goes with every request; the store never reads it. Every
  * failure becomes an ApiError carrying the shared error shape {"error": {"code", "message", "fields"}}.
  */
 
@@ -57,6 +58,7 @@ async function request<T>(method: string, path: string, options: RequestOptions 
       headers,
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
       signal: options.signal,
+      credentials: 'include',
     })
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') throw err
@@ -71,6 +73,8 @@ export const api = {
   get: <T>(path: string, options?: Omit<RequestOptions, 'body'>) => request<T>('GET', path, options),
   post: <T>(path: string, body?: unknown, options?: Omit<RequestOptions, 'body'>) =>
     request<T>('POST', path, { ...options, body: body ?? {} }),
+  patch: <T>(path: string, body: unknown) => request<T>('PATCH', path, { body }),
+  delete: <T>(path: string) => request<T>('DELETE', path),
 }
 
 /** The messages for one field, flattened to strings. */

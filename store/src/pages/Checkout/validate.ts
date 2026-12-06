@@ -4,7 +4,6 @@
 export interface CheckoutValues {
   name: string
   phone: string
-  email: string
   line1: string
   line2: string
   city: string
@@ -16,7 +15,7 @@ export interface CheckoutValues {
 export type CheckoutErrors = Partial<Record<keyof CheckoutValues, string>>
 
 export const EMPTY: CheckoutValues = {
-  name: '', phone: '', email: '', line1: '', line2: '', city: '', state: '', pin: '', consent: false,
+  name: '', phone: '', line1: '', line2: '', city: '', state: '', pin: '', consent: false,
 }
 
 export const STATES = [
@@ -39,7 +38,6 @@ export function validate(v: CheckoutValues): CheckoutErrors {
   const errors: CheckoutErrors = {}
   if (!v.name.trim()) errors.name = 'Please enter your name.'
   if (!cleanPhone(v.phone)) errors.phone = 'Please enter a 10-digit Indian mobile number.'
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.email.trim())) errors.email = 'Please enter a valid email address.'
   if (!v.line1.trim()) errors.line1 = 'Please enter your address.'
   if (!v.city.trim()) errors.city = 'Please enter your city or town.'
   if (!v.state) errors.state = 'Please choose your state.'

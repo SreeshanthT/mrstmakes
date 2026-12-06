@@ -124,3 +124,74 @@ class StoreShowcase(TimeStamped):
 
     def __str__(self):
         return self.title
+
+
+# ---- customer accounts (docs/05 "store_account"; #337) -------------------------------------------------------
+
+class StoreAccount(TimeStamped):
+    """A store customer who signs in, by an emailed code or a password. Never a staff user: it has no roles, no
+    panel login, and the staff token is never read where its session is (apps/store/accounts.py)."""
+
+    email = models.EmailField(max_length=254, unique=True)  # lower-case, verified by a code
+    password = models.CharField(max_length=128, blank=True)  # a Django password hash; blank = none set
+    name = models.CharField(max_length=120, blank=True)
+    phone = models.CharField(max_length=20, blank=True)
+    verified_at = models.DateTimeField()
+    last_login_at = models.DateTimeField(null=True, blank=True)
+    active = models.BooleanField(default=True)
+
+    # what DRF asks of request.user
+    is_authenticated = True
+    is_anonymous = False
+
+    def __str__(self):
+        return self.email
+
+
+class StoreAddress(TimeStamped):
+    """A ship-to in an account's address book (at most 10, one default)."""
+
+    account = models.ForeignKey(StoreAccount, on_delete=models.CASCADE, related_name="addresses")
+    name = models.CharField(max_length=120)
+    phone = models.CharField(max_length=20)
+    line1 = models.CharField(max_length=200)
+    line2 = models.CharField(max_length=200, blank=True)
+    city = models.CharField(max_length=80)
+    state = models.CharField(max_length=80)
+    pincode = models.CharField(max_length=6)
+    is_default = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ["-is_default", "id"]
+        constraints = [models.UniqueConstraint(fields=["account"], condition=Q(is_default=True),
+                                               name="store_address_one_default")]
+
+
+class StoreLoginCode(models.Model):
+    """A 6-digit sign-in code emailed to an address: 10 minutes, 5 tries, used once. Only its HMAC is kept."""
+
+    email = models.EmailField(max_length=254, db_index=True)
+    code_hash = models.CharField(max_length=64)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    tries = models.PositiveSmallIntegerField(default=0)
+    used_at = models.DateTimeField(null=True, blank=True)
+
+
+class StoreSession(models.Model):
+    """A signed-in browser: the cookie holds the key, the table its SHA-256. `method` is how it signed in (a code
+    session may set a new password without the old one: the forgotten-password path)."""
+
+    class Method(models.TextChoices):
+        CODE = "code"
+        PASSWORD = "password"
+
+    account = models.ForeignKey(StoreAccount, on_delete=models.CASCADE, related_name="sessions")
+    key_hash = models.CharField(max_length=64, unique=True)
+    method = models.CharField(max_length=10, choices=Method.choices)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [models.CheckConstraint(condition=Q(method__in=["code", "password"]),
+                                              name="store_session_method_valid")]

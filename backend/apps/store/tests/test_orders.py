@@ -14,6 +14,7 @@ from apps.core.models import Setting
 from apps.sales.models import Channel, Customer, OrderItem, SalesOrder
 from apps.store import services
 from apps.store.models import LithophaneQuote
+from apps.store.tests.helpers import sign_in
 
 URL = "/api/v1/store/orders/"
 S = LithophaneQuote.Status
@@ -47,6 +48,7 @@ class OrderFixture(APITestCase):
         Setting.objects.update_or_create(key="store_payment_mode", defaults={"value": self.payment_mode})
         self.size = make_size()
         self.quote = make_quote(self.size)
+        self.account = sign_in(self.client)  # ordering needs a signed-in account (#337)
 
     def body(self, **over):
         return {"quote": str(self.quote.token), "name": "Anu  Thomas", "phone": "+91 98470 12345",
@@ -167,7 +169,6 @@ class PlaceOrderTests(OrderFixture):
         cases = {
             "photo_consent": dict(photo_consent=False),
             "phone": dict(phone="12345"),
-            "email": dict(email="not-an-email"),
             "address": dict(address={"line1": "x", "city": "Kochi", "state": "Kerala", "pin": "68201"}),
             "name": dict(name="   "),
         }
