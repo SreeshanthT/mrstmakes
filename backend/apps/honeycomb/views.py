@@ -19,7 +19,20 @@ class FrameSizeViewSet(BomActionsMixin, NoDeleteViewSet):
         .order_by("sort_order", "id")
     serializer_class = FrameSizeSerializer
     perms_by_action = {**crud_perms("honeycomb", "framesize"), "test_slice": "honeycomb.change_framesize",
-                       **bom_perms("honeycomb", "framesize")}
+                       "copy": "honeycomb.add_framesize", **bom_perms("honeycomb", "framesize")}
+
+    def get_queryset(self):
+        rows = super().get_queryset()
+        style = self.request.query_params.get("style")
+        return rows.filter(style=style) if style else rows
+
+    @action(detail=True, methods=["post"])
+    def copy(self, request, pk=None):
+        """A new frame for another honeycomb product with this one's values and bill of materials (#327)."""
+        size = services.copy_size(actor=request.user, size_id=self.get_object().pk,
+                                  style=str(request.data.get("style", "")),
+                                  name=(str(request.data["name"]) if request.data.get("name") else None))
+        return Response(self.get_serializer(FrameSize.objects.get(pk=size.pk)).data, status=201)
 
     @action(detail=True, methods=["post"], url_path="test-slice")
     def test_slice(self, request, pk=None):

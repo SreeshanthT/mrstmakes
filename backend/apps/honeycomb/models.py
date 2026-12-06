@@ -18,7 +18,14 @@ class FrameSize(TimeStamped):
         HEXAGON = "hexagon", "Hexagon"
         CIRCLE = "circle", "Circle / oval"
 
+    class Style(models.TextChoices):
+        """The honeycomb product this frame belongs to (#327): each is sold on its own store page."""
+        HONEYCOMB = "honeycomb", "Honeycomb (desk stand)"
+        DUO = "duo", "Black & white"
+        LINE = "line", "Line art"
+
     name = models.CharField(max_length=60)  # shown to customers, e.g. "Medium"
+    style = models.CharField(max_length=10, choices=Style.choices, default=Style.HONEYCOMB)
     shape = models.CharField(max_length=10, choices=Shape.choices, default=Shape.RECT)
     art_width_mm = models.DecimalField(max_digits=5, decimal_places=1)
     art_height_mm = models.DecimalField(max_digits=5, decimal_places=1)
@@ -34,13 +41,23 @@ class FrameSize(TimeStamped):
     # line art (#309): the white part's filament; empty = the honeycomb white default
     white_filament_profile = models.ForeignKey("production.SlicerProfile", null=True, blank=True,
                                                on_delete=models.PROTECT, related_name="+")
+    # the desk stand printed with every honeycomb-style piece (#326, #327): typed by the admin after slicing it once
+    stand_grams = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True)
+    stand_minutes = models.PositiveIntegerField(null=True, blank=True)
     active = models.BooleanField(default=True)
     sort_order = models.PositiveIntegerField(default=0)
 
     class Meta:
         ordering = ["sort_order", "id"]
         constraints = [
-            models.UniqueConstraint(Lower("name"), "shape", name="frame_size_name_unique_per_shape"),
+            models.UniqueConstraint(Lower("name"), "shape", "style", name="frame_size_name_unique_per_shape"),
+            models.CheckConstraint(condition=models.Q(style__in=["honeycomb", "duo", "line"]),
+                                   name="frame_size_style_valid"),
+            models.CheckConstraint(
+                condition=models.Q(stand_grams__isnull=True, stand_minutes__isnull=True)
+                | models.Q(style="honeycomb", stand_grams__isnull=False, stand_minutes__isnull=False,
+                           stand_grams__gte=0),
+                name="frame_size_stand_valid"),
             models.CheckConstraint(condition=models.Q(shape__in=["rect", "hexagon", "circle"]),
                                    name="frame_size_shape_valid"),
             models.CheckConstraint(condition=models.Q(art_width_mm__gte=60, art_width_mm__lte=480,

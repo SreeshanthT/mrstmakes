@@ -697,10 +697,14 @@ export interface FrameSizeTest {
 
 export type FrameShape = 'rect' | 'hexagon' | 'circle'
 
+/** The honeycomb product a frame belongs to (#327): each is sold on its own store page. */
+export type FrameStyle = 'honeycomb' | 'duo' | 'line'
+
 /** A honeycomb frame size (docs/06 "/honeycomb/frame-sizes/"). */
 export interface FrameSize {
   id: number
   name: string
+  style: FrameStyle
   shape: FrameShape
   art_width_mm: string
   art_height_mm: string
@@ -717,11 +721,16 @@ export interface FrameSize {
   filament_profile: number | null
   /** line art (#309): the white part's filament; null = the honeycomb white default */
   white_filament_profile: number | null
+  /** the desk stand printed with every honeycomb-style piece (#327); null for the other products */
+  stand_grams: string | null
+  stand_minutes: number | null
   active: boolean
   sort_order: number
   orientations: FrameOrientation[]
   /** why the A1 cannot print it, or null */
   problem: string | null
+  /** why the store does not offer it (the printer, a missing stand or white filament), or null */
+  offer_problem: string | null
   last_test?: FrameSizeTest | null
 }
 

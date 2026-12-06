@@ -37,8 +37,8 @@ class PriceFixture(QuoteFixture):
         Channel.objects.update_or_create(code="website", defaults={"kind": Channel.Kind.STORE,
                                                                    "commission_pct": Decimal("2")})
         Setting.objects.update_or_create(key="store_pricing_printer", defaults={"value": str(printer.pk)})
-        self.small = FrameSize.objects.get(name="Small", shape="rect")
-        self.large = FrameSize.objects.get(name="Large", shape="rect")
+        self.small = FrameSize.objects.get(name="Small", shape="rect", style="honeycomb")
+        self.large = FrameSize.objects.get(name="Large", shape="rect", style="honeycomb")
 
     def ready_quote(self):
         quote = self.uploaded()
@@ -147,7 +147,7 @@ class PriceTests(PriceFixture):
 
     def test_an_orientation_the_frame_does_not_offer_is_404(self):
         quote = self.ready_quote()
-        circle = FrameSize.objects.get(name="Medium", shape="circle")
+        circle = FrameSize.objects.get(name="Medium", shape="circle", style="honeycomb")
         res, _ = self.price(quote, size=circle, orient="landscape")
         self.assertEqual(res.status_code, 404)
 

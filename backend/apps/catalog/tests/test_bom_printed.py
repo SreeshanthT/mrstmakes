@@ -65,7 +65,7 @@ class PrintedPartServiceTests(TestCase):
         price_setup()
         self.owner = make_user()
         self.size = litho_size()
-        self.frame = FrameSize.objects.get(name="Small", shape="rect")
+        self.frame = FrameSize.objects.get(name="Small", shape="rect", style="honeycomb")
 
     def add(self, owner=None, **kw):
         args = {"name": "Front frame", "source": "typed", "grams": Decimal("50"), "minutes": 120} | kw
@@ -162,7 +162,7 @@ class PrintedPartApiTests(APITestCase):
         self.addCleanup(override.disable)
         price_setup()
         self.size = litho_size()
-        self.frame = FrameSize.objects.get(name="Small", shape="rect")
+        self.frame = FrameSize.objects.get(name="Small", shape="rect", style="honeycomb")
         self.urls = (f"/api/v1/lithophane-sizes/{self.size.pk}/bom/",
                      f"/api/v1/honeycomb/frame-sizes/{self.frame.pk}/bom/")
         self.client.force_authenticate(make_user())

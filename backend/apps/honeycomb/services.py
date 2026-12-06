@@ -14,9 +14,9 @@ from apps.core.exceptions import DomainError
 from . import engine
 from .models import FrameSize
 
-SIZE_FIELDS = ("name", "shape", "art_width_mm", "art_height_mm", "frame_width_mm", "allow_portrait",
+SIZE_FIELDS = ("name", "style", "shape", "art_width_mm", "art_height_mm", "frame_width_mm", "allow_portrait",
                "allow_landscape", "addon_name", "product", "process_profile", "filament_profile",
-               "white_filament_profile",
+               "white_filament_profile", "stand_grams", "stand_minutes",
                "active", "sort_order")
 FKS = ("product", "process_profile", "filament_profile", "white_filament_profile")
 
@@ -54,6 +54,19 @@ def problem(size: FrameSize) -> str | None:
     return engine.spec_problem(size.spec("portrait"))
 
 
+def offer_problem(size: FrameSize) -> str | None:
+    """Why the store cannot offer this frame (#327), or None: the printer cannot make it; a desk-stand frame without
+    its stand's grams and minutes (every piece prints one); a two-colour frame without a white filament."""
+    why = problem(size)
+    if why:
+        return why
+    if size.style == FrameSize.Style.HONEYCOMB and (size.stand_grams is None or size.stand_minutes is None):
+        return "Enter the stand's grams and minutes: every piece of this frame is printed with its desk stand."
+    if size.style in (FrameSize.Style.DUO, FrameSize.Style.LINE) and not _white_ready(size):
+        return "Choose a white filament profile: this frame prints in two colours."
+    return None
+
+
 def _check(size: FrameSize, *, check_product: bool, check_profiles: bool = True) -> None:
     """The size's rules as 400s naming the field, before the database constraints would refuse it."""
     from apps.catalog.models import Product
@@ -69,6 +82,16 @@ def _check(size: FrameSize, *, check_product: bool, check_profiles: bool = True)
             errors[field] = ["Between 60 and 480 mm."]
     if not Decimal("9") <= size.frame_width_mm <= Decimal("30"):
         errors["frame_width_mm"] = ["Between 9 and 30 mm (9 mm or more leaves room for the keyholes)."]
+    if size.style not in FrameSize.Style.values:
+        errors["style"] = [f"One of: {', '.join(FrameSize.Style.values)}."]
+    elif size.style != FrameSize.Style.HONEYCOMB:
+        for field in ("stand_grams", "stand_minutes"):
+            if getattr(size, field) is not None:
+                errors[field] = ["Only the desk-stand honeycomb has a stand."]
+    elif (size.stand_grams is None) != (size.stand_minutes is None):
+        errors["stand_grams" if size.stand_grams is None else "stand_minutes"] = ["Enter both grams and minutes."]
+    if size.stand_grams is not None and size.stand_grams < 0:
+        errors["stand_grams"] = ["0 or more."]
     sides_ok = "art_width_mm" not in errors and "art_height_mm" not in errors
     if not (size.allow_portrait or size.allow_landscape) and not (sides_ok and size.is_round):
         errors["allow_portrait"] = ["Allow at least one orientation."]
@@ -90,14 +113,17 @@ def _check(size: FrameSize, *, check_product: bool, check_profiles: bool = True)
             errors[field] = [f"Choose an active {kind} profile, or none for the honeycomb default."]
     if errors:
         raise _invalid(errors)
-    taken = FrameSize.objects.filter(name__iexact=size.name, shape=size.shape).exclude(pk=size.pk).exists()
+    taken = FrameSize.objects.filter(name__iexact=size.name, shape=size.shape, style=size.style) \
+        .exclude(pk=size.pk).exists()
     if taken:
         raise _duplicate(size)
 
 
 def _duplicate(size) -> DomainError:
-    return DomainError("duplicate_name", f"A {size.get_shape_display().lower()} called {size.name} already exists.",
-                       {"name": ["A size of this shape with this name already exists (any case)."]}, status_code=400)
+    return DomainError("duplicate_name", f"A {size.get_shape_display().lower()} called {size.name} already exists "
+                       f"for {size.get_style_display()}.",
+                       {"name": ["A size of this product and shape with this name already exists (any case)."]},
+                       status_code=400)
 
 
 def _save(size: FrameSize) -> None:
@@ -144,6 +170,39 @@ def update_size(*, actor, size_id, **changes) -> FrameSize:
     return size
 
 
+@transaction.atomic
+def copy_size(*, actor, size_id, style, name=None) -> FrameSize:
+    """A new frame for another honeycomb product with this one's sizes, product, profiles and bill of materials
+    (#327). A stand is the desk-stand frame's own: a copy into another style has none. A printed part's sliced file
+    is not shared: the copy keeps its numbers as typed ones."""
+    from apps.catalog import bom
+    from apps.catalog.models import BomLine
+
+    source = FrameSize.objects.filter(pk=size_id).first()
+    if source is None:
+        raise NotFound("Frame size not found.")
+    if style not in FrameSize.Style.values:
+        raise _invalid({"style": [f"One of: {', '.join(FrameSize.Style.values)}."]})
+    values = {f: getattr(source, f) for f in SIZE_FIELDS if f not in ("style", "stand_grams", "stand_minutes")}
+    values.update(style=style, name=name or source.name)
+    if style == FrameSize.Style.HONEYCOMB and source.style == FrameSize.Style.HONEYCOMB:
+        values.update(stand_grams=source.stand_grams, stand_minutes=source.stand_minutes)
+    copy = FrameSize(**values)
+    _check(copy, check_product=True)
+    _save(copy)
+    audit.log(actor, "create", "honeycomb_framesize", copy.pk, None, {**snapshot(copy), "copied_from": source.pk})
+    for line in bom.lines(source):
+        if line.kind == BomLine.Kind.COMPONENT:
+            if line.component.active:
+                bom.add_line(actor=actor, owner=copy, component_id=line.component_id, qty=line.qty,
+                             sort_order=line.sort_order)
+        elif line.grams is not None and line.minutes is not None:
+            bom.add_printed(actor=actor, owner=copy, name=line.name, source="typed", grams=line.grams,
+                            minutes=line.minutes, filament_cost_per_kg=line.filament_cost_per_kg,
+                            sort_order=line.sort_order)
+    return copy
+
+
 # ---- the store: options and quotes (docs/06 "/store/honeycomb/") ---------------------------------------------
 
 UPLOAD_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
@@ -167,10 +226,13 @@ def _keep_hours() -> int:
 OPTIONS_CACHE_SECONDS = 600
 
 
-def store_options() -> dict:
-    """The active frames with a "from" price and the drawing of each offered orientation, and the engine numbers
-    the browser needs to draw the same cells the print will have (docs/honeycomb.md). Cached whole, under the
-    frames' versions and the store's price fingerprint, so any change shows at once."""
+def store_options(style: str = "honeycomb") -> dict:
+    """One honeycomb product's active frames (#327) with a "from" price and the drawing of each offered
+    orientation, and the engine numbers the browser needs to draw the same cells the print will have
+    (docs/honeycomb.md). Cached whole, under the frames' versions and the store's price fingerprint, so any change
+    shows at once."""
+    if style not in FrameSize.Style.values:
+        raise _invalid({"style": [f"One of: {', '.join(FrameSize.Style.values)}."]})
     from django.core.cache import cache
     from django.db.models import Count, Max
 
@@ -178,27 +240,28 @@ def store_options() -> dict:
 
     agg = FrameSize.objects.aggregate(n=Count("pk"), at=Max("updated_at"))
     fingerprint = _fingerprint()
-    key = f"honeycomb:options:{agg['n']}@{agg['at'].timestamp() if agg['at'] else 0}:{fingerprint}"
+    key = f"honeycomb:options:{style}:{agg['n']}@{agg['at'].timestamp() if agg['at'] else 0}:{fingerprint}"
     answer = cache.get(key)
     if answer is None:
-        answer = _build_options(fingerprint)
+        answer = _build_options(fingerprint, style)
         cache.set(key, answer, OPTIONS_CACHE_SECONDS)
     return answer
 
 
-def _build_options(fingerprint: str) -> dict:
+def _build_options(fingerprint: str, style: str) -> dict:
     from apps.store.services import _turnaround_days
 
     frames = []
-    for size in FrameSize.objects.filter(active=True).order_by("sort_order", "id"):
-        if problem(size):
-            continue  # a size the printer cannot make is never offered
-        frames.append({"id": size.pk, "name": size.name, "shape": size.shape, "addon_name": size.addon_name,
+    for size in FrameSize.objects.filter(active=True, style=style).order_by("sort_order", "id"):
+        if offer_problem(size):
+            continue  # a size the store cannot make or price is never offered
+        frames.append({"id": size.pk, "name": size.name, "style": size.style, "shape": size.shape,
+                       "addon_name": size.addon_name,
                        "from_price": _money(from_price(size, fingerprint=fingerprint)),
-                       "line_from_price": _money(from_price(size, fingerprint=fingerprint, style="line"))
-                       if _white_ready(size) else None,
+                       "line_from_price": None,  # each product has its own frames now (#327); dropped with #328
                        "orientations": orientations(size)})
     return {
+        "style": style,
         "frames": frames,
         "engine": {"detail_cell": {str(k): v for k, v in engine.DETAIL_CELL.items()}, "defaults": engine.DEFAULTS,
                    "limits": {k: list(v) for k, v in engine.LIMITS.items()}, "min_wall": engine.MIN_WALL,
@@ -206,7 +269,11 @@ def _build_options(fingerprint: str) -> dict:
                    "lattice_t": engine.LATTICE_T, "frame_t": engine.FRAME_T,
                    # line art (#309, drawn in the browser by #310)
                    "styles": list(STORE_STYLES), "line_step": engine.LINE_STEP, "line_grow": engine.LINE_GROW,
-                   "line_min_area": engine.LINE_MIN_AREA, "line_t": engine.LINE_T},
+                   "line_min_area": engine.LINE_MIN_AREA, "line_t": engine.LINE_T,
+                   # black & white and the desk stand (#326, drawn in the browser by #328)
+                   "duo_wall": engine.DUO_WALL, "duo_bg_wall": engine.DUO_BG_WALL,
+                   "duo_solid_t": engine.DUO_SOLID_T, "duo_ink": engine.DUO_INK, "stand_h": engine.STAND_H,
+                   "stand_sink": engine.STAND_SINK, "stand_taper": engine.STAND_TAPER},
         "eta_days": _turnaround_days(), "currency": "INR",
     }
 
@@ -554,7 +621,7 @@ def _setting(key) -> Decimal:
 
 def offered_frame(frame_id, orient) -> FrameSize:
     size = FrameSize.objects.filter(pk=frame_id, active=True).first()
-    if size is None or orient not in size.orientations() or problem(size):
+    if size is None or orient not in size.orientations() or offer_problem(size):
         raise NotFound("This frame is not offered in that orientation.")
     return size
 
@@ -572,8 +639,10 @@ def grams_minutes(*, lattice_mm2: Decimal, frame_mm2: Decimal, wall_mm: Decimal)
             max(1, int(minutes.to_integral_value(rounding=ROUND_HALF_UP))))
 
 
-# the styles the store sells; black & white ("duo") is built by the engine but priced and offered from #327
-STORE_STYLES = ("honeycomb", "line")
+# the styles the store sells: one product each, with its own frames (#327)
+STORE_STYLES = ("honeycomb", "duo", "line")
+# the styles a ready-made design can have; black & white designs come with #329
+DESIGN_STYLES = ("honeycomb", "line")
 LINE_REF_BLACK_SHARE = Decimal("0.20")  # strokes of the reference portrait, share of the art (0.21 to 0.27 measured)
 
 
@@ -627,15 +696,18 @@ def line_estimate(size: FrameSize, orient: str, *, black_mm2: Decimal, mesh) -> 
 
 
 def checked_estimate(size: FrameSize, orient: str, *, lattice_mm2: Decimal | None = None,
-                     wall_mm: Decimal | None = None, style: str = "honeycomb", black_mm2: Decimal | None = None,
+                     wall_mm: Decimal | None = None, style: str | None = None, black_mm2: Decimal | None = None,
                      mesh=None) -> dict:
     """Grams, minutes and price from the browser's figures, which must be possible for this frame
-    (400 bad_estimate). Honeycomb: its cell stats; line art (#309): the strokes' area (the mesh is the server's
-    own). The frame area is the server's own: it does not depend on the photo."""
+    (400 bad_estimate). The frame's product decides the style (#327); a request for another is a 400. Honeycomb
+    and black & white: the cell stats; line art (#309): the strokes' area (the mesh is the server's own). The frame
+    area is the server's own: it does not depend on the photo. Black & white adds the AMS allowance; the desk-stand
+    honeycomb adds its stand's typed grams and minutes."""
     from apps.sales.services import quote_price
 
-    if style not in STORE_STYLES:
-        raise _invalid({"style": [f"One of: {', '.join(STORE_STYLES)}."]})
+    style = style or size.style
+    if style != size.style:
+        raise _invalid({"style": [f"This frame is for {size.get_style_display()}."]})
     if style == "line":
         est = line_estimate(size, orient, black_mm2=black_mm2 if black_mm2 is not None else Decimal(-1), mesh=mesh)
         least = line_estimate(size, orient, black_mm2=Decimal(0), mesh=mesh)  # no strokes at all
@@ -662,8 +734,23 @@ def checked_estimate(size: FrameSize, orient: str, *, lattice_mm2: Decimal | Non
     # photo makes, and negative coefficients are allowed): the frame's floor, as lithophanes have
     least = floor(size, orient, frame_mm2)
     grams, minutes = max(grams, least["grams"]), max(minutes, least["minutes"])
+    grams, minutes = _extras(size, spec, grams, minutes)
     price = quote_price(grams=grams, minutes=minutes, parts=size)["suggested_price"]
     return {"grams": grams, "minutes": minutes, "price": price}
+
+
+def _extras(size: FrameSize, spec: dict, grams: Decimal, minutes: int) -> tuple[Decimal, int]:
+    """What prints with the piece besides its lattice: black & white's AMS allowance (two colours, per panel), the
+    desk-stand honeycomb's stand (typed on the frame; offer_problem keeps a frame without them off the store)."""
+    if size.style == FrameSize.Style.DUO:
+        purge, extra = _ams(spec["panels"])
+        grams, minutes = grams + purge, minutes + extra
+    elif size.style == FrameSize.Style.HONEYCOMB:
+        if size.stand_grams is None or size.stand_minutes is None:
+            raise DomainError("no_stand", "Enter the stand's grams and minutes for this frame",
+                              {"frame": size.pk})
+        grams, minutes = grams + size.stand_grams, minutes + size.stand_minutes
+    return grams.quantize(Decimal("0.01")), minutes
 
 
 def floor(size: FrameSize, orient: str, frame_mm2: Decimal) -> dict:
@@ -672,12 +759,13 @@ def floor(size: FrameSize, orient: str, frame_mm2: Decimal) -> dict:
     from django.core.cache import cache
     from PIL import Image
 
-    key = f"honeycomb:floor:{size.pk}:{orient}:{size.updated_at.timestamp() if size.updated_at else 0}"
+    key = f"honeycomb:floor:{size.style}:{size.pk}:{orient}:{size.updated_at.timestamp() if size.updated_at else 0}"
     stats = cache.get(key)
     if stats is None:
         spec = size.spec(orient)
         empty = Image.new("LA", (64, 64), (255, 0))  # white, and no subject anywhere
-        stats = engine.cell_stats(engine.make_cells(empty, engine.clean_settings({"detail": 1}), spec), spec)
+        settings = engine.clean_settings({"detail": 1, "style": size.style})
+        stats = engine.cell_stats(engine.make_cells(empty, settings, spec), spec)
         cache.set(key, stats, 24 * 3600)
     grams, minutes = grams_minutes(lattice_mm2=Decimal(str(stats["lattice_mm2"])), frame_mm2=frame_mm2,
                                    wall_mm=Decimal(str(stats["wall_mm"])))
@@ -685,7 +773,7 @@ def floor(size: FrameSize, orient: str, frame_mm2: Decimal) -> dict:
 
 
 def estimate_price(*, frame_id, orient, lattice_mm2: Decimal | None = None, wall_mm: Decimal | None = None,
-                   style: str = "honeycomb", black_mm2: Decimal | None = None, mesh=None) -> dict:
+                   style: str | None = None, black_mm2: Decimal | None = None, mesh=None) -> dict:
     from apps.store.services import _turnaround_days
 
     size = offered_frame(frame_id, orient)
@@ -699,11 +787,11 @@ def _reference_stats(size: FrameSize, orient: str) -> dict:
 
     spec = size.spec(orient)
     with Image.open(REFERENCE) as image:
-        cells = engine.make_cells(image.copy(), engine.clean_settings({}), spec)
+        cells = engine.make_cells(image.copy(), engine.clean_settings({"style": size.style}), spec)
     return engine.cell_stats(cells, spec)
 
 
-def from_price(size: FrameSize, fingerprint: str | None = None, style: str = "honeycomb") -> Decimal | None:
+def from_price(size: FrameSize, fingerprint: str | None = None) -> Decimal | None:
     """The price of the reference portrait at the default settings, the lowest over the frame's orientations:
     "from ₹X". Cached per version of the frame and of the store's price inputs; None while the store cannot price
     (no pricing printer or Website channel, a bad setting) or anything else goes wrong for this one frame."""
@@ -714,6 +802,7 @@ def from_price(size: FrameSize, fingerprint: str | None = None, style: str = "ho
     from apps.store.services import _fingerprint
 
     fingerprint = fingerprint or _fingerprint()
+    style = size.style
     key = f"honeycomb:from:{style}:{size.pk}:{size.updated_at.timestamp() if size.updated_at else 0}:{fingerprint}"
     cached = cache.get(key)
     if cached is not None:
@@ -768,7 +857,8 @@ def _start_pricing(quote, size: FrameSize, raw_settings: dict, *, lattice_mm2: D
     from . import tasks
     from .models import HoneycombQuote
 
-    settings = engine.clean_settings({**(raw_settings or {}), "frame": size.pk})
+    # the frame's product is the style unless the request names one (checked_estimate refuses another; #327)
+    settings = engine.clean_settings({"style": size.style, **(raw_settings or {}), "frame": size.pk})
     orient = settings["orient"]
     if orient not in size.orientations():
         raise NotFound("This frame is not offered in that orientation.")
@@ -802,7 +892,7 @@ def request_price(token, *, frame_id, settings: dict, lattice_mm2: Decimal | Non
             raise DomainError("wrong_status", f"This quote is {quote.status}; there is nothing to price now",
                               {"status": quote.status})
         size = FrameSize.objects.filter(pk=frame_id, active=True).first()
-        if size is None or problem(size):
+        if size is None or offer_problem(size):
             raise NotFound("This frame is not offered.")
         _start_pricing(quote, size, settings, lattice_mm2=lattice_mm2, wall_mm=wall_mm, black_mm2=black_mm2)
     return quote, storage.upload_url(quote.client_preview_key, "image/png")
@@ -914,6 +1004,7 @@ def run_slice_parts(quote_id, started: str) -> str:
             with zipfile.ZipFile(io.BytesIO(storage.read_bytes(quote.stl_zip_key))) as archive:
                 # the desk stand (#326) is not sliced: its grams and minutes are typed on the frame (#327)
                 names = sorted(n for n in archive.namelist() if n.endswith(".stl") and not n.endswith("_stand.stl"))
+                has_stand = any(n.endswith("_stand.stl") for n in archive.namelist())
                 for name in names:
                     if name.endswith("_white.stl"):
                         plates += 1  # one white part per panel, each panel on its own plate
@@ -933,6 +1024,11 @@ def run_slice_parts(quote_id, started: str) -> str:
                 grams += purge
                 minutes += extra
                 used["filament_white"] = white["filament"].pk
+            if has_stand:  # a desk piece: its stand, typed on the frame (#327)
+                if size.stand_grams is None or size.stand_minutes is None:
+                    raise ValueError("Enter the stand's grams and minutes for this frame.")
+                grams += size.stand_grams
+                minutes += size.stand_minutes
             price = quote_price(grams=grams, minutes=minutes, parts=size)["suggested_price"]
             result = {"final_grams": grams.quantize(Decimal("0.01")), "final_minutes": minutes, "final_price": price,
                       "sliced_keys": sliced, "slice_profiles": used}
@@ -1007,7 +1103,12 @@ def start_test_slice(size: FrameSize):
         raise DomainError("validation_error", "This frame cannot be printed", {"frame": [problem(size) or ""]},
                           status_code=400)
     orient = size.orientations()[0]
-    stats = _reference_stats(size, orient)
+    if size.style == FrameSize.Style.LINE:  # the reference portrait's stroke share (no OpenCV in the API)
+        art = Decimal(str(engine._area(size.spec(orient)["art_poly"])))
+        figures = {"lattice_mm2": None, "wall_mm": None, "black_mm2": LINE_REF_BLACK_SHARE * art}
+    else:
+        stats = _reference_stats(size, orient)
+        figures = {"lattice_mm2": Decimal(str(stats["lattice_mm2"])), "wall_mm": Decimal(str(stats["wall_mm"]))}
     now = timezone.now()
     folder = None
     try:
@@ -1018,8 +1119,7 @@ def start_test_slice(size: FrameSize):
             quote.prepared_key = storage.put_bytes(_quote_key(quote, "checked/prepared.png"),
                                                    REFERENCE.read_bytes(), "image/png")
             quote.save(update_fields=["prepared_key", "updated_at"])
-            _start_pricing(quote, size, {"orient": orient}, lattice_mm2=Decimal(str(stats["lattice_mm2"])),
-                           wall_mm=Decimal(str(stats["wall_mm"])))
+            _start_pricing(quote, size, {"orient": orient, "style": size.style}, **figures)
     except Exception:
         if folder:  # the row rolled back: its file must not stay behind
             storage.delete_folder(folder)
@@ -1422,15 +1522,18 @@ def _clean_design_settings(raw) -> dict:
     if raw is not None and not isinstance(raw, dict):
         raise _invalid({"settings": ["Must be an object."]})
     cleaned = engine.clean_settings(raw or {})
-    if cleaned["style"] not in STORE_STYLES:  # black & white designs come with #329
-        raise _invalid({"settings": [f"Style must be one of: {', '.join(STORE_STYLES)}."]})
+    if cleaned["style"] not in DESIGN_STYLES:  # black & white designs come with #329
+        raise _invalid({"settings": [f"Style must be one of: {', '.join(DESIGN_STYLES)}."]})
     cleaned.pop("frame", None)
     cleaned.pop("orient", None)
     return cleaned
 
 
 def _offered(design, frame) -> bool:
-    return frame.active and not problem(frame) and design.orient in frame.orientations()
+    """A design is sold at the active frames of its own product (#327) that the store can offer."""
+    style = engine.clean_settings(design.settings or {})["style"]
+    return (frame.active and frame.style == style and not offer_problem(frame)
+            and design.orient in frame.orientations())
 
 
 def _price_state(row) -> tuple[str, Decimal | None, str]:

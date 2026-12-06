@@ -28,6 +28,8 @@ class CheckoutFixture(APITestCase):
     payment_mode = "offline"
 
     def setUp(self):
+        # the desk-stand frames need their stand to be offered (#327): 0 g and 0 min keep the prices tested here
+        FrameSize.objects.filter(style="honeycomb").update(stand_grams=0, stand_minutes=0)
         cache.clear()
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -36,7 +38,7 @@ class CheckoutFixture(APITestCase):
         self.addCleanup(override.disable)
         Setting.objects.update_or_create(key="store_gst_pct", defaults={"value": "18"})
         Setting.objects.update_or_create(key="store_payment_mode", defaults={"value": self.payment_mode})
-        self.frame = FrameSize.objects.get(name="Large", shape="rect")
+        self.frame = FrameSize.objects.get(name="Large", shape="rect", style="honeycomb")
         self.quote = self.priced_quote()
 
     def priced_quote(self, **over):

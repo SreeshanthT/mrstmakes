@@ -9,10 +9,10 @@ import { can, PERM } from '../../auth/permissions'
 import { Panel } from '../../ui/Panel'
 import BomEditor from '../bom/BomEditor'
 import FrameTestSlice from './FrameTestSlice'
-import { SHAPES } from './shapes'
+import { SHAPES, STYLES } from './shapes'
 
 const TEXT_FIELDS = [
-  'name', 'shape', 'art_width_mm', 'art_height_mm', 'frame_width_mm', 'addon_name', 'product',
+  'name', 'style', 'stand_grams', 'stand_minutes', 'shape', 'art_width_mm', 'art_height_mm', 'frame_width_mm', 'addon_name', 'product',
   'sort_order', 'process_profile', 'filament_profile', 'white_filament_profile',
 ] as const
 type Name = (typeof TEXT_FIELDS)[number]
@@ -23,6 +23,9 @@ const ALL_FIELDS = [...TEXT_FIELDS, 'allow_portrait', 'allow_landscape', 'active
 function initial(s?: FrameSize): Values {
   return {
     name: s?.name ?? '',
+    style: s?.style ?? 'honeycomb',
+    stand_grams: s?.stand_grams ?? '',
+    stand_minutes: s?.stand_minutes == null ? '' : String(s.stand_minutes),
     shape: s?.shape ?? 'rect',
     art_width_mm: s?.art_width_mm ?? '',
     art_height_mm: s?.art_height_mm ?? '',
@@ -49,6 +52,9 @@ function localErrors(v: Values): Partial<Record<string, string[]>> {
   if (!(num(v.frame_width_mm) > 0)) errors.frame_width_mm = ['More than 0.']
   if (!v.allow_portrait && !v.allow_landscape) errors.allow_portrait = ['Offer at least one orientation.']
   if (!v.product) errors.product = ['Choose the honeycomb product this size is sold as.']
+  if (v.style === 'honeycomb' && (v.stand_grams.trim() === '') !== (v.stand_minutes.trim() === '')) {
+    errors[v.stand_grams.trim() === '' ? 'stand_grams' : 'stand_minutes'] = ['Enter both grams and minutes.']
+  }
   return errors
 }
 
@@ -92,8 +98,12 @@ export default function FrameSizeForm({
     setError(null)
     if (Object.keys(found).length) return
     setBusy(true)
+    const desk = values.style === 'honeycomb'
     const tidy: Values = {
       ...values,
+      // only the desk-stand honeycomb has a stand: another product sends none
+      stand_grams: desk ? values.stand_grams.trim() : '',
+      stand_minutes: desk ? values.stand_minutes.trim() : '',
       name: values.name.trim(),
       addon_name: values.addon_name.trim(),
       sort_order: values.sort_order.trim() || '0',
@@ -106,8 +116,11 @@ export default function FrameSizeForm({
         : !(k === 'process_profile' || k === 'filament_profile' || k === 'white_filament_profile') || tidy[k] !== '',
     )
     const asId = (v: string) => (v === '' ? null : Number(v))
-    const ids: (keyof Values)[] = ['product', 'process_profile', 'filament_profile', 'white_filament_profile']
-    const body = Object.fromEntries(keys.map((k) => [k, ids.includes(k) ? asId(tidy[k] as string) : tidy[k]]))
+    const ids: (keyof Values)[] = ['product', 'process_profile', 'filament_profile', 'white_filament_profile',
+      'stand_minutes']
+    const body = Object.fromEntries(keys.filter((k) => size || !(k.startsWith('stand_') && tidy[k] === ''))
+      .map((k) => [k, ids.includes(k) ? asId(tidy[k] as string)
+        : k === 'stand_grams' && tidy[k] === '' ? null : tidy[k]]))
     try {
       if (size) {
         if (keys.length) await api.patch(`/honeycomb/frame-sizes/${size.id}/`, body)
@@ -129,6 +142,26 @@ export default function FrameSizeForm({
           <Field label="Name" errors={errors('name')} hint="As customers see it, e.g. Medium">
             <input value={values.name} onChange={set('name')} required />
           </Field>
+          <Field label="Product" errors={errors('style')} hint="Each honeycomb product has its own frames and page">
+            <select value={values.style} onChange={set('style')}>
+              {STYLES.map((s) => (
+                <option key={s.value} value={s.value}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          {values.style === 'honeycomb' && (
+            <>
+              <Field label="Stand grams" errors={errors('stand_grams')}
+                hint="The desk stand printed with every piece: slice it once and enter its filament">
+                <input inputMode="decimal" value={values.stand_grams} onChange={set('stand_grams')} />
+              </Field>
+              <Field label="Stand minutes" errors={errors('stand_minutes')} hint="Its print time from the slicer">
+                <input inputMode="numeric" value={values.stand_minutes} onChange={set('stand_minutes')} />
+              </Field>
+            </>
+          )}
           <Field label="Shape" errors={errors('shape')}>
             <select value={values.shape} onChange={set('shape')}>
               {SHAPES.map((s) => (
@@ -156,7 +189,7 @@ export default function FrameSizeForm({
           <Field label="Add-on" errors={errors('addon_name')} hint="Optional, e.g. Hanging kit">
             <input value={values.addon_name} onChange={set('addon_name')} />
           </Field>
-          <Field label="Product" errors={errors('product')} hint="Unit-tracked honeycomb products only">
+          <Field label="Sold as" errors={errors('product')} hint="Unit-tracked honeycomb products only">
             <select value={values.product} onChange={set('product')} required>
               <option value="">Choose…</option>
               {products
@@ -172,8 +205,10 @@ export default function FrameSizeForm({
           {profiles &&
             ([['process', 'process_profile', 'Process profile', 'Print profiles; empty uses the honeycomb default'],
               ['filament', 'filament_profile', 'Filament profile', 'Print profiles; empty uses the honeycomb default'],
-              ['filament', 'white_filament_profile', 'White filament (line art)',
-                'The white part of two-colour line art; empty uses the honeycomb white default']] as const).map(([kind, name, label, hint]) => {
+              ['filament', 'white_filament_profile', 'White filament (two colours)',
+                'The white part of black & white and line art; empty uses the honeycomb white default']] as const)
+              .filter(([, name]) => name !== 'white_filament_profile' || values.style !== 'honeycomb')
+              .map(([kind, name, label, hint]) => {
               return (
                 <Field key={name} label={label} errors={errors(name)} hint={hint}>
                   <select value={values[name]} onChange={set(name)}>

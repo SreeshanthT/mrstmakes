@@ -18,13 +18,15 @@ URL = "/api/v1/store/honeycomb/estimate/"
 
 class EstimateFixture(APITestCase):
     def setUp(self):
+        # the desk-stand frames need their stand to be offered (#327): 0 g and 0 min keep the prices tested here
+        FrameSize.objects.filter(style="honeycomb").update(stand_grams=0, stand_minutes=0)
         cache.clear()
         printer = make_printer("A1-03", purchase_cost=Decimal("30000"), parts_budget=Decimal("6000"),
                                resale_value=Decimal("6000"), life_hours=5000)
         Channel.objects.update_or_create(code="website", defaults={"kind": Channel.Kind.STORE,
                                                                    "commission_pct": Decimal("2")})
         Setting.objects.update_or_create(key="store_pricing_printer", defaults={"value": str(printer.pk)})
-        self.medium = FrameSize.objects.get(name="Medium", shape="rect")
+        self.medium = FrameSize.objects.get(name="Medium", shape="rect", style="honeycomb")
         spec = self.medium.spec("portrait")
         self.art = engine._area(spec["art_poly"])
         self.frame_mm2 = engine._area(spec["outer_poly"]) - self.art
@@ -72,7 +74,7 @@ class EstimateTests(EstimateFixture):
                     self.assertEqual(set(res.data["error"]["fields"]), {field})
 
     def test_an_inactive_frame_or_an_orientation_it_does_not_offer_is_404(self):
-        circle = FrameSize.objects.get(name="Medium", shape="circle")  # equal sides: portrait only
+        circle = FrameSize.objects.get(name="Medium", shape="circle", style="honeycomb")  # equal sides: portrait only
         self.assertEqual(self.post(frame=circle.pk, orient="landscape").status_code, 404)
         FrameSize.objects.filter(pk=self.medium.pk).update(active=False)
         self.assertEqual(self.post().status_code, 404)

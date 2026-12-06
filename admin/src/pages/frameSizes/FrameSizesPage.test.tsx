@@ -5,7 +5,8 @@ import { apiError, mockApi, page } from '../../test/api'
 import { OWNER, PRODUCTION, renderApp, SUPPORT } from '../../test/render'
 
 const MEDIUM: FrameSize = {
-  id: 2, name: 'Medium', shape: 'rect', art_width_mm: '180.0', art_height_mm: '228.0', frame_width_mm: '12.0',
+  id: 2, name: 'Medium', style: 'honeycomb', stand_grams: '30.00', stand_minutes: 45, offer_problem: null,
+  shape: 'rect', art_width_mm: '180.0', art_height_mm: '228.0', frame_width_mm: '12.0',
   allow_portrait: true, allow_landscape: true, addon_name: '', product: 5,
   product_sku: 'HONEYCOMB', process_profile: null, filament_profile: null, white_filament_profile: null, active: true, sort_order: 2,
   orientations: [
@@ -80,7 +81,7 @@ describe('frame sizes page', () => {
     await screen.findByText('Medium')
     await user.click(screen.getByRole('button', { name: 'Add frame size' }))
     const form = screen.getByRole('region', { name: 'Add frame size' })
-    const picker = within(form).getByLabelText('Product')
+    const picker = within(form).getByLabelText('Sold as')
     expect(within(picker).getAllByRole('option').map((o) => o.textContent)).toEqual([
       'Choose…', 'HONEYCOMB Honeycomb wall art',
     ])
@@ -93,27 +94,76 @@ describe('frame sizes page', () => {
     await user.click(within(form).getByRole('button', { name: 'Add frame size' }))
     expect(await screen.findByText('Small hex')).toBeInTheDocument()
     expect(calls.find((c) => c.method === 'POST')!.body).toEqual({
-      name: 'Small hex', shape: 'hexagon', art_width_mm: '150', art_height_mm: '170', frame_width_mm: '12.0',
+      name: 'Small hex', style: 'honeycomb', shape: 'hexagon', art_width_mm: '150', art_height_mm: '170', frame_width_mm: '12.0',
       addon_name: '', product: 5, sort_order: '0', allow_portrait: true,
       allow_landscape: false, active: true,
     })
   })
 
-  it('gives a frame its own white filament for line art', async () => {
+  it('gives a two-colour frame its own white filament', async () => {
     const white = { id: 21, name: 'Matte white PLA', kind: 'filament' as const, base_preset: 'filament_pla_matte.json',
       active: true, current: null, updated_at: '2026-12-05T10:00:00Z' }
+    const line = { ...MEDIUM, style: 'line' as const, stand_grams: null, stand_minutes: null }
     const { calls } = mockApi(routes(OWNER, {
+      'GET /honeycomb/frame-sizes/': { body: page([line]) },
       'GET /slicer-profiles/': { body: [white] },
-      'PATCH /honeycomb/frame-sizes/2/': (call: { body: unknown }) => ({ body: { ...MEDIUM, ...(call.body as object) } }),
+      'PATCH /honeycomb/frame-sizes/2/': (call: { body: unknown }) => ({ body: { ...line, ...(call.body as object) } }),
     }))
     const { user } = renderApp('/frame-sizes', { token: 't' })
-    await user.click(await screen.findByRole('button', { name: 'Edit frame Medium' }))
-    const form = screen.getByRole('region', { name: 'Edit frame Medium' })
-    const picker = within(form).getByLabelText('White filament (line art)')
+    await user.click(await screen.findByRole('button', { name: /^Edit frame Medium/ }))
+    const form = screen.getByRole('region', { name: /^Edit frame Medium/ })
+    expect(within(form).queryByLabelText('Stand grams')).not.toBeInTheDocument()  // only the desk stand has one
+    const picker = within(form).getByLabelText('White filament (two colours)')
     expect(within(picker).getAllByRole('option').map((o) => o.textContent)).toEqual(['Honeycomb default', 'Matte white PLA'])
     await user.selectOptions(picker, '21')
     await user.click(within(form).getByRole('button', { name: /Save/ }))
     await waitFor(() => expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ white_filament_profile: 21 }))
+  })
+
+  it('enters the desk stand, shows why a frame is not offered and filters by product', async () => {
+    const noStand = { ...MEDIUM, id: 7, name: 'Small', stand_grams: null, stand_minutes: null,
+      offer_problem: "Enter the stand's grams and minutes: every piece of this frame is printed with its desk stand." }
+    const duo = { ...MEDIUM, id: 8, name: 'Medium', style: 'duo' as const, stand_grams: null, stand_minutes: null }
+    const { calls } = mockApi(routes(OWNER, {
+      'GET /honeycomb/frame-sizes/': { body: page([noStand, duo]) },
+      'PATCH /honeycomb/frame-sizes/7/': (call: { body: unknown }) => ({ body: { ...noStand, ...(call.body as object) } }),
+    }))
+    const { user } = renderApp('/frame-sizes', { token: 't' })
+    const row = (await screen.findByText('Small')).closest('tr')!
+    expect(within(row).getByText(/Not offered: Enter the stand's grams/)).toBeInTheDocument()
+    expect(within(row).getByText('Honeycomb (desk stand)')).toBeInTheDocument()
+    await user.selectOptions(screen.getByLabelText('Show'), 'duo')
+    expect(screen.queryByText('Small')).not.toBeInTheDocument()
+    expect(screen.getByRole('cell', { name: 'Black & white' })).toBeInTheDocument()
+    await user.selectOptions(screen.getByLabelText('Show'), '')
+    await user.click(screen.getByRole('button', { name: /^Edit frame Small/ }))
+    const form = screen.getByRole('region', { name: 'Edit frame Small' })
+    expect(within(form).queryByLabelText('White filament (two colours)')).not.toBeInTheDocument()
+    await user.type(within(form).getByLabelText('Stand grams'), '31.5')
+    await user.click(within(form).getByRole('button', { name: /Save/ }))
+    expect(await within(form).findByText('Enter both grams and minutes.')).toBeInTheDocument()
+    await user.type(within(form).getByLabelText('Stand minutes'), '48')
+    await user.click(within(form).getByRole('button', { name: /Save/ }))
+    await waitFor(() => expect(calls.find((c) => c.method === 'PATCH')?.body)
+      .toEqual({ stand_grams: '31.5', stand_minutes: 48 }))
+  })
+
+  it('copies a frame to another product and opens the copy', async () => {
+    const copy = { ...MEDIUM, id: 12, style: 'duo' as const, name: 'Medium B&W', stand_grams: null,
+      stand_minutes: null }
+    const { calls } = mockApi(routes(OWNER, {
+      'POST /honeycomb/frame-sizes/2/copy/': { status: 201, body: copy },
+    }))
+    const { user } = renderApp('/frame-sizes', { token: 't' })
+    await user.click(await screen.findByRole('button', { name: /^Copy frame Medium/ }))
+    const panel = screen.getByRole('region', { name: 'Copy frame Medium' })
+    const forWhat = within(panel).getByLabelText('For')
+    expect(within(forWhat).getAllByRole('option').map((o) => o.textContent)).toEqual(['Black & white', 'Line art'])
+    await user.clear(within(panel).getByLabelText('Name'))
+    await user.type(within(panel).getByLabelText('Name'), 'Medium B&W')
+    await user.click(within(panel).getByRole('button', { name: 'Copy frame' }))
+    expect(await screen.findByRole('region', { name: 'Edit frame Medium B&W' })).toBeInTheDocument()
+    expect(calls.find((c) => c.method === 'POST')!.body).toEqual({ style: 'duo', name: 'Medium B&W' })
   })
 
   it('needs an orientation, and shows the printer check the API refuses with', async () => {
@@ -125,8 +175,8 @@ describe('frame sizes page', () => {
       }),
     )
     const { user } = renderApp('/frame-sizes', { token: 't' })
-    await user.click(await screen.findByRole('button', { name: 'Edit frame Medium' }))
-    const form = screen.getByRole('region', { name: 'Edit frame Medium' })
+    await user.click(await screen.findByRole('button', { name: /^Edit frame Medium/ }))
+    const form = screen.getByRole('region', { name: /^Edit frame Medium/ })
     await user.click(within(form).getByLabelText('Portrait'))
     await user.click(within(form).getByLabelText('Landscape'))
     await user.click(within(form).getByRole('button', { name: 'Save frame' }))
@@ -154,7 +204,7 @@ describe('frame sizes page', () => {
       }),
     )
     const { user } = renderApp('/frame-sizes', { token: 't' })
-    await user.click(await screen.findByRole('button', { name: 'Edit frame Medium' }))
+    await user.click(await screen.findByRole('button', { name: /^Edit frame Medium/ }))
     const panel = screen.getByRole('region', { name: 'Test slice' })
     await user.click(within(panel).getByRole('button', { name: 'Test slice' }))
     expect(await within(panel).findByText('₹1,249.00', {}, { timeout: 6000 })).toBeInTheDocument()
@@ -175,7 +225,7 @@ describe('frame sizes page', () => {
       }),
     )
     const { user } = renderApp('/frame-sizes', { token: 't' })
-    await user.click(await screen.findByRole('button', { name: 'Edit frame Medium' }))
+    await user.click(await screen.findByRole('button', { name: /^Edit frame Medium/ }))
     const panel = screen.getByRole('region', { name: 'Test slice' })
     expect(await within(panel).findByText('The test slice failed: The slicer crashed')).toBeInTheDocument()
     expect(within(panel).getByRole('button', { name: 'Test slice' })).toBeEnabled()
@@ -184,7 +234,7 @@ describe('frame sizes page', () => {
   it('lets Production add and edit frames', async () => {
     mockApi(routes(PRODUCTION))
     renderApp('/frame-sizes', { token: 't' })
-    expect(await screen.findByRole('button', { name: 'Edit frame Medium' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /^Edit frame Medium/ })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Add frame size' })).toBeInTheDocument()
     expect(within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: 'Frame sizes' }))
       .toBeInTheDocument()
