@@ -1553,3 +1553,35 @@ section > .link-button:first-child {
 .resume-banner p {
   margin: 0;
 }
+
+/* ---- customer accounts (#337) ---- */
+.account-page {
+  display: grid;
+  gap: 24px;
+  max-width: 640px;
+}
+.account-card,
+.sign-in {
+  display: grid;
+  gap: 12px;
+  padding: 20px;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+}
+.account-card form,
+.sign-in form {
+  display: grid;
+  gap: 12px;
+}
+.plain-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+.saved-addresses {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 12px;
+}

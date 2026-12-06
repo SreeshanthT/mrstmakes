@@ -18,6 +18,15 @@ urlpatterns = [
     path("store/home/", views.StoreHomeView.as_view(), name="store-home"),
     path("store/orders/", views.StoreOrderCreateView.as_view(), name="store-order-create"),
     path("store/orders/<uuid:token>/", views.StoreOrderView.as_view(), name="store-order"),
+    path("store/account/", views.AccountMeView.as_view(), name="store-account"),
+    path("store/account/code/", views.AccountCodeView.as_view(), name="store-account-code"),
+    path("store/account/verify/", views.AccountVerifyView.as_view(), name="store-account-verify"),
+    path("store/account/login/", views.AccountLoginView.as_view(), name="store-account-login"),
+    path("store/account/logout/", views.AccountLogoutView.as_view(), name="store-account-logout"),
+    path("store/account/password/", views.AccountPasswordView.as_view(), name="store-account-password"),
+    path("store/account/addresses/", views.AccountAddressesView.as_view(), name="store-account-addresses"),
+    path("store/account/addresses/<int:pk>/", views.AccountAddressView.as_view(), name="store-account-address"),
+    path("store/account/orders/", views.AccountOrdersView.as_view(), name="store-account-orders"),
     path("hooks/razorpay/", hooks.RazorpayHookView.as_view(), name="hook-razorpay"),
 ]
 

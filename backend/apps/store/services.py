@@ -822,17 +822,17 @@ def _same_customer(customer, *, name, phone, email, address) -> bool:
             and customer.address_json == address)
 
 
-def _website_customer(*, name, phone, email, address):
-    """An active customer with exactly these details, else a new one. A public endpoint never edits an
-    existing customer: typing someone's phone number must not move their parcel."""
+def _website_customer(*, name, phone, email, address, account):
+    """The account's active customer with exactly these details, else a new one of the account's (#337). A store
+    endpoint never edits an existing customer: an order keeps the ship-to it was placed with."""
     from apps.sales import services as sales
     from apps.sales.models import Channel, Customer
 
-    for customer in Customer.objects.filter(phone=phone, active=True).order_by("-id")[:20]:
+    for customer in Customer.objects.filter(store_account=account, phone=phone, active=True).order_by("-id")[:20]:
         if _same_customer(customer, name=name, phone=phone, email=email, address=address):
             return customer
     return sales.create_customer(actor=None, name=name, phone=phone, email=email, address_json=address,
-                                 source_channel=Channel.objects.get(code=WEBSITE))
+                                 source_channel=Channel.objects.get(code=WEBSITE), store_account=account)
 
 
 def _contact() -> dict:
@@ -885,7 +885,7 @@ def order_ref(quote) -> str:
     return f"H{quote.pk}" if isinstance(quote, HoneycombQuote) else f"Q{quote.pk}"
 
 
-def _existing_order(quote, details: dict):
+def _existing_order(quote, details: dict, account):
     """The order a quote already became, for placing it again: only with the same details (so a quote token
     alone never shows whose order it is, and a changed address is not silently dropped) and only while it
     still waits for payment."""
@@ -896,7 +896,7 @@ def _existing_order(quote, details: dict):
     if order is None or order.status == SalesOrder.Status.CANCELLED:
         raise DomainError("order_cancelled", "This quote's order was cancelled; start a new quote",
                           {"status": order.status if order else None})
-    if not _same_customer(order.customer, **details):
+    if order.customer.store_account_id != account.pk or not _same_customer(order.customer, **details):
         raise DomainError("order_exists", "This quote is already ordered with other details. Please contact us "
                           "to change them.", {})
     if order.payment_status != SalesOrder.Payment.PENDING:
@@ -904,10 +904,12 @@ def _existing_order(quote, details: dict):
     return order
 
 
-def place_store_order(*, quote_token, name, phone, email, address: dict) -> tuple[dict, bool]:
-    """Turn a ready, accepted quote into a website order and open its Razorpay order. The caller has
-    checked Turnstile and photo consent. Returns (checkout details, created). Placing it again with the same
-    quote and details returns the same order (channel_order_ref = order_ref(quote))."""
+def place_store_order(*, quote_token, name, phone, email, address: dict, account) -> tuple[dict, bool]:
+    """Turn a ready, accepted quote into a website order of the signed-in `account` (#337) and open its Razorpay
+    order. The caller has checked Turnstile and photo consent. Returns (checkout details, created). Placing it again
+    with the same quote and details returns the same order (channel_order_ref = order_ref(quote)); another account's
+    is `order_exists`. The ship-to goes into the account's address book."""
+    from . import accounts
     from django.db import transaction
     from django.utils import timezone
 
@@ -933,7 +935,7 @@ def place_store_order(*, quote_token, name, phone, email, address: dict) -> tupl
     with transaction.atomic():
         quote = honeycomb.lock_for_order(quote_token) if is_honeycomb else _locked_quote(quote_token)
         if quote.status == S.ORDERED:
-            order = _existing_order(quote, details)
+            order = _existing_order(quote, details, account)
             if (order.payment_mode != SalesOrder.Mode.OFFLINE and not order.payment_ref
                     and store_payment_mode() == SalesOrder.Mode.OFFLINE):
                 # Razorpay never opened for it (gateway down) and the shop now takes payments by hand: no money
@@ -965,7 +967,8 @@ def place_store_order(*, quote_token, name, phone, email, address: dict) -> tupl
             if channel is None or not channel.active:
                 raise DomainError("store_not_configured", "The Website channel is missing or inactive",
                                   {"channel": WEBSITE})
-            customer = _website_customer(**details)
+            customer = _website_customer(**details, account=account)
+            accounts.remember_address(account, name=name, phone=phone, address=address)
             gst_pct = get_decimal("store_gst_pct")
             net, _gst = gst_split(quote.final_price, gst_pct)
             if is_honeycomb:

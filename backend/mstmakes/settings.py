@@ -223,6 +223,10 @@ REST_FRAMEWORK = {
         "store_quote": os.environ.get("STORE_THROTTLE_QUOTE", "20/hour"),
         "store_quote_submit": os.environ.get("STORE_THROTTLE_QUOTE_SUBMIT", "60/hour"),
         "store_order": os.environ.get("STORE_THROTTLE_ORDER", "20/hour"),
+        # customer accounts (#337): sign-in codes are emailed, so they are the tightest
+        "store_account": os.environ.get("STORE_THROTTLE_ACCOUNT", "120/min"),
+        "store_account_code": os.environ.get("STORE_THROTTLE_ACCOUNT_CODE", "10/hour"),
+        "store_account_login": os.environ.get("STORE_THROTTLE_ACCOUNT_LOGIN", "30/hour"),
     },
 }
 
@@ -235,6 +239,8 @@ CACHES = {"default": ({"BACKEND": "django.core.cache.backends.redis.RedisCache",
 # Public store API: the store frontend's origins may call /api/v1/store/ from the browser (nothing else).
 CORS_ALLOWED_ORIGINS = [o.strip() for o in os.environ.get("STORE_ALLOWED_ORIGINS", "").split(",") if o.strip()]
 CORS_URLS_REGEX = r"^/api/v1/store/.*$"
+# the account cookie (#337) goes with the store's requests; the store and the API share a site (SameSite=Lax)
+CORS_ALLOW_CREDENTIALS = True
 # Cloudflare Turnstile on quote and order creation. The fake token "test-pass" works only when allowed
 # and no real secret is set, so a production server with a secret never takes it.
 TURNSTILE_SECRET = os.environ.get("TURNSTILE_SECRET", "")

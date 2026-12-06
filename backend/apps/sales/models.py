@@ -51,6 +51,9 @@ class Customer(TimeStamped):
     email = models.EmailField(blank=True)
     address_json = models.JSONField(default=dict, blank=True)
     source_channel = models.ForeignKey(Channel, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    # the store account whose orders these are (#337): one account has a row per ship-to it ordered to
+    store_account = models.ForeignKey("store.StoreAccount", null=True, blank=True, on_delete=models.SET_NULL,
+                                      related_name="customers")
     active = models.BooleanField(default=True)
 
     def __str__(self):

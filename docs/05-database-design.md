@@ -518,8 +518,9 @@ The migrations seed `amazon`, `flipkart` and `whatsapp` at 0 %, and `website` (k
 | phone, email | text | Optional; marketplaces may give neither |
 | address_json | jsonb | Shipping address as received. The admin panel writes `line1`, `line2`, `city`, `state`, `pincode` (only the lines filled in) |
 | source_channel_id | FK | Where we first saw them |
+| store_account_id | FK store_account, null | The store account whose orders these are (#337). One account has a row per ship-to it ordered to (an order keeps the details it was placed with); website customers from before the account are linked by their verified email at its first sign-in. Staff see only whether a customer has one |
 
-Customers are separate from staff logins. A store account, if added in phase 2, links to this table.
+Customers are separate from staff logins. A store account (#337, "Store customer accounts" below) links to it through `store_account_id`.
 
 **sales_order**
 
@@ -895,3 +896,22 @@ Example with parts: a run printing 4 Heads of 20 g and 8 Legs of 5 g costs 60.00
 - **Customer data on marketplaces.** Amazon and Flipkart limit what buyer data may be stored and for how long; check their rules before building the import.
 - **Wear and own time.** Whether these are fixed amounts per unit in settings or calculated from print hours is not decided; fixed amounts are the starting point.
 - **Multiple locations.** One shelf location per lot is enough for now.
+
+## Store customer accounts (#337)
+
+**store_account**: a store customer who signs in. Never a staff user: no role, no panel login.
+
+| Column | Type | Notes |
+|---|---|---|
+| email | text, unique | Lower-case; verified by the first code sign-in, which makes the account |
+| password | text | A Django password hash; blank = none set (signs in by code) |
+| name, phone | text | Optional profile |
+| verified_at, last_login_at | timestamptz | |
+| active | boolean | An inactive account cannot sign in |
+
+**store_address**: an account's address book: name, phone, line1, line2, city, state, pincode, is_default (at most one per account, `store_address_one_default`). At most 10. A ship-to used at checkout is saved here when new.
+
+**store_login_code**: a 6-digit sign-in code: email, `code_hash` (HMAC-SHA256 with the secret key; the code itself is never stored), expires_at (10 minutes), tries (5, then dead), used_at. Asking for a new code ends the email's older ones; at most 5 an hour and 20 a day per email; codes older than two days are deleted.
+
+**store_session**: a signed-in browser: account, `key_hash` (SHA-256 of the cookie's key), method (`code` or `password`), expires_at (30 days). Changing the password ends the account's other sessions; signing out deletes the row.
+

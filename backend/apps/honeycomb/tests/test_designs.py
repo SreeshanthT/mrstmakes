@@ -17,6 +17,7 @@ from apps.honeycomb import engine, services
 from apps.honeycomb.models import FrameSize, HoneycombDesign, HoneycombDesignPrice, HoneycombQuote
 from apps.honeycomb.tests.test_exact_price import SLICER, PriceFixture, answer
 from apps.honeycomb.tests.test_quotes import jpeg
+from apps.store.tests.helpers import sign_in
 
 DESIGNS = "/api/v1/honeycomb/designs/"
 STORE = "/api/v1/store/"
@@ -368,6 +369,8 @@ class DesignStoreTests(DesignFixture):
         body = {"quote": str(quote.token), "name": "Anu Thomas", "phone": "9847012345", "email": "anu@example.com",
                 "photo_consent": True, "turnstile_token": "test-pass",
                 "address": {"line1": "12 MG Road", "line2": "", "city": "Kochi", "state": "Kerala", "pin": "682011"}}
+        self.client.force_authenticate(None)
+        sign_in(self.client)  # ordering needs a signed-in account (#337)
         with mock.patch("apps.store.tasks.send_order_received.delay"), self.captureOnCommitCallbacks(execute=True):
             order = self.client.post(f"{STORE}orders/", body, format="json")
         self.assertEqual(order.status_code, 201, order.data)
@@ -388,6 +391,8 @@ class DesignStoreTests(DesignFixture):
         body = {"quote": str(quote.token), "name": "Anu Thomas", "phone": "9847012345", "email": "anu@example.com",
                 "photo_consent": True, "turnstile_token": "test-pass",
                 "address": {"line1": "12 MG Road", "line2": "", "city": "Kochi", "state": "Kerala", "pin": "682011"}}
+        self.client.force_authenticate(None)
+        sign_in(self.client)  # ordering needs a signed-in account (#337)
         res = self.client.post(f"{STORE}orders/", body, format="json")
         self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "design_unavailable"))
 

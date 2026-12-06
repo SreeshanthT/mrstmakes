@@ -42,7 +42,7 @@ Made to order: no stock lot is involved, and each lithophane is tracked per unit
 
 ## Store pages (#301)
 
-The store's top bar is **Home · Your photo · Shop designs**:
+The store's top bar is **Home · Your photo · Shop designs · Sign in** (**Account** once signed in):
 
 | Path | Page |
 |---|---|
@@ -51,6 +51,7 @@ The store's top bar is **Home · Your photo · Shop designs**:
 | `/photo/honeycomb/duo`, `/photo/honeycomb/honeycomb`, `/photo/honeycomb/line` | (#328) The studio of each honeycomb product: Black & white, Honeycomb on a desk stand, Line art. `/photo/honeycomb` lists the three |
 | `/designs/lithophane`, `/designs/honeycomb` | **Shop designs**, the same tabs (`/designs` opens lithophane). `/designs/lithophane?d=<id>` opens one lithophane design; `/designs/honeycomb/<id>` one honeycomb design: pick a frame, Order (priced at once, no upload), then checkout. `/designs/honeycomb?style=duo|honeycomb|line` lists one honeycomb product's designs, with a chip per product (#329); each product's studio links there |
 | `/orders/<token>`, `/privacy` | Order status, privacy and terms |
+| `/account` | (#337) Signed out: sign in by an emailed code (which makes the account) or a password. Signed in: the orders (status, items, tracking), the address book, name and phone, set or change the password, sign out |
 
 Pages change without a reload, so Back works and every page can be shared as a link; a link to the page already open starts it afresh. When an order is under way in the tab (a lithophane, a honeycomb portrait or a ready-made honeycomb design), the home page offers **Continue**. A ready-made honeycomb design ordered and then taken off sale can still be paid from its page.
 
@@ -79,6 +80,15 @@ flowchart LR
 - A ready-made design works the same way, without the photo upload.
 - **Setting up ready-made designs (admin panel, Store → Ready-made designs):** one tab per product line. Lithophane: New design (name, description), then artwork, Slice at every size, own prices, On sale. Honeycomb (#299): New design (name, description, orientation), then artwork; it is prepared and priced in every frame by itself (the page follows it), then own prices per frame, Re-price, On sale. On either, a design on sale can be shown on the store home page (Trending) with a position. Staff who see lithophane products and may change them, or who see honeycomb designs, get the menu item; each tab needs its own permission.
 - A quote that never becomes a paid order is deleted with its photo and sliced file when it expires (7 days). Photos of paid orders follow the lithophane retention rule (deleted after the return window, docs/05).
+
+## Customer accounts (#337)
+
+Designing and pricing a piece stay open to everyone; **placing an order needs a store account**. At checkout a signed-out customer signs in first, right there:
+
+1. **By code:** they type their email; the store emails a 6-digit code (10 minutes, 5 tries); typing it signs them in. The first time, this makes the account, and earlier website orders placed with that email show in it.
+2. **By password:** once they set one in their account page. A forgotten password: sign in by code, then set a new one (no old password needed then).
+
+Signed in, the checkout offers their saved addresses (the default one filled in) or a new one, which is saved for next time; the email is the account's. Their orders, with status and tracking, are on `/account`.
 
 ## Web honeycomb order (P2.10)
 

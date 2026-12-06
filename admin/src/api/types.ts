@@ -615,6 +615,8 @@ export interface Customer {
   address_json: Address
   source_channel: number | null
   active: boolean
+  /** a store customer account's (#337); never which account */
+  has_account?: boolean
 }
 
 /** A row of GET /orders/. */
@@ -626,6 +628,8 @@ export interface Order {
   channel_order_ref: string
   customer: number
   customer_name: string
+  /** the customer ordered from a store account (#337) */
+  customer_has_account?: boolean
   status: OrderStatus
   subtotal: string
   shipping_fee: string

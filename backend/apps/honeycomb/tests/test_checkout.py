@@ -17,6 +17,7 @@ from apps.core.tests.factories import make_user
 from apps.honeycomb.models import FrameSize, HoneycombQuote, HoneycombUnit
 from apps.sales.models import OrderItem, SalesOrder
 from apps.store import services as store
+from apps.store.tests.helpers import sign_in
 
 ORDERS = "/api/v1/store/orders/"
 PNG = b"\x89PNG\r\n\x1a\n" + b"rest of the canvas"
@@ -38,6 +39,7 @@ class CheckoutFixture(APITestCase):
         Setting.objects.update_or_create(key="store_payment_mode", defaults={"value": self.payment_mode})
         self.frame = FrameSize.objects.get(name="Large", shape="rect", style="honeycomb")
         self.quote = self.priced_quote()
+        self.account = sign_in(self.client)  # ordering needs a signed-in account (#337)
 
     def priced_quote(self, **over):
         now = timezone.now()

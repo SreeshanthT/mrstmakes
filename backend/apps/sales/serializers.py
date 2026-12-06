@@ -75,9 +75,15 @@ class ListingSerializer(serializers.ModelSerializer):
 
 
 class CustomerSerializer(serializers.ModelSerializer):
+    # a store account's customer (#337): whether, never which account, its codes or password
+    has_account = serializers.SerializerMethodField()
+
+    def get_has_account(self, customer):
+        return customer.store_account_id is not None
+
     class Meta:
         model = Customer
-        fields = "__all__"
+        exclude = ["store_account"]
         read_only_fields = ["created_at", "updated_at"]
 
 
@@ -151,11 +157,16 @@ class OrderItemSerializer(serializers.ModelSerializer):
 class OrderSerializer(serializers.ModelSerializer):
     channel_code = serializers.CharField(source="channel.code", read_only=True)
     customer_name = serializers.CharField(source="customer.name", read_only=True)
+    customer_has_account = serializers.SerializerMethodField()
+
+    def get_customer_has_account(self, order):
+        return order.customer.store_account_id is not None  # the customer is joined with the order (views)
 
     class Meta:
         model = SalesOrder
         fields = [
             "id", "order_no", "channel", "channel_code", "channel_order_ref", "customer", "customer_name",
+            "customer_has_account",
             "status", "subtotal", "shipping_fee", "gst_amount", "total", "payment_status", "payment_mode",
             "payment_method", "placed_at", "paid_at", "created_at", "updated_at",
         ]

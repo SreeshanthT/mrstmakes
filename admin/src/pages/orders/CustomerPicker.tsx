@@ -184,6 +184,7 @@ export function CustomerPicker({
                     </button>
                     {c.phone && <span className="muted"> · {c.phone}</span>}
                     {c.email && <span className="muted"> · {c.email}</span>}
+                    {c.has_account && <span className="muted"> · Store account</span>}
                   </li>
                 ))}
               </ul>

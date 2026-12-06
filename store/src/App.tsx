@@ -14,6 +14,8 @@ import HoneycombPage from './pages/Honeycomb/HoneycombPage'
 import HoneycombProducts from './pages/Honeycomb/HoneycombProducts'
 import OrderStatusPage from './pages/OrderStatus/OrderStatusPage'
 import Privacy from './pages/Privacy'
+import AccountPage from './pages/Account/AccountPage'
+import { useAccount } from './api/account'
 import { useApi } from './useApi'
 import logoBlack from '../../branding/mr-st-makes-logo-black.svg'
 import logoWhite from '../../branding/mr-st-makes-logo-white.svg'
@@ -57,6 +59,7 @@ function ShopDesigns({ kind, id }: { kind: PhotoKind; id: number | null }) {
 /** The store shell: brand header, the page for the path, footer (docs/04 "Store pages"). */
 export default function App() {
   const { path, visit } = useLocation()
+  const me = useAccount()
   const place = placeOf(path)
   const main = useRef<HTMLElement>(null)
   useEffect(() => {
@@ -72,6 +75,7 @@ export default function App() {
   let page = <HomePage />
   if (place.page === 'order') page = <OrderStatusPage token={place.token} />
   else if (place.page === 'privacy') page = <Privacy />
+  else if (place.page === 'account') page = <AccountPage />
   else if (place.page === 'photo') page = <YourPhoto kind={place.kind} style={place.style} />
   else if (place.page === 'moved') page = <YourPhoto kind="honeycomb" />
   else if (place.page === 'designs') page = <ShopDesigns kind={place.kind} id={place.id} />
@@ -91,6 +95,7 @@ export default function App() {
           {link('/', 'Home', section === 'home')}
           {link('/photo/lithophane', 'Your photo', section === 'photo')}
           {link('/designs', 'Shop designs', section === 'designs')}
+          {link('/account', me ? 'Account' : 'Sign in', section === 'account')}
         </nav>
       </header>
       <main className="shell-main" ref={main} tabIndex={-1}>
