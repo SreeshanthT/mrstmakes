@@ -20,7 +20,7 @@ class FrameSize(TimeStamped):
 
     class Style(models.TextChoices):
         """The honeycomb product this frame belongs to (#327): each is sold on its own store page."""
-        HONEYCOMB = "honeycomb", "Honeycomb (desk stand)"
+        HONEYCOMB = "honeycomb", "Honeycomb (all black)"  # the desk stand is optional, its own product (#336, #341)
         DUO = "duo", "Black & white"
         LINE = "line", "Line art"
 

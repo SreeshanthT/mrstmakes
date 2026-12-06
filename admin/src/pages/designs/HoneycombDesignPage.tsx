@@ -150,7 +150,7 @@ function DetailsForm({ design, hasOwnPrices, onSaved }: {
           hint="The product it is sold as, at that product's frames. Black & white and line art print in two colours on the AMS.">
           <select value={values.style}
             onChange={(e) => setValues({ ...values, style: e.target.value as DesignStyle })}>
-            <option value="honeycomb">Honeycomb (desk stand)</option>
+            <option value="honeycomb">Honeycomb (all black)</option>
             <option value="duo">Black &amp; white</option>
             <option value="line">Line art</option>
           </select>

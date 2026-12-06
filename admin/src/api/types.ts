@@ -670,6 +670,9 @@ export interface OrderItem {
   id: number
   product: number
   sku: string
+  /** the product's name, and whether packing picks it from stock (#341) */
+  name?: string
+  from_stock?: boolean
   qty: number
   unit_price: string
   gst_rate: string

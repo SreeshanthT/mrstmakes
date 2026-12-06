@@ -48,7 +48,7 @@ The store's top bar is **Home · Your photo · Shop designs · Shop · Cart · S
 |---|---|
 | `/` | Home: what the workshop makes, **Trending** (the designs the Owner put on the home page, both kinds, `GET /store/home/`), the two made-from-your-photo products, **More from the workshop** (the Owner's cards: custom printables, lines coming soon), and how it works |
 | `/photo/lithophane`, `/photo/honeycomb` | **Your photo**, one tab per product, each tab its own link (`/photo` opens lithophane; the old `/honeycomb` moves to `/photo/honeycomb`) |
-| `/photo/honeycomb/duo`, `/photo/honeycomb/honeycomb`, `/photo/honeycomb/line` | (#328) The studio of each honeycomb product: Black & white, Honeycomb on a desk stand, Line art. `/photo/honeycomb` lists the three |
+| `/photo/honeycomb/duo`, `/photo/honeycomb/honeycomb`, `/photo/honeycomb/line` | (#328) The studio of each honeycomb product: Black & white, Honeycomb (all black; an optional desk stand, #340, #341), Line art. `/photo/honeycomb` lists the three |
 | `/designs/lithophane`, `/designs/honeycomb` | **Shop designs**, the same tabs (`/designs` opens lithophane). `/designs/lithophane?d=<id>` opens one lithophane design; `/designs/honeycomb/<id>` one honeycomb design: pick a frame, Order (priced at once, no upload), then checkout. `/designs/honeycomb?style=duo|honeycomb|line` lists one honeycomb product's designs, with a chip per product (#329); each product's studio links there |
 | `/orders/<token>`, `/privacy` | Order status, privacy and terms |
 | `/shop`, `/shop/<sku>` | (#338) **The shop**: our stocked products, ready to ship, with category chips; a product's page has its photos, description, specs, price (GST included) and whether it is in stock. **Add to cart** when in stock, **Save to wishlist** when signed in (#339) |
@@ -177,6 +177,10 @@ When an assigned printer is connected through the printer bridge (docs/02), its 
 6. **No assignment, no run.** A printer that is not assigned to a batch prints without being recorded.
 
 Printers without a connection use the manual start and finish forms.
+
+### Packing a mixed order (#341)
+
+A website order may mix lines made for it (a lithophane, a honeycomb piece) with lines sold from stock (a shop product, the desk stand). The order page lists every line with **Packing**: *From stock* (reserved at checkout, picked from its lot) or *Made to order* (its unit). The order is **ready** once every stocked line is reserved and every made unit is done; shipping it takes the stocked lines out of stock (`ship_out`) and costs the made ones, as for any order.
 
 ## Marketplace order
 

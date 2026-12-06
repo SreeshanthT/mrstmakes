@@ -20,7 +20,7 @@ export interface Prepared {
   I?: Uint8Array
 }
 
-/** The honeycomb products (#327): the all-black honeycomb on its desk stand, black & white, line art. */
+/** The honeycomb products (#327): the all-black honeycomb (an optional desk stand, #340), black & white, line art. */
 export type Style = 'honeycomb' | 'duo' | 'line'
 
 export interface Settings {

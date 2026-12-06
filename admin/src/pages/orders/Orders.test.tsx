@@ -201,11 +201,14 @@ describe('orders', () => {
   it('asks before cancelling', async () => {
     const { calls } = mockApi({
       'GET /me/': { body: SUPPORT },
-      'GET /orders/7/': { body: { ...DETAIL, customer_has_account: true } },
+      'GET /orders/7/': { body: { ...DETAIL, customer_has_account: true,
+        items: [{ ...DETAIL.items[0], name: 'Lithophane A5', from_stock: false }] } },
       'POST /orders/7/cancel/': { body: { ...DETAIL, status: 'cancelled' } },
     })
     const { user } = renderApp('/orders/7', { token: 't' })
     expect(await screen.findByText(/Store account/)).toBeInTheDocument()  // ordered from a store account (#337)
+    expect(screen.getByRole('table', { name: 'Items' })).toHaveTextContent('Made to order')  // packing reads it (#341)
+    expect(screen.getByRole('table', { name: 'Items' })).toHaveTextContent('Lithophane A5')
     await user.click(await screen.findByRole('button', { name: 'Cancel order' }))
     await user.click(within(screen.getByRole('group', { name: 'Confirm cancel' })).getByRole('button', { name: 'Keep it' }))
     expect(posts(calls)).toHaveLength(0)

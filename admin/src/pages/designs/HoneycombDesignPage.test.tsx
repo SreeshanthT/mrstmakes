@@ -251,7 +251,7 @@ describe('ready-made honeycomb designs', () => {
     const { user } = renderApp('/designs/honeycomb/4', { token: 't' })
     const style = await screen.findByLabelText('Style')
     expect(within(style).getAllByRole('option').map((o) => o.textContent))
-      .toEqual(['Honeycomb (desk stand)', 'Black & white', 'Line art'])
+      .toEqual(['Honeycomb (all black)', 'Black & white', 'Line art'])
     await user.selectOptions(style, 'duo')
     expect(screen.queryByLabelText('Mesh (mm)')).not.toBeInTheDocument()
     const dark = screen.getByLabelText('Dark areas')

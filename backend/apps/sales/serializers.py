@@ -113,12 +113,19 @@ class OrderCreateSerializer(serializers.Serializer):
 
 class OrderItemSerializer(serializers.ModelSerializer):
     sku = serializers.CharField(source="product.sku", read_only=True)
+    # what packing reads (#341): the product's name and whether the line is picked from stock or made to order
+    name = serializers.CharField(source="product.name", read_only=True)
+    from_stock = serializers.SerializerMethodField()
     print = serializers.SerializerMethodField()
 
     class Meta:
         model = OrderItem
-        fields = ["id", "product", "sku", "qty", "unit_price", "gst_rate", "unit_cost", "store_quote", "print"]
+        fields = ["id", "product", "sku", "name", "from_stock", "qty", "unit_price", "gst_rate", "unit_cost",
+                  "store_quote", "print"]
         read_only_fields = ["store_quote"]  # set only by the website checkout
+
+    def get_from_stock(self, item):
+        return item.product.tracking_level == Product.Tracking.BATCH
 
     def get_print(self, item):
         """A made-to-order line's print (#334): what was sliced for it (grams, minutes, panels, the profile versions)

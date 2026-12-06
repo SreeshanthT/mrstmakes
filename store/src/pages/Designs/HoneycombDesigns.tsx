@@ -200,7 +200,7 @@ function NotOnSale({ id }: { id: number }) {
 
 /** What each product's design card says it is (#329). */
 const CHIPS: Record<HoneycombStyle, string> = {
-  duo: 'Black & white · two colours', honeycomb: 'On a desk stand', line: 'Line art · two colours',
+  duo: 'Black & white · two colours', honeycomb: 'All black · with an optional desk stand', line: 'Line art · two colours',
 }
 
 /** The product a `?style=` asks for, or null for every product. */
