@@ -228,3 +228,34 @@ class PaidAfterCancelTests(CheckoutFixture):
             sales.record_manual_payment(actor=make_user(), order_id=order.pk, method="cash")
         self.assertEqual(HoneycombUnit.objects.get().unit_code, "HC-0001")
         self.assertFalse(storage.exists("honeycomb/HC-0001/photo.png"))
+
+
+@mock.patch("apps.store.tasks.send_order_received.delay")
+class OrderPrintDetailTests(CheckoutFixture):
+    """#334: a made-to-order line on the order page: what was sliced, and the Owner sees the price steps."""
+
+    def test_the_order_shows_the_print_and_the_owner_the_breakdown(self, _received):
+        from apps.production.models import SlicerProfile
+
+        version = SlicerProfile.objects.filter(kind="process").first().current
+        steps = {"filament": "162.00", "electricity": "16.00", "suggested_price": "2999.00"}
+        HoneycombQuote.objects.filter(pk=self.quote.pk).update(price_steps=steps,
+                                                               slice_profiles={"process": version.pk},
+                                                               settings={"detail": 3, "style": "duo"})
+        res = self.order()
+        self.assertEqual(res.status_code, 201, res.data)
+        order = SalesOrder.objects.get(order_no=res.data["order_no"])
+        self.client.force_authenticate(make_user())
+        line = self.client.get(f"/api/v1/orders/{order.pk}/").data["items"][0]
+        self.assertEqual({k: line["print"][k] for k in ("kind", "size", "style", "grams", "minutes", "panels")},
+                         {"kind": "honeycomb", "size": "Large", "style": "duo", "grams": "180.00", "minutes": 600,
+                          "panels": 2})
+        self.assertEqual(line["print"]["profiles"], [{"kind": "process", "profile": version.profile_id,
+                                                      "name": version.profile.name, "number": version.number}])
+        self.assertEqual((line["print"]["price_steps"], line["print"]["sold_at"]), (steps, "2999.00"))
+        # without core.view_costs: the print, no money
+        self.client.force_authenticate(make_user("support", role="Support"))
+        line = self.client.get(f"/api/v1/orders/{order.pk}/").data["items"][0]
+        self.assertEqual(line["print"]["grams"], "180.00")
+        self.assertNotIn("price_steps", line["print"])
+        self.assertNotIn("sold_at", line["print"])

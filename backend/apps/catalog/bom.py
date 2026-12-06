@@ -387,7 +387,7 @@ def reprice_designs(owners) -> int:
     slices, a honeycomb design's priced staff quotes. The Owner's own prices and customers' quotes are left as they
     are. When the store cannot price (no pricing printer or tariff), the old prices stay. Returns how many changed."""
     from apps.honeycomb.models import HoneycombQuote
-    from apps.sales.services import quote_price
+    from apps.sales.services import quote_price, steps_snapshot
 
     from .models import DesignSlice
 
@@ -408,12 +408,15 @@ def reprice_designs(owners) -> int:
             grams, minutes, field = "final_grams", "final_minutes", "final_price"
         for row in rows:
             try:
-                price = quote_price(grams=getattr(row, grams), minutes=getattr(row, minutes),
-                                    part_costs=parts)["suggested_price"]
+                steps = quote_price(grams=getattr(row, grams), minutes=getattr(row, minutes), part_costs=parts)
             except DomainError:
                 return changed  # the store cannot price now: every old price stays
-            if price != getattr(row, field):
+            price, snapshot = steps["suggested_price"], steps_snapshot(steps)
+            # the steps are saved even when rounding keeps the price: the order page shows what it is made of
+            if price != getattr(row, field) or snapshot != (row.price_steps or {}):
+                if price != getattr(row, field):
+                    changed += 1
                 setattr(row, field, price)
-                row.save(update_fields=[field, "updated_at"])
-                changed += 1
+                row.price_steps = snapshot
+                row.save(update_fields=[field, "price_steps", "updated_at"])
     return changed

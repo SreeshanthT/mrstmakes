@@ -626,6 +626,20 @@ export interface Order {
   updated_at: string
 }
 
+/** A made-to-order line's print (#334): what was sliced for it; the price steps and the price it sold at only
+ * with core.view_costs. */
+export interface OrderItemPrint {
+  kind: 'lithophane' | 'honeycomb'
+  size: string
+  style: 'honeycomb' | 'duo' | 'line' | null
+  grams: string
+  minutes: number
+  panels: number
+  profiles: { kind: string; profile: number; name: string; number: number }[]
+  price_steps?: Record<string, string> | null
+  sold_at?: string
+}
+
 export interface OrderItem {
   id: number
   product: number
@@ -634,6 +648,8 @@ export interface OrderItem {
   unit_price: string
   gst_rate: string
   unit_cost: string | null
+  /** made-to-order lines only (#334) */
+  print?: OrderItemPrint | null
 }
 
 export interface ShipmentSummary {

@@ -73,6 +73,7 @@ class PriceTests(PriceFixture):
         want = sales.quote_price(grams=Decimal("40.00"), minutes=100, parts=self.small)
         self.assertEqual((quote.final_minutes, quote.final_grams, quote.final_price),
                          (100, Decimal("40.00"), want["suggested_price"]))
+        self.assertEqual(quote.price_steps, {k: str(v) for k, v in want.items()})  # kept for the order page (#334)
         self.assertEqual((quote.frame, quote.settings["detail"], quote.frame_spec["shape"]), (self.small, 2, "rect"))
         with zipfile.ZipFile(io.BytesIO(storage.read_bytes(quote.stl_zip_key))) as z:
             # the piece and its desk stand (#326)
@@ -134,6 +135,7 @@ class PriceTests(PriceFixture):
         self.price(quote, size=self.large)  # one panel to two: other parts, another run folder
         quote.refresh_from_db()
         self.assertEqual((quote.status, quote.frame, len(quote.sliced_keys)), ("priced", self.large, 3))
+        self.assertEqual(quote.price_steps["suggested_price"], str(quote.final_price))  # the new price's steps (#334)
         self.assertFalse(any(storage.exists(k) for k in old))
         self.assertTrue(all(storage.exists(k) for k in quote.sliced_keys.values()))
         self.assertGreater(quote.expires_at, timezone.now() + datetime.timedelta(hours=47))  # a fresh price: 48 h

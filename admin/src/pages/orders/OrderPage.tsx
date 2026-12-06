@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import PrintDetails from './PrintDetails'
 import { Link, useParams } from 'react-router'
 import { ApiError, api, formErrorMessage } from '../../api/client'
 import { newIdempotencyKey } from '../../api/idempotency'
@@ -258,6 +259,8 @@ export default function OrderPage() {
         <h2>Items</h2>
         <Table caption="Items" columns={itemColumns} rows={o.items} rowKey={(i) => i.id} />
       </section>
+
+      <PrintDetails items={o.items} />
 
       {canViewUnits && (units.loading || units.error || (units.data ?? []).length > 0) && (
         <section className="panel" aria-label="Lithophane units">

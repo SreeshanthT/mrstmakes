@@ -123,6 +123,8 @@ class HoneycombQuote(TimeStamped):
     final_price = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
     price_accepted_at = models.DateTimeField(null=True, blank=True)
     slice_profiles = models.JSONField(default=dict, blank=True)
+    # the price steps as they were when the price was set (#334): the order page shows the Owner what it was sold at
+    price_steps = models.JSONField(default=dict, blank=True)
     failure_reason = models.CharField(max_length=500, blank=True)  # for staff and logs only
     prepare_started_at = models.DateTimeField(null=True, blank=True)  # the worker began (not just queued)
     price_started_at = models.DateTimeField(null=True, blank=True)  # a final price was asked for (#247)
