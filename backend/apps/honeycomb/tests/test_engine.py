@@ -74,6 +74,15 @@ class EngineTests(SimpleTestCase):
                     self.assertIn("stand", readme)
                     self.assertNotIn("Hang on", readme)
 
+    def test_a_piece_sold_as_wall_art_keeps_its_keyholes(self):
+        # marked by migration 0012: built again, it stays the wall piece it was sold as (#326)
+        spec = engine.make_spec("rect", 120, 150, 12, "portrait", "T")
+        parts, _, stats = engine.build_parts(self.la, {"detail": 4, "mount": "wall"}, spec, "T")
+        self.assertEqual((list(parts), stats["keyholes"], stats["stand_mm"]), (["T.stl"], 2, None))
+        readme = engine._readme(spec, engine.clean_settings({}), stats)
+        self.assertIn("Hang on two screws", readme)
+        self.assertNotIn("stand", readme)
+
     def test_stand_slot_fits_every_frame_shape(self):
         for shape, w, h in (("rect", 180, 225), ("hexagon", 180, 208), ("circle", 200, 200), ("circle", 170, 210)):
             for orient in ("portrait", "landscape"):

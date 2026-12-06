@@ -635,8 +635,7 @@ def checked_estimate(size: FrameSize, orient: str, *, lattice_mm2: Decimal | Non
     from apps.sales.services import quote_price
 
     if style not in STORE_STYLES:
-        raise DomainError("validation_error", "Some inputs are not valid",
-                          {"style": [f"One of: {', '.join(STORE_STYLES)}."]}, status_code=400)
+        raise _invalid({"style": [f"One of: {', '.join(STORE_STYLES)}."]})
     if style == "line":
         est = line_estimate(size, orient, black_mm2=black_mm2 if black_mm2 is not None else Decimal(-1), mesh=mesh)
         least = line_estimate(size, orient, black_mm2=Decimal(0), mesh=mesh)  # no strokes at all
@@ -1423,6 +1422,8 @@ def _clean_design_settings(raw) -> dict:
     if raw is not None and not isinstance(raw, dict):
         raise _invalid({"settings": ["Must be an object."]})
     cleaned = engine.clean_settings(raw or {})
+    if cleaned["style"] not in STORE_STYLES:  # black & white designs come with #329
+        raise _invalid({"settings": [f"Style must be one of: {', '.join(STORE_STYLES)}."]})
     cleaned.pop("frame", None)
     cleaned.pop("orient", None)
     return cleaned

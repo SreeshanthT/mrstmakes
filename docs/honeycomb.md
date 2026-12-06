@@ -179,12 +179,12 @@ Placement works for any shape. It starts 42% of the art width either side of cen
 
 ### STL parts and package: `build_parts` / `package` / `build_package`
 
-1. Make the cells and geometry, render the preview PNG, and place the keyholes.
+1. Make the cells and geometry, render the preview PNG, and place the keyholes (line art and black & white; the all-black honeycomb is a desk piece with no keyholes and a stand, see "Desk stand", unless its settings say `"mount": "wall"`).
 2. Extrude: geometry 0 → 2.5 mm, frame ring 2.5 → 6.0 mm. Union and subtract the keyholes with manifold3d. The result is always closed (watertight).
-3. **Panels:** for one-panel sizes, a single STL. For two panels, cut the geometry at the art centre (left/right or top/bottom), add the keyholes to the panel(s) holding the top of the frame, move the second panel near the origin, and add `joiner_x2.stl` (9 × 60 × 2 mm, print two).
-4. `build_parts` returns the STL bytes per part, the preview and the stats: the slicer slices each part on its own plate. `package` zips the STL(s), `preview.png` and `README.txt` with print settings, hanging instructions and per-part grams and size. `build_package` is both together (the staff download).
+3. **Panels:** for one-panel sizes, a single STL (two, `_black` and `_white`, for line art and black & white; plus `_stand.stl` for a desk piece). For two panels, cut the geometry at the art centre (left/right or top/bottom), add the keyholes to the panel(s) holding the top of the frame, move the second panel near the origin, and add `joiner_x2.stl` (9 × 60 × 2 mm, print two).
+4. `build_parts` returns the STL bytes per part, the preview and the stats: the slicer slices each part on its own plate. `package` zips the STL(s), `preview.png` and `README.txt` with print settings, hanging or stand instructions and per-part grams and size. `build_package` is both together (the staff download).
 
-`stats` (to be saved on the honeycomb unit as `build_stats`, P2.10 "Checkout and units") has the cell count, `loose_bits_removed`, outer size, shape, orientation, keyhole count and spacing, and for each part whether it's watertight, its volume, grams of PLA (at 1.24 g/cm³) and bounding box.
+`stats` (to be saved on the honeycomb unit as `build_stats`, P2.10 "Checkout and units") has the style, cell count, `loose_bits_removed`, outer size, shape, orientation, keyhole count and spacing, `stand_mm` (the desk stand's length and depth, or null), and for each part whether it's watertight, its volume, grams of PLA (at 1.24 g/cm³) and bounding box.
 
 ### Tuning guide
 
@@ -240,6 +240,7 @@ The all-black honeycomb (`style = "honeycomb"`) now stands on a desk, where ligh
 - **Shape:** `make_stand(spec)` is a low tapered plinth (`STAND_H` 16 mm, `STAND_TAPER` 2 mm smaller on every side at the top, 6 mm rounded corners). Its slot follows the frame's own bottom edge (straight for rectangles, a V for pointy hexagons, curved for circles) with `STAND_CLEAR` 0.25 mm each side, sinks `STAND_SINK` 8 mm and leans back `STAND_TILT` 12°. Size: `stand_size(spec)` = length `clamp(outer width × 0.72, 100, 240)`, depth `clamp(outer height × 0.28, 60, 90)`.
 - **Print:** flat side down, black PLA, 3 walls, 25 % infill (heavier is steadier).
 - **Price:** the stand is not sliced with the piece. Its grams and minutes are typed on the frame (#327).
+- **Pieces sold before:** quotes and units that existed when the stand came in were sold as wall art. Migration `honeycomb/0012` marks their settings `"mount": "wall"`, so a rebuild keeps their keyholes and adds no stand. New pricing cleans the settings, so a quote priced again is a desk piece.
 
 ## Print profiles (#243)
 
