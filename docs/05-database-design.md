@@ -79,6 +79,8 @@ Every table also has `id`, `created_at` and `updated_at` (see conventions). Only
 | filament_material, filament_colour | text (40) | (#335) e.g. `PLA Matte`, `Black` |
 | units_per_plate | integer ≥ 1, default 1 | (#335) How many come off one plate of its sliced file |
 | sliced_3mf_key | text | (#335) The sliced Bambu file its grams and minutes per unit were read from (`production.slice_totals.read_totals`, every plate added up, divided by `units_per_plate`, into `weight_g` and `print_minutes`, which are read-only in the API). Never returned |
+| store_price | numeric(12,2), nullable | (#338) The shop's price (MRP, GST included), set by the Owner (`catalog.price_product`); above 0 (`product_store_price_positive`) |
+| shop_published | boolean | (#338) Listed in the store's shop: needs a store price (`product_shop_needs_price`), and in `apps/catalog/shop.py` an active, batch-tracked non-design product with a photo |
 | plate_grams, plate_minutes | numeric(10,2), int, nullable | (#335) The sliced file's totals for one plate (at most 100000 g or minutes, else the file is refused); a change of `units_per_plate` works the per-unit figures out again from them |
 | stl_pending_key, sliced_pending_key | text | (#335) Uploads asked for but not confirmed yet (the two-step upload) |
 

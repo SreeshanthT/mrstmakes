@@ -42,7 +42,7 @@ Made to order: no stock lot is involved, and each lithophane is tracked per unit
 
 ## Store pages (#301)
 
-The store's top bar is **Home · Your photo · Shop designs · Sign in** (**Account** once signed in):
+The store's top bar is **Home · Your photo · Shop designs · Shop · Sign in** (**Account** once signed in):
 
 | Path | Page |
 |---|---|
@@ -51,6 +51,7 @@ The store's top bar is **Home · Your photo · Shop designs · Sign in** (**Acco
 | `/photo/honeycomb/duo`, `/photo/honeycomb/honeycomb`, `/photo/honeycomb/line` | (#328) The studio of each honeycomb product: Black & white, Honeycomb on a desk stand, Line art. `/photo/honeycomb` lists the three |
 | `/designs/lithophane`, `/designs/honeycomb` | **Shop designs**, the same tabs (`/designs` opens lithophane). `/designs/lithophane?d=<id>` opens one lithophane design; `/designs/honeycomb/<id>` one honeycomb design: pick a frame, Order (priced at once, no upload), then checkout. `/designs/honeycomb?style=duo|honeycomb|line` lists one honeycomb product's designs, with a chip per product (#329); each product's studio links there |
 | `/orders/<token>`, `/privacy` | Order status, privacy and terms |
+| `/shop`, `/shop/<sku>` | (#338) **The shop**: our stocked products, ready to ship, with category chips; a product's page has its photos, description, specs, price (GST included) and whether it is in stock. Ordering from it comes with the cart (#339); until then, "Order on WhatsApp" |
 | `/account` | (#337) Signed out: sign in by an emailed code (which makes the account) or a password. Signed in: the orders (status, items, tracking), the address book, name and phone, set or change the password, sign out |
 
 Pages change without a reload, so Back works and every page can be shared as a link; a link to the page already open starts it afresh. When an order is under way in the tab (a lithophane, a honeycomb portrait or a ready-made honeycomb design), the home page offers **Continue**. A ready-made honeycomb design ordered and then taken off sale can still be paid from its page.

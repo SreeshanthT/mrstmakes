@@ -58,6 +58,7 @@ export type Place =
   | { page: 'order'; token: string }
   | { page: 'privacy' }
   | { page: 'account' }
+  | { page: 'shop'; sku: string | null }
   | { page: 'moved'; to: string }
 
 export function placeOf(path: string): Place {
@@ -65,6 +66,9 @@ export function placeOf(path: string): Place {
   if (token) return { page: 'order', token }
   const p = path.replace(/\/+$/, '') || '/'
   if (p === '/privacy') return { page: 'privacy' }
+  if (p === '/shop') return { page: 'shop', sku: null } // our stocked products (#338)
+  const item = /^\/shop\/([A-Za-z0-9._-]{1,40})$/.exec(p)
+  if (item) return { page: 'shop', sku: decodeURIComponent(item[1]) }
   if (p === '/account') return { page: 'account' } // sign in, details, addresses, orders (#337)
   if (p === '/honeycomb') return { page: 'moved', to: '/photo/honeycomb' } // the page before #301
   if (p === '/photo' || p === '/photo/lithophane') return { page: 'photo', kind: 'lithophane' }

@@ -296,6 +296,13 @@ export interface Product {
   sliced_3mf_url?: string | null
   /** what one unit would sell for from its print configuration; only with core.view_costs */
   estimated_price?: string | null
+  /** the shop (#338): the Owner's price on the store (GST included) and whether it is listed */
+  store_price?: string | null
+  shop_published?: boolean
+  /** the Website's suggested price, GST included; only with core.view_costs */
+  suggested_store_price?: { price: string; from: 'batch' | 'estimate' } | null
+  /** why it cannot be listed yet, or null */
+  shop_problem?: string | null
 }
 
 /** GET /products/designs/: a design for the Ready-made designs list. */

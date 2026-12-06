@@ -73,6 +73,7 @@ export default function HomePage() {
         <div className="hero-actions">
           <Link href="/photo/lithophane" className="btn btn-primary">Make it from your photo</Link>
           <Link href="/designs" className="btn btn-secondary">Shop ready-made designs</Link>
+          <Link href="/shop" className="btn btn-secondary">Ready to ship</Link>
         </div>
       </section>
 

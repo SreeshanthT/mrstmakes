@@ -30,7 +30,8 @@ class ProductViewSet(NoDeleteViewSet):
                        "set_design_price": "catalog.change_product", "designs": "catalog.view_product",
                        "create_design": "catalog.add_product", "images": "catalog.change_product",
                        "image": "catalog.change_product", "confirm_image": "catalog.change_product",
-                       "upload_file": "catalog.change_product", "confirm_file": "catalog.change_product"}
+                       "upload_file": "catalog.change_product", "confirm_file": "catalog.change_product",
+                       "shop": "catalog.price_product"}
 
     # DELETE is for a photo only (#335): the product itself is never deleted (405, as before)
     http_method_names = ["get", "post", "patch", "delete", "head", "options"]
@@ -46,6 +47,17 @@ class ProductViewSet(NoDeleteViewSet):
     def _answer(self, product_id):
         return Response(ProductSerializer(Product.objects.prefetch_related("images").get(pk=product_id),
                                           context=self.get_serializer_context()).data)
+
+    @action(detail=True, methods=["post"])
+    def shop(self, request, pk=None):
+        """The shop (#338, the Owner): {"store_price"?: "499.00" | null, "shop_published"?: bool}."""
+        from . import shop
+        from .serializers import ShopSerializer
+
+        data = ShopSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        shop.set_shop(actor=request.user, product_id=self.get_object().pk, **data.validated_data)
+        return self._answer(pk)
 
     @action(detail=True, methods=["post"])
     def images(self, request, pk=None):
