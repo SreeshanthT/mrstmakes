@@ -293,9 +293,12 @@ export function draw(
   polyPath(ctx, spec.art_poly, k, false)
   ctx.clip()
   ctx.beginPath()
-  for (const c of cells) {
-    hexPath(ctx, c.x, c.y, c.ro + 0.01, k, false)
-    if (c.ri > 0) hexPath(ctx, c.x, c.y, c.ri, k, true)
+  // black & white's art area is already painted, pixel by pixel: no paths to build
+  if (piece.style !== 'duo') {
+    for (const c of cells) {
+      hexPath(ctx, c.x, c.y, c.ro + 0.01, k, false)
+      if (c.ri > 0) hexPath(ctx, c.x, c.y, c.ri, k, true)
+    }
   }
   if (piece.style === 'duo') {
     // the art area is already painted, pixel by pixel
@@ -489,7 +492,7 @@ export function lineStats(mask: LineMask, spec: Spec): { black_mm2: number } {
 export type Art =
   | { style: 'honeycomb'; cells: Cell[] }
   | { style: 'line'; cells: Cell[]; mask: LineMask }
-  | { style: 'duo'; cells: Cell[]; img: Prepared; settings: Settings; E: EngineNumbers }
+  | { style: 'duo'; cells: Cell[]; map: ColourMap }
 
 export function buildArt(img: Prepared, s: Settings, E: EngineNumbers, spec: Spec): Art {
   if (s.style === 'line' && E.line_step && E.line_grow !== undefined && E.line_min_area !== undefined) {
@@ -497,7 +500,8 @@ export function buildArt(img: Prepared, s: Settings, E: EngineNumbers, spec: Spe
     return { style: 'line', cells: meshCells(spec, s.mesh ?? 4.5, E), mask: lineMask(img, s, numbers, spec) }
   }
   if (s.style === 'duo' && E.duo_wall !== undefined) {
-    return { style: 'duo', cells: makeCells(img, s, E, spec), img, settings: s, E }
+    // the colour map is worked out once per picture, as the print's is; drawing only reads it
+    return { style: 'duo', cells: makeCells(img, s, E, spec), map: colourMap(img, s, E, spec) }
   }
   return { style: 'honeycomb', cells: makeCells(img, { ...s, style: 'honeycomb' }, E, spec) }
 }
@@ -510,8 +514,16 @@ export const COLOUR_PPM = 6
  * (on the person and darker than `dark`, or on an edge: ink at or above duo_ink). Row by row, 1 = yes. The tone is
  * worked out in float32 steps, as numpy does on the server, so the counts match the print exactly.
  */
-export function colourMap(img: Prepared, s: Settings, E: EngineNumbers, spec: Spec, ppm = COLOUR_PPM):
-  { w: number; h: number; black: Uint8Array; subject: Uint8Array } {
+export interface ColourMap {
+  w: number
+  h: number
+  /** pixels per mm */
+  ppm: number
+  black: Uint8Array
+  subject: Uint8Array
+}
+
+export function colourMap(img: Prepared, s: Settings, E: EngineNumbers, spec: Spec, ppm = COLOUR_PPM): ColourMap {
   const [aw, ah] = spec.art
   const sm = makeSampler(img, aw, ah, s)
   const w = Math.round(aw * ppm)
@@ -541,26 +553,41 @@ export function colourMap(img: Prepared, s: Settings, E: EngineNumbers, spec: Sp
       if (t < dark || (ink !== undefined && ink[p] >= inkAt)) black[o] = 1
     }
   }
-  return { w, h, black, subject }
+  return { w, h, ppm, black, subject }
 }
 
 const DUO = { white: [250, 249, 246], black: [20, 20, 20], subjectHole: [120, 118, 114], hole: [226, 224, 219] }
 
+// one scratch canvas and image buffer, reused while the size stays the same (a drag redraws many times a second)
+let scratch: { canvas: HTMLCanvasElement; g: CanvasRenderingContext2D; out: ImageData } | null = null
+
+function scratchOf(W: number, H: number) {
+  if (scratch && scratch.canvas.width === W && scratch.canvas.height === H) return scratch
+  const canvas = document.createElement('canvas')
+  canvas.width = W
+  canvas.height = H
+  const g = canvas.getContext('2d', { willReadFrequently: true })
+  if (!g) return null
+  scratch = { canvas, g, out: g.createImageData(W, H) }
+  return scratch
+}
+
 /**
- * Black & white on its wall (engine.render_duo_preview): white walls, black where the person is dark or on an edge,
- * and holes that show the wall, darker on the person (its wall is in shade). Painted per pixel over the art area of
- * a canvas of the same size, then laid on `ctx` without its transform.
+ * Black & white on its wall (engine.render_duo_preview): white walls, black where the colour map is black, and
+ * holes that show the wall, darker on the person (its wall is in shade). The colours come from the same colour map
+ * the parity test checks against the server, read at its pixels per mm, as the server's preview reads it. Painted
+ * over the art area of a scratch canvas the size of `ctx`'s, then laid on `ctx` without its transform.
  */
 function drawDuo(ctx: CanvasRenderingContext2D, piece: Extract<Art, { style: 'duo' }>, spec: Spec, k: number) {
   const W = ctx.canvas.width
   const H = ctx.canvas.height
-  const scratch = document.createElement('canvas')
-  scratch.width = W
-  scratch.height = H
-  const g = scratch.getContext('2d', { willReadFrequently: true })
-  if (!g || !W || !H) return
+  if (!W || !H) return
+  const sc = scratchOf(W, H)
+  if (!sc) return
+  const { g, out } = sc
   const [ox, oy] = spec.origin
-  const [aw, ah] = spec.art
+  g.setTransform(1, 0, 0, 1, 0, 0)
+  g.clearRect(0, 0, W, H)
   g.save()
   g.translate(-ox * k, -oy * k)
   g.fillStyle = 'rgb(0,0,255)' // blue: the art area
@@ -579,31 +606,22 @@ function drawDuo(ctx: CanvasRenderingContext2D, piece: Extract<Art, { style: 'du
   g.fill('nonzero')
   g.restore()
   const src = g.getImageData(0, 0, W, H).data
-  const out = g.createImageData(W, H)
   const o = out.data
-  const { img, settings: s, E } = piece
-  const sm = makeSampler(img, aw, ah, s)
-  const f = Math.fround
-  const dark = f(s.dark ?? 0.36)
-  const inkAt = E.duo_ink ?? 150
+  o.fill(0)
+  const { map } = piece
+  // each canvas column and row once: which colour-map column and row it reads
+  const mapCol = new Int32Array(W)
+  for (let px = 0; px < W; px++) mapCol[px] = Math.floor(((px + 0.5) / k + ox) * map.ppm)
   for (let py = 0; py < H; py++) {
-    const y = (py + 0.5) / k + oy
-    const iy = Math.floor((y - sm.oy) / sm.k)
+    const my = Math.floor(((py + 0.5) / k + oy) * map.ppm)
+    const rowOk = my >= 0 && my < map.h
     for (let px = 0; px < W; px++) {
       const j = (py * W + px) * 4
       if (src[j + 2] < 128) continue // outside the art: the frame is drawn over it
-      const ix = Math.floor(((px + 0.5) / k + ox - sm.ox) / sm.k)
-      const i = ix >= 0 && ix < img.w && iy >= 0 && iy < img.h ? iy * img.w + ix : -1
-      const onPerson = i >= 0 && img.A[i] === 1
-      let c: number[]
-      if (src[j] > 127) {
-        let isBlack = false
-        if (onPerson) {
-          const t = Math.min(1, Math.max(0, (img.L[i] - 0.5) * s.contrast + 0.5 + s.brightness))
-          isBlack = t < dark || (img.I !== undefined && img.I[i] >= inkAt)
-        }
-        c = isBlack ? DUO.black : DUO.white
-      } else c = onPerson ? DUO.subjectHole : DUO.hole
+      const mx = mapCol[px]
+      const m = rowOk && mx >= 0 && mx < map.w ? my * map.w + mx : -1
+      const onPerson = m >= 0 && map.subject[m] === 1
+      const c = src[j] > 127 ? (m >= 0 && map.black[m] ? DUO.black : DUO.white) : onPerson ? DUO.subjectHole : DUO.hole
       o[j] = c[0]
       o[j + 1] = c[1]
       o[j + 2] = c[2]
@@ -613,7 +631,7 @@ function drawDuo(ctx: CanvasRenderingContext2D, piece: Extract<Art, { style: 'du
   g.putImageData(out, 0, 0)
   ctx.save()
   ctx.setTransform(1, 0, 0, 1, 0, 0)
-  ctx.drawImage(scratch, 0, 0)
+  ctx.drawImage(sc.canvas, 0, 0)
   ctx.restore()
 }
 

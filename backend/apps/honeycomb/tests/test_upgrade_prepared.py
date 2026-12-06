@@ -30,7 +30,8 @@ class UpgradePreparedTests(TestCase):
         later = timezone.now() + datetime.timedelta(days=1)
         self.rows = {}
         for name, status, image in (("old", "ready", rgba.convert("LA")), ("new", "priced", rgba),
-                                    ("expired", "expired", rgba.convert("LA"))):
+                                    ("expired", "expired", rgba.convert("LA")),
+                                    ("pricing", "pricing", rgba.convert("LA"))):
             quote = HoneycombQuote.objects.create(status=status, expires_at=later, prepared_key=f"hc/{name}.png",
                                                  final_price=100 if status == "priced" else None)
             storage.put_bytes(quote.prepared_key, png(image), "image/png")
@@ -48,6 +49,19 @@ class UpgradePreparedTests(TestCase):
         out = io.StringIO()
         call_command("upgrade_honeycomb_prepared", stdout=out)
         self.assertIn("Upgraded 1 prepared photos; 1 already had the ink", out.getvalue())
-        self.assertEqual((self.mode("old"), self.mode("new"), self.mode("expired")), ("RGBA", "RGBA", "LA"))
+        self.assertEqual((self.mode("old"), self.mode("new"), self.mode("expired"), self.mode("pricing")),
+                         ("RGBA", "RGBA", "LA", "LA"))  # a quote being priced is left alone
         with Image.open(io.BytesIO(storage.read_bytes(self.rows["old"].prepared_key))) as image:
             self.assertGreater(image.getchannel("G").getextrema()[1], 0)  # the ink
+
+    def test_a_missing_or_broken_file_is_counted_and_the_rest_go_on(self):
+        later = timezone.now() + datetime.timedelta(days=1)
+        HoneycombQuote.objects.create(status="ready", expires_at=later, prepared_key="hc/gone.png")
+        broken = HoneycombQuote.objects.create(status="ready", expires_at=later, prepared_key="hc/broken.png")
+        storage.put_bytes(broken.prepared_key, b"not a png", "image/png")
+        out, err = io.StringIO(), io.StringIO()
+        call_command("upgrade_honeycomb_prepared", stdout=out, stderr=err)
+        self.assertIn("Upgraded 1 prepared photos; 1 already had the ink; 1 missing; 1 could not be read.",
+                      out.getvalue())
+        self.assertIn(str(broken.token), err.getvalue())
+        self.assertEqual(self.mode("old"), "RGBA")

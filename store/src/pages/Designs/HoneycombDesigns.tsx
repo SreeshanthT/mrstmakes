@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { PRODUCTS } from '../Honeycomb/products'
+import type { HoneycombStyle } from '../../navigate'
 import { ApiError, errorMessage } from '../../api/client'
 import { honeycombDesigns, type HoneycombDesign } from '../../api/designs'
 import { honeycomb, type HcQuote } from '../../api/honeycomb'
@@ -89,7 +91,7 @@ function Detail({ design }: { design: HoneycombDesign }) {
           ) : quote ? (
             <div className="checkout-wrap">
               <p className="estimate-price"><span className="estimate-label">Price</span> {formatPrice(quote.price)}</p>
-              <CheckoutForm quoteToken={quote.token} price={quote.price} productName="Honeycomb wall art"
+              <CheckoutForm quoteToken={quote.token} price={quote.price} productName={PRODUCTS[(design.style ?? 'honeycomb') as HoneycombStyle].productName}
                 sizeName={quote.frame} design={design.name} onStartAgain={startAgain}
                 clearSession={() => save(null)} />
             </div>
@@ -148,7 +150,7 @@ function ResumeOrder({ saved, onGone }: { saved: SavedDesignQuote; onGone: () =>
       <h1>{saved.name || 'Your honeycomb order'}</h1>
       <div className="create-side">
         <p className="estimate-price"><span className="estimate-label">Price</span> {formatPrice(quote.final_price)}</p>
-        <CheckoutForm quoteToken={quote.token} price={quote.final_price} productName="Honeycomb wall art"
+        <CheckoutForm quoteToken={quote.token} price={quote.final_price} productName={PRODUCTS[(saved.style ?? 'honeycomb') as HoneycombStyle].productName}
           sizeName={saved.frame} design={saved.name || 'Honeycomb design'} onStartAgain={onGone}
           clearSession={() => save(null)} />
       </div>

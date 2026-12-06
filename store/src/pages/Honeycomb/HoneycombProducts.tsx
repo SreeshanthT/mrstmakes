@@ -32,9 +32,10 @@ function ProductMark({ style }: { style: HoneycombStyle }) {
   )
 }
 
-/** The lowest "from" price of a product's frames; undefined while loading, null when it has none to offer. */
-function useFromPrice(style: HoneycombStyle): string | null | undefined {
-  const [from, setFrom] = useState<string | null | undefined>(undefined)
+/** The lowest "from" price of a product's frames; undefined while loading, null when it has none to offer, 'error'
+ * when the frames could not be read (a network blip is not "coming soon"). */
+function useFromPrice(style: HoneycombStyle): string | null | undefined | 'error' {
+  const [from, setFrom] = useState<string | null | undefined | 'error'>(undefined)
   useEffect(() => {
     const controller = new AbortController()
     honeycomb.options(style, controller.signal)
@@ -43,7 +44,7 @@ function useFromPrice(style: HoneycombStyle): string | null | undefined {
         setFrom(prices.length ? prices.reduce((a, b) => (Number(a) <= Number(b) ? a : b)) : null)
       })
       .catch((err: unknown) => {
-        if (!(err instanceof DOMException && err.name === 'AbortError')) setFrom(null)
+        if (!(err instanceof DOMException && err.name === 'AbortError')) setFrom('error')
       })
     return () => controller.abort()
   }, [style])
@@ -60,23 +61,26 @@ function ProductCard({ style }: { style: HoneycombStyle }) {
         <span className="hc-product-name">{product.name}</span>
         <span className="hc-product-summary">{product.summary}</span>
         <span className="hc-product-price">
-          {from === undefined ? 'Loading…' : from ? `from ${formatPrice(from)}` : 'Coming soon'}
+          {from === undefined ? 'Loading…' : from === 'error' ? 'See the prices inside'
+            : from ? `from ${formatPrice(from)}` : 'Coming soon'}
         </span>
       </Link>
     </li>
   )
 }
 
-/** A piece the visitor was working on, priced as one product: where to carry on. */
-function useSavedPiece(): HoneycombStyle | null {
-  const [style, setStyle] = useState<HoneycombStyle | null>(null)
+/** A piece the visitor was working on: its product once priced; 'any' for a photo ready but not priced yet (any
+ * product can carry on with it). */
+function useSavedPiece(): HoneycombStyle | 'any' | null {
+  const [style, setStyle] = useState<HoneycombStyle | 'any' | null>(null)
   useEffect(() => {
     const token = savedHoneycombQuote()
     if (!token) return
     const controller = new AbortController()
     honeycomb.get(token, controller.signal)
       .then((quote) => {
-        if (quote.prepared_url && quote.settings) setStyle((quote.settings.style ?? 'honeycomb') as HoneycombStyle)
+        if (!quote.prepared_url) return
+        setStyle(quote.settings ? (quote.settings.style ?? 'honeycomb') as HoneycombStyle : 'any')
       })
       .catch(() => undefined)
     return () => controller.abort()
@@ -101,7 +105,9 @@ export default function HoneycombProducts({ tabs = null }: { tabs?: ReactNode })
         </p>
         {tabs}
       </section>
-      {saved && (
+      {saved === 'any' ? (
+        <p className="hc-continue" role="status">Your photo is ready: pick a product below to carry on with it.</p>
+      ) : saved && (
         <p className="hc-continue" role="status">
           You have a piece in progress.{' '}
           <Link href={`/photo/honeycomb/${saved}`}>Carry on with your {PRODUCTS[saved].name.toLowerCase()}</Link>

@@ -24,6 +24,8 @@ const SHAPES: { shape: Frame['shape']; label: string }[] = [
   { shape: 'circle', label: 'Circle / oval' },
 ]
 export const ESTIMATE_DEBOUNCE_MS = 400
+/** the product asked for when a piece in progress took the visitor to its own product instead */
+const MOVED_KEY = 'msm.store.honeycomb.asked'
 const POLL_ERRORS = 5 // a phone losing the network for a moment must not lose a price being worked out
 const WALL = '#f6f5f1'
 
@@ -88,6 +90,12 @@ async function pollQuote(token: string, waiting: HcStatus, alive: { current: boo
 export default function HoneycombPage({ tabs = null, style }: { tabs?: ReactNode; style: HoneycombStyle }) {
   const product = PRODUCTS[style]
   const { data, error, loading, reload } = useApi((signal) => honeycomb.options(style, signal))
+  // the product the visitor asked for, when their piece in progress brought them here instead
+  const [asked] = useState<HoneycombStyle | null>(() => {
+    const value = window.sessionStorage.getItem(MOVED_KEY) as HoneycombStyle | null
+    window.sessionStorage.removeItem(MOVED_KEY)
+    return value && value in PRODUCTS && value !== style ? value : null
+  })
   const [token, setToken] = useState<string | null>(null)
   const [prepared, setPrepared] = useState<Prepared | null>(null)
   const [opening, setOpening] = useState<'loading' | { problem: string } | null>(null)
@@ -124,6 +132,8 @@ export default function HoneycombPage({ tabs = null, style }: { tabs?: ReactNode
         const theirs = quote.settings ? (quote.settings.style ?? 'honeycomb') : null
         if (resuming && theirs && theirs !== style && (quote.status === 'priced' || quote.status === 'ordered'
           || quote.status === 'pricing')) {
+          // say why on the page it opens: the product asked for is one "Start again" away
+          window.sessionStorage.setItem(MOVED_KEY, style)
           replacePath(`/photo/honeycomb/${theirs}`)
           return
         }
@@ -179,6 +189,17 @@ export default function HoneycombPage({ tabs = null, style }: { tabs?: ReactNode
         <h1>{product.name}</h1>
         <p className="hc-lede">{product.lede} Adjust it until you love it, then see the exact price and order.</p>
         <p><Link href="/photo/honeycomb" className="hc-back">All honeycomb portraits</Link></p>
+        {asked && (
+          <p className="hc-continue" role="status">
+            You have a {product.name.toLowerCase()} piece in progress, so it opened here.{' '}
+            <button type="button" className="link-button" onClick={() => {
+              rememberHoneycombQuote(null) // the piece stays priced on our side; this tab starts a new one
+              replacePath(`/photo/honeycomb/${asked}`)
+            }}>
+              Make a {PRODUCTS[asked].name.toLowerCase()} instead
+            </button>
+          </p>
+        )}
         {tabs}
       </section>
       {error ? (
@@ -378,7 +399,8 @@ function Designer({ style, frames, engine, etaDays, prepared, token, resume, onS
     if (!start || locked) return
     const rect = e.currentTarget.getBoundingClientRect()
     const mmX = spec.outer[0] / (rect.width || 1)
-    const mmY = spec.outer[1] / (rect.height || 1)
+    // the canvas is taller than the frame by the stand on a desk piece
+    const mmY = (spec.outer[1] + (style === 'honeycomb' ? standDrop(engine) : 0)) / (rect.height || 1)
     const next = panBy(prepared, spec, settings, start, (e.clientX - start.x) * mmX, (e.clientY - start.y) * mmY)
     if (next.panx !== settings.panx || next.pany !== settings.pany) setSettings((s) => ({ ...s, ...next }))
   }
