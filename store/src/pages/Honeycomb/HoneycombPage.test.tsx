@@ -96,7 +96,7 @@ function routes(get: ReturnType<typeof polls>, extra: Record<string, unknown> = 
 
 beforeEach(() => {
   window.sessionStorage.clear()
-  window.history.pushState({}, '', '/honeycomb')
+  window.history.pushState({}, '', '/photo/honeycomb/honeycomb')
   vi.useFakeTimers({ shouldAdvanceTime: true })
   vi.mocked(loadPrepared).mockImplementation(async () => prepared())
 })
@@ -122,17 +122,34 @@ async function design() {
 }
 
 describe('honeycomb page', () => {
-  it('is in the shop menu, and the photo picker waits for consent', async () => {
-    const { calls } = mockApi(routes(polls([quote()])))
+  it('lists the three products, opens one, and its photo picker waits for consent', async () => {
+    window.history.pushState({}, '', '/honeycomb')
+    const { calls } = mockApi(routes(polls([quote()]), {
+      'GET /store/honeycomb/options/?style=line': { body: { ...OPTIONS, frames: [] } },
+    }))
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     render(<App />)
-    // an old /honeycomb link lands on the honeycomb tab of Your photo (#301)
+    // an old /honeycomb link lands on the honeycomb products of Your photo (#301, #328)
     expect(window.location.pathname).toBe('/photo/honeycomb')
     const menu = screen.getByRole('navigation', { name: 'Shop' })
     expect(within(menu).getByRole('link', { name: 'Your photo' })).toHaveAttribute('aria-current', 'page')
     const tabs = screen.getByRole('navigation', { name: 'Made from your photo' })
     expect(within(tabs).getByRole('link', { name: 'Honeycomb portrait' })).toHaveAttribute('aria-current', 'page')
     expect(within(tabs).getByRole('link', { name: 'Lithophane' })).toHaveAttribute('href', '/photo/lithophane')
+    const products = screen.getByRole('list', { name: 'Honeycomb portraits' })
+    const links = within(products).getAllByRole('link')
+    expect(links.map((a) => a.getAttribute('href'))).toEqual(
+      ['/photo/honeycomb/duo', '/photo/honeycomb/honeycomb', '/photo/honeycomb/line'])
+    expect(await within(links[1]).findByText('from ₹1,499')).toBeInTheDocument() // its cheapest frame
+    expect(await within(links[2]).findByText('Coming soon')).toBeInTheDocument() // no frame on offer
+    expect([...new Set(calls.filter((c) => c.path === '/store/honeycomb/options/').map((c) => c.query))].sort())
+      .toEqual(['style=duo', 'style=honeycomb', 'style=line'])
+    await user.click(within(links[1]).getByText('Honeycomb on a desk stand'))
+    expect(window.location.pathname).toBe('/photo/honeycomb/honeycomb')
+    expect(await screen.findByRole('heading', { name: 'Honeycomb on a desk stand', level: 1 })).toBeInTheDocument()
     await screen.findByText('Choose photo')
+    expect(screen.getByText(/Shown on its desk stand/)).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'How it is made' })).toHaveTextContent('Its own stand')
     // as in the old studio: the picker is there at once, but a photo without the tick is refused
     await userEvent.upload(screen.getByLabelText(/Choose photo/), new File(['jpeg'], 'me.jpg', { type: 'image/jpeg' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Please tick the box')
@@ -154,8 +171,9 @@ describe('honeycomb page', () => {
     await tick(ESTIMATE_DEBOUNCE_MS + 50)
     expect(await screen.findByText('₹1,899')).toBeInTheDocument()
     expect(calls.filter((c) => c.path === '/store/honeycomb/estimate/').at(-1)!.body).toMatchObject({
-      frame: 1, orient: 'portrait',
+      frame: 1, orient: 'portrait', style: 'honeycomb',
     })
+    expect(screen.getByText(/cells · on a desk stand/)).toBeInTheDocument()
     get.next([READY, quote({ status: 'pricing' }), quote({ status: 'priced', final_price: '2499.00', needs_acceptance: true })])
     await user.click(screen.getByRole('button', { name: 'Get the final price' }))
     expect(await screen.findByText(/Working out the exact print time/)).toBeInTheDocument()
@@ -163,7 +181,7 @@ describe('honeycomb page', () => {
     await tick(POLL_MS * 2 + 50)
     const accept = await screen.findByRole('button', { name: 'Accept ₹2,499' })
     expect(calls.find((c) => c.path === `${Q}/price/`)!.body).toMatchObject({
-      frame: 1, settings: { orient: 'portrait', detail: 4 },
+      frame: 1, settings: { orient: 'portrait', detail: 4, style: 'honeycomb' },
     })
     await user.click(accept)
     // accepted: the shop's own checkout takes the honeycomb quote's token
@@ -303,7 +321,7 @@ const LINE_ENGINE: EngineNumbers = {
 }
 const LINE_OPTIONS: HoneycombOptions = {
   ...OPTIONS, engine: LINE_ENGINE,
-  frames: [{ ...SMALL, line_from_price: '2299.00' }, { ...CIRCLE, line_from_price: null }],
+  frames: [{ ...SMALL, from_price: '2299.00' }, CIRCLE],
 }
 function inked(): Prepared {
   const p = prepared()
@@ -312,17 +330,22 @@ function inked(): Prepared {
   return { ...p, I }
 }
 
-describe('honeycomb line art', () => {
-  it('switches to line art: two colours, its own sliders, the strokes priced', async () => {
+const DUO_OPTIONS: HoneycombOptions = {
+  ...OPTIONS,
+  engine: { ...LINE_ENGINE, defaults: { ...LINE_ENGINE.defaults, dark: 0.36 },
+    limits: { ...LINE_ENGINE.limits, dark: [0.15, 0.6] }, duo_wall: 0.5, duo_bg_wall: 0.5, duo_solid_t: 0.08,
+    duo_ink: 150, stand_h: 16, stand_sink: 8, stand_taper: 2 },
+}
+
+describe('line art and black & white products', () => {
+  it('line art: its own sliders, two colours, the strokes estimated and priced', async () => {
+    window.history.pushState({}, '', '/photo/honeycomb/line')
     vi.mocked(loadPrepared).mockImplementation(async () => inked())
     const get = polls([quote(), READY])
     const { calls } = mockApi(routes(get, { 'GET /store/honeycomb/options/': { body: LINE_OPTIONS } }))
     const user = await design()
-    const style = screen.getByRole('radiogroup', { name: 'Style' })
-    expect(within(style).getByRole('radio', { name: 'Honeycomb' })).toHaveAttribute('aria-checked', 'true')
-    expect(screen.getByRole('slider', { name: 'Detail' })).toBeInTheDocument()
-    await user.click(within(style).getByRole('radio', { name: 'Line art' }))
-    expect(within(style).getByRole('radio', { name: 'Line art' })).toHaveAttribute('aria-checked', 'true')
+    expect(calls.find((c) => c.path === '/store/honeycomb/options/')!.query).toBe('style=line')
+    expect(screen.queryByRole('radiogroup', { name: 'Style' })).not.toBeInTheDocument() // the page is the style
     expect(screen.queryByRole('slider', { name: 'Detail' })).not.toBeInTheDocument()
     for (const name of ['Lines', 'Line weight', 'Mesh']) expect(screen.getByRole('slider', { name })).toBeInTheDocument()
     expect(screen.getByText(/two colours: black lines on white/)).toBeInTheDocument()
@@ -340,42 +363,64 @@ describe('honeycomb line art', () => {
     expect(price.black_mm2).toBe(body.black_mm2) // the strokes priced are the strokes estimated
   })
 
-  it('a quote priced in line art comes back as line art, even when the frame no longer offers it', async () => {
+  it('black & white: the tones and dark areas, two colours, the cell stats estimated', async () => {
+    window.history.pushState({}, '', '/photo/honeycomb/duo')
+    vi.mocked(loadPrepared).mockImplementation(async () => inked())
+    const get = polls([quote(), READY])
+    const { calls } = mockApi(routes(get, { 'GET /store/honeycomb/options/': { body: DUO_OPTIONS } }))
+    const user = await design()
+    expect(screen.getByRole('heading', { name: 'Black & white', level: 1 })).toBeInTheDocument()
+    for (const name of ['Detail', 'Brightness', 'Contrast', 'Dark areas']) {
+      expect(screen.getByRole('slider', { name })).toBeInTheDocument()
+    }
+    expect(screen.queryByRole('slider', { name: 'Lines' })).not.toBeInTheDocument()
+    expect(screen.getByText(/two colours: black and white/)).toBeInTheDocument()
+    expect(screen.getByText(/Shown on a white wall/)).toBeInTheDocument()
+    await tick(ESTIMATE_DEBOUNCE_MS + 50)
+    const body = calls.filter((c) => c.path === '/store/honeycomb/estimate/').at(-1)!.body as Record<string, unknown>
+    expect(body).toMatchObject({ frame: 1, orient: 'portrait', style: 'duo' })
+    expect(body.lattice_mm2).toBeGreaterThan(0)
+    fireEvent.change(screen.getByRole('slider', { name: 'Dark areas' }), { target: { value: '0.5' } })
+    get.next([READY, quote({ status: 'pricing' })])
+    await user.click(screen.getByRole('button', { name: 'Get the final price' }))
+    await tick(50)
+    expect(calls.find((c) => c.path === `${Q}/price/`)!.body).toMatchObject({
+      frame: 1, settings: { style: 'duo', dark: 0.5 },
+    })
+  })
+
+  it('a two-colour product needs a photo with its ink: an older one asks to upload again', async () => {
+    window.history.pushState({}, '', '/photo/honeycomb/duo')
+    vi.mocked(loadPrepared).mockImplementation(async () => prepared()) // grey and mask only
+    const { calls } = mockApi(routes(polls([quote(), READY]), { 'GET /store/honeycomb/options/': { body: DUO_OPTIONS } }))
+    await design()
+    expect(screen.getByRole('note')).toHaveTextContent('Upload your photo again to use black & white')
+    expect(screen.getByRole('button', { name: 'Get the final price' })).toBeDisabled()
+    await tick(ESTIMATE_DEBOUNCE_MS + 50)
+    expect(calls.some((c) => c.path === '/store/honeycomb/estimate/')).toBe(false)
+  })
+
+  it('a piece priced as another product goes back to that product', async () => {
     vi.mocked(loadPrepared).mockImplementation(async () => inked())
     window.sessionStorage.setItem('msm.store.honeycomb', TOKEN)
     const priced = quote({ status: 'priced', prepared_url: '/media/prepared.png', frame: { id: 1, name: 'Small', shape: 'rect' },
       settings: { ...LINE_ENGINE.defaults, style: 'line', orient: 'portrait' }, final_price: '2799.00' })
-    const options = { ...LINE_OPTIONS, frames: [{ ...SMALL, line_from_price: null }, CIRCLE] }
-    mockApi(routes(polls([priced]), { 'GET /store/honeycomb/options/': { body: options } }))
+    mockApi(routes(polls([priced]), { 'GET /store/honeycomb/options/': { body: LINE_OPTIONS } }))
     render(<App />)
     await screen.findByLabelText('Preview of your honeycomb wall art')
-    expect(within(screen.getByRole('radiogroup', { name: 'Style' })).getByRole('radio', { name: 'Line art' }))
-      .toHaveAttribute('aria-checked', 'true')
+    expect(window.location.pathname).toBe('/photo/honeycomb/line')
     expect(screen.getByText(/two colours: black lines on white/)).toBeInTheDocument()
     expect(await screen.findByText('₹2,799')).toBeInTheDocument()
   })
 
-  it('needs a photo with its ink: an older one asks to upload again', async () => {
-    vi.mocked(loadPrepared).mockImplementation(async () => prepared()) // grey and mask only
-    mockApi(routes(polls([quote(), READY]), { 'GET /store/honeycomb/options/': { body: LINE_OPTIONS } }))
-    await design()
-    const line = within(screen.getByRole('radiogroup', { name: 'Style' })).getByRole('radio', { name: 'Line art' })
-    expect(line).toHaveAttribute('aria-disabled', 'true')
-    expect(line).toHaveAccessibleDescription('Upload your photo again to use line art.')
-    fireEvent.click(line)
-    expect(line).toHaveAttribute('aria-checked', 'false')
-  })
-
-  it('a frame with no line-art price cannot be line art', async () => {
-    vi.mocked(loadPrepared).mockImplementation(async () => inked())
-    const { calls } = mockApi(routes(polls([quote(), READY]), { 'GET /store/honeycomb/options/': { body: LINE_OPTIONS } }))
-    const user = await design()
-    await user.click(within(screen.getByRole('radiogroup', { name: 'Style' })).getByRole('radio', { name: 'Line art' }))
-    await user.click(within(screen.getByRole('radiogroup', { name: 'Frame shape' })).getByRole('radio', { name: /Circle/ }))
-    expect(screen.getByText('Line art is not available in this frame yet.')).toBeInTheDocument()
-    expect(within(screen.getByRole('radiogroup', { name: 'Style' })).getByRole('radio', { name: 'Honeycomb' }))
-      .toHaveAttribute('aria-checked', 'true')
-    await tick(ESTIMATE_DEBOUNCE_MS + 50)
-    expect(calls.filter((c) => c.path === '/store/honeycomb/estimate/').at(-1)!.body).not.toHaveProperty('style')
+  it('the products page offers to carry on with a piece in progress', async () => {
+    window.history.pushState({}, '', '/photo/honeycomb')
+    window.sessionStorage.setItem('msm.store.honeycomb', TOKEN)
+    const priced = quote({ status: 'priced', prepared_url: '/media/prepared.png', frame: { id: 1, name: 'Small', shape: 'rect' },
+      settings: { ...DUO_OPTIONS.engine.defaults, style: 'duo', orient: 'portrait' }, final_price: '2799.00' })
+    mockApi(routes(polls([priced])))
+    render(<App />)
+    expect(await screen.findByRole('link', { name: 'Carry on with your black & white' }))
+      .toHaveAttribute('href', '/photo/honeycomb/duo')
   })
 })

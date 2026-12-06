@@ -46,10 +46,14 @@ export function replacePath(path: string): void {
 
 export type PhotoKind = 'lithophane' | 'honeycomb'
 
+/** The honeycomb products (#327, #328), each with its own studio page under /photo/honeycomb/. */
+export type HoneycombStyle = 'honeycomb' | 'duo' | 'line'
+export const HONEYCOMB_STYLES: HoneycombStyle[] = ['duo', 'honeycomb', 'line']
+
 /** What a path shows (docs/04 "Store pages"). Unknown paths show the home page. */
 export type Place =
   | { page: 'home' }
-  | { page: 'photo'; kind: PhotoKind }
+  | { page: 'photo'; kind: PhotoKind; style?: HoneycombStyle }
   | { page: 'designs'; kind: PhotoKind; id: number | null }
   | { page: 'order'; token: string }
   | { page: 'privacy' }
@@ -62,7 +66,9 @@ export function placeOf(path: string): Place {
   if (p === '/privacy') return { page: 'privacy' }
   if (p === '/honeycomb') return { page: 'moved', to: '/photo/honeycomb' } // the page before #301
   if (p === '/photo' || p === '/photo/lithophane') return { page: 'photo', kind: 'lithophane' }
-  if (p === '/photo/honeycomb') return { page: 'photo', kind: 'honeycomb' }
+  if (p === '/photo/honeycomb') return { page: 'photo', kind: 'honeycomb' } // the three products (#328)
+  const product = /^\/photo\/honeycomb\/(honeycomb|duo|line)$/.exec(p)
+  if (product) return { page: 'photo', kind: 'honeycomb', style: product[1] as HoneycombStyle }
   if (p === '/designs' || p === '/designs/lithophane') return { page: 'designs', kind: 'lithophane', id: null }
   if (p === '/designs/honeycomb') return { page: 'designs', kind: 'honeycomb', id: null }
   const design = /^\/designs\/honeycomb\/(\d{1,9})$/.exec(p)
