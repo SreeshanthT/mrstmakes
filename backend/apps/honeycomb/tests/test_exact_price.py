@@ -76,9 +76,7 @@ class PriceTests(PriceFixture):
         self.assertEqual(quote.price_steps, {k: str(v) for k, v in want.items()})  # kept for the order page (#334)
         self.assertEqual((quote.frame, quote.settings["detail"], quote.frame_spec["shape"]), (self.small, 2, "rect"))
         with zipfile.ZipFile(io.BytesIO(storage.read_bytes(quote.stl_zip_key))) as z:
-            # the piece and its desk stand (#326)
-            self.assertTrue(any(n.endswith("_stand.stl") for n in z.namelist()))
-            self.assertEqual(len([n for n in z.namelist() if n.endswith(".stl")]), 2)
+            self.assertEqual(len([n for n in z.namelist() if n.endswith(".stl")]), 1)  # no stand in it (#336)
         self.assertEqual(len(quote.sliced_keys), 1)
         self.assertTrue(all(storage.exists(k) for k in quote.sliced_keys.values()))
         hc = {"Honeycomb 0.20 mm", "Matte black PLA"}

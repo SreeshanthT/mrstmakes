@@ -62,26 +62,23 @@ class EngineTests(SimpleTestCase):
                 with self.subTest(label):
                     data, preview, stats = engine.build_package(self.la, {"detail": 4}, spec, "T")
                     self.assertEqual(stats["loose_bits_removed"], 0)
-                    # the all-black honeycomb is a desk piece (#326): no keyholes, a stand instead
-                    self.assertEqual(stats["keyholes"], 0)
-                    self.assertTrue(any(n.endswith("_stand.stl") for n in stats["parts"]))
+                    # every piece hangs on its keyholes; the desk stand is a product of its own (#336)
+                    self.assertEqual(stats["keyholes"], 2)
+                    self.assertFalse(any(n.endswith("_stand.stl") for n in stats["parts"]))
                     for name, p in stats["parts"].items():
                         self.assertTrue(p["watertight"], name)
                         self.assertLessEqual(max(p["bbox_mm"][:2]), 256, f"{name} must fit the A1 bed")
                     stls = [n for n in zipfile.ZipFile(io.BytesIO(data)).namelist() if n.endswith(".stl")]
-                    self.assertEqual(len(stls), (3 if spec["panels"] == 2 else 1) + 1)
+                    self.assertEqual(len(stls), 3 if spec["panels"] == 2 else 1)
                     readme = zipfile.ZipFile(io.BytesIO(data)).read("README.txt").decode()
-                    self.assertIn("stand", readme)
-                    self.assertNotIn("Hang on", readme)
+                    self.assertIn("Hang on", readme)
 
-    def test_a_piece_sold_as_wall_art_keeps_its_keyholes(self):
-        # marked by migration 0012: built again, it stays the wall piece it was sold as (#326)
+    def test_a_piece_marked_wall_is_built_the_same(self):
+        # migration 0012 marked pieces sold before the stand "mount": "wall"; since #336 every piece is one
         spec = engine.make_spec("rect", 120, 150, 12, "portrait", "T")
         parts, _, stats = engine.build_parts(self.la, {"detail": 4, "mount": "wall"}, spec, "T")
-        self.assertEqual((list(parts), stats["keyholes"], stats["stand_mm"]), (["T.stl"], 2, None))
-        readme = engine._readme(spec, engine.clean_settings({}), stats)
-        self.assertIn("Hang on two screws", readme)
-        self.assertNotIn("stand", readme)
+        self.assertEqual((list(parts), stats["keyholes"]), (["T.stl"], 2))
+        self.assertIn("Hang on two screws", engine._readme(spec, engine.clean_settings({}), stats))
 
     def test_stand_slot_fits_every_frame_shape(self):
         for shape, w, h in (("rect", 180, 225), ("hexagon", 180, 208), ("circle", 200, 200), ("circle", 170, 210)):
@@ -106,7 +103,6 @@ class EngineTests(SimpleTestCase):
                 self.assertEqual(stats["style"], "duo")
                 self.assertEqual(stats["loose_bits_removed"], 0)
                 self.assertEqual(stats["keyholes"], 2)  # it hangs on the wall
-                self.assertIsNone(stats["stand_mm"])
                 names = list(stats["parts"])
                 self.assertTrue(any(n.endswith("_white.stl") for n in names), names)
                 self.assertTrue(any(n.endswith("_black.stl") for n in names), names)
@@ -134,8 +130,7 @@ class EngineTests(SimpleTestCase):
     def test_parts_and_package_agree(self):
         spec = engine.make_spec("rect", 228, 285, 12, "portrait", "T")  # two panels and the joiner
         parts, preview, stats = engine.build_parts(self.la, {"detail": 3}, spec, "HC-1")
-        self.assertEqual(set(parts), {"HC-1_panel_top.stl", "HC-1_panel_bottom.stl", "HC-1_joiner_x2.stl",
-                                      "HC-1_stand.stl"})
+        self.assertEqual(set(parts), {"HC-1_panel_top.stl", "HC-1_panel_bottom.stl", "HC-1_joiner_x2.stl"})
         self.assertEqual(set(parts), set(stats["parts"]))
         with zipfile.ZipFile(io.BytesIO(engine.package(parts, preview, stats, spec))) as z:
             self.assertEqual({n: z.read(n) for n in parts}, parts)

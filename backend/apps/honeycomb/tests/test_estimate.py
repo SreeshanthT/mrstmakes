@@ -18,8 +18,6 @@ URL = "/api/v1/store/honeycomb/estimate/"
 
 class EstimateFixture(APITestCase):
     def setUp(self):
-        # the desk-stand frames need their stand to be offered (#327): 0 g and 0 min keep the prices tested here
-        FrameSize.objects.filter(style="honeycomb").update(stand_grams=0, stand_minutes=0)
         cache.clear()
         printer = make_printer("A1-03", purchase_cost=Decimal("30000"), parts_budget=Decimal("6000"),
                                resale_value=Decimal("6000"), life_hours=5000)

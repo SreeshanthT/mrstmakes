@@ -55,9 +55,9 @@ DUO_INK = 150         # ink level (0..255) that counts as an edge
 CAP_T = 0.8           # front colour layer (4 layers at 0.2 mm); the rest of the lattice is black
 COLOUR_PPM = 6        # colour map resolution for printing (pixels per mm)
 
-# Desk stand (honeycomb style only: the all-black lattice looks best with light behind it, so it
-# stands on a desk instead of hanging on a wall). A low tapered plinth with a slot that follows
-# the frame's own bottom edge, tilted back a little.
+# Desk stand (#326, a product of its own since #336, offered with any piece): a low tapered plinth
+# with a slot that follows the frame's own bottom edge, tilted back a little. Its STL is made from
+# the frame by make_stand on the honeycomb worker.
 STAND_H = 16.0        # plinth height
 STAND_SINK = 8.0      # how far the frame sits into the slot (frame bar is 12 mm, so art stays clear)
 STAND_TILT = 12.0     # degrees the frame leans back
@@ -776,15 +776,12 @@ def _line_bodies(g, keyholes):
 def build_parts(la: Image.Image, settings: dict, spec: dict, order_label: str = "honeycomb") -> tuple[dict, Image.Image, dict]:
     """Return ({file name: STL bytes}, preview image, stats) for one order: each part is sliced on its own plate.
     Line art and black & white have two parts per panel, <label>..._black.stl and <label>..._white.stl, printed
-    as one object. The all-black honeycomb stands on a desk: no keyholes, and a <label>_stand.stl."""
+    as one object. Every piece has its keyholes; the desk stand is a product of its own (make_stand, #336)."""
     import trimesh
     from shapely.geometry import box
     from shapely.ops import unary_union
 
     s = clean_settings(settings)
-    # the all-black honeycomb stands on a desk (#326); a piece sold as wall art before that keeps its keyholes
-    # (honeycomb migration 0012 marks those settings "mount": "wall")
-    desk = s["style"] == "honeycomb" and (settings or {}).get("mount") != "wall"
     aw, ah = spec["art"]
     if s["style"] in ("line", "duo") and la.mode != "RGBA":
         la = upgrade_prepared(la)  # a prepared image from before line art: add its ink
@@ -805,10 +802,9 @@ def build_parts(la: Image.Image, settings: dict, spec: dict, order_label: str = 
         cells = make_cells(la, s, spec)
         geom, frame, dropped = lattice_geometry(cells, spec)
         g = {"geom": geom, "frame": frame}
-        preview = render_preview(geom, spec, stand=desk)
+        preview = render_preview(geom, spec)
         bodies = lambda gg, k: {"": _body(gg["geom"], gg["frame"], k)}  # noqa: E731
-    # the all-black honeycomb stands on a desk: no keyholes, a stand instead
-    keys = [] if desk else find_keyholes(spec, frame)
+    keys = find_keyholes(spec, frame)
     ox, oy = spec["origin"]
     ow, oh = spec["outer"]
     clip = lambda b: {k: v.intersection(b) for k, v in g.items()}  # noqa: E731
@@ -835,13 +831,10 @@ def build_parts(la: Image.Image, settings: dict, spec: dict, order_label: str = 
         add("_panel_right", bodies(clip(box(cut, oy - 1, ox + ow + 1, oy + oh + 1)), _cutters(rk)), (-cut, 0, 0))
     if spec["panels"] == 2:
         files[f"{order_label}_joiner_x2.stl"] = trimesh.creation.box(extents=(9, 60, 2.0))
-    if desk:
-        files[f"{order_label}_stand.stl"] = _to_trimesh(make_stand(spec))
 
     stats = {"style": s["style"], "cells": len(cells), "loose_bits_removed": dropped, "outer_mm": list(spec["outer"]),
              "shape": spec["shape"], "orient": spec["orient"], "keyholes": len(keys),
              "keyhole_spacing_mm": round(abs(keys[1][0] - keys[0][0]), 1) if len(keys) == 2 else None,
-             "stand_mm": [round(v, 1) for v in stand_size(spec)] if desk else None,
              "parts": {}, "settings": s}
     parts = {}
     for name, mesh in files.items():
@@ -951,19 +944,11 @@ def _readme(spec, s, stats):
             "- One colour: black PLA (matte looks best). Front face is already on the bed (z = 0).",
             "- 0.4 mm nozzle, 0.2 mm layers, Arachne walls with Detect thin walls on, 2 walls, 15% infill, no supports.",
         ]
-        if stats.get("stand_mm"):
-            lines += [
-                "- Desk stand (*_stand.stl): print it as it is, flat side down, black PLA, 3 walls, 25% infill",
-                "  (heavier = steadier). Slide the bottom of the frame into the slot; it leans back 12 degrees.",
-                "  Looks best with light behind it, e.g. on a desk in front of a window.",
-            ]
     lines += [
         "- Elephant foot compensation 0.15 mm, first layer line width 0.42 mm, Avoid crossing walls on.",
         "- Clean the plate; add a brim only if corners lift.",
     ]
-    if stats.get("stand_mm"):
-        lines.append("- Desk piece: no keyholes, it stands in the printed stand.")
-    elif stats["keyholes"] == 2:
+    if stats["keyholes"] == 2:
         lines.append(f"- Hang on two screws {stats['keyhole_spacing_mm']} mm apart (keyholes in the back of the top of the frame).")
     elif stats["keyholes"] == 1:
         lines.append("- Hang on one screw (keyhole in the back of the top of the frame).")

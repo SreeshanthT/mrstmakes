@@ -20,16 +20,24 @@ class CopyFrameSerializer(serializers.Serializer):
 class FrameSizeViewSet(BomActionsMixin, NoDeleteViewSet):
     """/honeycomb/frame-sizes/: the frames the store offers (docs/06). Made inactive, never deleted."""
 
-    queryset = FrameSize.objects.select_related("product").prefetch_related("bom_lines__component") \
+    queryset = FrameSize.objects.select_related("product", "stand_portrait", "stand_landscape").prefetch_related("bom_lines__component") \
         .order_by("sort_order", "id")
     serializer_class = FrameSizeSerializer
     perms_by_action = {**crud_perms("honeycomb", "framesize"), "test_slice": "honeycomb.change_framesize",
-                       "copy": "honeycomb.add_framesize", **bom_perms("honeycomb", "framesize")}
+                       "copy": "honeycomb.add_framesize", "make_stands": "honeycomb.change_framesize", **bom_perms("honeycomb", "framesize")}
 
     def get_queryset(self):
         rows = super().get_queryset()
         style = self.request.query_params.get("style")
         return rows.filter(style=style) if style else rows
+
+    @action(detail=True, methods=["post"], url_path="make-stands")
+    def make_stands(self, request, pk=None):
+        """The frame's desk stands as products of their own (#336), their STLs made on the honeycomb worker."""
+        size = self.get_object()
+        made = services.make_stands(actor=request.user, size_id=size.pk)
+        return Response({**self.get_serializer(FrameSize.objects.get(pk=size.pk)).data,
+                         "made": [p.sku for p in made]}, status=201 if made else 200)
 
     @action(detail=True, methods=["post"])
     def copy(self, request, pk=None):

@@ -1,6 +1,7 @@
 """Honeycomb wall art: business rules (docs/honeycomb.md; docs/06 "/honeycomb/frame-sizes/")."""
 from __future__ import annotations
 
+import secrets
 import unicodedata
 from decimal import Decimal
 from pathlib import Path
@@ -16,9 +17,10 @@ from .models import FrameSize
 
 SIZE_FIELDS = ("name", "style", "shape", "art_width_mm", "art_height_mm", "frame_width_mm", "allow_portrait",
                "allow_landscape", "addon_name", "product", "process_profile", "filament_profile",
-               "white_filament_profile", "stand_grams", "stand_minutes",
+               "white_filament_profile", "stand_portrait", "stand_landscape",
                "active", "sort_order")
-FKS = ("product", "process_profile", "filament_profile", "white_filament_profile")
+FKS = ("product", "process_profile", "filament_profile", "white_filament_profile", "stand_portrait",
+       "stand_landscape")
 
 
 def _invalid(errors: dict) -> DomainError:
@@ -55,19 +57,17 @@ def problem(size: FrameSize) -> str | None:
 
 
 def offer_problem(size: FrameSize) -> str | None:
-    """Why the store cannot offer this frame (#327), or None: the printer cannot make it; a desk-stand frame without
-    its stand's grams and minutes (every piece prints one); a two-colour frame without a white filament."""
+    """Why the store cannot offer this frame (#327), or None: the printer cannot make it; a two-colour frame without a
+    white filament."""
     why = problem(size)
     if why:
         return why
-    if size.style == FrameSize.Style.HONEYCOMB and (size.stand_grams is None or size.stand_minutes is None):
-        return "Enter the stand's grams and minutes: every piece of this frame is printed with its desk stand."
     if size.style in (FrameSize.Style.DUO, FrameSize.Style.LINE) and not _white_ready(size):
         return "Choose a white filament profile: this frame prints in two colours."
     return None
 
 
-def _check(size: FrameSize, *, check_product: bool, check_profiles: bool = True) -> None:
+def _check(size: FrameSize, *, check_product: bool, check_profiles: bool = True, check_stands: bool = True) -> None:
     """The size's rules as 400s naming the field, before the database constraints would refuse it."""
     from apps.catalog.models import Product
     from apps.production.models import SlicerProfile
@@ -84,14 +84,6 @@ def _check(size: FrameSize, *, check_product: bool, check_profiles: bool = True)
         errors["frame_width_mm"] = ["Between 9 and 30 mm (9 mm or more leaves room for the keyholes)."]
     if size.style not in FrameSize.Style.values:
         errors["style"] = [f"One of: {', '.join(FrameSize.Style.values)}."]
-    elif size.style != FrameSize.Style.HONEYCOMB:
-        for field in ("stand_grams", "stand_minutes"):
-            if getattr(size, field) is not None:
-                errors[field] = ["Only the desk-stand honeycomb has a stand."]
-    elif (size.stand_grams is None) != (size.stand_minutes is None):
-        errors["stand_grams" if size.stand_grams is None else "stand_minutes"] = ["Enter both grams and minutes."]
-    if size.stand_grams is not None and size.stand_grams < 0:
-        errors["stand_grams"] = ["0 or more."]
     sides_ok = "art_width_mm" not in errors and "art_height_mm" not in errors
     if not (size.allow_portrait or size.allow_landscape) and not (sides_ok and size.is_round):
         errors["allow_portrait"] = ["Allow at least one orientation."]
@@ -111,6 +103,13 @@ def _check(size: FrameSize, *, check_product: bool, check_profiles: bool = True)
         profile = SlicerProfile.objects.select_for_update().filter(pk=pk).first() if pk else None
         if pk and (profile is None or profile.kind != kind or not profile.active):
             errors[field] = [f"Choose an active {kind} profile, or none for the honeycomb default."]
+    for field in ("stand_portrait", "stand_landscape") if check_stands else ():
+        pk = getattr(size, f"{field}_id")
+        # under a lock, as the profiles are, so a stand removed at the same moment cannot be linked
+        stand = Product.objects.select_for_update().filter(pk=pk).first() if pk else None
+        if pk and (stand is None or stand.category != Product.Category.ACCESSORY or stand.deleted_at is not None
+                   or not stand.active or stand.tracking_level != Product.Tracking.BATCH):
+            errors[field] = ["Choose a batch-tracked accessory product (a stand made with Make the stand products)."]
     if errors:
         raise _invalid(errors)
     taken = FrameSize.objects.filter(name__iexact=size.name, shape=size.shape, style=size.style) \
@@ -153,29 +152,49 @@ def update_size(*, actor, size_id, **changes) -> FrameSize:
     before = snapshot(size)
     product_before = size.product_id
     profiles_before = (size.process_profile_id, size.filament_profile_id, size.white_filament_profile_id)
+    stands_before = (size.stand_portrait_id, size.stand_landscape_id)
     for field, value in changes.items():
         if field in SIZE_FIELDS:
             setattr(size, field, value)
+    _unlink_stale_stands(size, before)
     # the product and the profiles are checked when they are chosen, so a size can still be made inactive if
     # one of them changed since
     _check(size, check_product=size.product_id != product_before,
            check_profiles=(size.process_profile_id, size.filament_profile_id,
-                           size.white_filament_profile_id) != profiles_before)
+                           size.white_filament_profile_id) != profiles_before,
+           check_stands=(size.stand_portrait_id, size.stand_landscape_id) != stands_before)
     _save(size)
     after = snapshot(size)
     changed = [k for k in after if after[k] != before[k]]
     if changed:
         audit.log(actor, "update", "honeycomb_framesize", size.pk, {k: before[k] for k in changed},
                   {k: after[k] for k in changed})
-    if {"stand_grams", "stand_minutes", "style"} & set(changed):
+    if "style" in changed:
         _reprice_designs_at(actor, size)
     return size
 
 
+GEOMETRY = ("shape", "art_width_mm", "art_height_mm", "frame_width_mm")
+
+
+def _unlink_stale_stands(size: FrameSize, before: dict) -> None:
+    """A stand is made for the frame's shape and size (its slot follows the bottom edge), so a new geometry unlinks
+    both stands, and an orientation no longer offered unlinks its own. The stand products stay in the catalogue with
+    their stock; Make the stand products makes ones that fit."""
+    now = snapshot(size)
+    if any(now[f] != before[f] for f in GEOMETRY):
+        size.stand_portrait = size.stand_landscape = None
+        return
+    offered = size.orientations()
+    if "portrait" not in offered:
+        size.stand_portrait = None
+    if "landscape" not in offered:
+        size.stand_landscape = None
+
+
 def _reprice_designs_at(actor, size: FrameSize) -> None:
-    """A frame's stand or product changed (#327): the ready-made designs priced at it were built and sliced for
-    the old one (without the stand, or as a wall piece), so each is priced again, off sale until its new prices are
-    in, as "Price again" does."""
+    """A frame's product changed (#327): the ready-made designs priced at it were built and sliced for the old one,
+    so each is priced again, off sale until its new prices are in, as "Price again" does."""
     from .models import HoneycombDesign, HoneycombDesignPrice
 
     ids = (HoneycombDesignPrice.objects.filter(frame=size, design__status=HoneycombDesign.Status.READY)
@@ -186,10 +205,10 @@ def _reprice_designs_at(actor, size: FrameSize) -> None:
 
 @transaction.atomic
 def copy_size(*, actor, size_id, style, name=None) -> tuple[FrameSize, list[str]]:
-    """A new frame for another honeycomb product with this one's sizes, product, profiles and bill of materials
-    (#327). A stand is the desk-stand frame's own: a copy into another style has none. A printed part's sliced file
-    is not shared: the copy keeps its numbers as typed ones. Returns the copy and the lines left out (an inactive
-    component, a printed part still waiting for its file), which the caller shows."""
+    """A new frame for another honeycomb product with this one's sizes, product, profiles, stands and bill of
+    materials (#327; the stands fit any style of the same frame, #336). A printed part's sliced file is not shared:
+    the copy keeps its numbers as typed ones. Returns the copy and the lines left out (an inactive component, a
+    printed part still waiting for its file), which the caller shows."""
     from apps.catalog import bom
     from apps.catalog.models import BomLine
 
@@ -198,10 +217,8 @@ def copy_size(*, actor, size_id, style, name=None) -> tuple[FrameSize, list[str]
         raise NotFound("Frame size not found.")
     if style not in FrameSize.Style.values:
         raise _invalid({"style": [f"One of: {', '.join(FrameSize.Style.values)}."]})
-    values = {f: getattr(source, f) for f in SIZE_FIELDS if f not in ("style", "stand_grams", "stand_minutes")}
+    values = {f: getattr(source, f) for f in SIZE_FIELDS if f != "style"}
     values.update(style=style, name=name or source.name)
-    if style == FrameSize.Style.HONEYCOMB and source.style == FrameSize.Style.HONEYCOMB:
-        values.update(stand_grams=source.stand_grams, stand_minutes=source.stand_minutes)
     copy = FrameSize(**values)
     if len(copy.name or "") > FrameSize._meta.get_field("name").max_length:
         raise _invalid({"name": ["At most 60 characters."]})
@@ -223,6 +240,86 @@ def copy_size(*, actor, size_id, style, name=None) -> tuple[FrameSize, list[str]
         else:
             skipped.append(f"{line.name} (waiting for its sliced file)")
     return copy, skipped
+
+
+@transaction.atomic
+def make_stands(*, actor, size_id) -> list:
+    """The desk stands of this frame as products of their own (#336): for each orientation it offers without a stand,
+    a batch-tracked accessory "Desk stand – <frame>" with its size in the specs, linked to the frame; its STL is made
+    from the frame on the honeycomb worker (build_stand). A linked stand still without an STL (its build failed or
+    was lost) has it made again. Returns the products made."""
+    from apps.catalog.models import Product
+
+    from . import tasks
+
+    size = FrameSize.objects.select_for_update().filter(pk=size_id).first()
+    if size is None:
+        raise NotFound("Frame size not found.")
+    if problem(size):
+        raise _invalid({"frame": [problem(size)]})
+    made = []
+    for orient in size.orientations():
+        field = "stand_portrait" if orient == "portrait" else "stand_landscape"
+        linked = getattr(size, field)
+        if linked is not None:
+            if not linked.stl_key:
+                transaction.on_commit(lambda pk=linked.pk, o=orient: tasks.build_stand.delay(size.pk, o, pk))
+            continue
+        spec = size.spec(orient)
+        length, depth = engine.stand_size(spec)
+        label = size.get_shape_display().lower() + ("" if size.is_round else f", {orient}")
+        base = sku = f"STAND-{size.pk}-{orient[0].upper()}"
+        n = 1
+        while Product.objects.filter(sku=sku).exists():  # made before and unlinked since: a fresh one
+            n += 1
+            sku = f"{base}-{n}"
+        product = Product.objects.create(
+            sku=sku, name=f"Desk stand – {size.name} {label}"[:160], category=Product.Category.ACCESSORY,
+            tracking_level=Product.Tracking.BATCH, filament_material="PLA", filament_colour="Black",
+            units_per_plate=1,
+            specs=[{"label": "Fits", "value": f"{size.name} {label} frame"[:80]},
+                   {"label": "Size", "value": f"{length:.0f} x {depth:.0f} x {engine.STAND_H:.0f} mm"}],
+            store_description="A printed desk stand: the frame slides into its slot and leans back a little.")
+        audit.log(actor, "create", "catalog_product", product.pk, None,
+                  {"sku": product.sku, "name": product.name, "made_for_frame": size.pk, "orient": orient})
+        before = snapshot(size)
+        setattr(size, field, product)
+        size.save(update_fields=[field, "updated_at"])
+        audit.log(actor, "update", "honeycomb_framesize", size.pk, {field: before[field]}, {field: product.pk})
+        transaction.on_commit(lambda pk=product.pk, o=orient: tasks.build_stand.delay(size.pk, o, pk))
+        made.append(product)
+    return made
+
+
+def run_build_stand(size_id: int, orient: str, product_id: int) -> str:
+    """Make a stand product's STL from its frame (honeycomb worker: manifold3d) and store it on the product."""
+    import logging
+
+    from apps.catalog.models import Product
+    from apps.core import storage
+
+    size = FrameSize.objects.filter(pk=size_id).first()
+    product = Product.objects.filter(pk=product_id).first()
+    if size is None or product is None or orient not in size.orientations():
+        return "skipped"
+    try:
+        mesh = engine._to_trimesh(engine.make_stand(size.spec(orient)))
+        key = storage.put_bytes(f"catalog/products/{product.pk}/stand-{secrets.token_hex(6)}.stl",
+                                mesh.export(file_type="stl"), "model/stl")
+    except Exception:  # noqa: BLE001 - the panel shows the stand without an STL; Make the stand products tries again
+        logging.getLogger(__name__).exception("Stand STL for frame %s %s failed", size_id, orient)
+        audit.log(None, "update", "catalog_product", product.pk, None, {"stl_build": "failed",
+                                                                     "made_from_frame": size.pk})
+        return "failed"
+    with transaction.atomic():
+        locked = Product.objects.select_for_update().get(pk=product.pk)
+        old = locked.stl_key
+        locked.stl_key = key
+        locked.save(update_fields=["stl_key", "updated_at"])
+        storage.delete_after_commit(old)
+    audit.log(None, "update", "catalog_product", product.pk, {"stl_key": bool(old)}, {"stl_key": True,
+                                                                                    "made_from_frame": size.pk})
+    return "built"
 
 
 # ---- the store: options and quotes (docs/06 "/store/honeycomb/") ---------------------------------------------
@@ -723,8 +820,8 @@ def checked_estimate(size: FrameSize, orient: str, *, lattice_mm2: Decimal | Non
     """Grams, minutes and price from the browser's figures, which must be possible for this frame
     (400 bad_estimate). The frame's product decides the style (#327); a request for another is a 400. Honeycomb
     and black & white: the cell stats; line art (#309): the strokes' area (the mesh is the server's own). The frame
-    area is the server's own: it does not depend on the photo. Black & white adds the AMS allowance; the desk-stand
-    honeycomb adds its stand's typed grams and minutes."""
+    area is the server's own: it does not depend on the photo. Black & white adds the AMS allowance. The desk stand is a
+    product of its own (#336), never in the piece's price."""
     from apps.sales.services import quote_price
 
     style = style or size.style
@@ -762,16 +859,11 @@ def checked_estimate(size: FrameSize, orient: str, *, lattice_mm2: Decimal | Non
 
 
 def _extras(size: FrameSize, spec: dict, grams: Decimal, minutes: int) -> tuple[Decimal, int]:
-    """What prints with the piece besides its lattice: black & white's AMS allowance (two colours, per panel), the
-    desk-stand honeycomb's stand (typed on the frame; offer_problem keeps a frame without them off the store)."""
+    """What prints with the piece besides its lattice: black & white's AMS allowance (two colours, per panel). The
+    desk stand is a product of its own (#336), priced and stocked apart."""
     if size.style == FrameSize.Style.DUO:
         purge, extra = _ams(spec["panels"])
         grams, minutes = grams + purge, minutes + extra
-    elif size.style == FrameSize.Style.HONEYCOMB:
-        if size.stand_grams is None or size.stand_minutes is None:
-            raise DomainError("no_stand", "Enter the stand's grams and minutes for this frame",
-                              {"stand_grams": ["Enter the stand's grams and minutes for this frame."]})
-        grams, minutes = grams + size.stand_grams, minutes + size.stand_minutes
     return grams.quantize(Decimal("0.01")), minutes
 
 
@@ -1025,9 +1117,8 @@ def run_slice_parts(quote_id, started: str) -> str:
             white, plates = None, 0  # line art (#309): the white parts on the white filament, the rest on the black
             minutes, grams, sliced = 0, Decimal("0"), {}
             with zipfile.ZipFile(io.BytesIO(storage.read_bytes(quote.stl_zip_key))) as archive:
-                # the desk stand (#326) is not sliced: its grams and minutes are typed on the frame (#327)
+                # a parts file built before #336 may hold a desk stand: it is a product of its own now, not sliced
                 names = sorted(n for n in archive.namelist() if n.endswith(".stl") and not n.endswith("_stand.stl"))
-                has_stand = any(n.endswith("_stand.stl") for n in archive.namelist())
                 for name in names:
                     if name.endswith("_white.stl"):
                         plates += 1  # one white part per panel, each panel on its own plate
@@ -1047,11 +1138,6 @@ def run_slice_parts(quote_id, started: str) -> str:
                 grams += purge
                 minutes += extra
                 used["filament_white"] = white["filament"].pk
-            if has_stand:  # a desk piece: its stand, typed on the frame (#327)
-                if size.stand_grams is None or size.stand_minutes is None:
-                    raise ValueError("Enter the stand's grams and minutes for this frame.")
-                grams += size.stand_grams
-                minutes += size.stand_minutes
             steps = quote_price(grams=grams, minutes=minutes, parts=size)
             price = steps["suggested_price"]
             result = {"final_grams": grams.quantize(Decimal("0.01")), "final_minutes": minutes, "final_price": price,
@@ -1126,8 +1212,6 @@ def start_test_slice(size: FrameSize):
     if problem(size) or not size.orientations():
         raise DomainError("validation_error", "This frame cannot be printed", {"frame": [problem(size) or ""]},
                           status_code=400)
-    if size.style == FrameSize.Style.HONEYCOMB and (size.stand_grams is None or size.stand_minutes is None):
-        raise _invalid({"stand_grams": ["Enter the stand's grams and minutes first: every piece prints one."]})
     orient = size.orientations()[0]
     if size.style == FrameSize.Style.LINE:  # the reference portrait's stroke share (no OpenCV in the API)
         art = Decimal(str(engine._area(size.spec(orient)["art_poly"])))

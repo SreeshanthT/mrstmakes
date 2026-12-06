@@ -103,12 +103,9 @@ class RebuildTests(UnitFixture):
         self.assertEqual((unit.status, unit.sliced_keys, unit.slice_profiles), ("built", {}, {}))
         self.assertNotIn(unit.stl_zip_key, old_sliced)
         with zipfile.ZipFile(io.BytesIO(storage.read_bytes(unit.stl_zip_key))) as z:
-            # the piece and its desk stand (#326)
-            self.assertTrue(any(n.endswith("_stand.stl") for n in z.namelist()))
-            self.assertEqual(len([n for n in z.namelist() if n.endswith(".stl")]), 2)
+            self.assertEqual(len([n for n in z.namelist() if n.endswith(".stl")]), 1)
         self.assertTrue(storage.read_bytes(unit.final_preview_key).startswith(b"\x89PNG"))
-        self.assertEqual(unit.build_stats["keyholes"], 0)  # a desk piece: no keyholes
-        self.assertEqual(len(unit.build_stats["stand_mm"]), 2)
+        self.assertEqual(unit.build_stats["keyholes"], 2)
         self.assertIn("built_at", unit.build_stats)
         self.assertFalse(any(storage.exists(k) for k in old_sliced))
 

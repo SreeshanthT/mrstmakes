@@ -238,7 +238,7 @@ describe('printed parts', () => {
 describe('bill of materials on a frame', () => {
   it('lets Production edit the frame list without seeing costs', async () => {
     const SMALL = {
-      id: 2, name: 'Small', style: 'honeycomb', stand_grams: '0.00', stand_minutes: 0, offer_problem: null, shape: 'rect', art_width_mm: '120.0', art_height_mm: '150.0', frame_width_mm: '12.0',
+      id: 2, name: 'Small', style: 'honeycomb', stand_portrait: null, stand_landscape: null, stands: [], offer_problem: null, shape: 'rect', art_width_mm: '120.0', art_height_mm: '150.0', frame_width_mm: '12.0',
       allow_portrait: true, allow_landscape: true, addon_name: '', product: 5,
       product_sku: 'HONEYCOMB', process_profile: null, filament_profile: null, white_filament_profile: null,
       active: true, sort_order: 1, orientations: [], problem: null, components_cost: null,

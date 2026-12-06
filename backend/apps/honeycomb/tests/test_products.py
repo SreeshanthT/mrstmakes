@@ -1,5 +1,5 @@
-"""Three honeycomb products (#327): each style has its own frames; the desk stand's typed grams and minutes and black
-& white's AMS allowance are in its prices. The engine builds for real; the slicer is mocked."""
+"""Three honeycomb products (#327): each style has its own frames; black & white's AMS allowance is in its
+prices (the desk stand is a product of its own, #336). The engine builds for real; the slicer is mocked."""
 from decimal import Decimal
 from unittest import mock
 
@@ -36,24 +36,73 @@ class ProductFixture(PriceFixture):
 
 
 class FrameRuleTests(ProductFixture):
-    def test_a_desk_stand_frame_is_offered_only_with_its_stand(self):
-        FrameSize.objects.filter(pk=self.small.pk).update(stand_grams=None, stand_minutes=None)
-        self.small.refresh_from_db()
-        self.assertIn("stand", services.offer_problem(self.small))
-        self.assertNotIn(self.small.pk, [f["id"] for f in self.client.get(f"{BASE}options/").data["frames"]])
-        self.assertEqual(self.estimate(frame=self.small, **self.stats(self.small)).status_code, 404)
-        res = self.client.get(f"{URL}{self.small.pk}/").data
-        self.assertEqual((res["problem"], res["stand_grams"]), (None, None))
-        self.assertIn("stand", res["offer_problem"])
-        res = self.client.patch(f"{URL}{self.small.pk}/", {"stand_grams": "31.5", "stand_minutes": 48},
-                                format="json")
-        self.assertEqual((res.status_code, res.data["stand_grams"], res.data["offer_problem"]), (200, "31.50", None))
+    def test_make_stands_links_a_stand_product_per_orientation_and_builds_its_stl(self):
+        from apps.catalog.models import Product
+
+        with self.captureOnCommitCallbacks(execute=True):
+            res = self.client.post(f"{URL}{self.small.pk}/make-stands/")
+        self.assertEqual(res.status_code, 201, res.data)
+        self.assertEqual(res.data["made"], [f"STAND-{self.small.pk}-P", f"STAND-{self.small.pk}-L"])
+        self.assertEqual([s["orient"] for s in res.data["stands"]], ["portrait", "landscape"])
+        stand = Product.objects.get(sku=f"STAND-{self.small.pk}-P")
+        self.assertEqual((stand.category, stand.tracking_level, stand.units_per_plate), ("accessory", "batch", 1))
+        self.assertTrue(stand.name.startswith("Desk stand – Small"))
+        self.assertEqual(stand.specs[1]["label"], "Size")
+        self.assertTrue(stand.stl_key)  # made from the frame on the honeycomb worker
+        self.assertTrue(self.client.get(f"{URL}{self.small.pk}/").data["stands"][0]["has_stl"])
+        # both made: asked again, nothing new
+        res = self.client.post(f"{URL}{self.small.pk}/make-stands/")
+        self.assertEqual((res.status_code, res.data["made"]), (200, []))
+
+    def test_a_stand_is_unlinked_when_it_no_longer_fits_and_a_failed_stl_is_built_again(self):
+        from apps.catalog.models import Product
+        from apps.core.models import AuditLog
+
+        # the first build fails: the stand is linked without an STL, and the button builds it again
+        with mock.patch.object(engine, "make_stand", side_effect=RuntimeError("boom")),                 self.captureOnCommitCallbacks(execute=True):
+            res = self.client.post(f"{URL}{self.small.pk}/make-stands/")
+        self.assertEqual(res.status_code, 201, res.data)
+        self.assertFalse(any(s["has_stl"] for s in self.client.get(f"{URL}{self.small.pk}/").data["stands"]))
+        self.assertTrue(AuditLog.objects.filter(table_name="catalog_product", after_json__stl_build="failed")
+                        .exists())
+        with self.captureOnCommitCallbacks(execute=True):
+            res = self.client.post(f"{URL}{self.small.pk}/make-stands/")
+        self.assertEqual((res.status_code, res.data["made"]), (200, []))
+        self.assertTrue(all(s["has_stl"] for s in self.client.get(f"{URL}{self.small.pk}/").data["stands"]))
+        # no longer offered in landscape: its stand is unlinked
+        res = self.client.patch(f"{URL}{self.small.pk}/", {"allow_landscape": False}, format="json")
+        self.assertEqual((res.data["stand_portrait"] is not None, res.data["stand_landscape"]), (True, None))
+        # a new size fits neither stand: both are unlinked, the products stay
+        res = self.client.patch(f"{URL}{self.small.pk}/", {"frame_width_mm": "14"}, format="json")
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual((res.data["stand_portrait"], res.data["stands"]), (None, []))
+        self.assertTrue(Product.objects.filter(sku=f"STAND-{self.small.pk}-P").exists())
+        # made again: a free SKU, whatever gaps the earlier ones left
+        Product.objects.create(sku=f"STAND-{self.small.pk}-P-3", name="Renamed", category="accessory")
+        Product.objects.filter(sku=f"STAND-{self.small.pk}-P").update(sku=f"STAND-{self.small.pk}-P-2")
+        Product.objects.create(sku=f"STAND-{self.small.pk}-P", name="Taken", category="accessory")
+        with mock.patch("apps.honeycomb.tasks.build_stand.delay"):
+            res = self.client.post(f"{URL}{self.small.pk}/make-stands/")
+        self.assertEqual(res.data["made"], [f"STAND-{self.small.pk}-P-4"])
+        # Support may not make stands; an inactive or unit-tracked product is no stand
+        stand = Product.objects.get(sku=f"STAND-{self.small.pk}-P-4")
+        for change in ({"active": False}, {"tracking_level": "unit"}):
+            with self.subTest(change):
+                Product.objects.filter(pk=stand.pk).update(**{"active": True, "tracking_level": "batch", **change})
+                res = self.client.patch(f"{URL}{self.small.pk}/", {"stand_portrait": None}, format="json")
+                res = self.client.patch(f"{URL}{self.small.pk}/", {"stand_portrait": stand.pk}, format="json")
+                self.assertEqual((res.status_code, list(res.data["error"]["fields"])), (400, ["stand_portrait"]))
+        self.client.force_authenticate(make_user("support", role="Support"))
+        self.assertEqual(self.client.post(f"{URL}{self.small.pk}/make-stands/").status_code, 403)
+
+    def test_build_stand_skips_what_is_gone(self):
+        self.assertEqual(services.run_build_stand(self.small.pk, "portrait", 999999), "skipped")
+        self.assertEqual(services.run_build_stand(999999, "portrait", self.small.product_id), "skipped")
 
     def test_stand_and_style_rules(self):
         duo = self.copy(self.small, "duo")
-        for frame, body, field in ((duo, {"stand_grams": "10", "stand_minutes": 5}, "stand_grams"),
-                                   (self.small, {"stand_grams": None}, "stand_grams"),
-                                   (self.small, {"stand_grams": "-1"}, "stand_grams"),
+        # a stand is a batch-tracked accessory: the frame's own honeycomb product is not one
+        for frame, body, field in ((duo, {"stand_portrait": self.small.product_id}, "stand_portrait"),
                                    (self.small, {"style": "neon"}, "style")):
             with self.subTest(body):
                 res = self.client.patch(f"{URL}{frame.pk}/", body, format="json")
@@ -68,8 +117,9 @@ class FrameRuleTests(ProductFixture):
         bom.add_line(actor=None, owner=self.small, component_id=hook.pk, qty=2)
         bom.add_printed(actor=None, owner=self.small, name="Back", source="typed", grams=Decimal("5"), minutes=9)
         duo = self.copy(self.small, "duo", name="Small B&W")
-        self.assertEqual((duo.name, duo.style, duo.product_id, duo.art_width_mm, duo.stand_grams),
-                         ("Small B&W", "duo", self.small.product_id, self.small.art_width_mm, None))
+        self.assertEqual((duo.name, duo.style, duo.product_id, duo.art_width_mm, duo.stand_portrait_id),
+                         ("Small B&W", "duo", self.small.product_id, self.small.art_width_mm,
+                          self.small.stand_portrait_id))
         self.assertEqual([(l.kind, l.component_id, l.name) for l in bom.lines(duo)],
                          [("component", hook.pk, ""), ("printed", None, "Back")])
         self.assertEqual(self.client.get(f"{URL}?style=duo").data["results"][0]["id"], duo.pk)
@@ -90,7 +140,7 @@ class FrameRuleTests(ProductFixture):
         self.assertEqual(res.data["skipped_bom_lines"], ["Wall hook (inactive component)",
                                                          "Cap (waiting for its sliced file)"])
 
-    def test_a_stand_change_prices_the_designs_at_the_frame_again(self):
+    def test_a_style_change_prices_the_designs_at_the_frame_again(self):
         from apps.honeycomb.models import HoneycombDesign, HoneycombDesignPrice
 
         ready = HoneycombDesign.objects.create(name="Lotus", status="ready")
@@ -100,15 +150,9 @@ class FrameRuleTests(ProductFixture):
         with mock.patch.object(services, "reprice_design") as reprice:
             self.client.patch(f"{URL}{self.small.pk}/", {"sort_order": 7}, format="json")
             reprice.assert_not_called()  # nothing the price depends on
-            res = self.client.patch(f"{URL}{self.small.pk}/", {"stand_grams": "40", "stand_minutes": 60},
-                                    format="json")
+            res = self.client.patch(f"{URL}{self.small.pk}/", {"style": "duo"}, format="json")
         self.assertEqual(res.status_code, 200, res.data)
         reprice.assert_called_once_with(actor=mock.ANY, design_id=ready.pk)
-
-    def test_a_test_slice_needs_the_stand(self):
-        FrameSize.objects.filter(pk=self.small.pk).update(stand_grams=None, stand_minutes=None)
-        res = self.client.post(f"{URL}{self.small.pk}/test-slice/")
-        self.assertEqual((res.status_code, list(res.data["error"]["fields"])), (400, ["stand_grams"]))
 
 
 class PriceTests(ProductFixture):
@@ -123,19 +167,6 @@ class PriceTests(ProductFixture):
         engine_numbers = data["engine"]
         self.assertEqual((engine_numbers["duo_ink"], engine_numbers["stand_h"]), (engine.DUO_INK, engine.STAND_H))
         self.assertEqual(self.client.get(f"{BASE}options/?style=neon").status_code, 400)
-
-    def test_the_stand_is_in_the_estimate(self):
-        body = self.stats(self.small)
-        bare = Decimal(self.estimate(self.small, **body).data["price"])
-        FrameSize.objects.filter(pk=self.small.pk).update(stand_grams=Decimal("60"), stand_minutes=90)
-        self.small.refresh_from_db()
-        cache.clear()
-        with_stand = services.checked_estimate(self.small, "portrait", lattice_mm2=Decimal(body["lattice_mm2"]),
-                                               wall_mm=Decimal(body["wall_mm"]))
-        self.assertEqual(Decimal(self.estimate(self.small, **body).data["price"]), with_stand["price"])
-        self.assertGreater(with_stand["price"], bare)
-        self.assertEqual(with_stand["price"], quote_price(grams=with_stand["grams"], minutes=with_stand["minutes"],
-                                                          parts=self.small)["suggested_price"])
 
     def test_black_and_white_estimate_has_the_ams_allowance(self):
         duo = self.copy(self.small, "duo")
@@ -154,35 +185,6 @@ class PriceTests(ProductFixture):
         # a duo frame prices only black & white
         res = self.estimate(duo, style="honeycomb", lattice_mm2=str(lattice), wall_mm=str(wall))
         self.assertEqual((res.status_code, list(res.data["error"]["fields"])), (400, ["style"]))
-
-    def test_the_exact_price_adds_the_typed_stand_without_slicing_it(self):
-        FrameSize.objects.filter(pk=self.small.pk).update(stand_grams=Decimal("10"), stand_minutes=5)
-        self.small.refresh_from_db()
-        quote = self.ready_quote()
-        res, sliced = self.price(quote)
-        self.assertEqual(res.status_code, 202, res.data)
-        quote.refresh_from_db()
-        self.assertEqual(quote.status, "priced", quote.failure_reason)
-        self.assertEqual(sliced.call_count, 1)  # the piece; the stand is typed, not sliced
-        self.assertEqual((quote.final_grams, quote.final_minutes), (Decimal("50.00"), 105))
-        self.assertEqual(list(quote.sliced_keys), [n for n in quote.sliced_keys if not n.endswith("_stand.stl")])
-
-    def test_a_wall_piece_without_a_stand_file_adds_no_stand(self):
-        # a piece sold as wall art before the stand (#326 "mount": "wall") is built without _stand.stl
-        FrameSize.objects.filter(pk=self.small.pk).update(stand_grams=Decimal("10"), stand_minutes=5)
-        self.small.refresh_from_db()
-        real = engine.build_parts
-
-        def wall_piece(la, settings, spec, label):
-            return real(la, {**settings, "mount": "wall"}, spec, label)
-
-        quote = self.ready_quote()
-        with mock.patch.object(engine, "build_parts", side_effect=wall_piece):
-            res, _ = self.price(quote)
-        self.assertEqual(res.status_code, 202, res.data)
-        quote.refresh_from_db()
-        self.assertEqual(quote.status, "priced", quote.failure_reason)
-        self.assertEqual((quote.final_grams, quote.final_minutes), (Decimal("40.00"), 100))
 
     def test_a_black_and_white_piece_is_built_in_two_colours(self):
         duo = self.copy(self.small, "duo")
