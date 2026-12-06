@@ -64,12 +64,11 @@ class PartAliasAdmin(ReadOnlyAdmin):
 @admin.register(LithophaneSize)
 class LithophaneSizeAdmin(AuditedAdmin):
     # the model's clean() refuses a product that is not a unit-tracked lithophane, as the panel does
-    list_display = ["name", "width_mm", "height_mm", "orientation", "addon_name", "addon_price", "product", "active",
+    list_display = ["name", "width_mm", "height_mm", "orientation", "addon_name", "product", "active",
                     "sort_order"]
     list_filter = ["active", "orientation"]
     search_fields = ["name"]
-    # the add-on price is a bill-of-materials line since #318 (prices move over to the list in #320)
-    readonly_fields = ["orientation", "addon_price"]
+    readonly_fields = ["orientation"]
 
 
 @admin.register(DesignSlice)

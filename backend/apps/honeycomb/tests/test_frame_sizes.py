@@ -66,9 +66,10 @@ class RuleTests(FrameSizeFixture):
                          {"art_width_mm", "allow_portrait"})  # both at once
         lamp = Product.objects.create(sku="LAMP", name="Lamp", category="decor")
         self.assertEqual(self.fields(self.create(product=lamp.pk)), {"product"})
-        # the add-on price is a bill-of-materials line now (#318): a value sent is ignored
+        # the add-on price is gone (#320): its cost is a bill-of-materials line; a value sent is ignored
         res = self.create(name="Tiny", addon_price="-1")
-        self.assertEqual((res.status_code, res.data["addon_price"]), (201, "0.00"))
+        self.assertEqual(res.status_code, 201)
+        self.assertNotIn("addon_price", res.data)
 
     def test_a_round_size_needs_no_orientation_flag(self):
         res = self.create(name="Round", shape="circle", art_width_mm="200", art_height_mm="200",
@@ -137,7 +138,7 @@ class ProfileInUseTests(FrameSizeFixture):
 
         size = FrameSize.objects.get(name="Small", shape="rect")
         before = AuditLog.objects.count()
-        services.update_size(actor=self.owner, size_id=size.pk, frame_width_mm=Decimal("12"), addon_price=0)
+        services.update_size(actor=self.owner, size_id=size.pk, frame_width_mm=Decimal("12"), sort_order=size.sort_order)
         self.assertEqual(AuditLog.objects.count(), before)
 
 

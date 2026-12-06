@@ -40,8 +40,8 @@ class PriceFromEstimateTests(TestCase):
         self.assertEqual(p["filament"], Decimal("45.00"))  # 50 g x 900 / kg
         self.assertEqual(p["electricity"], Decimal("1.60"))  # 2 h x 100 W x 8 / kWh
         self.assertEqual(p["printer_wear"], Decimal("12.00"))  # 2 h x 6.00
-        self.assertEqual((p["wear"], p["packing"], p["own_time"], p["extras"]),
-                         (Decimal("1.00"), Decimal("10.00"), Decimal("0.00"), Decimal("0.00")))
+        self.assertEqual((p["frame_print"], p["components"], p["wear"], p["packing"], p["own_time"]),
+                         (Decimal("0.00"), Decimal("0.00"), Decimal("1.00"), Decimal("10.00"), Decimal("0.00")))
         self.assertEqual(p["full_unit_cost"], Decimal("69.60"))
         self.assertEqual(p["profit"], Decimal("35.88"))  # 30 % of 69.60 + 50 shipping
         # (119.60 + 35.88) / (1 - 0.02 x 1.18) = 159.24 -> 169; the 2 % fee is charged on 169
@@ -51,11 +51,12 @@ class PriceFromEstimateTests(TestCase):
         self.assertEqual(p["rounding"], Decimal("9.53"))
         self.assertEqual(sum(p[k] for k in PARTS + ("store_gst",)), p["suggested_price"])
 
-    def test_steps_add_up_and_extras_count(self):
-        p = self.price(grams="123.45", minutes=377, extras="25")
-        self.assertEqual(p["extras"], Decimal("25.00"))
-        self.assertEqual(p["full_unit_cost"], sum(p[k] for k in ("filament", "electricity", "printer_wear", "wear",
-                                                                  "packing", "own_time", "extras")))
+    def test_steps_add_up_and_the_bill_of_materials_counts(self):
+        p = self.price(grams="123.45", minutes=377, frame_print="58.6", components="25")
+        self.assertEqual((p["frame_print"], p["components"]), (Decimal("58.60"), Decimal("25.00")))
+        self.assertEqual(p["full_unit_cost"], sum(p[k] for k in ("filament", "electricity", "printer_wear",
+                                                                  "frame_print", "components", "wear", "packing",
+                                                                  "own_time")))
         self.assertEqual(sum(p[k] for k in PARTS + ("store_gst",)), p["suggested_price"])
         self.assertEqual(p["suggested_price"] % 10, 9)
 
@@ -112,7 +113,7 @@ class PriceFromEstimateTests(TestCase):
         self.assertEqual(ctx.exception.code, "fees_too_high")
 
     def test_negative_inputs_are_refused(self):
-        for kw in ({"grams": -1}, {"minutes": -5}, {"extras": "-2"}, {"grams": "abc"}, {"grams": "NaN"},
+        for kw in ({"grams": -1}, {"minutes": -5}, {"frame_print": "-2"}, {"components": "-1"}, {"grams": "abc"}, {"grams": "NaN"},
                    {"minutes": "Infinity"}, {"cost_per_kg": "-900"}, {"cost_per_kg": None}, {"grams": True},
                    {"minutes": "1e20"}):
             with self.subTest(kw), self.assertRaises(DomainError) as ctx:

@@ -78,13 +78,23 @@ class QuotePriceTests(TestCase):
         self.channel = Channel.objects.update_or_create(code="website", defaults={"kind": Channel.Kind.STORE, "commission_pct": Decimal("2")})[0]
 
     def test_prices_with_the_store_channel_and_the_pricing_printer(self):
+        from apps.catalog import bom, services as catalog
+        from apps.catalog.tests.test_bom import litho_size
+
         set_settings({"store_pricing_printer": str(self.printer.pk)})
-        p = sales.quote_price(grams=50, minutes=120, extras=25)
+        size = litho_size()
+        led = catalog.create_component(actor=None, name="LED strip", unit="m", unit_cost=Decimal("50"))
+        bom.add_line(actor=None, owner=size, component_id=led.pk, qty=Decimal("0.5"))
+        # a printed frame of 50 g and 120 min costs like that print: 45.00 + 1.60 + 12.00
+        bom.add_printed(actor=None, owner=size, name="Frame", source="typed", grams=Decimal("50"), minutes=120)
+        p = sales.quote_price(grams=50, minutes=120, parts=size)
         same = sales.price_from_estimate(grams=50, minutes=120, printer=self.printer, cost_per_kg=Decimal("900"),
-                                         channel=self.channel, extras=25)
+                                         channel=self.channel, frame_print=Decimal("58.60"), components=25)
         self.assertEqual(p["filament"], Decimal("45.00"))
-        self.assertEqual(p["extras"], Decimal("25.00"))
+        self.assertEqual((p["frame_print"], p["components"]), (Decimal("58.60"), Decimal("25.00")))
         self.assertEqual(p["suggested_price"], same["suggested_price"])
+        bare = sales.quote_price(grams=50, minutes=120)
+        self.assertEqual((bare["frame_print"], bare["components"]), (Decimal("0"), Decimal("0")))
 
     def test_store_not_configured(self):
         cases = [("0", None), ("999999", None), (None, "inactive printer"), (None, "no channel")]

@@ -218,8 +218,8 @@ class LithophaneSize(TimeStamped):
     min_thickness_mm = models.DecimalField(max_digits=4, decimal_places=2, default=Decimal("0.80"))
     max_thickness_mm = models.DecimalField(max_digits=4, decimal_places=2, default=Decimal("3.00"))
     border_mm = models.DecimalField(max_digits=4, decimal_places=1, default=Decimal("3.0"))
-    addon_name = models.CharField(max_length=80, blank=True)  # e.g. "Wooden stand"; price included in the size
-    addon_price = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    # e.g. "Wooden stand": what the store says comes with it; its cost is a bill-of-materials line (#318, #320)
+    addon_name = models.CharField(max_length=80, blank=True)
     product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="lithophane_sizes")
     active = models.BooleanField(default=True)
     sort_order = models.PositiveIntegerField(default=0)
@@ -239,7 +239,7 @@ class LithophaneSize(TimeStamped):
             models.CheckConstraint(condition=models.Q(min_thickness_mm__gt=0,
                                                       max_thickness_mm__gt=models.F("min_thickness_mm")),
                                    name="lithophane_size_thickness_valid"),
-            models.CheckConstraint(condition=models.Q(border_mm__gte=0, addon_price__gte=0),
+            models.CheckConstraint(condition=models.Q(border_mm__gte=0),
                                    name="lithophane_size_not_negative"),
             models.CheckConstraint(
                 condition=models.Q(width_mm__gt=models.F("border_mm") * 2, height_mm__gt=models.F("border_mm") * 2),

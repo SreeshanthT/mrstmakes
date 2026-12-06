@@ -164,7 +164,7 @@ def remember_alias(*, actor, part, object_name):
 # ---- lithophane sizes (docs/05 "lithophane_size") ---------------------------------------------------------
 
 SIZE_FIELDS = ("name", "width_mm", "height_mm", "min_thickness_mm", "max_thickness_mm", "border_mm", "addon_name",
-               "addon_price", "product", "active", "sort_order", "process_profile", "filament_profile")
+               "product", "active", "sort_order", "process_profile", "filament_profile")
 SIZE_FKS = ("product", "process_profile", "filament_profile")
 
 
@@ -204,8 +204,6 @@ def _check_size(size, check_product=True) -> None:
     elif "width_mm" not in errors and "height_mm" not in errors \
             and 2 * size.border_mm >= min(size.width_mm, size.height_mm):
         errors["border_mm"] = ["The border must leave room for the picture."]
-    if size.addon_price < 0:
-        errors["addon_price"] = ["Cannot be negative."]
     product = size.product
     if check_product and (product.deleted_at is not None or not (product.category == Product.Category.LITHOPHANE
                                                                  and product.tracking_level == Product.Tracking.UNIT)):
@@ -516,8 +514,8 @@ def create_component(*, actor, **values) -> Component:
 
 @transaction.atomic
 def update_component(*, actor, component_id, **changes) -> Component:
-    """Change a component; a new cost is audited with its old value (the bills of materials that use it are
-    priced from the new one)."""
+    """Change a component; a new cost is audited with its old value. The bills of materials that use it are priced
+    from the new one, and the ready-made designs at those sizes and frames are priced again (#320)."""
     row = Component.objects.select_for_update().filter(pk=component_id).first()
     if row is None:
         raise NotFound("Component not found.")
@@ -531,4 +529,8 @@ def update_component(*, actor, component_id, **changes) -> Component:
     if changed:
         audit.log(actor, "update", "catalog_component", row.pk, {k: before[k] for k in changed},
                   {k: after[k] for k in changed})
+    if "unit_cost" in changed:
+        from . import bom
+
+        bom.reprice_designs(bom.owners_using(row))  # ready-made designs follow the new cost (#320)
     return row

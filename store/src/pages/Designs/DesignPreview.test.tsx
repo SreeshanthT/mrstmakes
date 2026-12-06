@@ -19,7 +19,7 @@ class FakeWorker {
 
 const size = (id: number, w: string, h: string): SizeOption => ({
   id, name: `${w} x ${h}`, width_mm: w, height_mm: h, orientation: 'portrait', min_thickness_mm: '0.80',
-  max_thickness_mm: '3.00', border_mm: '3.0', addon_name: '', addon_price: '0.00', from_price: null,
+  max_thickness_mm: '3.00', border_mm: '3.0', addon_name: '', from_price: null,
 })
 const URL_ = '/media/catalog/designs/9/art.png?token=g'
 

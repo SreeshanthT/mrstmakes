@@ -70,7 +70,7 @@ class PriceTests(PriceFixture):
         quote.refresh_from_db()
         self.assertEqual(quote.status, "priced")
         self.assertEqual(sliced.call_count, 1)
-        want = sales.quote_price(grams=Decimal("40.00"), minutes=100, extras=self.small.addon_price)
+        want = sales.quote_price(grams=Decimal("40.00"), minutes=100, parts=self.small)
         self.assertEqual((quote.final_minutes, quote.final_grams, quote.final_price),
                          (100, Decimal("40.00"), want["suggested_price"]))
         self.assertEqual((quote.frame, quote.settings["detail"], quote.frame_spec["shape"]), (self.small, 2, "rect"))

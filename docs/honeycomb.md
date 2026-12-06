@@ -249,13 +249,13 @@ grams   = honeycomb_grams_lattice · lattice_mm2 · 2.5 / 1000 + honeycomb_grams
 minutes = honeycomb_minutes_a + honeycomb_minutes_b · grams + honeycomb_minutes_c · wall_mm
 ```
 
-These were fitted on 17 sliced builds: grams within 1.0 % on average (2.8 % at most), minutes within 5.8 % (13.4 % at most). `honeycomb_grams_frame` is a fitted factor for the whole 6 mm frame ring, not a density: `frame_mm2 · 3.5 mm` is only its scale. See `slicer/README.md` "Honeycomb". **The estimate (#246):** `POST /store/honeycomb/estimate/` takes the browser's `lattice_mm2` and `wall_mm` for a frame and orientation. It adds the frame area from the frame's own spec and prices the grams and minutes with `quote_price`, add-on included, on the same channel, printer and rounding as lithophanes. Stats that cannot come from that frame are refused (`bad_estimate`). Like lithophanes, the price never goes below the frame's floor: the grams and minutes of its cheapest possible lattice, which is the background grid only at the coarsest detail. The store options are cached whole under the frames' versions and the store price fingerprint.
+These were fitted on 17 sliced builds: grams within 1.0 % on average (2.8 % at most), minutes within 5.8 % (13.4 % at most). `honeycomb_grams_frame` is a fitted factor for the whole 6 mm frame ring, not a density: `frame_mm2 · 3.5 mm` is only its scale. See `slicer/README.md` "Honeycomb". **The estimate (#246):** `POST /store/honeycomb/estimate/` takes the browser's `lattice_mm2` and `wall_mm` for a frame and orientation. It adds the frame area from the frame's own spec and prices the grams and minutes with `quote_price`, the frame's bill of materials included (printed parts and components, #320), on the same channel, printer and rounding as lithophanes. Stats that cannot come from that frame are refused (`bad_estimate`). Like lithophanes, the price never goes below the frame's floor: the grams and minutes of its cheapest possible lattice, which is the background grid only at the coarsest detail. The store options are cached whole under the frames' versions and the store price fingerprint.
 
 **"From" price:** each frame in the store options carries the estimate for a reference portrait (`apps/honeycomb/reference/prepared.png`, the store's sample photo prepared once with rembg) at the default settings, the lowest over its orientations. It is cached per version of the frame and of the store's price inputs.
 
 ## Frame sizes
 
-Sizes are managed through `/honeycomb/frame-sizes/` (docs/06) by the Owner and the Production Manager, and in the admin panel with #251. There is no fixed price: each piece is priced from its photo, and the optional add-on price is added to every quote. Sizes are never deleted, only made inactive. The views described further down ("list page", "edit page") are the old Django admin's. The panel page will offer the same: the printed size and a drawing of each orientation, from the API's `orientations`.
+Sizes are managed through `/honeycomb/frame-sizes/` (docs/06) by the Owner and the Production Manager, and in the admin panel with #251. There is no fixed price: each piece is priced from its photo, plus the frame's bill of materials ("What goes with it": printed parts and bought components such as a wall hook; #318–#320), which goes into every quote. Sizes are never deleted, only made inactive. The views described further down ("list page", "edit page") are the old Django admin's. The panel page will offer the same: the printed size and a drawing of each orientation, from the API's `orientations`.
 
 ### Fields
 
@@ -265,7 +265,7 @@ Sizes are managed through `/honeycomb/frame-sizes/` (docs/06) by the Owner and t
 | Shape | Rectangle, Hexagon, or Circle / oval | See shapes below |
 | Active | Untick to stop offering the size | It vanishes from the client page at once; past orders are not affected |
 | Sort order | Lower numbers show first | The first active size is preselected on the client page |
-| Add-on price (INR) | Added to every quote for this size, e.g. a hanging kit | The print itself is priced from the photo (estimate, then slice) |
+| What goes with it | The frame's bill of materials: bought components and printed parts, added to every quote (the old add-on price became a line of it, #318–#320) | The print itself is priced from the photo (estimate, then slice) |
 | Art width / height (mm) | The picture area inside the frame, **as a portrait** | Landscape swaps them. Allowed 60–480 mm |
 | Frame width (mm) | Width of the black border | 9–30 mm; 12 mm is the default and leaves comfortable room for keyholes |
 | Allow portrait / Allow landscape | Which orientations clients can pick | At least one is required (ignored for perfect circles) |

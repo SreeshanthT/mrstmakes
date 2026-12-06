@@ -6,7 +6,7 @@ import { OWNER, PRODUCTION, renderApp } from '../../test/render'
 
 const A5: LithophaneSize = {
   id: 1, name: '15 x 20 cm', width_mm: '150.0', height_mm: '200.0', orientation: 'portrait',
-  min_thickness_mm: '0.80', max_thickness_mm: '3.00', border_mm: '3.0', addon_name: '', addon_price: '0.00',
+  min_thickness_mm: '0.80', max_thickness_mm: '3.00', border_mm: '3.0', addon_name: '',
   product: 7, product_sku: 'LITHO-A5', active: true, sort_order: 2, components_cost: '24.00',
 }
 const LED: Component = { id: 11, name: 'LED strip', unit: 'm', unit_cost: '40.00', notes: '', active: true }
@@ -239,7 +239,7 @@ describe('bill of materials on a frame', () => {
   it('lets Production edit the frame list without seeing costs', async () => {
     const SMALL = {
       id: 2, name: 'Small', shape: 'rect', art_width_mm: '120.0', art_height_mm: '150.0', frame_width_mm: '12.0',
-      allow_portrait: true, allow_landscape: true, addon_name: '', addon_price: '0.00', product: 5,
+      allow_portrait: true, allow_landscape: true, addon_name: '', product: 5,
       product_sku: 'HONEYCOMB', process_profile: null, filament_profile: null, white_filament_profile: null,
       active: true, sort_order: 1, orientations: [], problem: null, components_cost: null,
     } as unknown as FrameSize

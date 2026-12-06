@@ -22,7 +22,7 @@ const STAR: Design = {
   sizes: [{ size: SIZE_A, price: '499.00' }, { size: SIZE_B, price: '799.00' }],
 }
 const OPTION = (s: typeof SIZE_A) => ({ ...s, min_thickness_mm: '0.80', max_thickness_mm: '3.00', border_mm: '3.0',
-  addon_price: '0.00', from_price: '219.00' })
+  from_price: '219.00' })
 const TOKEN = '6c7d3e2a-1f4b-4e0a-9d6f-8a1b2c3d4e5f'
 const READY: Quote = { token: TOKEN, status: 'ready', size: { id: 3, name: '15 x 20 cm' }, est_price: '799.00',
   final_price: '799.00', needs_acceptance: false, expires_at: '2026-12-09T10:00:00Z', preview_url: null, message: '' }

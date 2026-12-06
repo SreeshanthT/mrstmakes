@@ -22,7 +22,7 @@ def litho_product(sku="LITHO-A5"):
 
 def size_values(product, **over):
     values = {"name": "15 x 20 cm", "width_mm": Decimal("150"), "height_mm": Decimal("200"), "product": product,
-              "addon_name": "Wooden stand", "addon_price": Decimal("150.00"), "sort_order": 2}
+              "addon_name": "Wooden stand", "sort_order": 2}
     values.update(over)
     return values
 
@@ -61,7 +61,6 @@ class SizeServiceTests(TestCase):
             ({"height_mm": Decimal("300")}, "height_mm"),
             ({"border_mm": Decimal("75")}, "border_mm"),  # 2 x 75 = the width: no picture left
             ({"border_mm": Decimal("-1")}, "border_mm"),
-            ({"addon_price": Decimal("-5")}, "addon_price"),
         ]
         for over, field in cases:
             with self.subTest(over), self.assertRaises(DomainError) as ctx:
@@ -164,11 +163,12 @@ class SizeSelfReviewTests(APITestCase):
         with self.assertRaises(DomainError):  # choosing such a product is still refused
             services.update_size(actor=self.owner, size_id=self.size.pk, product=make_product("DINO-09"))
 
-    def test_audit_formats_an_untouched_addon_price(self):
+    def test_audit_formats_an_untouched_default(self):
         size = services.create_size(actor=self.owner, name="8 x 8 cm", width_mm=Decimal("80"),
                                     height_mm=Decimal("80"), product=self.product)
         row = AuditLog.objects.get(table_name="catalog_lithophanesize", action="create", row_id=str(size.pk))
-        self.assertEqual((row.after_json["addon_price"], row.after_json["border_mm"]), ("0.00", "3.0"))
+        self.assertEqual(row.after_json["border_mm"], "3.0")
+        self.assertNotIn("addon_price", row.after_json)
 
     def test_a_name_taken_at_the_same_moment_is_a_400(self):
         from unittest import mock
