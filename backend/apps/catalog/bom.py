@@ -290,6 +290,8 @@ def add_printed(*, actor, owner, name, source, grams=None, minutes=None, filamen
         if missing:
             raise _invalid(missing)
         line.grams, line.minutes = _grams(grams), _minutes(minutes)
+    elif grams is not None or minutes is not None:
+        raise _invalid({"source": ["Type grams and minutes, or use a sliced file, not both."]})
     _save_printed(line)
     audit.log(actor, "create", TABLE, line.pk, None, _snapshot(line))
     return line
@@ -324,8 +326,8 @@ def confirm_part_file(*, actor, owner, line_id) -> BomLine:
     """Step 2: read the uploaded file's slicer estimate (every plate and filament added up) into the part's grams
     and minutes; the part becomes a file part and the old file is deleted after commit. 409 no_pending_file
     without step 1, 409 file_missing while the file has not arrived, 400 file_too_large over 50 MB, 400
-    no_estimate for a file without a slicer estimate (not sliced, or broken); a refused file is deleted and the
-    numbers stay as they were."""
+    no_estimate for a file without a slicer estimate (not sliced, or broken), 400 estimate_out_of_range over
+    100000 g or minutes; a refused file is deleted and the numbers stay as they were."""
     from apps.core import storage
     from apps.production.slice_totals import read_totals
 
@@ -346,10 +348,14 @@ def confirm_part_file(*, actor, owner, line_id) -> BomLine:
                           "OrcaSlicer and export the sliced file (File > Export > Export plate sliced file).", {},
                           status_code=400)
     minutes, grams = totals
+    if grams > MAX_GRAMS or minutes > MAX_MINUTES:
+        storage.delete(key)
+        raise DomainError("estimate_out_of_range", "This file adds up to more than 100000 g or 100000 minutes; "
+                          "slice the part on its own.", {}, status_code=400)
     before = _snapshot(line)
     storage.delete_after_commit(line.sliced_3mf_key)
     line.sliced_3mf_key, line.pending_3mf_key = key, ""
-    line.source, line.grams, line.minutes = BomLine.Source.FILE, _grams(grams), min(minutes, MAX_MINUTES)
+    line.source, line.grams, line.minutes = BomLine.Source.FILE, _grams(grams), minutes
     line.save()
     _audit_change(actor, line, before)
     return line

@@ -93,7 +93,9 @@ class PrintedPartServiceTests(TestCase):
                  ({"name": "x" * 81}, "validation_error", ["name"]),
                  ({"name": "Back", "minutes": None}, "validation_error", ["minutes"]),
                  ({"name": "Back", "grams": Decimal("-1")}, "validation_error", ["grams"]),
-                 ({"name": "Back", "source": "scan"}, "validation_error", ["source"])]
+                 ({"name": "Back", "source": "scan"}, "validation_error", ["source"]),
+                 # a file part takes no typed numbers
+                 ({"name": "Back", "source": "file"}, "validation_error", ["source"])]
         for kw, code, fields in cases:
             with self.subTest(kw), self.assertRaises(DomainError) as ctx:
                 self.add(**kw)
@@ -256,6 +258,11 @@ class PrintedPartApiTests(APITestCase):
         with mock.patch.object(bom, "MAX_PART_FILE", 10):
             res = self.upload(url, line_id, sliced((60, [1])))
         self.assertEqual((res.status_code, res.data["error"]["code"]), (400, "file_too_large"))
+        res = self.upload(url, line_id, sliced((6000060, [5])))  # 100001 minutes
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (400, "estimate_out_of_range"))
+        line.refresh_from_db()
+        self.assertEqual((line.grams, line.minutes), (Decimal("4.00"), 15))
+        self.assertFalse(storage.exists(line.pending_3mf_key))
         # a component line takes no file
         led = services.create_component(actor=None, name="LED strip", unit_cost=Decimal("40"))
         res = self.client.post(url, {"component": led.pk, "qty": "1"}, format="json")
@@ -287,5 +294,13 @@ class PrintedPartApiTests(APITestCase):
                                           format="json").status_code, 200)
         self.assertEqual(self.client.post(self.urls[0], {"kind": "printed", "name": "Frame", "source": "file"},
                                           format="json").status_code, 403)
+        # a filament price is a cost: setting it needs core.view_costs
+        res = self.client.patch(f"{self.urls[1]}{line_id}/", {"filament_cost_per_kg": "0"}, format="json")
+        self.assertEqual(res.status_code, 403)
+        res = self.client.post(self.urls[1], {"kind": "printed", "name": "Cap", "source": "typed", "grams": "1",
+                                              "minutes": 1, "filament_cost_per_kg": "0"}, format="json")
+        self.assertEqual(res.status_code, 403)
+        self.assertEqual(self.client.patch(f"{self.urls[1]}{line_id}/", {"minutes": 20}, format="json").status_code,
+                         200)
         self.client.force_authenticate(make_user("support", role="Support"))
         self.assertEqual(self.client.post(f"{self.urls[1]}{line_id}/file/confirm/").status_code, 403)

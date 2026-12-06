@@ -2,11 +2,9 @@
 GET/POST `{size}/bom/`, PATCH/DELETE `{size}/bom/{line}/`, and a printed part's sliced file in two steps,
 POST `{size}/bom/{line}/file/` then `{size}/bom/{line}/file/confirm/`. Reading needs the size's view permission,
 editing its change permission; costs only with core.view_costs."""
-from decimal import Decimal
-
 from rest_framework import serializers
 from rest_framework.decorators import action
-from rest_framework.exceptions import MethodNotAllowed
+from rest_framework.exceptions import MethodNotAllowed, PermissionDenied
 from rest_framework.response import Response
 
 from apps.core.exceptions import DomainError
@@ -69,10 +67,12 @@ def bom_answer(owner, context) -> dict:
     loaded = list(bom.lines(owner))
     now = timezone.now()  # one moment for every printed part, so they add up
     printed_costs, problem = {}, None
+    printed = None
     if costs:
         try:
             printed_costs = {line.id: bom.printed_line_cost(line, now) for line in loaded
                              if line.kind == BomLine.Kind.PRINTED}
+            printed = bom.printed_cost(owner, loaded, now)
         except DomainError as exc:
             problem = exc.message
     rows = []
@@ -90,11 +90,15 @@ def bom_answer(owner, context) -> dict:
     answer = {"lines": rows}
     if costs:
         components = bom.components_cost(owner, loaded)
-        printed = None if problem else sum((c for c in printed_costs.values() if c is not None),
-                                           Decimal("0.00"))
         answer |= {"components_cost": str(components), "printed_cost": None if printed is None else str(printed),
                    "total_cost": None if printed is None else str(components + printed), "cost_problem": problem}
     return answer
+
+
+def _no_cost_without_view_costs(data: dict, context) -> None:
+    """A printed part's filament price is a cost: setting it needs core.view_costs, like reading it."""
+    if "filament_cost_per_kg" in data and not can_see_costs(context):
+        raise PermissionDenied("Changing a filament cost needs the right to see costs.")
 
 
 class BomActionsMixin:
@@ -119,6 +123,7 @@ class BomActionsMixin:
         if kind == "printed":
             data = PrintedPartInput(data=request.data)
             data.is_valid(raise_exception=True)
+            _no_cost_without_view_costs(data.validated_data, self.get_serializer_context())
             bom.add_printed(actor=request.user, owner=owner, **data.validated_data)
         elif kind == "component":
             data = BomLineInput(data=request.data)
@@ -138,6 +143,7 @@ class BomActionsMixin:
         else:
             data = BomLineChange(data=request.data)
             data.is_valid(raise_exception=True)
+            _no_cost_without_view_costs(data.validated_data, self.get_serializer_context())
             bom.update_line(actor=request.user, owner=owner, line_id=int(line_id), **data.validated_data)
         return Response(bom_answer(owner, self.get_serializer_context()))
 

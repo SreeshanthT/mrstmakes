@@ -14,6 +14,21 @@ const UNIT_SHORT: Record<ComponentBomLine['unit'], string> = { pc: 'pcs', m: 'm'
 const PART_TYPES = ['model/3mf', 'application/vnd.ms-package.3dmanufacturing-3dmodel+xml']
 const NEW_PART = { name: '', source: 'typed' as 'typed' | 'file', grams: '', minutes: '', cost: '' }
 
+/** a printed part's row as typed, before it is saved */
+interface PartEdit {
+  name: string
+  grams: string
+  minutes: string
+  cost: string
+}
+
+const asEdit = (line: PrintedBomLine): PartEdit => ({
+  name: line.name,
+  grams: line.grams ?? '',
+  minutes: line.minutes === null ? '' : String(line.minutes),
+  cost: line.filament_cost_per_kg ?? '',
+})
+
 interface Loaded {
   bom: Bom
   /** active components to add; null when they cannot be read (no catalog.view_component) */
@@ -51,7 +66,7 @@ export default function BomEditor({ base, canEdit, showCost, onChanged }: {
   const [partFile, setPartFile] = useState<File | null>(null)
   const [filePicker, setFilePicker] = useState(0)
   const [qtys, setQtys] = useState<Record<number, string>>({})
-  const [numbers, setNumbers] = useState<Record<number, { grams: string; minutes: string }>>({})
+  const [edits, setEdits] = useState<Record<number, PartEdit>>({})
   const [actionError, setActionError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
 
@@ -100,13 +115,15 @@ export default function BomEditor({ base, canEdit, showCost, onChanged }: {
     const body: Record<string, unknown> = { kind: 'printed', name, source: part.source }
     if (part.source === 'typed') Object.assign(body, { grams: part.grams.trim(), minutes: part.minutes.trim() })
     if (part.cost.trim()) body.filament_cost_per_kg = part.cost.trim()
-    const file = partFile
+    const file = part.source === 'file' ? partFile : null
+    const before = new Set(shown?.lines.map((l) => l.id) ?? [])
     const done = await act(async () => {
       const added = await api.post<Bom>(`${base}bom/`, body)
       if (!file) return added
       setBom(added) // the part is on the list even if its file is refused
-      const line = added.lines.find((l) => l.kind === 'printed' && l.name.toLowerCase() === name.toLowerCase())
-      return line ? uploadFile(line.id, file) : added
+      const line = added.lines.find((l) => l.kind === 'printed' && !before.has(l.id))
+      if (!line) throw new ApiError(0, 'upload_failed', 'The part was added; upload its sliced file on its row.')
+      return uploadFile(line.id, file)
     })
     if (done) {
       setPart(NEW_PART)
@@ -126,11 +143,24 @@ export default function BomEditor({ base, canEdit, showCost, onChanged }: {
     }
   }
 
-  async function saveNumbers(line: PrintedBomLine) {
-    const typed = numbers[line.id]
-    if (!typed) return
-    if (await act(() => api.patch<Bom>(`${base}bom/${line.id}/`, { grams: typed.grams.trim(), minutes: typed.minutes.trim() }))) {
-      setNumbers((n) => {
+  /** what changed on a printed part's row; typing grams or minutes sends both (it becomes a typed part) */
+  function partChanges(line: PrintedBomLine): Record<string, unknown> {
+    const typed = edits[line.id]
+    if (!typed) return {}
+    const was = asEdit(line)
+    const body: Record<string, unknown> = {}
+    if (typed.name.trim() !== was.name) body.name = typed.name.trim()
+    if (typed.grams.trim() !== was.grams || typed.minutes.trim() !== was.minutes) {
+      Object.assign(body, { grams: typed.grams.trim(), minutes: typed.minutes.trim() })
+    }
+    if (typed.cost.trim() !== was.cost) body.filament_cost_per_kg = typed.cost.trim() || null
+    return body
+  }
+
+  async function savePart(line: PrintedBomLine) {
+    const body = partChanges(line)
+    if (await act(() => api.patch<Bom>(`${base}bom/${line.id}/`, body))) {
+      setEdits((n) => {
         const next = { ...n }
         delete next[line.id]
         return next
@@ -162,18 +192,24 @@ export default function BomEditor({ base, canEdit, showCost, onChanged }: {
     if (!canEdit) {
       return line.grams === null ? <span className="muted">{from}</span> : <>{line.grams} g · {line.minutes} min <span className="muted">({from})</span></>
     }
-    const typed = numbers[line.id] ?? { grams: line.grams ?? '', minutes: line.minutes === null ? '' : String(line.minutes) }
-    const changed = numbers[line.id] !== undefined &&
-      (typed.grams.trim() !== (line.grams ?? '') || typed.minutes.trim() !== (line.minutes === null ? '' : String(line.minutes)))
-    const edit = (key: 'grams' | 'minutes') => (e: ChangeEvent<HTMLInputElement>) =>
-      setNumbers((n) => ({ ...n, [line.id]: { ...typed, [key]: e.target.value } }))
+    const typed = edits[line.id] ?? asEdit(line)
+    const changed = Object.keys(partChanges(line)).length > 0
+    const edit = (key: keyof PartEdit) => (e: ChangeEvent<HTMLInputElement>) =>
+      setEdits((n) => ({ ...n, [line.id]: { ...typed, [key]: e.target.value } }))
     return (
       <span className="bom-qty">
+        <input aria-label={`Name of ${line.name}`} value={typed.name} onChange={edit('name')} />
         <input aria-label={`Grams of ${line.name}`} inputMode="decimal" value={typed.grams} onChange={edit('grams')} /> g
         <input aria-label={`Minutes of ${line.name}`} inputMode="numeric" value={typed.minutes} onChange={edit('minutes')} /> min
+        {showCost && (
+          <>
+            <input aria-label={`Filament ₹ per kg of ${line.name}`} inputMode="decimal" placeholder="default"
+              value={typed.cost} onChange={edit('cost')} /> ₹/kg
+          </>
+        )}
         {changed && (
-          <Button variant="secondary" busy={busy} onClick={() => void saveNumbers(line)}>
-            Save<span className="visually-hidden"> numbers of {line.name}</span>
+          <Button variant="secondary" busy={busy} onClick={() => void savePart(line)}>
+            Save<span className="visually-hidden"> changes to {line.name}</span>
           </Button>
         )}
         <span className="muted">{from}</span>

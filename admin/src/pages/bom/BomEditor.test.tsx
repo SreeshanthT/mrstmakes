@@ -122,7 +122,7 @@ describe('printed parts', () => {
         return { status: 201, body: bom }
       },
       'PATCH /lithophane-sizes/1/bom/5/': () => {
-        bom = { ...bom, lines: [bom.lines[0], printed({ grams: '40.00', line_cost: '61.60' })], printed_cost: '61.60',
+        bom = { ...bom, lines: [bom.lines[0], printed({ grams: '40.00', filament_cost_per_kg: '1200.00', line_cost: '61.60' })], printed_cost: '61.60',
           total_cost: '85.60' }
         return { body: bom }
       },
@@ -148,9 +148,15 @@ describe('printed parts', () => {
     const grams = within(section).getByLabelText('Grams of Front frame')
     await user.clear(grams)
     await user.type(grams, '40')
-    await user.click(within(section).getByRole('button', { name: 'Save numbers of Front frame' }))
+    await user.click(within(section).getByRole('button', { name: 'Save changes to Front frame' }))
     await waitFor(() => expect(within(section).getByRole('row', { name: /^Total/ })).toHaveTextContent('₹85.60'))
     expect(calls.find((c) => c.method === 'PATCH')!.body).toEqual({ grams: '40', minutes: '120' })
+
+    // clearing the filament price goes back to the default; only what changed is sent
+    await user.clear(within(section).getByLabelText('Filament ₹ per kg of Front frame'))
+    await user.click(within(section).getByRole('button', { name: 'Save changes to Front frame' }))
+    await waitFor(() => expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(2))
+    expect(calls.filter((c) => c.method === 'PATCH')[1].body).toEqual({ filament_cost_per_kg: null })
   })
 
   it('adds a part from a sliced file: add, link, PUT, confirm', async () => {
@@ -186,6 +192,30 @@ describe('printed parts', () => {
     expect(calls.find((c) => c.method === 'POST' && c.path === '/lithophane-sizes/1/bom/')!.body).toEqual({ kind: 'printed', name: 'Front frame', source: 'file' })
     expect(calls.find((c) => c.path === '/lithophane-sizes/1/bom/5/file/')!.body)
       .toEqual({ content_type: 'application/octet-stream' })
+  })
+
+  it('does not upload a chosen file when the part is typed', async () => {
+    let bom: Bom = { lines: [], components_cost: '0.00', printed_cost: '0.00', total_cost: '0.00', cost_problem: null }
+    const { calls } = mockApi(routes({
+      'GET /lithophane-sizes/1/bom/': () => ({ body: bom }),
+      'POST /lithophane-sizes/1/bom/': () => {
+        bom = { ...bom, lines: [printed({})] }
+        return { status: 201, body: bom }
+      },
+    }))
+    const { user } = renderApp('/lithophane-sizes', { token: 't' })
+    const section = await open(user)
+    const form = within(section).getByRole('form', { name: 'Add a printed part' })
+    await user.type(within(form).getByLabelText('Printed part'), 'Front  frame')
+    await user.click(within(form).getByLabelText('Upload a sliced .3mf'))
+    await user.upload(within(form).getByLabelText('Sliced file'), new File(['PK'], 'frame.3mf'))
+    await user.click(within(form).getByLabelText('Type the numbers'))
+    await user.type(within(form).getByLabelText('Grams'), '50')
+    await user.type(within(form).getByLabelText('Minutes'), '120')
+    await user.click(within(form).getByRole('button', { name: 'Add printed part' }))
+    expect(await within(section).findByLabelText('Grams of Front frame')).toHaveValue('50.00')
+    expect(calls.filter((c) => c.method !== 'GET').map((c) => `${c.method} ${c.path}`))
+      .toEqual(['POST /lithophane-sizes/1/bom/'])
   })
 
   it('shows a refused file and why a part cannot be costed', async () => {
