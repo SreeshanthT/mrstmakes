@@ -29,9 +29,9 @@ def _invalid(fields: dict) -> DomainError:
 # ---- finding what a line is ------------------------------------------------------------------------------------
 
 def _listed_product(sku):
-    from apps.catalog.shop import _listed
+    from apps.catalog.shop import listed_products
 
-    return _listed().filter(sku=sku).first()
+    return listed_products().filter(sku=sku).first()
 
 
 def _find_quote(token, *, lock=False):
@@ -101,7 +101,7 @@ def read_cart(account: StoreAccount) -> dict:
     from apps.core.services import get_decimal
 
     gst_pct = get_decimal("store_gst_pct")
-    from apps.catalog.shop import _photos
+    from apps.catalog.shop import photos_of
     from apps.core import storage
     from apps.inventory.services import available_by_product
 
@@ -109,9 +109,9 @@ def read_cart(account: StoreAccount) -> dict:
     stock = available_by_product([ln.product_id for ln in lines if ln.product_id])
     listed = set()
     if stock:
-        from apps.catalog.shop import _listed
+        from apps.catalog.shop import listed_products
 
-        listed = set(_listed().filter(pk__in=list(stock)).values_list("pk", flat=True))
+        listed = set(listed_products().filter(pk__in=list(stock)).values_list("pk", flat=True))
     out, total, ok, photo = [], Decimal("0"), bool(lines), False
     for line in lines:
         if line.product_id:
@@ -125,7 +125,7 @@ def read_cart(account: StoreAccount) -> dict:
                 problem = "Out of stock."
             elif available < line.qty:
                 problem = f"Only {available} left."
-            photos = _photos(p) if p.pk in listed else []
+            photos = photos_of(p) if p.pk in listed else []
             row = {"id": line.pk, "kind": "product", "sku": p.sku, "name": p.name, "detail": "",
                    "image_url": storage.download_url(photos[0].key) if photos else None, "qty": line.qty,
                    "available": max(available, 0)}
@@ -377,14 +377,14 @@ def pay_order(*, account: StoreAccount, public_token) -> dict:
 
 def wishlist(account: StoreAccount) -> list[dict]:
     """The saved things that are still on sale (others are kept, shown as off sale)."""
-    from apps.catalog.shop import _listed, _photos
+    from apps.catalog.shop import listed_products, photos_of
     from apps.core import storage
 
     from .services import _published_designs
 
     rows = list(StoreWishlistItem.objects.filter(account=account).select_related("product", "honeycomb_design"))
     product_ids = [r.product_id for r in rows if r.product_id]
-    listed = set(_listed().filter(pk__in=product_ids).values_list("pk", flat=True))
+    listed = set(listed_products().filter(pk__in=product_ids).values_list("pk", flat=True))
     designs = set(_published_designs().filter(pk__in=product_ids).values_list("pk", flat=True))
     out = []
     for r in rows:
@@ -395,7 +395,7 @@ def wishlist(account: StoreAccount) -> list[dict]:
                 image = storage.download_url(p.design_image_key) if p.design_image_key else None
             else:
                 on_sale, link = p.pk in listed, f"/shop/{p.sku}"
-                photos = _photos(p) if on_sale else []
+                photos = photos_of(p) if on_sale else []
                 image = storage.download_url(photos[0].key) if photos else None
             out.append({"id": r.pk, "kind": "design" if p.is_design else "product", "name": p.name,
                         "price": str(p.store_price) if p.store_price and not p.is_design else None,
@@ -410,7 +410,7 @@ def wishlist(account: StoreAccount) -> list[dict]:
 
 @transaction.atomic
 def add_to_wishlist(account: StoreAccount, *, product=None, honeycomb_design=None) -> None:
-    from apps.catalog.shop import _listed
+    from apps.catalog.shop import listed_products
     from apps.honeycomb.models import HoneycombDesign
 
     from .services import _published_designs
@@ -419,7 +419,7 @@ def add_to_wishlist(account: StoreAccount, *, product=None, honeycomb_design=Non
         raise _invalid({"product": ["Send a product or a honeycomb design."]})
     StoreAccount.objects.select_for_update().filter(pk=account.pk).first()  # a double click adds it once
     if product is not None:
-        found = _listed().filter(sku=product).first() or _published_designs().filter(sku=product).first()
+        found = listed_products().filter(sku=product).first() or _published_designs().filter(sku=product).first()
         if found is None:
             raise NotFound("Product not found.")
         StoreWishlistItem.objects.get_or_create(account=account, product=found)

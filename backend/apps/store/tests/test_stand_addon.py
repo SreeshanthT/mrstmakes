@@ -58,3 +58,24 @@ class StandAddonTests(CheckoutFixture):
         self.assertEqual(sorted(OrderItem.objects.filter(order=order).values_list("product__sku", flat=True)),
                          sorted(["STAND-L-P", self.frame.product.sku]))
         self.assertEqual(StockLot.objects.get(product=self.stand).reserved, 1)
+
+    def test_a_designs_frame_offers_the_stand_of_the_designs_orientation(self, _received):
+        from apps.honeycomb.models import HoneycombDesign, HoneycombDesignPrice
+        from apps.honeycomb.services import stand_offers
+
+        shop.set_shop(actor=self.owner, product_id=self.stand.pk, store_price=Decimal("249.00"), shop_published=True)
+        finished_batch_lot(self.owner, self.stand, make_printer(), make_spool(), qty=2, good=2)
+        offers = stand_offers(FrameSize.objects.filter(pk=self.frame.pk))
+        self.assertEqual(list(offers), [(self.frame.pk, "portrait")])
+        with mock.patch("apps.honeycomb.services._sellable") as sellable, \
+                mock.patch("apps.honeycomb.services._on_sale") as on_sale:
+            portrait = HoneycombDesign.objects.create(name="Lotus", status="ready", orient="portrait", art_key="a.png")
+            landscape = HoneycombDesign.objects.create(name="Beach", status="ready", orient="landscape", art_key="b.png")
+            on_sale.return_value.filter.return_value.order_by.return_value = [portrait, landscape]
+            row = HoneycombDesignPrice(design=portrait, frame=self.frame)
+            sellable.side_effect = lambda d: [(row, Decimal("2999"))]
+            from apps.honeycomb.services import store_designs
+
+            designs = {d["name"]: d for d in store_designs()}
+        self.assertEqual(designs["Lotus"]["frames"][0]["stand"]["sku"], "STAND-L-P")
+        self.assertIsNone(designs["Beach"]["frames"][0]["stand"])  # no landscape stand linked

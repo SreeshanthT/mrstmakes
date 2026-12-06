@@ -1,5 +1,5 @@
-import type { StandOffer } from '../pages/Cart/AddToCart'
 /** Ready-made designs (docs/06 "GET /store/designs/"): the list, and a quote for one design at one size. */
+import type { StandOffer } from './cart'
 import { api } from './client'
 import type { HcQuote } from './honeycomb'
 import type { Quote } from './quotes'

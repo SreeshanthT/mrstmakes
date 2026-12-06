@@ -107,14 +107,14 @@ def suggested_store_price(product: Product, cache: dict | None = None) -> dict |
 
 # ---- the store's side ------------------------------------------------------------------------------------------
 
-def _listed():
+def listed_products():
     return (Product.objects.filter(shop_published=True, active=True, deleted_at__isnull=True, is_design=False,
                                    tracking_level=Product.Tracking.BATCH, store_price__isnull=False,
                                    images__ready=True)
             .distinct())
 
 
-def _photos(product) -> list:
+def photos_of(product) -> list:
     return sorted((i for i in product.images.all() if i.ready), key=lambda i: (i.sort_order, i.pk))
 
 
@@ -125,7 +125,7 @@ def shop_rows(category: str | None = None) -> list[dict]:
     from apps.core import storage
     from apps.inventory.services import available_by_product
 
-    rows = _listed().prefetch_related(Prefetch("images", queryset=ProductImage.objects.filter(ready=True)))
+    rows = listed_products().prefetch_related(Prefetch("images", queryset=ProductImage.objects.filter(ready=True)))
     if category:
         rows = rows.filter(category=category)
     order = {c: i for i, c in enumerate(Product.Category.values)}
@@ -133,7 +133,7 @@ def shop_rows(category: str | None = None) -> list[dict]:
     stock = available_by_product([p.pk for p in rows])
     out = []
     for p in rows:
-        photos = _photos(p)
+        photos = photos_of(p)
         if not photos:  # its last photo went between the two queries
             continue
         photo = photos[0]
@@ -148,17 +148,17 @@ def shop_product(sku: str) -> dict:
     from apps.core import storage
     from apps.inventory.services import available_by_product
 
-    product = _listed().filter(sku=sku).prefetch_related("images").first()
+    product = listed_products().filter(sku=sku).prefetch_related("images").first()
     if product is None:
         raise NotFound("Product not found.")
     available = available_by_product([product.pk]).get(product.pk, 0)
     return {"sku": product.sku, "name": product.name, "category": product.category, "price": str(product.store_price),
             "description": product.store_description, "specs": product.specs,
-            "images": [{"url": storage.download_url(i.key), "alt": i.alt or product.name} for i in _photos(product)],
+            "images": [{"url": storage.download_url(i.key), "alt": i.alt or product.name} for i in photos_of(product)],
             "in_stock": available > 0, "few_left": 0 < available <= 3}
 
 
 def shop_categories() -> list[str]:
     """The categories that have a listed product, in the shop's order."""
-    found = set(_listed().values_list("category", flat=True))
+    found = set(listed_products().values_list("category", flat=True))
     return [c for c in Product.Category.values if c in found]

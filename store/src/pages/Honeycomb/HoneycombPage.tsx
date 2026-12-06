@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ApiError, errorMessage } from '../../api/client'
 import { honeycomb, type Frame, type HcQuote, type HcStatus } from '../../api/honeycomb'
 import { upload } from '../../api/quotes'
@@ -304,6 +304,12 @@ function Designer({ style, frames, engine, etaDays, prepared, token, resume, onS
   const pricedKey = useRef<string | null>(price.state === 'priced' ? pieceKey : null)
   // an order placed for this piece: nothing may change it any more (the checkout shows Pay now)
   const ordered = price.state === 'priced' && price.quote.status === 'ordered'
+  // placed in this tab by the checkout, or ordered before: no stand is offered for it any more (#340)
+  const [placedHere, setPlacedHere] = useState(false)
+  const done = ordered || placedHere
+  const markPlaced = useCallback(() => setPlacedHere(true), [])
+  // the piece and its stand already in the cart (per quote and stand), so they are not added twice
+  const [inCart, setInCart] = useState<string | null>(null)
   const locked = pricing || ordered
   useEffect(() => onLockedChange(locked), [locked, onLockedChange])
 
@@ -568,6 +574,8 @@ function Designer({ style, frames, engine, etaDays, prepared, token, resume, onS
         </div>
       </Card>
       <Card n={3} title="Price and order">
+        {/* chosen before the checkout (#340): the order is the piece alone, or the piece and the stand via the cart */}
+        {standOffer && !done && <StandCard offer={standOffer} checked={standOn} onChange={setStandOn} />}
         <div className="hc-price" aria-live="polite">
           {estimate === null ? (
             <p className="hc-meta">Updating the price…</p>
@@ -613,18 +621,20 @@ function Designer({ style, frames, engine, etaDays, prepared, token, resume, onS
                   Accept {formatPrice(price.quote.final_price)}
                 </button>
               </>
-            ) : withStand && standOffer && !ordered ? (
+            ) : withStand && standOffer && !done ? (
               // the piece and its stand: two lines, ordered together through the cart (#340)
               <AddToCart lines={[{ quote: token }, { product: standOffer.sku, qty: 1 }]}
-                label="Add the piece and the desk stand to the cart" />
+                label="Add the piece and the desk stand to the cart"
+                added={inCart === `${token}:${standOffer.sku}`}
+                onAdded={() => setInCart(`${token}:${standOffer.sku}`)} />
             ) : (
               <CheckoutForm quoteToken={token} price={price.quote.final_price} productName={PRODUCTS[style].productName}
                 sizeName={`${frame.name} ${SHAPES.find((sh) => sh.shape === frame.shape)?.label.toLowerCase() ?? ''}`}
-                onStartAgain={onStartAgain} clearSession={() => rememberHoneycombQuote(null)} />
+                onStartAgain={onStartAgain} clearSession={() => rememberHoneycombQuote(null)}
+                onPlaced={markPlaced} />
             )}
           </div>
         )}
-        {standOffer && !ordered && <StandCard offer={standOffer} checked={standOn} onChange={setStandOn} />}
         <p className="hc-fine">Nothing is printed until your order is paid. We message you on WhatsApp if anything needs a look.</p>
       </Card>
     </Studio>

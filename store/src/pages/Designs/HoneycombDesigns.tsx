@@ -41,6 +41,7 @@ function Detail({ design }: { design: HoneycombDesign }) {
       if (!live) return
       if ((q.status === 'priced' || q.status === 'ordered') && q.final_price) {
         setQuote({ token: q.token, price: q.final_price, frame: resuming.frame })
+        setStandSku(resuming.stand ?? null)  // a reload keeps the stand chosen (#340)
       } else {
         save(null)
       }
@@ -64,9 +65,10 @@ function Detail({ design }: { design: HoneycombDesign }) {
       setStep('quoting')
       const made = await honeycombDesigns.quote(design.id, chosen.frame.id, turnstile)
       const frame = `${chosen.frame.name} ${SHAPE[chosen.frame.shape] ?? ''}`.trim()
-      save({ token: made.token, design: design.id, name: design.name, frame, style: design.style })
+      const stand = standOn && standOffer ? standOffer.sku : null  // chosen with the frame (#340)
+      save({ token: made.token, design: design.id, name: design.name, frame, style: design.style, stand })
       setQuote({ token: made.token, price: made.final_price ?? chosen.price, frame })
-      setStandSku(standOn && standOffer ? standOffer.sku : null)  // chosen with the frame (#340)
+      setStandSku(stand)
     } catch (err) {
       setProblem(err instanceof ApiError && err.status === 404
         ? 'This design is no longer on sale in that frame. Please choose another.'
@@ -101,8 +103,16 @@ function Detail({ design }: { design: HoneycombDesign }) {
             <div className="checkout-wrap">
               <p className="estimate-price"><span className="estimate-label">Price</span> {formatPrice(quote.price)}</p>
               {standSku ? (
-                <AddToCart lines={[{ quote: quote.token }, { product: standSku, qty: 1 }]}
-                  label="Add the piece and the desk stand to the cart" />
+                <>
+                  <AddToCart lines={[{ quote: quote.token }, { product: standSku, qty: 1 }]}
+                    label="Add the piece and the desk stand to the cart"
+                    onAdded={() => save(null)} />
+                  <button type="button" className="link-button" onClick={() => {
+                    setStandSku(null)
+                    const saved = savedDesignQuote(design.id)
+                    if (saved) save({ ...saved, stand: null })
+                  }}>Order it without the stand</button>
+                </>
               ) : (
               <CheckoutForm quoteToken={quote.token} price={quote.price} productName={PRODUCTS[(design.style ?? 'honeycomb') as HoneycombStyle].productName}
                 sizeName={quote.frame} design={design.name} onStartAgain={startAgain}

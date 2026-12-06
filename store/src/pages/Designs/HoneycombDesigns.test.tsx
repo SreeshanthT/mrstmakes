@@ -105,6 +105,19 @@ describe('honeycomb designs', () => {
       .toEqual([{ quote: TOKEN }, { product: 'STAND-3-P', qty: 1 }])
   })
 
+  it('a reload keeps the desk stand chosen, and it can be dropped (#340)', async () => {
+    window.sessionStorage.setItem('msm.store.honeycombDesign',
+      JSON.stringify({ token: TOKEN, design: 4, name: 'Lotus', frame: 'Large hexagon', stand: 'STAND-3-P' }))
+    window.history.pushState(null, '', '/designs/honeycomb/4')
+    mockApi({ [LIST]: { body: [LOTUS] }, [`GET /store/honeycomb/quotes/${TOKEN}/`]: { body: PRICED } })
+    const user = userEvent.setup()
+    render(<App />)
+    expect(await screen.findByRole('button', { name: 'Add the piece and the desk stand to the cart' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Order it without the stand' }))
+    expect(await screen.findByRole('form', { name: 'Checkout' })).toBeInTheDocument()
+    expect(JSON.parse(window.sessionStorage.getItem('msm.store.honeycombDesign')!).stand).toBeNull()
+  })
+
   it('a reload goes back to the checkout of the design being ordered', async () => {
     window.sessionStorage.setItem('msm.store.honeycombDesign',
       JSON.stringify({ token: TOKEN, design: 4, name: 'Lotus', frame: 'Large hexagon' }))

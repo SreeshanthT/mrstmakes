@@ -1,5 +1,5 @@
-import type { StandOffer } from '../pages/Cart/AddToCart'
 /** Honeycomb wall art (docs/06 "/store/honeycomb/"): options, quotes, estimate, final price. */
+import type { StandOffer } from './cart'
 import type { CellStats, EngineNumbers, Settings, Spec, Style } from '../honeycomb/cells'
 import { api } from './client'
 

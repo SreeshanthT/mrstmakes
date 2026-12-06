@@ -371,7 +371,7 @@ def stand_offers(frames) -> dict:
     """{(frame id, orient): {sku, name, price, image_url}} for each frame's desk stand (#340) while it is listed in
     the shop and in stock; a frame and orientation without one is missing (the store hides the option). Read live:
     stock changes far more often than the cached options."""
-    from apps.catalog.shop import _listed, _photos
+    from apps.catalog.shop import listed_products, photos_of
     from apps.core import storage
     from apps.inventory.services import available_by_product
 
@@ -382,14 +382,14 @@ def stand_offers(frames) -> dict:
                 wanted[(f.pk, orient)] = pk
     if not wanted:
         return {}
-    listed = {p.pk: p for p in _listed().filter(pk__in=set(wanted.values())).prefetch_related("images")}
+    listed = {p.pk: p for p in listed_products().filter(pk__in=set(wanted.values())).prefetch_related("images")}
     stock = available_by_product(list(listed))
     out = {}
     for key, pk in wanted.items():
         product = listed.get(pk)
         if product is None or stock.get(pk, 0) <= 0:
             continue
-        photos = _photos(product)
+        photos = photos_of(product)
         out[key] = {"sku": product.sku, "name": product.name, "price": str(product.store_price),
                     "image_url": storage.download_url(photos[0].key) if photos else None}
     return out

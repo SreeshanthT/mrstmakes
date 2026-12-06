@@ -30,6 +30,14 @@ export interface Cart {
   photo?: boolean
 }
 
+/** A frame's desk stand on offer (#340): listed and in stock. */
+export interface StandOffer {
+  sku: string
+  name: string
+  price: string
+  image_url: string | null
+}
+
 export type LocalLine = { product: string; qty: number } | { quote: string }
 
 export interface WishlistRow {
