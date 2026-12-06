@@ -4,7 +4,7 @@ import logging
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import IntegrityError, transaction
-from django.db.models import IntegerField, Max, Q
+from django.db.models import IntegerField, Max, Q, Sum
 from django.db.models.functions import Cast, Substr
 from django.forms.models import model_to_dict
 from django.utils import timezone
@@ -298,10 +298,14 @@ def refresh_order_status(order, actor=None) -> SalesOrder:
 @transaction.atomic
 def confirm_order(*, actor, order_id) -> SalesOrder:
     """new -> confirmed: reserve every batch-tracked item, oldest lot first (all or nothing), and
-    create one lithophane unit per qty for made-to-order items."""
+    create one lithophane unit per qty for made-to-order items. An item already holding stock (a store cart reserves
+    at checkout, #339) reserves only the rest."""
     order = _lock_order(order_id)
     _expect_status(order, SalesOrder.Status.NEW)
-    items = _batch_items(order)
+    # what the order's items already hold (their rows change only under the order's lock, held now)
+    held = dict(StockReservation.objects.filter(order_item__order=order, status=StockReservation.Status.ACTIVE)
+                .values("order_item_id").annotate(n=Sum("qty")).values_list("order_item_id", "n"))
+    items = [i for i in _batch_items(order) if i.qty > held.get(i.pk, 0)]
 
     # Lock every lot involved (in id order, so two confirms cannot deadlock), then check all items first.
     product_ids = sorted({i.product_id for i in items})
@@ -311,13 +315,13 @@ def confirm_order(*, actor, order_id) -> SalesOrder:
         available[lot.product_id] += lot.available
     shortfalls = []
     for item in items:
-        have = available[item.product_id]
-        if have < item.qty:
+        have, need = available[item.product_id], item.qty - held.get(item.pk, 0)
+        if have < need:
             shortfalls.append(
                 {"order_item_id": item.pk, "product_id": item.product_id, "sku": item.product.sku,
-                 "requested": item.qty, "available": max(have, 0), "shortfall": item.qty - max(have, 0)}
+                 "requested": need, "available": max(have, 0), "shortfall": need - max(have, 0)}
             )
-        available[item.product_id] = have - item.qty
+        available[item.product_id] = have - need
     if shortfalls:
         total = sum(s["shortfall"] for s in shortfalls)
         raise DomainError(
@@ -326,7 +330,7 @@ def confirm_order(*, actor, order_id) -> SalesOrder:
         )
 
     for item in items:
-        inventory.reserve(actor=actor, order_item=item)
+        inventory.reserve(actor=actor, order_item=item, qty=item.qty - held.get(item.pk, 0))
     from apps.fulfilment.services import create_lithophane_units  # fulfilment imports sales, so import late
     from apps.honeycomb.services import create_units as create_honeycomb_units
 

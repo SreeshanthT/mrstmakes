@@ -13,8 +13,9 @@ from . import accounts, services
 from .accounts import SignedInAccount, StoreAccountAuthentication
 from .models import StoreAccount
 from .serializers import (
-    AccountOrderSerializer, AccountSerializer, AddressBookSerializer, CodeRequestSerializer, CodeVerifySerializer,
-    LoginSerializer, PasswordSerializer, stored_address,
+    AccountOrderSerializer, AccountSerializer, AddressBookSerializer, CartAddSerializer, CartCheckoutSerializer,
+    CartMergeSerializer, CartQtySerializer, CodeRequestSerializer, CodeVerifySerializer, LoginSerializer,
+    PasswordSerializer, WishlistAddSerializer, stored_address,
 )
 from .serializers import (
     DesignQuoteCreateSerializer, EstimateRequestSerializer, EstimateSerializer, LithophaneOptionsSerializer,
@@ -396,3 +397,98 @@ class ShopProductView(PublicStoreView):
         from apps.catalog import shop
 
         return Response(shop.shop_product(sku))
+
+
+# ---- cart and wishlist (docs/06 "/store/cart/"; #339) ---------------------------------------------------------
+
+class CartView(AccountView):
+    """GET /store/cart/: every line priced and checked now. POST: add a product ({product: sku, qty}) or a
+    quote ({quote: token})."""
+
+    def get(self, request):
+        from . import cart
+
+        return Response(cart.read_cart(request.user))
+
+    def post(self, request):
+        from . import cart
+
+        data = CartAddSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        v = data.validated_data
+        cart.add_line(request.user, product=v.get("product"), qty=v["qty"],
+                      quote=v.get("quote"))
+        return Response(cart.read_cart(request.user), status=201)
+
+
+class CartLineView(AccountView):
+    """PATCH /store/cart/<id>/ {qty}; DELETE removes the line."""
+
+    def patch(self, request, pk):
+        from . import cart
+
+        data = CartQtySerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        cart.set_qty(request.user, pk, data.validated_data["qty"])
+        return Response(cart.read_cart(request.user))
+
+    def delete(self, request, pk):
+        from . import cart
+
+        cart.remove_line(request.user, pk)
+        return Response(cart.read_cart(request.user))
+
+
+class CartMergeView(AccountView):
+    """POST /store/cart/merge/ {lines}: the browser's cart at sign-in."""
+
+    def post(self, request):
+        from . import cart
+
+        data = CartMergeSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        cart.merge(request.user, data.validated_data["lines"])
+        return Response(cart.read_cart(request.user))
+
+
+class CartCheckoutView(AccountView):
+    """POST /store/cart/checkout/: one order for the whole cart, with its Razorpay order (or offline)."""
+
+    throttle_scope = "store_order"
+
+    def post(self, request):
+        from . import cart
+
+        data = CartCheckoutSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        v = data.validated_data
+        services.verify_turnstile(v["turnstile_token"], client_ip(request))
+        checkout = cart.checkout(account=request.user, name=v["name"], phone=v["phone"], address=v["address"])
+        return Response(StoreCheckoutSerializer(checkout).data, status=201)
+
+
+class WishlistView(AccountView):
+    """GET /store/account/wishlist/; POST {product: sku} or {honeycomb_design: id}."""
+
+    def get(self, request):
+        from . import cart
+
+        return Response(cart.wishlist(request.user))
+
+    def post(self, request):
+        from . import cart
+
+        data = WishlistAddSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        cart.add_to_wishlist(request.user, **data.validated_data)
+        return Response(cart.wishlist(request.user), status=201)
+
+
+class WishlistItemView(AccountView):
+    """DELETE /store/account/wishlist/<id>/."""
+
+    def delete(self, request, pk):
+        from . import cart
+
+        cart.remove_from_wishlist(request.user, pk)
+        return Response(cart.wishlist(request.user))

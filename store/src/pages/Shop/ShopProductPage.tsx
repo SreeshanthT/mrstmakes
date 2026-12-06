@@ -4,6 +4,7 @@ import { CATEGORY_NAMES, shop } from '../../api/shop'
 import { formatPrice } from '../../format'
 import Link from '../../Link'
 import { useApi } from '../../useApi'
+import AddToCart, { WishButton } from '../Cart/AddToCart'
 
 const whatsapp = (): string => (import.meta.env.VITE_WHATSAPP_NUMBER as string | undefined) ?? ''
 
@@ -51,11 +52,13 @@ export default function ShopProductPage({ sku }: { sku: string }) {
           ) : (
             <p className="problem">Out of stock right now.</p>
           )}
-          {p.in_stock && number && (
-            <a className="btn btn-primary" href={`https://wa.me/${number}?text=${encodeURIComponent(`I would like to order ${p.name} (${p.sku})`)}`}>
-              Order on WhatsApp
+          {p.in_stock && <AddToCart line={{ product: p.sku, qty: 1 }} />}
+          {!p.in_stock && number && (
+            <a className="btn btn-secondary" href={`https://wa.me/${number}?text=${encodeURIComponent(`When will ${p.name} (${p.sku}) be back?`)}`}>
+              Ask when it is back
             </a>
           )}
+          <WishButton item={{ product: p.sku }} />
           {p.description && <p>{p.description}</p>}
           {p.specs.length > 0 && (
             <dl className="shop-specs">

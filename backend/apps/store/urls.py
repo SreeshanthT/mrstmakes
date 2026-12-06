@@ -29,6 +29,12 @@ urlpatterns = [
     path("store/account/orders/", views.AccountOrdersView.as_view(), name="store-account-orders"),
     path("store/shop/", views.ShopView.as_view(), name="store-shop"),
     path("store/shop/<str:sku>/", views.ShopProductView.as_view(), name="store-shop-product"),
+    path("store/cart/", views.CartView.as_view(), name="store-cart"),
+    path("store/cart/merge/", views.CartMergeView.as_view(), name="store-cart-merge"),
+    path("store/cart/checkout/", views.CartCheckoutView.as_view(), name="store-cart-checkout"),
+    path("store/cart/<int:pk>/", views.CartLineView.as_view(), name="store-cart-line"),
+    path("store/account/wishlist/", views.WishlistView.as_view(), name="store-wishlist"),
+    path("store/account/wishlist/<int:pk>/", views.WishlistItemView.as_view(), name="store-wishlist-item"),
     path("hooks/razorpay/", hooks.RazorpayHookView.as_view(), name="hook-razorpay"),
 ]
 

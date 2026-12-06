@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { account, setAccount, useAccount, type SavedAddress } from '../../api/account'
 import { ApiError, errorMessage } from '../../api/client'
-import { orders, type Checkout } from '../../api/orders'
+import { orders, type Checkout, type NewOrder } from '../../api/orders'
 import { payment, type PaymentMode } from '../../api/payment'
 import { formatPrice } from '../../format'
 import { goTo } from '../../navigate'
@@ -9,6 +9,7 @@ import { pay } from '../../razorpay'
 import { turnstileToken } from '../../turnstile'
 import { saveQuote } from '../Create/quoteSession'
 import SignIn from '../Account/SignIn'
+import AddToCart from '../Cart/AddToCart'
 import { readPlaced, savePlaced } from './checkoutSession'
 import { type CheckoutErrors, type CheckoutValues, EMPTY, STATES, cleanPhone, validate } from './validate'
 
@@ -63,7 +64,7 @@ function fromSaved(a: SavedAddress, consent: boolean): CheckoutValues {
  * shop. Closing the window keeps the order: Pay now opens it again.
  */
 export default function CheckoutForm({ quoteToken, price, sizeName, onStartAgain, design = null,
-  productName = 'Lithophane', clearSession = () => saveQuote(null) }: {
+  productName = 'Lithophane', clearSession = () => saveQuote(null), placeOrder }: {
   quoteToken: string
   price: string
   sizeName: string
@@ -74,6 +75,8 @@ export default function CheckoutForm({ quoteToken, price, sizeName, onStartAgain
   onStartAgain?: () => void
   /** a ready-made design: there is no photo of theirs, so the consent is to the terms only */
   design?: string | null
+  /** how the order is placed (default: this one quote); the cart places every line at once (#339) */
+  placeOrder?: (body: Omit<NewOrder, 'quote'>) => Promise<Checkout>
 }) {
   // an order placed in this tab before a reload: offer to pay it, never ask for the details again
   const [saved] = useState(() => readPlaced(quoteToken))
@@ -173,15 +176,15 @@ export default function CheckoutForm({ quoteToken, price, sizeName, onStartAgain
       setStep('checking')
       const turnstile = await turnstileToken(box.current)
       setStep('ordering')
-      const checkout = await orders.create({
-        quote: quoteToken,
+      const body = {
         name: values.name.trim(),
         phone: cleanPhone(values.phone) ?? values.phone,
         address: { line1: values.line1.trim(), line2: values.line2.trim(), city: values.city.trim(),
           state: values.state, pin: values.pin.trim() },
-        photo_consent: true,
+        photo_consent: true as const,
         turnstile_token: turnstile,
-      })
+      }
+      const checkout = placeOrder ? await placeOrder(body) : await orders.create({ quote: quoteToken, ...body })
       setPlaced(checkout)
       savePlaced({ quoteToken, checkout, values })
       await openPayment(checkout)
@@ -281,13 +284,23 @@ export default function CheckoutForm({ quoteToken, price, sizeName, onStartAgain
     )
   }
 
+  // a single quote can also go into the cart, to order it with other things (#339)
+  const toCart = placeOrder ? null : (
+    <AddToCart line={{ quote: quoteToken }} label="Add to cart instead" secondary />
+  )
   if (me === undefined) return <p role="status">Checking whether you are signed in…</p>
   if (me === null) {
-    return <SignIn heading="Sign in to order" note="Sign in with your email to place the order and follow it in your account. New here? An emailed code makes your account." />
+    return (
+      <>
+        {toCart}
+        <SignIn heading="Sign in to order" note="Sign in with your email to place the order and follow it in your account. New here? An emailed code makes your account." />
+      </>
+    )
   }
 
   return (
     <form ref={form} className="checkout" aria-label="Checkout" noValidate onSubmit={(e) => void submit(e)}>
+      {toCart}
       <h3>Where should we send it?</h3>
       <p className="muted">Ordering as {me.email}. We send the order emails there.</p>
       {savedAddresses.length > 0 && (

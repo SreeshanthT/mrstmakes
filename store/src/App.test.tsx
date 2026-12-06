@@ -36,7 +36,8 @@ describe('store shell', () => {
     expect(within(cards[1]).getByText('from ₹1,249')).toBeInTheDocument()
     expect(within(cards[1]).getByText('With wooden stand')).toBeInTheDocument()
     expect(screen.getByText(/about 7 days/)).toBeInTheDocument()
-    expect(calls).toEqual([{ method: 'GET', path: '/store/lithophane/options/', body: undefined }])
+    // the header's cart count (#339) asks for the cart too
+    expect(calls.filter((c) => c.path !== '/store/cart/')).toEqual([{ method: 'GET', path: '/store/lithophane/options/', body: undefined }])
   })
 
   it('shows a plain message and a retry when the API fails', async () => {

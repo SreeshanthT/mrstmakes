@@ -266,6 +266,22 @@ Our stocked products at the Owner's store price. `store_read`, no sign-in, never
 | GET `/store/shop/?category=` | `{"categories": [...], "products": [{"sku", "name", "category", "price", "image_url", "image_alt", "in_stock"}]}`: listed, active products with a photo (`apps/catalog/shop.py`), in category order; `categories` are those with a listed product. `in_stock`: on hand minus reserved above 0 |
 | GET `/store/shop/{sku}/` | `{"sku", "name", "category", "price", "description", "specs", "images": [{"url", "alt"}], "in_stock", "few_left"}` (`few_left`: 1 to 3 available). 404 when not listed |
 
+### Cart and wishlist (#339)
+
+Signed in (the account cookie, JSON only; signed out 401 `sign_in_required`). A signed-out visitor's cart lives in the browser and is sent to `merge` at sign-in. Rules in `apps/store/cart.py`.
+
+| Method and path | What it does |
+|---|---|
+| GET `/store/cart/` | `{"lines": [{"id", "kind": "product" \| "quote", "sku"?, "quote"?, "name", "detail", "image_url", "qty", "available"?, "unit_price", "line_total", "problem", "price_changed"}], "total", "can_checkout"}`. Every read prices and checks each line again: `problem` is "No longer on sale.", "Out of stock.", "Only N left." or a quote's refusal (expired, ordered, design off sale); `price_changed` is the old unit price, once. `can_checkout` when there are lines and none has a problem |
+| POST `/store/cart/` | `{"product": sku, "qty"?}` (a listed product; adds to the qty already there, at most 20) or `{"quote": token}` (an orderable quote: 409 `quote_not_orderable` with the reason); 404 for an unknown one; at most 30 lines. 201 with the cart |
+| PATCH/DELETE `/store/cart/{id}/` | `{"qty"}` (1 to 20; a quote's line is always 1: 400) / remove. Another account's line is 404 |
+| POST `/store/cart/merge/` | `{"lines": [{"product", "qty"} \| {"quote"}]}`: the browser's cart into the account's; lines that cannot be added are skipped. The cart |
+| POST `/store/cart/checkout/` | `store_order`, Turnstile. The ship-to as `POST /store/orders/` (`name`, `phone`, `address`, `photo_consent`, `turnstile_token`). One order with an item per line (`channel_order_ref` `C<random>`), in one transaction: each quote locked and checked as for one quote, the stocked lines reserved (`inventory.reserve`), the quotes marked ordered, the cart emptied, the ship-to saved. 400 `cart_empty`; 409 with `fields.line`: `out_of_stock` (with `available`), `not_on_sale`, `quote_gone` or a quote's own code; 409 `price_changed` (the new prices are remembered: ordering again takes them) and `cart_changed`. Each line's GST-inclusive price is split into net and GST to the paisa, never above it, so the order total may be a paisa or two under the cart total. Payment as for one quote. Answer as `POST /store/orders/` |
+| GET/POST `/store/account/wishlist/` | `[{"id", "kind", "name", "price", "link", "image_url", "on_sale"}]`, newest first (an item off sale stays, `on_sale` false). POST `{"product": sku}` (a listed shop product or a published lithophane design) or `{"honeycomb_design": id}` (published); once each; 404 otherwise |
+| DELETE `/store/account/wishlist/{id}/` | Remove it |
+
+A cart order's stock is reserved at checkout; `confirm_order` (on payment) reserves only what an item does not hold yet. Cancelling an unpaid order releases it, as any order.
+
 ### Customer accounts (#337)
 
 A customer signs in by a 6-digit code emailed to them (which also makes the account and verifies the email) or by email and password. Rules in `apps/store/accounts.py`.

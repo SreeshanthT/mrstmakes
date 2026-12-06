@@ -917,3 +917,7 @@ Example with parts: a run printing 4 Heads of 20 g and 8 Legs of 5 g costs 60.00
 
 **store_session**: a signed-in browser: account, `key_hash` (SHA-256 of the cookie's key), method (`code` or `password`), expires_at (30 days). Changing the password ends the account's other sessions; signing out deletes the row.
 
+**store_cart_line** (#339): a line in an account's cart. Either `product_id` (a listed stocked product) × `qty` (1 to 20), or `quote_token` (a priced lithophane or honeycomb quote, a ready-made design's too; qty 1), never both (`store_cart_line_one_kind`); one line per product and per quote; `seen_price` is the unit price when added (a read flags a change once, then remembers it). At most 30 lines. Emptied by the checkout.
+
+**store_wishlist_item** (#339): something an account saved for later: `product_id` (a shop product or a lithophane design) or `honeycomb_design_id`, exactly one (`store_wishlist_one_kind`), each once.
+

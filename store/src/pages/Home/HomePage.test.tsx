@@ -76,7 +76,7 @@ describe('home page', () => {
     render(<App />)
     expect(await screen.findByRole('list', { name: 'Made from your photo' })).toBeInTheDocument()
     await screen.findByRole('heading', { name: 'How it works' })
-    expect(calls).toHaveLength(1)
+    expect(calls.filter((c) => c.path !== '/store/cart/')).toHaveLength(1)  // the header's cart count aside
     expect(screen.queryByRole('heading', { name: 'Trending' })).not.toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'More from the workshop' })).not.toBeInTheDocument()
   })

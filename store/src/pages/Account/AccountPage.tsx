@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { account, setAccount, useAccount, type Account, type AddressInput, type SavedAddress } from '../../api/account'
+import { cartApi } from '../../api/cart'
 import { errorMessage, fieldErrors } from '../../api/client'
 import { formatPrice } from '../../format'
 import Link from '../../Link'
@@ -222,6 +223,31 @@ function Orders() {
   )
 }
 
+function Wishlist() {
+  const list = useApi((signal) => cartApi.wishlist(signal))
+  const [error, setError] = useState<unknown>(null)
+  return (
+    <section className="account-card" aria-label="Wishlist">
+      <h2>Wishlist</h2>
+      {list.data && list.data.length === 0 && <p className="muted">Nothing saved yet. “Save to wishlist” keeps a product or a design here.</p>}
+      <ul className="plain-list">
+        {(list.data ?? []).map((w) => (
+          <li key={w.id}>
+            <Link href={w.link}>{w.name}</Link>
+            {w.price && <span> · {formatPrice(w.price)}</span>}
+            {!w.on_sale && <span className="muted"> (not on sale right now)</span>}{' '}
+            <button type="button" className="link-button" onClick={() => {
+              setError(null)
+              cartApi.unwish(w.id).then(list.reload).catch(setError)
+            }}>Remove<span className="visually-hidden"> {w.name}</span></button>
+          </li>
+        ))}
+      </ul>
+      <Problem error={error ?? list.error} />
+    </section>
+  )
+}
+
 /** /account (#337): signed out, the sign-in; signed in, the customer's details, password, addresses and orders. */
 export default function AccountPage() {
   const me = useAccount()
@@ -247,6 +273,7 @@ export default function AccountPage() {
     <div className="account-page">
       <h1>Your account</h1>
       <Orders />
+      <Wishlist />
       <Addresses />
       <Profile me={me} />
       <Password me={me} />

@@ -64,9 +64,18 @@ let asking: Promise<void> | null = null
 let unsure = false
 const listeners = new Set<(a: Account | null | undefined) => void>()
 
+const signInHooks: (() => void)[] = []
+
+/** Run `hook` whenever a customer signs in in this browser (the cart moves into the account, #339). */
+export function onSignIn(hook: () => void): void {
+  signInHooks.push(hook)
+}
+
 export function setAccount(next: Account | null | undefined): void {
   unsure = false
+  const signingIn = current === null && Boolean(next)
   current = next
+  if (signingIn) for (const hook of signInHooks) hook()
   for (const listener of listeners) listener(next)
 }
 
