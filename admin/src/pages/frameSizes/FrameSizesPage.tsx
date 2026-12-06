@@ -55,6 +55,8 @@ export default function FrameSizesPage() {
   })
   const [editing, setEditing] = useState<Editing>(null)
   const [only, setOnly] = useState<FrameStyle | ''>('')
+  /** bill-of-materials lines a copy left out (an inactive component, a part waiting for its file) */
+  const [leftOut, setLeftOut] = useState<string[]>([])
 
   const allColumns: Column<FrameSize>[] = [
     {
@@ -156,10 +158,16 @@ export default function FrameSizesPage() {
           size={editing.size}
           onCopied={(copy) => {
             reload()
+            setLeftOut(copy.skipped_bom_lines ?? [])
             setEditing(mayChange ? { mode: 'edit', size: copy } : null)
           }}
           onCancel={() => setEditing(null)}
         />
+      )}
+      {leftOut.length > 0 && (
+        <p className="muted" role="status">
+          Copied without: {leftOut.join(', ')}. Add them on the copy if it needs them.
+        </p>
       )}
       {editing && editing.mode !== 'copy' && data && (
         <FrameSizeForm
@@ -192,7 +200,7 @@ export default function FrameSizesPage() {
 /** A new frame for another honeycomb product with this one's values and bill of materials (#327). */
 function CopyFrame({ size, onCopied, onCancel }: {
   size: FrameSize
-  onCopied: (copy: FrameSize) => void
+  onCopied: (copy: FrameSize & { skipped_bom_lines?: string[] }) => void
   onCancel: () => void
 }) {
   const others = STYLES.filter((s) => s.value !== size.style)
@@ -206,7 +214,8 @@ function CopyFrame({ size, onCopied, onCancel }: {
     setBusy(true)
     setError(null)
     try {
-      onCopied(await api.post<FrameSize>(`/honeycomb/frame-sizes/${size.id}/copy/`, { style, name: name.trim() }))
+      onCopied(await api.post<FrameSize & { skipped_bom_lines?: string[] }>(`/honeycomb/frame-sizes/${size.id}/copy/`,
+        { style, name: name.trim() }))
     } catch (err) {
       setError(err)
       setBusy(false)

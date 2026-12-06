@@ -167,14 +167,29 @@ def update_size(*, actor, size_id, **changes) -> FrameSize:
     if changed:
         audit.log(actor, "update", "honeycomb_framesize", size.pk, {k: before[k] for k in changed},
                   {k: after[k] for k in changed})
+    if {"stand_grams", "stand_minutes", "style"} & set(changed):
+        _reprice_designs_at(actor, size)
     return size
 
 
+def _reprice_designs_at(actor, size: FrameSize) -> None:
+    """A frame's stand or product changed (#327): the ready-made designs priced at it were built and sliced for
+    the old one (without the stand, or as a wall piece), so each is priced again, off sale until its new prices are
+    in, as "Price again" does."""
+    from .models import HoneycombDesign, HoneycombDesignPrice
+
+    ids = (HoneycombDesignPrice.objects.filter(frame=size, design__status=HoneycombDesign.Status.READY)
+           .values_list("design_id", flat=True).distinct())
+    for design_id in sorted(set(ids)):
+        reprice_design(actor=actor, design_id=design_id)
+
+
 @transaction.atomic
-def copy_size(*, actor, size_id, style, name=None) -> FrameSize:
+def copy_size(*, actor, size_id, style, name=None) -> tuple[FrameSize, list[str]]:
     """A new frame for another honeycomb product with this one's sizes, product, profiles and bill of materials
     (#327). A stand is the desk-stand frame's own: a copy into another style has none. A printed part's sliced file
-    is not shared: the copy keeps its numbers as typed ones."""
+    is not shared: the copy keeps its numbers as typed ones. Returns the copy and the lines left out (an inactive
+    component, a printed part still waiting for its file), which the caller shows."""
     from apps.catalog import bom
     from apps.catalog.models import BomLine
 
@@ -188,19 +203,26 @@ def copy_size(*, actor, size_id, style, name=None) -> FrameSize:
     if style == FrameSize.Style.HONEYCOMB and source.style == FrameSize.Style.HONEYCOMB:
         values.update(stand_grams=source.stand_grams, stand_minutes=source.stand_minutes)
     copy = FrameSize(**values)
+    if len(copy.name or "") > FrameSize._meta.get_field("name").max_length:
+        raise _invalid({"name": ["At most 60 characters."]})
     _check(copy, check_product=True)
     _save(copy)
     audit.log(actor, "create", "honeycomb_framesize", copy.pk, None, {**snapshot(copy), "copied_from": source.pk})
+    skipped = []
     for line in bom.lines(source):
         if line.kind == BomLine.Kind.COMPONENT:
             if line.component.active:
                 bom.add_line(actor=actor, owner=copy, component_id=line.component_id, qty=line.qty,
                              sort_order=line.sort_order)
+            else:
+                skipped.append(f"{line.component.name} (inactive component)")
         elif line.grams is not None and line.minutes is not None:
             bom.add_printed(actor=actor, owner=copy, name=line.name, source="typed", grams=line.grams,
                             minutes=line.minutes, filament_cost_per_kg=line.filament_cost_per_kg,
                             sort_order=line.sort_order)
-    return copy
+        else:
+            skipped.append(f"{line.name} (waiting for its sliced file)")
+    return copy, skipped
 
 
 # ---- the store: options and quotes (docs/06 "/store/honeycomb/") ---------------------------------------------
@@ -748,7 +770,7 @@ def _extras(size: FrameSize, spec: dict, grams: Decimal, minutes: int) -> tuple[
     elif size.style == FrameSize.Style.HONEYCOMB:
         if size.stand_grams is None or size.stand_minutes is None:
             raise DomainError("no_stand", "Enter the stand's grams and minutes for this frame",
-                              {"frame": size.pk})
+                              {"stand_grams": ["Enter the stand's grams and minutes for this frame."]})
         grams, minutes = grams + size.stand_grams, minutes + size.stand_minutes
     return grams.quantize(Decimal("0.01")), minutes
 
@@ -1102,6 +1124,8 @@ def start_test_slice(size: FrameSize):
     if problem(size) or not size.orientations():
         raise DomainError("validation_error", "This frame cannot be printed", {"frame": [problem(size) or ""]},
                           status_code=400)
+    if size.style == FrameSize.Style.HONEYCOMB and (size.stand_grams is None or size.stand_minutes is None):
+        raise _invalid({"stand_grams": ["Enter the stand's grams and minutes first: every piece prints one."]})
     orient = size.orientations()[0]
     if size.style == FrameSize.Style.LINE:  # the reference portrait's stroke share (no OpenCV in the API)
         art = Decimal(str(engine._area(size.spec(orient)["art_poly"])))

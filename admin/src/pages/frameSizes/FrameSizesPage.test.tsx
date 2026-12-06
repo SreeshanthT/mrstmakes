@@ -152,7 +152,8 @@ describe('frame sizes page', () => {
     const copy = { ...MEDIUM, id: 12, style: 'duo' as const, name: 'Medium B&W', stand_grams: null,
       stand_minutes: null }
     const { calls } = mockApi(routes(OWNER, {
-      'POST /honeycomb/frame-sizes/2/copy/': { status: 201, body: copy },
+      'POST /honeycomb/frame-sizes/2/copy/': { status: 201,
+        body: { ...copy, skipped_bom_lines: ['Wall hook (inactive component)'] } },
     }))
     const { user } = renderApp('/frame-sizes', { token: 't' })
     await user.click(await screen.findByRole('button', { name: /^Copy frame Medium/ }))
@@ -164,6 +165,7 @@ describe('frame sizes page', () => {
     await user.click(within(panel).getByRole('button', { name: 'Copy frame' }))
     expect(await screen.findByRole('region', { name: 'Edit frame Medium B&W' })).toBeInTheDocument()
     expect(calls.find((c) => c.method === 'POST')!.body).toEqual({ style: 'duo', name: 'Medium B&W' })
+    expect(screen.getByRole('status')).toHaveTextContent('Copied without: Wall hook (inactive component).')
   })
 
   it('needs an orientation, and shows the printer check the API refuses with', async () => {

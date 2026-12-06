@@ -73,9 +73,42 @@ class FrameRuleTests(ProductFixture):
         self.assertEqual([(l.kind, l.component_id, l.name) for l in bom.lines(duo)],
                          [("component", hook.pk, ""), ("printed", None, "Back")])
         self.assertEqual(self.client.get(f"{URL}?style=duo").data["results"][0]["id"], duo.pk)
+        res = self.client.post(f"{URL}{self.small.pk}/copy/", {"style": "line", "name": "x" * 61}, format="json")
+        self.assertEqual((res.status_code, list(res.data["error"]["fields"])), (400, ["name"]))
         self.client.force_authenticate(make_user("pm", role="Support"))
         self.assertEqual(self.client.post(f"{URL}{self.small.pk}/copy/", {"style": "line"}, format="json")
                          .status_code, 403)
+
+
+    def test_lines_a_copy_leaves_out_are_named(self):
+        hook = catalog.create_component(actor=None, name="Wall hook", unit_cost=Decimal("20"))
+        bom.add_line(actor=None, owner=self.small, component_id=hook.pk, qty=1)
+        bom.add_printed(actor=None, owner=self.small, name="Cap", source="file")
+        catalog.update_component(actor=None, component_id=hook.pk, active=False)
+        res = self.client.post(f"{URL}{self.small.pk}/copy/", {"style": "duo"}, format="json")
+        self.assertEqual(res.status_code, 201, res.data)
+        self.assertEqual(res.data["skipped_bom_lines"], ["Wall hook (inactive component)",
+                                                         "Cap (waiting for its sliced file)"])
+
+    def test_a_stand_change_prices_the_designs_at_the_frame_again(self):
+        from apps.honeycomb.models import HoneycombDesign, HoneycombDesignPrice
+
+        ready = HoneycombDesign.objects.create(name="Lotus", status="ready")
+        draft = HoneycombDesign.objects.create(name="Rose")
+        for design in (ready, draft):
+            HoneycombDesignPrice.objects.create(design=design, frame=self.small)
+        with mock.patch.object(services, "reprice_design") as reprice:
+            self.client.patch(f"{URL}{self.small.pk}/", {"sort_order": 7}, format="json")
+            reprice.assert_not_called()  # nothing the price depends on
+            res = self.client.patch(f"{URL}{self.small.pk}/", {"stand_grams": "40", "stand_minutes": 60},
+                                    format="json")
+        self.assertEqual(res.status_code, 200, res.data)
+        reprice.assert_called_once_with(actor=mock.ANY, design_id=ready.pk)
+
+    def test_a_test_slice_needs_the_stand(self):
+        FrameSize.objects.filter(pk=self.small.pk).update(stand_grams=None, stand_minutes=None)
+        res = self.client.post(f"{URL}{self.small.pk}/test-slice/")
+        self.assertEqual((res.status_code, list(res.data["error"]["fields"])), (400, ["stand_grams"]))
 
 
 class PriceTests(ProductFixture):
@@ -133,6 +166,23 @@ class PriceTests(ProductFixture):
         self.assertEqual(sliced.call_count, 1)  # the piece; the stand is typed, not sliced
         self.assertEqual((quote.final_grams, quote.final_minutes), (Decimal("50.00"), 105))
         self.assertEqual(list(quote.sliced_keys), [n for n in quote.sliced_keys if not n.endswith("_stand.stl")])
+
+    def test_a_wall_piece_without_a_stand_file_adds_no_stand(self):
+        # a piece sold as wall art before the stand (#326 "mount": "wall") is built without _stand.stl
+        FrameSize.objects.filter(pk=self.small.pk).update(stand_grams=Decimal("10"), stand_minutes=5)
+        self.small.refresh_from_db()
+        real = engine.build_parts
+
+        def wall_piece(la, settings, spec, label):
+            return real(la, {**settings, "mount": "wall"}, spec, label)
+
+        quote = self.ready_quote()
+        with mock.patch.object(engine, "build_parts", side_effect=wall_piece):
+            res, _ = self.price(quote)
+        self.assertEqual(res.status_code, 202, res.data)
+        quote.refresh_from_db()
+        self.assertEqual(quote.status, "priced", quote.failure_reason)
+        self.assertEqual((quote.final_grams, quote.final_minutes), (Decimal("40.00"), 100))
 
     def test_a_black_and_white_piece_is_built_in_two_colours(self):
         duo = self.copy(self.small, "duo")
