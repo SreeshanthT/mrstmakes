@@ -222,6 +222,25 @@ A second style, `style = "line"`, from the honeycomb app (commit `4136eff`): a b
 - **Ready-made designs (#311):** a design's Details form has **Style** (Honeycomb or Line art) with Lines, Line weight and Mesh. A change prices the design again (off sale, own prices cleared); the store shows "Line art · two colours" on its card and page.
 - **Printing:** import both STLs of a piece together and answer Yes to "Load as a single object with multiple parts". Black part: black PLA; white part: white PLA. Colour changes happen only in the first ~13 layers; keep the prime tower on. The README in the zip says the same.
 
+## Black & white (two colours; #326)
+
+`style = "duo"`, wall-mounted. The first real all-black print hung on a wall showed a dark, unclear subject, so this style keeps the honeycomb white and turns it black only where the face needs it. Ported from the old app (`honeycomb_app` `f3569a9`).
+
+- **Cells:** `make_cells` with even walls: `DUO_WALL` 0.5 mm per side in the subject and `DUO_BG_WALL` 0.5 mm in the background (1.0 mm shared). A cell turns solid only below `DUO_SOLID_T` (0.08) tone, in the deepest shadows. The tone is carried by colour, not by wall width.
+- **Colour map:** `colour_map(prepared, settings, spec)` works at `COLOUR_PPM` 6 px/mm over the art box. A pixel is black when it is on the person **and** either darker than the `dark` setting (0.36, range 0.15 to 0.6, "Dark areas") or on an edge (ink ≥ `DUO_INK` 150: the outline, eyes, glasses, mouth). The background is never black. It needs the ink channel, so an old LA image is upgraded with `upgrade_prepared`, as for line art.
+- **Bodies:** `duo_geometry` builds the lattice and frame as one connected part, plus the white **cap**: the lattice inside the art minus the black areas, opened by 0.15 mm so no white sliver is under 0.3 mm. `_duo_bodies` makes `_black` (lattice and frame, minus the cap) and `_white` (the cap, the front `CAP_T` 0.8 mm only, 4 layers). Colour changes happen in the first 4 layers only.
+- **Parts:** `<label>_black.stl` and `<label>_white.stl` per panel, printed as one object on the AMS, with keyholes like line art. The preview `render_duo_preview` shows white walls, black where the map is black, and holes that show the wall (darker in the subject, where the wall behind is in shade).
+- **Store:** the engine builds it now; the store prices and sells it from #327–#328 (until then `honeycomb.services.STORE_STYLES` leaves it out and the estimate refuses it).
+
+## Desk stand (all-black honeycomb; #326)
+
+The all-black honeycomb (`style = "honeycomb"`) now stands on a desk, where light from behind brings the face out, instead of hanging on a wall.
+
+- **Parts:** the piece has **no keyholes**, and the parts file gains `<label>_stand.stl`. `build_parts` stats carry `stand_mm` (length, depth) and `keyholes: 0`; the README says how to print the stand and that it is a desk piece. The panel's unit page shows "Desk piece: stands in its printed stand (L × D mm), no keyholes."
+- **Shape:** `make_stand(spec)` is a low tapered plinth (`STAND_H` 16 mm, `STAND_TAPER` 2 mm smaller on every side at the top, 6 mm rounded corners). Its slot follows the frame's own bottom edge (straight for rectangles, a V for pointy hexagons, curved for circles) with `STAND_CLEAR` 0.25 mm each side, sinks `STAND_SINK` 8 mm and leans back `STAND_TILT` 12°. Size: `stand_size(spec)` = length `clamp(outer width × 0.72, 100, 240)`, depth `clamp(outer height × 0.28, 60, 90)`.
+- **Print:** flat side down, black PLA, 3 walls, 25 % infill (heavier is steadier).
+- **Price:** the stand is not sliced with the piece. Its grams and minutes are typed on the frame (#327).
+
 ## Print profiles (#243)
 
 Honeycomb pieces are sliced with two seeded print profiles, which are the honeycomb defaults (Print profiles page):

@@ -756,6 +756,8 @@ export interface HoneycombUnitDetail extends HoneycombUnit {
     cells?: number
     keyholes?: number
     keyhole_spacing_mm?: number | null
+    /** the desk stand's length and depth in mm: an all-black honeycomb stands on a desk (#326) */
+    stand_mm?: [number, number] | null
     parts?: Record<string, HoneycombPartStats>
     error?: string
     /** when the worker last built it, or failed to (ISO time) */

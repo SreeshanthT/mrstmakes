@@ -51,6 +51,11 @@ class EstimateTests(EstimateFixture):
         want = want["suggested_price"]
         self.assertEqual(res.data, {"price": str(want), "eta_days": 7, "currency": "INR"})
 
+    def test_black_and_white_is_not_sold_yet(self):
+        # the engine builds it (#326); the store prices and offers it from #327
+        res = self.post(style="duo")
+        self.assertEqual((res.status_code, list(res.data["error"]["fields"])), (400, ["style"]))
+
     def test_the_settings_drive_the_price(self):
         before = Decimal(self.post().data["price"])
         Setting.objects.update_or_create(key="honeycomb_minutes_c", defaults={"value": "0.050000"})

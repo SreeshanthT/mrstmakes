@@ -205,7 +205,7 @@ def _build_options(fingerprint: str) -> dict:
                    "bg_wall": engine.BG_WALL, "gamma": engine.GAMMA, "dark_exp": engine.DARK_EXP,
                    "lattice_t": engine.LATTICE_T, "frame_t": engine.FRAME_T,
                    # line art (#309, drawn in the browser by #310)
-                   "styles": list(engine.STYLES), "line_step": engine.LINE_STEP, "line_grow": engine.LINE_GROW,
+                   "styles": list(STORE_STYLES), "line_step": engine.LINE_STEP, "line_grow": engine.LINE_GROW,
                    "line_min_area": engine.LINE_MIN_AREA, "line_t": engine.LINE_T},
         "eta_days": _turnaround_days(), "currency": "INR",
     }
@@ -572,6 +572,8 @@ def grams_minutes(*, lattice_mm2: Decimal, frame_mm2: Decimal, wall_mm: Decimal)
             max(1, int(minutes.to_integral_value(rounding=ROUND_HALF_UP))))
 
 
+# the styles the store sells; black & white ("duo") is built by the engine but priced and offered from #327
+STORE_STYLES = ("honeycomb", "line")
 LINE_REF_BLACK_SHARE = Decimal("0.20")  # strokes of the reference portrait, share of the art (0.21 to 0.27 measured)
 
 
@@ -632,6 +634,9 @@ def checked_estimate(size: FrameSize, orient: str, *, lattice_mm2: Decimal | Non
     own). The frame area is the server's own: it does not depend on the photo."""
     from apps.sales.services import quote_price
 
+    if style not in STORE_STYLES:
+        raise DomainError("validation_error", "Some inputs are not valid",
+                          {"style": [f"One of: {', '.join(STORE_STYLES)}."]}, status_code=400)
     if style == "line":
         est = line_estimate(size, orient, black_mm2=black_mm2 if black_mm2 is not None else Decimal(-1), mesh=mesh)
         least = line_estimate(size, orient, black_mm2=Decimal(0), mesh=mesh)  # no strokes at all
@@ -908,7 +913,8 @@ def run_slice_parts(quote_id, started: str) -> str:
             white, plates = None, 0  # line art (#309): the white parts on the white filament, the rest on the black
             minutes, grams, sliced = 0, Decimal("0"), {}
             with zipfile.ZipFile(io.BytesIO(storage.read_bytes(quote.stl_zip_key))) as archive:
-                names = sorted(n for n in archive.namelist() if n.endswith(".stl"))
+                # the desk stand (#326) is not sliced: its grams and minutes are typed on the frame (#327)
+                names = sorted(n for n in archive.namelist() if n.endswith(".stl") and not n.endswith("_stand.stl"))
                 for name in names:
                     if name.endswith("_white.stl"):
                         plates += 1  # one white part per panel, each panel on its own plate
