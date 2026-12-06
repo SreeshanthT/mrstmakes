@@ -670,6 +670,9 @@ export interface OrderItem {
   id: number
   product: number
   sku: string
+  /** the product's name, and whether packing picks it from stock (#341) */
+  name: string
+  from_stock: boolean
   qty: number
   unit_price: string
   gst_rate: string
@@ -835,7 +838,7 @@ export interface HoneycombDesign {
   description: string
   orient: 'portrait' | 'landscape'
   /** the engine settings; `style` "line" is two-colour line art (#311) with `lines`, `weight` and `mesh`; "duo" is
-   * black & white (#329) with `dark`; else the all-black honeycomb on its desk stand */
+   * black & white (#329) with `dark`; else the all-black honeycomb (#341) */
   settings: Record<string, number | string>
   status: 'no_art' | 'preparing' | 'ready' | 'failed'
   failure_reason: string

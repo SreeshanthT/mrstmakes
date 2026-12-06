@@ -33,15 +33,16 @@ export const PRODUCTS: Record<HoneycombStyle, HoneycombProduct> = {
   },
   honeycomb: {
     style: 'honeycomb',
-    name: 'Honeycomb on a desk stand',
-    summary: 'All-black honeycomb in its own printed stand. It looks its best with light behind it, like a window.',
-    lede: 'Upload a photo and watch it turn into a black honeycomb lattice that stands on your desk. Light from behind '
-      + 'brings your face out.',
-    productName: 'Honeycomb portrait on a desk stand',
-    where: 'Shown on its desk stand.',
+    name: 'Honeycomb (all black)',
+    summary: 'All-black honeycomb, for the wall or with an optional desk stand. It looks its best with light behind it, '
+      + 'like a window.',
+    lede: 'Upload a photo and watch it turn into a black honeycomb lattice. Hang it, or add the desk stand that fits '
+      + 'its frame: light from behind brings your face out.',
+    productName: 'Honeycomb portrait (all black)',
+    where: 'Shown on a white wall.',
     how: [
       ['One solid piece', 'Frame and honeycomb are printed as a single black part. Every cell is connected, so it is strong and light.'],
-      ['Its own stand', 'A printed stand holds it, leaning back a little. Put it where light comes from behind.'],
+      ['Wall or desk', 'Hidden keyholes on the back for two nails, or an optional desk stand that holds it leaning back a little.'],
       ['Light is the white', 'No board or glass. The light parts of your face are the light shining through.'],
     ],
   },

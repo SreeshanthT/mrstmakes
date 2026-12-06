@@ -107,7 +107,9 @@ export default function OrderPage() {
 
   const short = shortfalls(confirm.error)
   const itemColumns: Column<OrderDetail['items'][number]>[] = [
-    { key: 'sku', header: 'Product', render: (i) => i.sku },
+    { key: 'sku', header: 'Product', render: (i) => <>{i.name} <span className="muted">{i.sku}</span></> },
+    // what packing does with the line (#341): pick it from stock, or wait for the piece made for this order
+    { key: 'kind', header: 'Packing', render: (i) => (i.from_stock ? 'From stock' : 'Made to order') },
     { key: 'qty', header: 'Qty', align: 'right', render: (i) => i.qty },
     { key: 'price', header: 'Unit price', align: 'right', render: (i) => formatMoney(i.unit_price) },
     { key: 'gst', header: 'GST %', align: 'right', render: (i) => i.gst_rate },

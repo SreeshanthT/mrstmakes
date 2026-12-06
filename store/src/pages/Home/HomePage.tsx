@@ -33,7 +33,7 @@ function Showcase({ card }: { card: ShowcaseCard }) {
 
 /** A featured honeycomb design's chip: which of the three products it is (#329). */
 const HONEYCOMB_CHIP: Record<'honeycomb' | 'duo' | 'line', string> = {
-  honeycomb: 'Honeycomb · desk stand', duo: 'Black & white', line: 'Line art',
+  honeycomb: 'Honeycomb · all black', duo: 'Black & white', line: 'Line art',
 }
 
 /** An order under way in this tab (a reload, or Home from another page): where to go back to it. */
@@ -128,7 +128,7 @@ export default function HomePage() {
             <Link href="/photo/honeycomb" className="feature-link">
               <span className="eyebrow">Honeycomb portrait</span>
               <span className="feature-name">Your portrait in hexagons</span>
-              <span className="feature-text">Three ways: black &amp; white or line art for the wall, or all-black on a desk stand.</span>
+              <span className="feature-text">Three ways: black &amp; white, line art or all black, for the wall or with an optional desk stand.</span>
               <span className="feature-cta">Make a honeycomb portrait →</span>
             </Link>
           </li>

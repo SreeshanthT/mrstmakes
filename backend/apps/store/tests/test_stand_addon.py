@@ -79,3 +79,40 @@ class StandAddonTests(CheckoutFixture):
             designs = {d["name"]: d for d in store_designs()}
         self.assertEqual(designs["Lotus"]["frames"][0]["stand"]["sku"], "STAND-L-P")
         self.assertIsNone(designs["Beach"]["frames"][0]["stand"])  # no landscape stand linked
+
+    @mock.patch("apps.store.tasks.send_order_confirmation.delay")
+    def test_a_piece_and_its_stand_are_packed_together_the_stand_from_stock(self, _confirmation, _received):
+        """#341: the cart order is paid, the piece printed, then packing ships both: the stand leaves stock."""
+        from django.test import override_settings
+
+        from apps.fulfilment import services as fulfilment
+        from apps.honeycomb.models import HoneycombUnit
+        from apps.sales import services as sales
+
+        shop.set_shop(actor=self.owner, product_id=self.stand.pk, store_price=Decimal("249.00"), shop_published=True)
+        finished_batch_lot(self.owner, self.stand, make_printer(), make_spool(), qty=2, good=2)
+        self.client.post(CART, {"quote": str(self.quote.token)}, format="json")
+        cart = self.client.post(CART, {"product": "STAND-L-P"}, format="json").data
+        body = {"name": "Anu Thomas", "phone": "9847012345", "photo_consent": True, "turnstile_token": "test-pass",
+                "total": cart["total"],
+                "address": {"line1": "12 MG Road", "line2": "", "city": "Kochi", "state": "Kerala", "pin": "682011"}}
+        with self.captureOnCommitCallbacks(execute=True):
+            order_no = self.client.post(f"{CART}checkout/", body, format="json").data["order_no"]
+        order = SalesOrder.objects.get(order_no=order_no)
+        with self.captureOnCommitCallbacks(execute=True):
+            sales.record_manual_payment(actor=self.owner, order_id=order.pk, method="cash")
+        order.refresh_from_db()
+        self.assertEqual(order.status, "in_production")  # the piece is still to print; the stand is held
+        HoneycombUnit.objects.filter(order_item__order=order).update(status="done")
+        sales.refresh_order_status(order, self.owner)
+        order.refresh_from_db()
+        self.assertEqual(order.status, "ready")
+        with override_settings(SHIPPING_CARRIER="fake", SHIPPING_ALLOW_FAKE=True, SHIPPING_FAKE_FAIL=False):
+            fulfilment.ship_order(actor=self.owner, order_id=order.pk, weight_g=900, dimensions_cm=[40, 35, 8])
+        lot = StockLot.objects.get(product=self.stand)
+        self.assertEqual((lot.on_hand, lot.reserved), (1, 0))
+        # the panel's order page lists both lines by name and kind
+        self.client.force_authenticate(self.owner)
+        items = self.client.get(f"/api/v1/orders/{order.pk}/").data["items"]
+        self.assertEqual(sorted((i["name"], i["from_stock"]) for i in items),
+                         sorted([("Desk stand – Large", True), (self.frame.product.name, False)]))

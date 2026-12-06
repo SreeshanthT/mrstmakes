@@ -48,7 +48,7 @@ The store's top bar is **Home · Your photo · Shop designs · Shop · Cart · S
 |---|---|
 | `/` | Home: what the workshop makes, **Trending** (the designs the Owner put on the home page, both kinds, `GET /store/home/`), the two made-from-your-photo products, **More from the workshop** (the Owner's cards: custom printables, lines coming soon), and how it works |
 | `/photo/lithophane`, `/photo/honeycomb` | **Your photo**, one tab per product, each tab its own link (`/photo` opens lithophane; the old `/honeycomb` moves to `/photo/honeycomb`) |
-| `/photo/honeycomb/duo`, `/photo/honeycomb/honeycomb`, `/photo/honeycomb/line` | (#328) The studio of each honeycomb product: Black & white, Honeycomb on a desk stand, Line art. `/photo/honeycomb` lists the three |
+| `/photo/honeycomb/duo`, `/photo/honeycomb/honeycomb`, `/photo/honeycomb/line` | (#328) The studio of each honeycomb product: Black & white, Honeycomb (all black; an optional desk stand, #340, #341), Line art. `/photo/honeycomb` lists the three |
 | `/designs/lithophane`, `/designs/honeycomb` | **Shop designs**, the same tabs (`/designs` opens lithophane). `/designs/lithophane?d=<id>` opens one lithophane design; `/designs/honeycomb/<id>` one honeycomb design: pick a frame, Order (priced at once, no upload), then checkout. `/designs/honeycomb?style=duo|honeycomb|line` lists one honeycomb product's designs, with a chip per product (#329); each product's studio links there |
 | `/orders/<token>`, `/privacy` | Order status, privacy and terms |
 | `/shop`, `/shop/<sku>` | (#338) **The shop**: our stocked products, ready to ship, with category chips; a product's page has its photos, description, specs, price (GST included) and whether it is in stock. **Add to cart** when in stock, **Save to wishlist** when signed in (#339) |
@@ -100,7 +100,7 @@ Customers reach it from the website's "Honeycomb wall art" card (category 06), w
 The store page `/photo/honeycomb` (the old `/honeycomb` still works and moves there) shows the three honeycomb products (#328) as cards, each with its mark, a line about it and its lowest "from" price (`options?style=`; "Coming soon" when it has no frame on offer). A visitor with a priced piece in progress gets a link back to its product. Each card opens that product's studio, `/photo/honeycomb/{duo|honeycomb|line}`, which lists only that product's frames and draws only its style:
 1. The customer ticks consent and chooses a portrait. Turnstile runs, then the photo is sent straight to storage and submitted.
 2. The honeycomb worker (the `honeycomb` service) cuts the person out. The page polls until the prepared photo is there.
-3. The customer picks a shape, size and orientation and adjusts the picture: detail, brightness and contrast (and, for black & white, the dark areas; for line art, the lines, their weight and the mesh), zoom and position. Dragging the picture moves the face. The live preview draws the same cells the print will have (`store/src/honeycomb/cells.ts`, kept equal to the engine by parity tests: cells, line art, and black & white's colour map); a desk piece is shown on its stand, the others on a white wall. A piece priced as another product opens on that product's page. A photo prepared before line art (no ink) cannot be drawn in two colours: the page asks for it again (`manage.py upgrade_honeycomb_prepared`, run once on the honeycomb worker, gives the open quotes' old photos their ink).
+3. The customer picks a shape, size and orientation and adjusts the picture: detail, brightness and contrast (and, for black & white, the dark areas; for line art, the lines, their weight and the mesh), zoom and position. Dragging the picture moves the face. The live preview draws the same cells the print will have (`store/src/honeycomb/cells.ts`, kept equal to the engine by parity tests: cells, line art, and black & white's colour map); every piece is shown on a white wall; with the desk stand ticked, the preview draws it under the piece (#340). A piece priced as another product opens on that product's page. A photo prepared before line art (no ink) cannot be drawn in two colours: the page asks for it again (`manage.py upgrade_honeycomb_prepared`, run once on the honeycomb worker, gives the open quotes' old photos their ink).
 4. An instant price follows each change (debounced).
 5. "Get the final price" builds and slices the real parts (a minute or two). A price more than 10 % above the estimate needs the customer's yes. Any change afterwards asks for a new final price.
 6. Order: the shop's checkout (the same form and payment mode as lithophanes) places the order `H<quote id>`. Once paid, on Razorpay or recorded by staff, the order is confirmed and a honeycomb unit is made with its print files ready.
@@ -177,6 +177,10 @@ When an assigned printer is connected through the printer bridge (docs/02), its 
 6. **No assignment, no run.** A printer that is not assigned to a batch prints without being recorded.
 
 Printers without a connection use the manual start and finish forms.
+
+### Packing a mixed order (#341)
+
+A website order may mix lines made for it (a lithophane, a honeycomb piece) with lines sold from stock (a shop product, the desk stand). The order page lists every line with **Packing**: *From stock* (reserved at checkout, picked from its lot) or *Made to order* (its unit). The order is **ready** once every stocked line is reserved and every made unit is done; shipping it takes the stocked lines out of stock (`ship_out`) and costs the made ones, as for any order.
 
 ## Marketplace order
 

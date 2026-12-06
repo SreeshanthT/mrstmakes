@@ -2,7 +2,7 @@ import type { FrameShape, FrameStyle } from '../../api/types'
 
 /** The honeycomb products (#327), as the API's `FrameSize.Style` names them. */
 export const STYLES: { value: FrameStyle; label: string }[] = [
-  { value: 'honeycomb', label: 'Honeycomb (desk stand)' },
+  { value: 'honeycomb', label: 'Honeycomb (all black)' },
   { value: 'duo', label: 'Black & white' },
   { value: 'line', label: 'Line art' },
 ]
