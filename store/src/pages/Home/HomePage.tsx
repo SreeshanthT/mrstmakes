@@ -121,8 +121,8 @@ export default function HomePage() {
           <li className="feature-card feature-honey">
             <Link href="/photo/honeycomb" className="feature-link">
               <span className="eyebrow">Honeycomb portrait</span>
-              <span className="feature-name">Wall art in hexagons</span>
-              <span className="feature-text">Your portrait drawn in honeycomb cells, framed and ready to hang.</span>
+              <span className="feature-name">Your portrait in hexagons</span>
+              <span className="feature-text">Three ways: black &amp; white or line art for the wall, or all-black on a desk stand.</span>
               <span className="feature-cta">Make a honeycomb portrait →</span>
             </Link>
           </li>

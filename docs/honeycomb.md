@@ -8,7 +8,7 @@ A portrait turned into a black honeycomb lattice that hangs on a white wall. It 
 
 ## Customer flow (store)
 
-1. `GET /store/honeycomb/options/`: the frames on offer and the engine numbers.
+1. `GET /store/honeycomb/options/?style=`: one product's frames on offer and the engine numbers (#327). The store's `/photo/honeycomb` lists the three products; each opens its own studio (#328).
 2. `POST /store/honeycomb/quotes/` (consent, Turnstile), then PUT the photo to the link and `POST .../submit/`.
 3. The honeycomb worker cuts the person out (`prepare_photo`, rembg). The store polls `GET .../quotes/{token}/` until `ready`, then downloads the prepared image and draws the live preview.
 4. While the customer adjusts the picture, the store asks for the instant estimate (#246).
@@ -231,7 +231,8 @@ A second style, `style = "line"`, from the honeycomb app (commit `4136eff`): a b
 - **Bodies:** `duo_geometry` builds the lattice and frame as one connected part, plus the white **cap**: the lattice inside the art minus the black areas, opened by 0.15 mm so no white sliver is under 0.3 mm. `_duo_bodies` makes `_black` (lattice and frame, minus the cap) and `_white` (the cap, the front `CAP_T` 0.8 mm only, 4 layers). Colour changes happen in the first 4 layers only.
 - **Parts:** `<label>_black.stl` and `<label>_white.stl` per panel, printed as one object on the AMS, with keyholes like line art. The preview `render_duo_preview` shows white walls, black where the map is black, and holes that show the wall (darker in the subject, where the wall behind is in shade).
 - **Price (#327):** the estimate takes the cell stats like the honeycomb (the fitted formula holds: the cap swaps colour, not volume), with the duo floor, plus the AMS allowance per panel (`honeycomb_ams_minutes`, `honeycomb_ams_purge_g`). The exact price slices `_black` on the frame's black filament and `_white` on its white one.
-- **Store:** Black & white frames are its own product's (#327); the store's page for it comes with #328.
+- **Store:** Black & white frames are its own product's (#327); its studio is `/photo/honeycomb/duo` (#328). The browser draws it like the print: `makeCells` with the duo walls and `colourMap` (engine.colour_map, worked in float32 steps as numpy does, so the parity fixture `duo.json` matches pixel for pixel), painted per pixel over the art from that same colour map, read at its pixels per mm as the server's preview reads it (white walls, black where the map is black, holes showing the wall). The map is worked out once per picture; a drag only repaints.
+- **Old photos:** a photo prepared before line art is an LA image without ink. `python manage.py upgrade_honeycomb_prepared` (on the honeycomb worker, which has OpenCV; `--dry-run` counts) rewrites the ones of quotes still being designed (ready or priced; a quote being priced is left alone) as RGBA with ink, counting missing and unreadable files. Ready-made designs need nothing: the server adds the ink whenever it builds one. Until then the black & white and line-art pages ask for the photo again.
 
 ## Three products (#327)
 

@@ -4,14 +4,18 @@ import { honeycomb, type Frame, type HcQuote, type HcStatus } from '../../api/ho
 import { upload } from '../../api/quotes'
 import { formatPrice } from '../../format'
 import {
-  buildArt, cellStats, draw, lineStats, panBy, type EngineNumbers, type Prepared, type Settings, type Spec,
+  buildArt, cellStats, draw, drawStand, lineStats, panBy, standDrop, type EngineNumbers, type Prepared, type Settings,
+  type Spec,
 } from '../../honeycomb/cells'
 import { canvasPng, loadPrepared } from '../../honeycomb/loadPrepared'
 import { rememberHoneycombQuote, savedHoneycombQuote } from '../../honeycomb/session'
+import Link from '../../Link'
+import { replacePath, type HoneycombStyle } from '../../navigate'
 import { useApi } from '../../useApi'
 import CheckoutForm from '../Checkout/CheckoutForm'
 import './honeycomb.css'
 import PhotoUpload, { POLL_MS } from './PhotoUpload'
+import { PRODUCTS } from './products'
 import { Busy, Card, EmptyWall, HowItIsMade, ShapeIcon, Studio } from './Studio'
 
 const SHAPES: { shape: Frame['shape']; label: string }[] = [
@@ -20,6 +24,8 @@ const SHAPES: { shape: Frame['shape']; label: string }[] = [
   { shape: 'circle', label: 'Circle / oval' },
 ]
 export const ESTIMATE_DEBOUNCE_MS = 400
+/** the product asked for when a piece in progress took the visitor to its own product instead */
+const MOVED_KEY = 'msm.store.honeycomb.asked'
 const POLL_ERRORS = 5 // a phone losing the network for a moment must not lose a price being worked out
 const WALL = '#f6f5f1'
 
@@ -31,12 +37,20 @@ type Price =
 
 type Slider = { key: keyof Settings; label: string; step: number; text: (v: number) => string; ends?: [string, string] }
 
-/** The picture's own sliders: the honeycomb's tones, or line art's strokes and mesh (#310). */
-const STYLE_SLIDERS: Record<'honeycomb' | 'line', Slider[]> = {
-  honeycomb: [
-    { key: 'detail', label: 'Detail', step: 1, text: (v) => `Detail ${v} of 5`, ends: ['Bolder', 'Finer'] },
-    { key: 'brightness', label: 'Brightness', step: 0.05, text: (v) => `Brightness ${v > 0 ? '+' : ''}${v.toFixed(2)}` },
-    { key: 'contrast', label: 'Contrast', step: 0.05, text: (v) => `Contrast ${v.toFixed(2)}` },
+const TONES: Slider[] = [
+  { key: 'detail', label: 'Detail', step: 1, text: (v) => `Detail ${v} of 5`, ends: ['Bolder', 'Finer'] },
+  { key: 'brightness', label: 'Brightness', step: 0.05, text: (v) => `Brightness ${v > 0 ? '+' : ''}${v.toFixed(2)}` },
+  { key: 'contrast', label: 'Contrast', step: 0.05, text: (v) => `Contrast ${v.toFixed(2)}` },
+]
+
+/** The picture's own sliders: the honeycomb's tones; black & white's tones and dark areas (#328); line art's
+ * strokes and mesh (#310). */
+const STYLE_SLIDERS: Record<HoneycombStyle, Slider[]> = {
+  honeycomb: TONES,
+  duo: [
+    ...TONES,
+    { key: 'dark', label: 'Dark areas', step: 0.01, text: (v) => `Dark areas ${Math.round(v * 100)} %`,
+      ends: ['Less', 'More'] },
   ],
   line: [
     { key: 'lines', label: 'Lines', step: 0.02, text: (v) => `Lines ${Math.round(v * 100)} %`, ends: ['Fewer', 'More'] },
@@ -70,11 +84,18 @@ async function pollQuote(token: string, waiting: HcStatus, alive: { current: boo
 }
 
 /**
- * Honeycomb wall art: upload a portrait, pick the frame, adjust the picture on a live preview with an instant
- * price, then get the exact price from the real print (docs/honeycomb.md "Customer flow").
+ * One honeycomb product's studio (#328): upload a portrait, pick the frame, adjust the picture on a live preview
+ * with an instant price, then get the exact price from the real print (docs/honeycomb.md "Customer flow").
  */
-export default function HoneycombPage({ tabs = null }: { tabs?: ReactNode }) {
-  const { data, error, loading, reload } = useApi((signal) => honeycomb.options(signal))
+export default function HoneycombPage({ tabs = null, style }: { tabs?: ReactNode; style: HoneycombStyle }) {
+  const product = PRODUCTS[style]
+  const { data, error, loading, reload } = useApi((signal) => honeycomb.options(style, signal))
+  // the product the visitor asked for, when their piece in progress brought them here instead
+  const [asked] = useState<HoneycombStyle | null>(() => {
+    const value = window.sessionStorage.getItem(MOVED_KEY) as HoneycombStyle | null
+    window.sessionStorage.removeItem(MOVED_KEY)
+    return value && value in PRODUCTS && value !== style ? value : null
+  })
   const [token, setToken] = useState<string | null>(null)
   const [prepared, setPrepared] = useState<Prepared | null>(null)
   const [opening, setOpening] = useState<'loading' | { problem: string } | null>(null)
@@ -107,6 +128,15 @@ export default function HoneycombPage({ tabs = null }: { tabs?: ReactNode }) {
           return
         }
         link = quote.prepared_url ?? undefined
+        // a piece already priced as another product goes back to that product's page
+        const theirs = quote.settings ? (quote.settings.style ?? 'honeycomb') : null
+        if (resuming && theirs && theirs !== style && (quote.status === 'priced' || quote.status === 'ordered'
+          || quote.status === 'pricing')) {
+          // say why on the page it opens: the product asked for is one "Start again" away
+          window.sessionStorage.setItem(MOVED_KEY, style)
+          replacePath(`/photo/honeycomb/${theirs}`)
+          return
+        }
         setResume(quote)
       }
       if (!link) throw new Error('This photo is no longer available. Please upload it again.')
@@ -155,12 +185,21 @@ export default function HoneycombPage({ tabs = null }: { tabs?: ReactNode }) {
   return (
     <div className="hc">
       <section className="hc-hero">
-        <p className="eyebrow">Honeycomb wall art</p>
-        <h1>Your portrait as honeycomb wall art</h1>
-        <p className="hc-lede">
-          Upload a photo and watch it turn into a black honeycomb lattice that hangs straight on your wall. Adjust it
-          until you love it, then see the exact price and order.
-        </p>
+        <p className="eyebrow">Honeycomb portrait</p>
+        <h1>{product.name}</h1>
+        <p className="hc-lede">{product.lede} Adjust it until you love it, then see the exact price and order.</p>
+        <p><Link href="/photo/honeycomb" className="hc-back">All honeycomb portraits</Link></p>
+        {asked && (
+          <p className="hc-continue" role="status">
+            You have a {product.name.toLowerCase()} piece in progress, so it opened here.{' '}
+            <button type="button" className="link-button" onClick={() => {
+              rememberHoneycombQuote(null) // the piece stays priced on our side; this tab starts a new one
+              replacePath(`/photo/honeycomb/${asked}`)
+            }}>
+              Make a {PRODUCTS[asked].name.toLowerCase()} instead
+            </button>
+          </p>
+        )}
         {tabs}
       </section>
       {error ? (
@@ -175,12 +214,13 @@ export default function HoneycombPage({ tabs = null }: { tabs?: ReactNode }) {
       ) : data && data.frames.length === 0 ? (
         <p className="hc-lede">New frames are coming soon. Please check back.</p>
       ) : data && prepared && token ? (
-        <Designer frames={data.frames} engine={data.engine} etaDays={data.eta_days} prepared={prepared} token={token}
+        <Designer style={style} frames={data.frames} engine={data.engine} etaDays={data.eta_days} prepared={prepared}
+          token={token}
           resume={resume} onStartAgain={startAgain} uploadCard={uploadCard} busy={busy}
           onLockedChange={setDesignLocked} />
       ) : data ? (
         <Studio wall={<EmptyWall busy={busy} />}
-          hint="Shown on a white wall. Drag the picture to move your face in the frame.">
+          hint={`${product.where} Drag the picture to move your face in the frame.`}>
           {uploadCard}
           <Card n={2} title="Make it yours" disabled>
             <p className="hc-meta">Choose a shape, size and orientation, and adjust the picture once your photo is in.</p>
@@ -190,13 +230,15 @@ export default function HoneycombPage({ tabs = null }: { tabs?: ReactNode }) {
           </Card>
         </Studio>
       ) : null}
-      <HowItIsMade />
+      <HowItIsMade points={product.how} />
     </div>
   )
 }
 
-function Designer({ frames, engine, etaDays, prepared, token, resume, onStartAgain, uploadCard, busy,
+function Designer({ style, frames, engine, etaDays, prepared, token, resume, onStartAgain, uploadCard, busy,
   onLockedChange }: {
+  /** the product: fixed on its page (#328) */
+  style: HoneycombStyle
   frames: Frame[]
   engine: EngineNumbers
   etaDays: number
@@ -217,16 +259,12 @@ function Designer({ frames, engine, etaDays, prepared, token, resume, onStartAga
   const [frameId, setFrameId] = useState((resumedFrame ?? frames[0]).id)
   const frame = frames.find((f) => f.id === frameId) ?? frames[0]
   const [settings, setSettings] = useState<Settings>(() => resumedFrame && resume?.settings
-    ? { ...engine.defaults, ...resume.settings }
-    : { ...engine.defaults, orient: frame.orientations[0].orient })
+    ? { ...engine.defaults, ...resume.settings, style }
+    : { ...engine.defaults, orient: frame.orientations[0].orient, style })
   const orientation = frame.orientations.find((o) => o.orient === settings.orient) ?? frame.orientations[0]
   const spec: Spec = orientation
-  // line art needs the photo's ink (prepared since #308) and a white filament for this frame (#309)
-  // a piece already priced (or ordered) in line art stays line art, whatever the frame offers now
-  const pricedLine = !!resumedFrame && resume?.settings?.style === 'line' && frame.id === resumedFrame.id &&
-    (resume.status === 'priced' || resume.status === 'ordered')
-  const lineReady = !!prepared.I && !!engine.line_step && (frame.line_from_price != null || pricedLine)
-  const style: 'honeycomb' | 'line' = settings.style === 'line' && lineReady ? 'line' : 'honeycomb'
+  // line art and black & white need the photo's ink (prepared since #308; older photos are upgraded on the server)
+  const noInk = style !== 'honeycomb' && !prepared.I
   const shown = useMemo(() => ({ ...settings, style }), [settings, style])
   // the preview follows a drag or a slider without redrawing every step in between (line art is heavy)
   const drawn = useDeferredValue(shown)
@@ -278,11 +316,13 @@ function Designer({ frames, engine, etaDays, prepared, token, resume, onStartAga
   useEffect(() => {
     const controller = new AbortController()
     setEstimate(null)
+    if (noInk) return () => controller.abort()
     const timer = setTimeout(() => {
       honeycomb
         .estimate(black !== null
           ? { frame: frame.id, orient: orientation.orient, style: 'line', mesh: shown.mesh, black_mm2: black }
-          : { frame: frame.id, orient: orientation.orient, lattice_mm2: stats.lattice_mm2, wall_mm: stats.wall_mm },
+          : { frame: frame.id, orient: orientation.orient, style, lattice_mm2: stats.lattice_mm2,
+            wall_mm: stats.wall_mm },
         controller.signal)
         .then((answer) => setEstimate({ price: answer.price }))
         .catch((err: unknown) => {
@@ -296,7 +336,7 @@ function Designer({ frames, engine, etaDays, prepared, token, resume, onStartAga
       clearTimeout(timer)
       controller.abort()
     }
-  }, [frame.id, orientation.orient, stats.lattice_mm2, stats.wall_mm, black, shown.mesh])
+  }, [frame.id, orientation.orient, stats.lattice_mm2, stats.wall_mm, black, shown.mesh, style, noInk])
 
   // the stage's content width (its padding left out), again when the window changes
   useEffect(() => {
@@ -317,7 +357,9 @@ function Designer({ frames, engine, etaDays, prepared, token, resume, onStartAga
     const el = canvas.current
     const ctx = el?.getContext('2d')
     if (!el || !ctx) return
-    const [ow, oh] = spec.outer
+    const [ow, ohFrame] = spec.outer
+    // a desk piece shows its stand below the frame (#328)
+    const oh = ohFrame + (style === 'honeycomb' ? standDrop(engine) : 0)
     const scale = Math.min((width || 480) / ow, 560 / oh)
     const dpr = Math.min(2, window.devicePixelRatio || 1)
     el.width = Math.round(ow * scale * dpr)
@@ -326,7 +368,8 @@ function Designer({ frames, engine, etaDays, prepared, token, resume, onStartAga
     el.style.height = `${oh * scale}px`
     ctx.clearRect(0, 0, el.width, el.height)
     draw(ctx, art, spec, el.width / ow, { seam: true })
-  }, [art, spec, width])
+    if (style === 'honeycomb') drawStand(ctx, spec, engine, el.width / ow)
+  }, [art, spec, width, style, engine])
 
   function pickShape(shape: Frame['shape']) {
     const next = frames.find((f) => f.shape === shape && f.orientations.some((o) => o.orient === settings.orient))
@@ -339,9 +382,6 @@ function Designer({ frames, engine, etaDays, prepared, token, resume, onStartAga
     if (!next.orientations.some((o) => o.orient === settings.orient)) {
       setSettings((s) => ({ ...s, orient: next.orientations[0].orient }))
     }
-    // a frame without line art takes the piece back to the honeycomb, for good: a later frame does not
-    // switch it back on its own
-    if (next.line_from_price == null && settings.style === 'line') setSettings((s) => ({ ...s, style: 'honeycomb' }))
   }
 
   function set<K extends keyof Settings>(key: K, value: Settings[K]) {
@@ -359,13 +399,15 @@ function Designer({ frames, engine, etaDays, prepared, token, resume, onStartAga
     if (!start || locked) return
     const rect = e.currentTarget.getBoundingClientRect()
     const mmX = spec.outer[0] / (rect.width || 1)
-    const mmY = spec.outer[1] / (rect.height || 1)
+    // the canvas is taller than the frame by the stand on a desk piece
+    const mmY = (spec.outer[1] + (style === 'honeycomb' ? standDrop(engine) : 0)) / (rect.height || 1)
     const next = panBy(prepared, spec, settings, start, (e.clientX - start.x) * mmX, (e.clientY - start.y) * mmY)
     if (next.panx !== settings.panx || next.pany !== settings.pany) setSettings((s) => ({ ...s, ...next }))
   }
 
   async function previewPng(): Promise<Blob | null> {
-    const [ow, oh] = spec.outer
+    const [ow, ohFrame] = spec.outer
+    const oh = ohFrame + (style === 'honeycomb' ? standDrop(engine) : 0)
     const out = document.createElement('canvas')
     out.width = Math.round(ow * 4)
     out.height = Math.round(oh * 4)
@@ -374,6 +416,7 @@ function Designer({ frames, engine, etaDays, prepared, token, resume, onStartAga
     ctx.fillStyle = WALL
     ctx.fillRect(0, 0, out.width, out.height)
     draw(ctx, art, spec, out.width / ow)
+    if (style === 'honeycomb') drawStand(ctx, spec, engine, out.width / ow)
     return canvasPng(out)
   }
 
@@ -421,10 +464,13 @@ function Designer({ frames, engine, etaDays, prepared, token, resume, onStartAga
 
   const sizes = frames.filter((f) => f.shape === frame.shape)
   const [ow, oh] = spec.outer
-  const fromOf = (f: Frame) => (style === 'line' ? f.line_from_price ?? null : f.from_price)
+  const fromOf = (f: Frame) => f.from_price
   const meta = `${Math.round(ow)} × ${Math.round(oh)} mm · ` +
-    (style === 'line' ? 'two colours: black lines on white' : `${stats.cells.toLocaleString('en-IN')} cells`) +
+    (style === 'line' ? 'two colours: black lines on white'
+      : style === 'duo' ? 'two colours: black and white'
+        : `${stats.cells.toLocaleString('en-IN')} cells · on a desk stand`) +
     (spec.panels === 2 ? ' · printed in two panels' : '')
+  const where = PRODUCTS[style].where
   return (
     <Studio
       wall={
@@ -436,8 +482,8 @@ function Designer({ frames, engine, etaDays, prepared, token, resume, onStartAga
         </>
       }
       hint={spec.panels === 2
-        ? 'Shown on a white wall. Printed in two panels, joined at the back. Drag the picture to move your face.'
-        : 'Shown on a white wall. Drag the picture to move your face in the frame.'}
+        ? `${where} Printed in two panels, joined at the back. Drag the picture to move your face.`
+        : `${where} Drag the picture to move your face in the frame.`}
     >
       {uploadCard}
       <Card n={2} title="Make it yours">
@@ -483,28 +529,11 @@ function Designer({ frames, engine, etaDays, prepared, token, resume, onStartAga
             ))}
           </div>
         )}
-        {engine.line_step && (
-          <>
-            <div className="hc-orient hc-style" role="radiogroup" aria-label="Style">
-              {(['honeycomb', 'line'] as const).map((st) => {
-                const unavailable = st === 'line' && !lineReady
-                return (
-                  // aria-disabled keeps an unavailable style reachable, with the reason read out beside it
-                  <button key={st} type="button" role="radio" className="hc-ori" disabled={locked}
-                    aria-disabled={unavailable || undefined} aria-describedby="hc-style-note"
-                    aria-checked={style === st} onClick={() => !unavailable && set('style', st)}>
-                    {st === 'honeycomb' ? 'Honeycomb' : 'Line art'}
-                  </button>
-                )
-              })}
-            </div>
-            <p className="hc-meta hc-style-note" id="hc-style-note" aria-live="polite">
-              {!prepared.I ? 'Upload your photo again to use line art.'
-                : frame.line_from_price == null ? 'Line art is not available in this frame yet.'
-                  : style === 'line' ? 'Black lines on a white honeycomb, printed in two colours.'
-                    : 'One black honeycomb; the face is drawn by the size of its cells.'}
-            </p>
-          </>
+        {noInk && (
+          <p className="hc-meta hc-style-note" role="note">
+            Upload your photo again to use {style === 'line' ? 'line art' : 'black & white'}: this one was prepared
+            before it could be drawn that way.
+          </p>
         )}
         {[...STYLE_SLIDERS[style], ...SLIDERS].map(({ key, label, step, text, ends }) => {
           const [low, high] = engine.limits[key] ?? [-1, 1]
@@ -525,7 +554,7 @@ function Designer({ frames, engine, etaDays, prepared, token, resume, onStartAga
         })}
         <div className="hc-inline">
           <button type="button" className="hc-btn hc-ghost" disabled={locked}
-            onClick={() => setSettings({ ...engine.defaults, orient: settings.orient, style: settings.style })}>
+            onClick={() => setSettings({ ...engine.defaults, orient: settings.orient, style })}>
             Reset adjustments
           </button>
           <span className="hc-meta">{meta}</span>
@@ -545,7 +574,7 @@ function Designer({ frames, engine, etaDays, prepared, token, resume, onStartAga
           )}
         </div>
         {price.state === 'idle' && (
-          <button type="button" className="hc-btn hc-primary hc-wide" onClick={() => void finalPrice()}>
+          <button type="button" className="hc-btn hc-primary hc-wide" disabled={noInk} onClick={() => void finalPrice()}>
             Get the final price
           </button>
         )}
@@ -578,7 +607,7 @@ function Designer({ frames, engine, etaDays, prepared, token, resume, onStartAga
                 </button>
               </>
             ) : (
-              <CheckoutForm quoteToken={token} price={price.quote.final_price} productName="Honeycomb wall art"
+              <CheckoutForm quoteToken={token} price={price.quote.final_price} productName={PRODUCTS[style].productName}
                 sizeName={`${frame.name} ${SHAPES.find((sh) => sh.shape === frame.shape)?.label.toLowerCase() ?? ''}`}
                 onStartAgain={onStartAgain} clearSession={() => rememberHoneycombQuote(null)} />
             )}

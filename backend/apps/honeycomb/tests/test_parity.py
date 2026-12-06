@@ -36,3 +36,15 @@ class LineParityFixtureTests(SimpleTestCase):
             with self.subTest(w["name"]):
                 self.assertEqual(g, w, "the line rules changed: run `manage.py export_honeycomb_fixtures` and port "
                                        "the change to store/src/honeycomb/cells.ts")
+
+
+class DuoParityFixtureTests(SimpleTestCase):
+    def test_the_engine_gives_the_duo_fixture(self):
+        want = json.loads(parity.DUO_FIXTURE.read_text(encoding="utf-8"))
+        got = json.loads(json.dumps(parity.build_duo()))
+        self.assertEqual(got["engine"], want["engine"])
+        self.assertEqual(len(got["cases"]), len(want["cases"]))
+        for g, w in zip(got["cases"], want["cases"]):
+            with self.subTest(w["name"]):
+                self.assertEqual(g, w, "the black & white rules changed: run `manage.py export_honeycomb_fixtures` "
+                                       "and port the change to store/src/honeycomb/cells.ts")

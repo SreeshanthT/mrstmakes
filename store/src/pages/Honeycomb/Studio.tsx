@@ -79,22 +79,16 @@ export function ShapeIcon({ shape }: { shape: Frame['shape'] }) {
   )
 }
 
-/** "One solid piece / Hangs on two nails / Your wall is the white", under the studio. */
-export function HowItIsMade() {
+/** How the product is made: three short points under the studio (#328: each product has its own). */
+export function HowItIsMade({ points }: { points: [string, string][] }) {
   return (
     <section className="hc-how" aria-label="How it is made">
-      <div>
-        <h3>One solid piece</h3>
-        <p>Frame and honeycomb are printed as a single black part. Every cell is connected, so it&apos;s strong and light.</p>
-      </div>
-      <div>
-        <h3>Hangs on two nails</h3>
-        <p>Hidden keyholes on the back. It sits a few millimetres off the wall for a soft shadow.</p>
-      </div>
-      <div>
-        <h3>Your wall is the white</h3>
-        <p>No board or glass. The light parts of your face are your own wall showing through.</p>
-      </div>
+      {points.map(([title, text]) => (
+        <div key={title}>
+          <h3>{title}</h3>
+          <p>{text}</p>
+        </div>
+      ))}
     </section>
   )
 }

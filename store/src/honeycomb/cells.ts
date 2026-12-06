@@ -1,6 +1,7 @@
 /**
- * Honeycomb lattice cells and line art: the browser's copy of backend/apps/honeycomb/engine.py (make_cells,
- * cell_stats; mesh_cells, line_threshold, line_mask, line_stats for the two-colour line art, #310), so
+ * Honeycomb lattice cells, line art and black & white: the browser's copy of backend/apps/honeycomb/engine.py
+ * (make_cells, cell_stats; mesh_cells, line_threshold, line_mask, line_stats for the two-colour line art, #310;
+ * the duo cells and colour_map for black & white, #328), so
  * the live preview and the instant estimate match what gets printed. Keep the rules identical: the parity test
  * (cells.parity.test.ts) runs the engine's fixtures through this file (docs/honeycomb.md).
  */
@@ -19,7 +20,8 @@ export interface Prepared {
   I?: Uint8Array
 }
 
-export type Style = 'honeycomb' | 'line'
+/** The honeycomb products (#327): the all-black honeycomb on its desk stand, black & white, line art. */
+export type Style = 'honeycomb' | 'duo' | 'line'
 
 export interface Settings {
   orient: 'portrait' | 'landscape'
@@ -34,6 +36,8 @@ export interface Settings {
   lines?: number
   weight?: number
   mesh?: number
+  /** black & white (#328): tone below this on the person turns the honeycomb black */
+  dark?: number
 }
 
 /** The numbers the server sends with the options (engine.py constants). */
@@ -53,6 +57,14 @@ export interface EngineNumbers {
   line_grow?: number
   line_min_area?: number
   line_t?: number
+  /** black & white and the desk stand (#326) */
+  duo_wall?: number
+  duo_bg_wall?: number
+  duo_solid_t?: number
+  duo_ink?: number
+  stand_h?: number
+  stand_sink?: number
+  stand_taper?: number
 }
 
 export type Point = [number, number]
@@ -129,7 +141,13 @@ export function makeCells(img: Prepared, s: Settings, E: EngineNumbers, spec: Sp
       for (let x = row % 2 ? a : 0; x <= aw + a; x += d) {
         if (sm.subject(x, y) !== sub) continue
         let lw: number
-        if (sub) {
+        if (s.style === 'duo' && E.duo_wall !== undefined) {
+          // black & white: even walls, the tone is carried by colour; solid only in the deepest shadows
+          if (sub) {
+            const t = Math.min(1, Math.max(0, (sm.lum(x, y, r0) - 0.5) * s.contrast + 0.5 + s.brightness))
+            lw = t < (E.duo_solid_t ?? 0.08) ? a : E.duo_wall
+          } else lw = E.duo_bg_wall ?? E.duo_wall
+        } else if (sub) {
           let l = sm.lum(x, y, r0)
           l = Math.pow(Math.min(1, Math.max(0, (l - 0.5) * s.contrast + 0.5 + s.brightness)), E.gamma)
           const dark = Math.pow(1 - l, E.dark_exp)
@@ -246,7 +264,8 @@ function maskCanvas(mask: LineMask, ink: [number, number, number]): HTMLCanvasEl
 
 /**
  * Draw the piece; `k` is canvas pixels per mm; the seam marks two-panel pieces. Honeycomb: frame and lattice in
- * black. Line art: the white mesh with a soft shadow, the black strokes over it, and the black frame.
+ * black. Line art: the white mesh with a soft shadow, the black strokes over it, and the black frame. Black &
+ * white: its colours per pixel, then the black frame.
  */
 export function draw(
   ctx: CanvasRenderingContext2D,
@@ -256,6 +275,7 @@ export function draw(
   opts: { ink?: string; white?: string; seam?: boolean } = {},
 ) {
   const piece: Art = Array.isArray(art) ? { style: 'honeycomb', cells: art } : art
+  if (piece.style === 'duo') drawDuo(ctx, piece, spec, k)
   const cells = piece.cells
   const [aw, ah] = spec.art
   const [ox, oy] = spec.origin
@@ -273,11 +293,16 @@ export function draw(
   polyPath(ctx, spec.art_poly, k, false)
   ctx.clip()
   ctx.beginPath()
-  for (const c of cells) {
-    hexPath(ctx, c.x, c.y, c.ro + 0.01, k, false)
-    if (c.ri > 0) hexPath(ctx, c.x, c.y, c.ri, k, true)
+  // black & white's art area is already painted, pixel by pixel: no paths to build
+  if (piece.style !== 'duo') {
+    for (const c of cells) {
+      hexPath(ctx, c.x, c.y, c.ro + 0.01, k, false)
+      if (c.ri > 0) hexPath(ctx, c.x, c.y, c.ri, k, true)
+    }
   }
-  if (piece.style === 'line') {
+  if (piece.style === 'duo') {
+    // the art area is already painted, pixel by pixel
+  } else if (piece.style === 'line') {
     ctx.save()
     ctx.fillStyle = opts.white ?? '#ffffff'
     ctx.shadowColor = 'rgba(60,58,54,.35)'
@@ -464,14 +489,189 @@ export function lineStats(mask: LineMask, spec: Spec): { black_mm2: number } {
 }
 
 /** What the preview draws: the honeycomb's cells, or line art's white mesh and black strokes. */
-export type Art = { style: 'honeycomb'; cells: Cell[] } | { style: 'line'; cells: Cell[]; mask: LineMask }
+export type Art =
+  | { style: 'honeycomb'; cells: Cell[] }
+  | { style: 'line'; cells: Cell[]; mask: LineMask }
+  | { style: 'duo'; cells: Cell[]; map: ColourMap }
 
 export function buildArt(img: Prepared, s: Settings, E: EngineNumbers, spec: Spec): Art {
   if (s.style === 'line' && E.line_step && E.line_grow !== undefined && E.line_min_area !== undefined) {
     const numbers: LineNumbers = { line_step: E.line_step, line_grow: E.line_grow, line_min_area: E.line_min_area }
     return { style: 'line', cells: meshCells(spec, s.mesh ?? 4.5, E), mask: lineMask(img, s, numbers, spec) }
   }
-  return { style: 'honeycomb', cells: makeCells(img, s, E, spec) }
+  if (s.style === 'duo' && E.duo_wall !== undefined) {
+    // the colour map is worked out once per picture, as the print's is; drawing only reads it
+    return { style: 'duo', cells: makeCells(img, s, E, spec), map: colourMap(img, s, E, spec) }
+  }
+  return { style: 'honeycomb', cells: makeCells(img, { ...s, style: 'honeycomb' }, E, spec) }
+}
+
+/** engine.COLOUR_PPM: the colour map's pixels per mm. */
+export const COLOUR_PPM = 6
+
+/**
+ * engine.colour_map: over the art box at `ppm` pixels per mm, which pixels are on the person and which are black
+ * (on the person and darker than `dark`, or on an edge: ink at or above duo_ink). Row by row, 1 = yes. The tone is
+ * worked out in float32 steps, as numpy does on the server, so the counts match the print exactly.
+ */
+export interface ColourMap {
+  w: number
+  h: number
+  /** pixels per mm */
+  ppm: number
+  black: Uint8Array
+  subject: Uint8Array
+}
+
+export function colourMap(img: Prepared, s: Settings, E: EngineNumbers, spec: Spec, ppm = COLOUR_PPM): ColourMap {
+  const [aw, ah] = spec.art
+  const sm = makeSampler(img, aw, ah, s)
+  const w = Math.round(aw * ppm)
+  const h = Math.round(ah * ppm)
+  const black = new Uint8Array(w * h)
+  const subject = new Uint8Array(w * h)
+  const f = Math.fround
+  const contrast = f(s.contrast)
+  const lift = f(f(0.5))
+  const brightness = f(s.brightness)
+  const dark = f(s.dark ?? 0.36)
+  const inkAt = E.duo_ink ?? 150
+  const ink = img.I
+  const col = new Int32Array(w)
+  for (let i = 0; i < w; i++) col[i] = Math.floor(((i + 0.5) / ppm - sm.ox) / sm.k)
+  for (let j = 0; j < h; j++) {
+    const py = Math.floor(((j + 0.5) / ppm - sm.oy) / sm.k)
+    if (py < 0 || py >= img.h) continue
+    for (let i = 0; i < w; i++) {
+      const px = col[i]
+      if (px < 0 || px >= img.w) continue
+      const p = py * img.w + px
+      if (img.A[p] !== 1) continue
+      const o = j * w + i
+      subject[o] = 1
+      const t = Math.min(1, Math.max(0, f(f(f(f(img.L[p] - lift) * contrast) + lift) + brightness)))
+      if (t < dark || (ink !== undefined && ink[p] >= inkAt)) black[o] = 1
+    }
+  }
+  return { w, h, ppm, black, subject }
+}
+
+const DUO = { white: [250, 249, 246], black: [20, 20, 20], subjectHole: [120, 118, 114], hole: [226, 224, 219] }
+
+// one scratch canvas and image buffer, reused while the size stays the same (a drag redraws many times a second)
+let scratch: { canvas: HTMLCanvasElement; g: CanvasRenderingContext2D; out: ImageData } | null = null
+
+function scratchOf(W: number, H: number) {
+  if (scratch && scratch.canvas.width === W && scratch.canvas.height === H) return scratch
+  const canvas = document.createElement('canvas')
+  canvas.width = W
+  canvas.height = H
+  const g = canvas.getContext('2d', { willReadFrequently: true })
+  if (!g) return null
+  scratch = { canvas, g, out: g.createImageData(W, H) }
+  return scratch
+}
+
+/**
+ * Black & white on its wall (engine.render_duo_preview): white walls, black where the colour map is black, and
+ * holes that show the wall, darker on the person (its wall is in shade). The colours come from the same colour map
+ * the parity test checks against the server, read at its pixels per mm, as the server's preview reads it. Painted
+ * over the art area of a scratch canvas the size of `ctx`'s, then laid on `ctx` without its transform.
+ */
+function drawDuo(ctx: CanvasRenderingContext2D, piece: Extract<Art, { style: 'duo' }>, spec: Spec, k: number) {
+  const W = ctx.canvas.width
+  const H = ctx.canvas.height
+  if (!W || !H) return
+  const sc = scratchOf(W, H)
+  if (!sc) return
+  const { g, out } = sc
+  const [ox, oy] = spec.origin
+  g.setTransform(1, 0, 0, 1, 0, 0)
+  g.clearRect(0, 0, W, H)
+  g.save()
+  g.translate(-ox * k, -oy * k)
+  g.fillStyle = 'rgb(0,0,255)' // blue: the art area
+  g.beginPath()
+  polyPath(g, spec.art_poly, k, false)
+  g.fill()
+  g.beginPath()
+  polyPath(g, spec.art_poly, k, false)
+  g.clip()
+  g.fillStyle = 'rgb(255,0,255)' // red: the honeycomb's walls
+  g.beginPath()
+  for (const c of piece.cells) {
+    hexPath(g, c.x, c.y, c.ro + 0.01, k, false)
+    if (c.ri > 0) hexPath(g, c.x, c.y, c.ri, k, true)
+  }
+  g.fill('nonzero')
+  g.restore()
+  const src = g.getImageData(0, 0, W, H).data
+  const o = out.data
+  o.fill(0)
+  const { map } = piece
+  // each canvas column and row once: which colour-map column and row it reads
+  const mapCol = new Int32Array(W)
+  for (let px = 0; px < W; px++) mapCol[px] = Math.floor(((px + 0.5) / k + ox) * map.ppm)
+  for (let py = 0; py < H; py++) {
+    const my = Math.floor(((py + 0.5) / k + oy) * map.ppm)
+    const rowOk = my >= 0 && my < map.h
+    for (let px = 0; px < W; px++) {
+      const j = (py * W + px) * 4
+      if (src[j + 2] < 128) continue // outside the art: the frame is drawn over it
+      const mx = mapCol[px]
+      const m = rowOk && mx >= 0 && mx < map.w ? my * map.w + mx : -1
+      const onPerson = m >= 0 && map.subject[m] === 1
+      const c = src[j] > 127 ? (m >= 0 && map.black[m] ? DUO.black : DUO.white) : onPerson ? DUO.subjectHole : DUO.hole
+      o[j] = c[0]
+      o[j + 1] = c[1]
+      o[j + 2] = c[2]
+      o[j + 3] = 255
+    }
+  }
+  g.putImageData(out, 0, 0)
+  ctx.save()
+  ctx.setTransform(1, 0, 0, 1, 0, 0)
+  ctx.drawImage(sc.canvas, 0, 0)
+  ctx.restore()
+}
+
+/** engine.stand_size: the desk stand's length (left to right) and depth, in mm. */
+export function standSize(spec: Spec): [number, number] {
+  const [ow, oh] = spec.outer
+  return [Math.min(Math.max(ow * 0.72, 100), 240), Math.min(Math.max(oh * 0.28, 60), 90)]
+}
+
+/** How far the desk stand shows below the frame, in mm (it sinks stand_sink into the plinth). */
+export const standDrop = (E: EngineNumbers) => (E.stand_h ?? 16) - (E.stand_sink ?? 8)
+
+/** The desk stand seen from the front (engine.render_preview with stand), under the piece: a tapered plinth the
+ * frame sits stand_sink mm into. `k` is canvas pixels per mm; the canvas's top-left is the frame's. */
+export function drawStand(ctx: CanvasRenderingContext2D, spec: Spec, E: EngineNumbers, k: number) {
+  const [ow, oh] = spec.outer
+  const [length] = standSize(spec)
+  const sink = E.stand_sink ?? 8
+  const taper = E.stand_taper ?? 2
+  const cx = (ow / 2) * k
+  const top = (oh - sink) * k
+  const bottom = (oh + standDrop(E)) * k
+  const tw = (length / 2 - taper) * k
+  const bw = (length / 2) * k
+  ctx.save()
+  ctx.fillStyle = '#262626'
+  ctx.beginPath()
+  ctx.moveTo(cx - tw, top)
+  ctx.lineTo(cx + tw, top)
+  ctx.lineTo(cx + bw, bottom)
+  ctx.lineTo(cx - bw, bottom)
+  ctx.closePath()
+  ctx.fill()
+  ctx.strokeStyle = '#464646'
+  ctx.lineWidth = Math.max(1, k / 3)
+  ctx.beginPath()
+  ctx.moveTo(cx - tw, top)
+  ctx.lineTo(cx + tw, top)
+  ctx.stroke()
+  ctx.restore()
 }
 
 /** The pan a drag of (dx, dy) mm moves the face by, clamped to the photo's overflow (-1..1). */
