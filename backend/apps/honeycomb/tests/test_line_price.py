@@ -16,6 +16,17 @@ def white_profile():
     return SlicerProfile.objects.get(name="Matte white PLA")
 
 
+class LineFrames(PriceFixture):
+    """Line art is its own product with its own frames (#327): self.small and self.large are the line-art copies
+    (honeycomb migration 0014); the desk-stand honeycomb frames are hc_small and hc_large."""
+
+    def setUp(self):
+        super().setUp()
+        self.hc_small, self.hc_large = self.small, self.large
+        self.small = FrameSize.objects.get(name="Small", shape="rect", style="line")
+        self.large = FrameSize.objects.get(name="Large", shape="rect", style="line")
+
+
 class WhiteProfileTests(PriceFixture):
     def test_the_seeded_white_is_the_default_and_a_frame_can_have_its_own(self):
         self.assertEqual(profiles.resolve("honeycomb", self.small, colour="white")["filament"],
@@ -41,7 +52,7 @@ class WhiteProfileTests(PriceFixture):
         self.assertEqual((res.status_code, res.data["white_filament_profile"]), (200, white_profile().pk))
 
 
-class LineEstimateTests(PriceFixture):
+class LineEstimateTests(LineFrames):
     def estimate(self, **body):
         return self.client.post(f"{BASE}estimate/", {"frame": self.small.pk, "orient": "portrait", **body},
                                 format="json")
@@ -60,9 +71,12 @@ class LineEstimateTests(PriceFixture):
         res = self.estimate(style="line")
         self.assertEqual(res.status_code, 400)
         self.assertIn("black_mm2", res.data["error"]["fields"])
-        # the honeycomb body is unchanged
-        self.assertEqual(self.estimate(**self.stats(self.small)).status_code, 200)
+        # the honeycomb is another product with its own frames (#327): its body there is unchanged, and a line
+        # frame refuses another style
+        self.assertEqual(self.estimate(frame=self.hc_small.pk, **self.stats(self.hc_small)).status_code, 200)
         self.assertEqual(self.estimate().status_code, 400)
+        res = self.estimate(style="honeycomb", **self.stats(self.small))
+        self.assertEqual((res.status_code, list(res.data["error"]["fields"])), (400, ["style"]))
 
     def test_the_ams_allowance_is_in_the_estimate(self):
         black = Decimal(str(0.2 * engine._area(self.small.spec("portrait")["art_poly"])))
@@ -73,15 +87,18 @@ class LineEstimateTests(PriceFixture):
         self.assertEqual((more["minutes"] - base["minutes"], more["grams"] - base["grams"]), (30, Decimal("25.00")))
 
     def test_options_give_a_line_art_from_price_and_the_line_numbers(self):
-        data = self.client.get(f"{BASE}options/").data
+        data = self.client.get(f"{BASE}options/?style=line").data
+        self.assertEqual(data["style"], "line")
+        self.assertTrue(all(f["style"] == "line" for f in data["frames"]))
         small = next(f for f in data["frames"] if f["id"] == self.small.pk)
-        self.assertIsNotNone(small["line_from_price"])
-        self.assertNotEqual(small["line_from_price"], small["from_price"])
+        honeycomb = next(f for f in self.client.get(f"{BASE}options/").data["frames"] if f["id"] == self.hc_small.pk)
+        self.assertIsNotNone(small["from_price"])
+        self.assertNotEqual(small["from_price"], honeycomb["from_price"])
         self.assertEqual((data["engine"]["line_step"], data["engine"]["styles"]), (engine.LINE_STEP,
-                                                                                    ["honeycomb", "line"]))
+                                                                                    ["honeycomb", "duo", "line"]))
 
 
-class LineSettingRulesTests(PriceFixture):
+class LineSettingRulesTests(LineFrames):
     def test_the_allowance_settings_are_checked(self):
         from apps.core.tests.factories import make_user
 
@@ -98,9 +115,11 @@ class LineSettingRulesTests(PriceFixture):
         from django.core.cache import cache
 
         cache.clear()
-        small = next(f for f in self.client.get(f"{BASE}options/").data["frames"] if f["id"] == self.small.pk)
-        self.assertIsNone(small["line_from_price"])
-        self.assertIsNotNone(small["from_price"])
+        # a two-colour frame without a white filament is not offered; the desk-stand honeycomb is
+        lines = self.client.get(f"{BASE}options/?style=line").data["frames"]
+        self.assertFalse(any(f["id"] == self.small.pk for f in lines))
+        honeycomb = self.client.get(f"{BASE}options/").data["frames"]
+        self.assertIsNotNone(next(f for f in honeycomb if f["id"] == self.hc_small.pk)["from_price"])
 
     def test_odd_mesh_sizes_share_the_slider_step(self):
         a = services._mesh_stats(self.small, "portrait", 3.5000001)
@@ -108,7 +127,7 @@ class LineSettingRulesTests(PriceFixture):
         self.assertEqual(a, b)
 
 
-class LineDesignTests(PriceFixture):
+class LineDesignTests(LineFrames):
     def test_a_line_art_design_is_priced_with_both_filaments(self):
         from apps.honeycomb.models import HoneycombDesign, HoneycombDesignPrice
         from apps.honeycomb.tests.test_designs import stand_in_build, stand_in_package, stand_in_prepare
@@ -138,7 +157,7 @@ class LineDesignTests(PriceFixture):
         self.assertEqual(sorted(used), ["Matte black PLA", "Matte white PLA"])
 
 
-class LineQuoteTests(PriceFixture):
+class LineQuoteTests(LineFrames):
     def test_a_line_art_piece_is_built_in_two_colours_and_priced_with_both_filaments(self):
         quote = self.ready_quote()
         art = engine._area(self.small.spec("portrait")["art_poly"])
@@ -185,19 +204,23 @@ class LineQuoteTests(PriceFixture):
 
     def test_a_honeycomb_piece_has_no_allowance(self):
         quote = self.ready_quote()
-        self.price(quote)
+        self.price(quote, size=self.hc_small)
         quote.refresh_from_db()
         self.assertEqual((quote.final_grams, quote.final_minutes), (Decimal("40.00"), 100))
         self.assertNotIn("filament_white", quote.slice_profiles)
 
-    def test_a_missing_white_profile_fails_the_price_with_the_reason(self):
+    def test_a_missing_white_profile_takes_the_frame_off_the_store(self):
+        # a two-colour frame without a white filament is not offered (#327): the price request is refused at once,
+        # instead of failing after the build
         SlicerProfile.objects.filter(name="Matte white PLA").update(active=False)
         quote = self.ready_quote()
         art = engine._area(self.small.spec("portrait")["art_poly"])
-        with mock.patch(SLICER, return_value=answer()), self.captureOnCommitCallbacks(execute=True):
-            self.client.post(f"{BASE}quotes/{quote.token}/price/",
-                             {"frame": self.small.pk, "settings": {"style": "line"}, "black_mm2": 0.2 * art},
-                             format="json")
+        with mock.patch(SLICER, return_value=answer()) as sliced, self.captureOnCommitCallbacks(execute=True):
+            res = self.client.post(f"{BASE}quotes/{quote.token}/price/",
+                                   {"frame": self.small.pk, "settings": {"style": "line"}, "black_mm2": 0.2 * art},
+                                   format="json")
+        self.assertEqual(res.status_code, 404)
+        sliced.assert_not_called()
         quote.refresh_from_db()
         self.assertEqual(quote.status, HoneycombQuote.Status.READY)
-        self.assertIn("filament", quote.failure_reason)
+        self.assertIn("white filament", services.offer_problem(self.small))

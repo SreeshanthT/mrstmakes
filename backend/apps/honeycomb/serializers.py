@@ -22,6 +22,7 @@ class FrameSizeSerializer(serializers.ModelSerializer):
                                                                 allow_null=True, required=False)
     orientations = serializers.SerializerMethodField()
     problem = serializers.SerializerMethodField()
+    offer_problem = serializers.SerializerMethodField()
     last_test = serializers.SerializerMethodField()
     # the bill of materials' bought parts (#318), only with core.view_costs
     components_cost = serializers.SerializerMethodField()
@@ -38,9 +39,10 @@ class FrameSizeSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = FrameSize
-        fields = ["id", "name", "shape", "art_width_mm", "art_height_mm", "frame_width_mm", "allow_portrait",
+        fields = ["id", "name", "style", "shape", "art_width_mm", "art_height_mm", "frame_width_mm", "allow_portrait",
                   "allow_landscape", "addon_name", "product", "product_sku", "process_profile",
-                  "filament_profile", "white_filament_profile", "active", "sort_order", "orientations", "problem", "last_test", "components_cost",
+                  "filament_profile", "white_filament_profile", "stand_grams", "stand_minutes", "active", "sort_order",
+                  "orientations", "problem", "offer_problem", "last_test", "components_cost",
                   "created_at", "updated_at"]
         read_only_fields = ["created_at", "updated_at"]
         validators = []  # the name check (any case, per shape) and the rules are in services
@@ -55,6 +57,10 @@ class FrameSizeSerializer(serializers.ModelSerializer):
 
     def get_problem(self, size):
         return self._problem(size)
+
+    def get_offer_problem(self, size):
+        """Why the store does not offer it (#327): the printer, a missing stand or white filament; or null."""
+        return services.offer_problem(size)
 
 
 class HoneycombDesignSerializer(serializers.ModelSerializer):

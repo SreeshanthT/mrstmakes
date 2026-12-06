@@ -34,6 +34,8 @@ def jpeg() -> bytes:
 
 class QuoteFixture(APITestCase):
     def setUp(self):
+        # the desk-stand frames need their stand to be offered (#327): 0 g and 0 min keep the prices tested here
+        FrameSize.objects.filter(style="honeycomb").update(stand_grams=0, stand_minutes=0)
         cache.clear()  # throttle counters
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

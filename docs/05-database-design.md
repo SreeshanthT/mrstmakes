@@ -114,18 +114,20 @@ A product without parts is printed as a whole and counts as one part, qty 1, wit
 | product_id | FK | Copied from the part, so the database can keep an alias unique per product |
 | alias | text | An object name from the sliced file that means this part, saved when a person resolves a run; unique per product, ignoring case |
 
-**frame_size** (P2.10, `honeycomb` app; #244): the honeycomb wall-art frames the store offers ([honeycomb.md](honeycomb.md)). Sizes are data, made inactive, never deleted.
+**frame_size** (P2.10, `honeycomb` app; #244): the honeycomb frames the store offers ([honeycomb.md](honeycomb.md)). Sizes are data, made inactive, never deleted. Since #327 each honeycomb product (Honeycomb on its desk stand, Black & white, Line art) has its own frames.
 
 | Column | Type | Notes |
 |---|---|---|
-| name, shape | text | Name shown to customers (e.g. `Medium`); shape `rect`, `hexagon` or `circle`. Name unique per shape, ignoring case |
+| name, shape | text | Name shown to customers (e.g. `Medium`); shape `rect`, `hexagon` or `circle`. Name unique per product (`style`) and shape, ignoring case |
+| style | varchar(10) | (#327) The honeycomb product: `honeycomb` (all-black, on a desk stand), `duo` (black & white) or `line` (line art); default `honeycomb`. The store's studio for that product lists only its frames, and a piece is priced in its frame's style (another is a 400). A migration (`honeycomb/0014`) made the existing frames `honeycomb` and copied each as a `line` frame (same values and bill of materials; a printed part's file is not shared, its numbers stay as typed ones), moving line-art quotes and design prices to the copies |
+| stand_grams, stand_minutes | numeric(8,2), int, nullable | (#327) The desk stand printed with every `honeycomb` piece, typed by the admin after slicing it once. Both or neither, 0 or more, `honeycomb` frames only. A `honeycomb` frame without them is not offered; the estimate and the exact price add them (the stand is not sliced per piece) |
 | art_width_mm, art_height_mm | numeric(5,1) | The picture area inside the frame, entered as a portrait (landscape swaps them); 60–480 |
 | frame_width_mm | numeric(4,1) | Default 12; 9–30 (9 mm or more leaves room for the keyholes) |
 | allow_portrait, allow_landscape | bool | At least one; an equal-sided size is one piece (portrait only) |
 | addon_name | text | Optional: what the store says comes with it (e.g. a hanging kit). There is no fixed price: each piece is priced from its photo, plus the frame's bill of materials (`bom_line`). `addon_price` was dropped in P2.14 (#320; honeycomb/0011), after `catalog/0018` turned it into a `bom_line` |
 | product_id | FK | A unit-tracked `honeycomb` product (checked when chosen) |
 | process_profile_id, filament_profile_id | FK, nullable | `slicer_profile` for this size instead of the honeycomb default; an active profile of that kind |
-| white_filament_profile_id | FK, nullable | (#309) The filament of the white part of line art; empty = the `honeycomb_white_filament_profile` default (seeded: "Matte white PLA") |
+| white_filament_profile_id | FK, nullable | (#309) The filament of the white part of black & white and line art; empty = the `honeycomb_white_filament_profile` default (seeded: "Matte white PLA"). A `duo` or `line` frame without a white filament (its own or the default) is not offered |
 | active, sort_order | bool, int | The store lists active sizes by `sort_order` |
 
 A size must fit the A1: printed shorter side at most 254 mm, longer side at most 508 mm (two panels above 254 mm). The check is the engine's `spec_problem`, and the API refuses with its reason. A migration seeds the `HONEYCOMB` product and the old app's six sizes: Small, Medium and Large rectangles; Medium hexagon; Medium circle; Medium oval. All have a 12 mm frame.

@@ -35,7 +35,7 @@ class BomServiceTests(TestCase):
     def setUp(self):
         self.owner = make_user()
         self.size = litho_size()
-        self.frame = FrameSize.objects.get(name="Small", shape="rect")
+        self.frame = FrameSize.objects.get(name="Small", shape="rect", style="honeycomb")
         self.led = services.create_component(actor=None, name="LED strip", unit="m", unit_cost=Decimal("40"))
         self.usb = services.create_component(actor=None, name="USB-C port", unit_cost=Decimal("12.35"))
 
@@ -98,7 +98,7 @@ class BomServiceTests(TestCase):
 class BomApiTests(APITestCase):
     def setUp(self):
         self.size = litho_size()
-        self.frame = FrameSize.objects.get(name="Small", shape="rect")
+        self.frame = FrameSize.objects.get(name="Small", shape="rect", style="honeycomb")
         self.led = services.create_component(actor=None, name="LED strip", unit="m", unit_cost=Decimal("40"))
         self.urls = (f"/api/v1/lithophane-sizes/{self.size.pk}/bom/", f"/api/v1/honeycomb/frame-sizes/{self.frame.pk}/bom/")
 

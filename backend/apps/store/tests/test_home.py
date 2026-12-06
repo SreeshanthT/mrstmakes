@@ -20,6 +20,8 @@ HOME = "/api/v1/store/home/"
 
 class Fixture(APITestCase):
     def setUp(self):
+        # the desk-stand frames need their stand to be offered (#327): 0 g and 0 min keep the prices tested here
+        FrameSize.objects.filter(style="honeycomb").update(stand_grams=0, stand_minutes=0)
         cache.clear()
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -107,7 +109,7 @@ class HomeTests(Fixture):
         design = HoneycombDesign.objects.create(name=name, art_key=f"catalog/honeycomb-designs/{name}.jpg",
                                                 prepared_key="p.png", status="ready", published=True,
                                                 featured=featured, sort=sort)
-        frame = FrameSize.objects.get(name="Small", shape="rect")
+        frame = FrameSize.objects.get(name="Small", shape="rect", style="honeycomb")
         quote = HoneycombQuote.objects.create(is_test=True, design=design, status="priced", final_price=price,
                                               frame=frame, expires_at="2126-01-01T00:00:00Z")
         HoneycombDesignPrice.objects.create(design=design, frame=frame, quote=quote)

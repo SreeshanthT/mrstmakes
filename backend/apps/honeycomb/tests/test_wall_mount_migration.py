@@ -12,8 +12,9 @@ AFTER = [("honeycomb", "0012_mark_wall_pieces")]
 
 
 class WallMountMigrationTests(TransactionTestCase):
-    available_apps = list(settings.INSTALLED_APPS)
-    serialized_rollback = True  # keep the seeded rows (roles, frames, settings) for the tests after this one
+    # restore the seeded rows (roles, frames, settings) for the tests after this one; no available_apps, so no
+    # post_migrate runs before they are restored (it would make the roles first)
+    serialized_rollback = True
 
     def tearDown(self):
         MigrationExecutor(connection).migrate(MigrationExecutor(connection).loader.graph.leaf_nodes())

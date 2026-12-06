@@ -156,7 +156,7 @@ def _match_frames(old: OldData, summary: Summary, *, dry_run: bool) -> dict:
         # the same frame, under its own name or the "(old)" name an earlier run gave it
         names = [row["name"].lower(), f"{row['name']} (old)"[:60].lower()]
         match = (FrameSize.objects.annotate(lname=Lower("name"))
-                 .filter(lname__in=names, shape=row["shape"], art_width_mm=dims[0], art_height_mm=dims[1],
+                 .filter(lname__in=names, shape=row["shape"], style="honeycomb", art_width_mm=dims[0], art_height_mm=dims[1],
                          frame_width_mm=dims[2]).order_by("id").first())
         label = f"{row['name']} ({row['shape']})"
         if match:
@@ -164,7 +164,9 @@ def _match_frames(old: OldData, summary: Summary, *, dry_run: bool) -> dict:
             summary.frames_matched.append(label)
             continue
         name = row["name"]
-        if FrameSize.objects.annotate(lname=Lower("name")).filter(lname=name.lower(), shape=row["shape"]).exists():
+        # the old app's frames are the all-black honeycomb's (#327)
+        if FrameSize.objects.annotate(lname=Lower("name")).filter(lname=name.lower(), shape=row["shape"],
+                                                                  style="honeycomb").exists():
             name = f"{name} (old)"[:60]
         try:
             with transaction.atomic():  # savepoint: the checks run (and refuse) the same in a dry run

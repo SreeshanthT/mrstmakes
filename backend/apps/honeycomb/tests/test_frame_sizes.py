@@ -30,7 +30,7 @@ class FrameSizeFixture(APITestCase):
 class SeedTests(FrameSizeFixture):
     def test_the_old_apps_six_sizes_are_seeded_on_a_honeycomb_product(self):
         self.assertEqual((self.product.category, self.product.tracking_level), ("honeycomb", "unit"))
-        sizes = {(s.name, s.shape): s for s in FrameSize.objects.all()}
+        sizes = {(s.name, s.shape): s for s in FrameSize.objects.filter(style="honeycomb")}
         self.assertEqual(set(sizes), {("Small", "rect"), ("Medium", "rect"), ("Large", "rect"),
                                       ("Medium", "hexagon"), ("Medium", "circle"), ("Medium oval", "circle")})
         large = self.client.get(f"{URL}{sizes['Large', 'rect'].pk}/").data
@@ -42,7 +42,7 @@ class SeedTests(FrameSizeFixture):
         self.assertEqual(len(circle["orientations"][0]["outer_poly"]), 144)
 
     def test_listed_in_store_order(self):
-        names = [(s["name"], s["shape"]) for s in self.client.get(URL).data["results"]]
+        names = [(s["name"], s["shape"]) for s in self.client.get(f"{URL}?style=honeycomb").data["results"]]
         self.assertEqual(names[:3], [("Small", "rect"), ("Medium", "rect"), ("Large", "rect")])
 
 
@@ -93,7 +93,7 @@ class RuleTests(FrameSizeFixture):
         self.assertEqual((res.status_code, res.data["process_profile"]), (201, process.pk))
 
     def test_edit_audits_only_what_changed_and_there_is_no_delete(self):
-        size = FrameSize.objects.get(name="Small", shape="rect")
+        size = FrameSize.objects.get(name="Small", shape="rect", style="honeycomb")
         res = self.client.patch(f"{URL}{size.pk}/", {"active": False, "sort_order": 7}, format="json")
         self.assertEqual((res.status_code, res.data["active"]), (200, False))
         row = AuditLog.objects.filter(table_name="honeycomb_framesize", action="update").latest("pk")
@@ -102,7 +102,7 @@ class RuleTests(FrameSizeFixture):
         self.assertTrue(FrameSize.objects.filter(pk=size.pk).exists())
 
     def test_a_size_whose_product_changed_can_still_be_made_inactive(self):
-        size = FrameSize.objects.get(name="Small", shape="rect")
+        size = FrameSize.objects.get(name="Small", shape="rect", style="honeycomb")
         Product.objects.filter(pk=self.product.pk).update(active=False)
         res = self.client.patch(f"{URL}{size.pk}/", {"active": False}, format="json")
         self.assertEqual(res.status_code, 200, res.data)
@@ -114,7 +114,7 @@ class ProfileInUseTests(FrameSizeFixture):
 
         spare = profiles.create_profile(actor=None, name="Spare", kind="process",
                                         base_preset="process_standard_0.20.json", overrides={})
-        size = FrameSize.objects.get(name="Large", shape="rect")
+        size = FrameSize.objects.get(name="Large", shape="rect", style="honeycomb")
         res = self.client.patch(f"{URL}{size.pk}/", {"process_profile": spare.pk}, format="json")
         self.assertEqual(res.status_code, 200, res.data)
         res = self.client.patch(f"/api/v1/slicer-profiles/{spare.pk}/", {"active": False}, format="json")
@@ -125,7 +125,7 @@ class ProfileInUseTests(FrameSizeFixture):
 
         old = profiles.create_profile(actor=None, name="Old", kind="process",
                                       base_preset="process_standard_0.20.json", overrides={})
-        size = FrameSize.objects.get(name="Small", shape="rect")
+        size = FrameSize.objects.get(name="Small", shape="rect", style="honeycomb")
         FrameSize.objects.filter(pk=size.pk).update(process_profile=old)
         SlicerProfile.objects.filter(pk=old.pk).update(active=False)  # made inactive some other way
         res = self.client.patch(f"{URL}{size.pk}/", {"active": False}, format="json")
@@ -136,7 +136,7 @@ class ProfileInUseTests(FrameSizeFixture):
 
         from apps.honeycomb import services
 
-        size = FrameSize.objects.get(name="Small", shape="rect")
+        size = FrameSize.objects.get(name="Small", shape="rect", style="honeycomb")
         before = AuditLog.objects.count()
         services.update_size(actor=self.owner, size_id=size.pk, frame_width_mm=Decimal("12"), sort_order=size.sort_order)
         self.assertEqual(AuditLog.objects.count(), before)

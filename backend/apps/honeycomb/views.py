@@ -12,6 +12,11 @@ from .models import FrameSize, HoneycombDesign, HoneycombUnit
 from .serializers import DesignPriceSerializer, FrameSizeSerializer, HoneycombDesignSerializer
 
 
+class CopyFrameSerializer(serializers.Serializer):
+    style = serializers.ChoiceField(choices=FrameSize.Style.values)
+    name = serializers.CharField(max_length=60, required=False, allow_blank=True)
+
+
 class FrameSizeViewSet(BomActionsMixin, NoDeleteViewSet):
     """/honeycomb/frame-sizes/: the frames the store offers (docs/06). Made inactive, never deleted."""
 
@@ -19,7 +24,23 @@ class FrameSizeViewSet(BomActionsMixin, NoDeleteViewSet):
         .order_by("sort_order", "id")
     serializer_class = FrameSizeSerializer
     perms_by_action = {**crud_perms("honeycomb", "framesize"), "test_slice": "honeycomb.change_framesize",
-                       **bom_perms("honeycomb", "framesize")}
+                       "copy": "honeycomb.add_framesize", **bom_perms("honeycomb", "framesize")}
+
+    def get_queryset(self):
+        rows = super().get_queryset()
+        style = self.request.query_params.get("style")
+        return rows.filter(style=style) if style else rows
+
+    @action(detail=True, methods=["post"])
+    def copy(self, request, pk=None):
+        """A new frame for another honeycomb product with this one's values and bill of materials (#327)."""
+        source = self.get_object()
+        data = CopyFrameSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        size, skipped = services.copy_size(actor=request.user, size_id=source.pk, style=data.validated_data["style"],
+                                           name=data.validated_data.get("name") or None)
+        return Response({**self.get_serializer(FrameSize.objects.get(pk=size.pk)).data, "skipped_bom_lines": skipped},
+                        status=201)
 
     @action(detail=True, methods=["post"], url_path="test-slice")
     def test_slice(self, request, pk=None):

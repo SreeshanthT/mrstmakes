@@ -260,13 +260,17 @@ class DesignRuleTests(DesignFixture):
 
     def test_line_art_style_prices_again_and_shows_in_the_store(self):
         design = self.on_sale()
+        # line art is its own product (#327): the design moves to the line-art frames
+        line_small = FrameSize.objects.get(name="Small", shape="rect", style="line")
+        FrameSize.objects.filter(pk=line_small.pk).update(active=True)
         HoneycombDesignPrice.objects.filter(design=design).update(price_override=Decimal("1999"))
         with mock.patch(SLICER, return_value=answer()), self.captureOnCommitCallbacks(execute=True):
             res = self.client.patch(f"{DESIGNS}{design.pk}/", {"settings": {"style": "line", "mesh": 5}},
                                     format="json")
         self.assertEqual((res.status_code, res.data["published"], res.data["settings"]["style"]), (200, False, "line"))
         self.assertFalse(HoneycombDesignPrice.objects.filter(design=design, price_override__isnull=False).exists())
-        quote = HoneycombDesignPrice.objects.get(design=design, frame=self.small).quote
+        self.assertIsNone(HoneycombDesignPrice.objects.get(design=design, frame=self.small).quote)
+        quote = HoneycombDesignPrice.objects.get(design=design, frame=line_small).quote
         self.assertEqual((quote.settings["style"], quote.settings["mesh"]), ("line", 5.0))
         self.client.patch(f"{DESIGNS}{design.pk}/", {"published": True}, format="json")
         self.client.force_authenticate(None)

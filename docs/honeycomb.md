@@ -230,7 +230,12 @@ A second style, `style = "line"`, from the honeycomb app (commit `4136eff`): a b
 - **Colour map:** `colour_map(prepared, settings, spec)` works at `COLOUR_PPM` 6 px/mm over the art box. A pixel is black when it is on the person **and** either darker than the `dark` setting (0.36, range 0.15 to 0.6, "Dark areas") or on an edge (ink ≥ `DUO_INK` 150: the outline, eyes, glasses, mouth). The background is never black. It needs the ink channel, so an old LA image is upgraded with `upgrade_prepared`, as for line art.
 - **Bodies:** `duo_geometry` builds the lattice and frame as one connected part, plus the white **cap**: the lattice inside the art minus the black areas, opened by 0.15 mm so no white sliver is under 0.3 mm. `_duo_bodies` makes `_black` (lattice and frame, minus the cap) and `_white` (the cap, the front `CAP_T` 0.8 mm only, 4 layers). Colour changes happen in the first 4 layers only.
 - **Parts:** `<label>_black.stl` and `<label>_white.stl` per panel, printed as one object on the AMS, with keyholes like line art. The preview `render_duo_preview` shows white walls, black where the map is black, and holes that show the wall (darker in the subject, where the wall behind is in shade).
-- **Store:** the engine builds it now; the store prices and sells it from #327–#328 (until then `honeycomb.services.STORE_STYLES` leaves it out and the estimate refuses it).
+- **Price (#327):** the estimate takes the cell stats like the honeycomb (the fitted formula holds: the cap swaps colour, not volume), with the duo floor, plus the AMS allowance per panel (`honeycomb_ams_minutes`, `honeycomb_ams_purge_g`). The exact price slices `_black` on the frame's black filament and `_white` on its white one.
+- **Store:** Black & white frames are its own product's (#327); the store's page for it comes with #328.
+
+## Three products (#327)
+
+The honeycomb is sold as three products, each on its own store page with its own frames (`frame_size.style`): **Honeycomb** (all-black, on a desk stand), **Black & white** (`duo`) and **Line art** (`line`). The panel's Frame sizes page shows a Product column and filter, and **Copy** makes a frame for another product with the same values and bill of materials. A frame is offered only when the store can price it (`offer_problem`): a desk-stand frame needs its stand's numbers, a two-colour one a white filament. Ready-made designs are offered at the frames of their own style.
 
 ## Desk stand (all-black honeycomb; #326)
 
@@ -239,7 +244,7 @@ The all-black honeycomb (`style = "honeycomb"`) now stands on a desk, where ligh
 - **Parts:** the piece has **no keyholes**, and the parts file gains `<label>_stand.stl`. `build_parts` stats carry `stand_mm` (length, depth) and `keyholes: 0`; the README says how to print the stand and that it is a desk piece. The panel's unit page shows "Desk piece: stands in its printed stand (L × D mm), no keyholes."
 - **Shape:** `make_stand(spec)` is a low tapered plinth (`STAND_H` 16 mm, `STAND_TAPER` 2 mm smaller on every side at the top, 6 mm rounded corners). Its slot follows the frame's own bottom edge (straight for rectangles, a V for pointy hexagons, curved for circles) with `STAND_CLEAR` 0.25 mm each side, sinks `STAND_SINK` 8 mm and leans back `STAND_TILT` 12°. Size: `stand_size(spec)` = length `clamp(outer width × 0.72, 100, 240)`, depth `clamp(outer height × 0.28, 60, 90)`.
 - **Print:** flat side down, black PLA, 3 walls, 25 % infill (heavier is steadier).
-- **Price:** the stand is not sliced with the piece. Its grams and minutes are typed on the frame (#327).
+- **Price:** the stand is not sliced with the piece. Its grams and minutes are typed on the frame (`stand_grams`, `stand_minutes`; #327): slice the stand once for that frame in Bambu Studio and enter them. The estimate, the "from" price and the exact price add them; a desk-stand frame without them is not offered.
 - **Pieces sold before:** quotes and units that existed when the stand came in were sold as wall art. Migration `honeycomb/0012` marks their settings `"mount": "wall"`, so a rebuild keeps their keyholes and adds no stand. New pricing cleans the settings, so a quote priced again is a desk piece.
 
 ## Print profiles (#243)
