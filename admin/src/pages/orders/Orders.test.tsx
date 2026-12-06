@@ -242,7 +242,8 @@ describe('orders', () => {
   it('shows each made-to-order line print, and the Owner its breakdown with an own price', async () => {
     const print = { kind: 'honeycomb' as const, size: 'Large', style: 'duo' as const, grams: '180.00', minutes: 605, panels: 2,
       profiles: [{ kind: 'process', profile: 3, name: 'Honeycomb 0.20 mm', number: 2 }],
-      price_steps: { filament: '162.00', frame_print: '58.60', suggested_price: '2799.00' }, sold_at: '2999.00' }
+      price_steps: { filament: '162.00', frame_print: '58.60', full_unit_cost: '220.60', store_gst: '0.00',
+        suggested_price: '2799.00' }, sold_at: '2999.00' }
     const order = { ...DETAIL, items: [{ ...DETAIL.items[0], sku: 'HONEYCOMB', print },
       { ...DETAIL.items[0], id: 71, sku: 'DSK-001', print: null }] }
     mockApi({ 'GET /me/': { body: OWNER }, 'GET /orders/7/': { body: order }, 'GET /lithophane/': { body: page([]) } })
@@ -257,6 +258,8 @@ describe('orders', () => {
     expect(within(breakdown).getByRole('row', { name: /Frame print/ })).toHaveTextContent('₹58.60')
     expect(within(breakdown).getByRole('row', { name: /^Price/ })).toHaveTextContent('₹2,799.00')
     expect(within(breakdown).getByRole('row', { name: /Sold at/ })).toHaveTextContent('₹2,999.00')
+    expect(within(breakdown).getByRole('row', { name: /Unit cost \(the lines above\)/ })).toHaveClass('subtotal')
+    expect(within(breakdown).getByRole('row', { name: /Store GST/ })).toBeInTheDocument()
     expect(within(details).queryByRole('article', { name: 'Print of DSK-001' })).not.toBeInTheDocument()
   })
 

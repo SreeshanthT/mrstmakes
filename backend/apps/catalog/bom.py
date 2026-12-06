@@ -411,10 +411,12 @@ def reprice_designs(owners) -> int:
                 steps = quote_price(grams=getattr(row, grams), minutes=getattr(row, minutes), part_costs=parts)
             except DomainError:
                 return changed  # the store cannot price now: every old price stays
-            price = steps["suggested_price"]
-            if price != getattr(row, field):
+            price, snapshot = steps["suggested_price"], steps_snapshot(steps)
+            # the steps are saved even when rounding keeps the price: the order page shows what it is made of
+            if price != getattr(row, field) or snapshot != (row.price_steps or {}):
+                if price != getattr(row, field):
+                    changed += 1
                 setattr(row, field, price)
-                row.price_steps = steps_snapshot(steps)
+                row.price_steps = snapshot
                 row.save(update_fields=[field, "price_steps", "updated_at"])
-                changed += 1
     return changed

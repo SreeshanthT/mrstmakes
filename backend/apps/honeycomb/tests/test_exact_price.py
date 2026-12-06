@@ -135,6 +135,7 @@ class PriceTests(PriceFixture):
         self.price(quote, size=self.large)  # one panel to two: other parts, another run folder
         quote.refresh_from_db()
         self.assertEqual((quote.status, quote.frame, len(quote.sliced_keys)), ("priced", self.large, 3))
+        self.assertEqual(quote.price_steps["suggested_price"], str(quote.final_price))  # the new price's steps (#334)
         self.assertFalse(any(storage.exists(k) for k in old))
         self.assertTrue(all(storage.exists(k) for k in quote.sliced_keys.values()))
         self.assertGreater(quote.expires_at, timezone.now() + datetime.timedelta(hours=47))  # a fresh price: 48 h

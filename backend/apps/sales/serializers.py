@@ -125,8 +125,12 @@ class OrderItemSerializer(serializers.ModelSerializer):
         if quote is None or quote.final_grams is None:
             return None
         lithophane = item.store_quote_id is not None
-        ids = [pk for pk in (quote.slice_profiles or {}).values() if isinstance(pk, int) and not isinstance(pk, bool)]
-        found = SlicerProfileVersion.objects.select_related("profile").in_bulk(ids)
+        # the profile versions of every line, read once per answer
+        found = self.context.setdefault("_profile_versions", {})
+        ids = [pk for pk in (quote.slice_profiles or {}).values()
+               if isinstance(pk, int) and not isinstance(pk, bool) and pk not in found]
+        if ids:
+            found.update(SlicerProfileVersion.objects.select_related("profile").in_bulk(ids))
         out = {"kind": "lithophane" if lithophane else "honeycomb",
                "size": (quote.size.name if lithophane else (quote.frame.name if quote.frame else "")),
                "style": None if lithophane else (quote.settings or {}).get("style", "honeycomb"),

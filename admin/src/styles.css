@@ -1781,3 +1781,5 @@ input[type='search']:focus {
 .print-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px var(--space-3); margin: 0 0 var(--space-2); }
 .print-facts dt { color: var(--muted, #666); }
 .print-facts dd { margin: 0; }
+
+.print-detail .subtotal th, .print-detail .subtotal td { font-weight: 600; border-top: 1px solid var(--surface-200); }

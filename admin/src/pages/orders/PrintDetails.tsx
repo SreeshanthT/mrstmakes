@@ -4,9 +4,11 @@ import { formatMoney } from '../../format'
 const STYLES: Record<string, string> = { honeycomb: 'Honeycomb', duo: 'Black & white', line: 'Line art' }
 
 /** "price_steps" keys as words, e.g. printer_wear -> Printer wear, frame_print -> Frame print. */
-const label = (key: string) =>
-  key === 'suggested_price' ? 'Price' : key === 'gst_on_commission' ? 'GST on commission'
-    : key.charAt(0).toUpperCase() + key.slice(1).replace(/_/g, ' ')
+const WORDS: Record<string, string> = {
+  suggested_price: 'Price', gst_on_commission: 'GST on commission', store_gst: 'Store GST',
+  full_unit_cost: 'Unit cost (the lines above)',
+}
+const label = (key: string) => WORDS[key] ?? key.charAt(0).toUpperCase() + key.slice(1).replace(/_/g, ' ')
 
 /** 125 -> "2 h 5 min" */
 function duration(minutes: number) {
@@ -57,7 +59,8 @@ export default function PrintDetails({ items }: { items: OrderItem[] }) {
                   <caption>Price breakdown, as priced</caption>
                   <tbody>
                     {steps.map(([key, value]) => (
-                      <tr key={key}>
+                      // the unit cost is a subtotal of the cost lines above it, marked so it is not added twice
+                      <tr key={key} className={key === 'full_unit_cost' || key === 'suggested_price' ? 'subtotal' : undefined}>
                         <th scope="row">{label(key)}</th>
                         <td className="num">{formatMoney(value)}</td>
                       </tr>

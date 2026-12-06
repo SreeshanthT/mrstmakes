@@ -20,6 +20,10 @@ def _is_id(value: str) -> bool:
     return value.isascii() and value.isdigit()
 
 
+
+# an order's lines with what the order page shows of them (#334): the product, and a quote's size or frame
+ORDER_ITEM_PREFETCH = ("items__product", "items__store_quote__size", "items__honeycomb_quote__frame")
+
 class ChannelViewSet(NoDeleteViewSet):
     queryset = Channel.objects.order_by("code")
     serializer_class = ChannelSerializer
@@ -154,7 +158,7 @@ class OrderViewSet(
     def get_queryset(self):
         qs = super().get_queryset()
         if self.action == "retrieve":
-            qs = qs.prefetch_related("items__product", "items__store_quote__size", "items__honeycomb_quote__frame")
+            qs = qs.prefetch_related(*ORDER_ITEM_PREFETCH)
         params = self.request.query_params
         if params.get("status"):
             qs = qs.filter(status=params["status"])
@@ -170,7 +174,7 @@ class OrderViewSet(
         return Response(OrderDetailSerializer(order, context=self.get_serializer_context()).data, status=201)
 
     def _detail(self, order):
-        order = SalesOrder.objects.select_related("channel", "customer").prefetch_related("items__product", "items__store_quote__size", "items__honeycomb_quote__frame").get(
+        order = SalesOrder.objects.select_related("channel", "customer").prefetch_related(*ORDER_ITEM_PREFETCH).get(
             pk=order.pk
         )
         return Response(OrderDetailSerializer(order, context=self.get_serializer_context()).data)
