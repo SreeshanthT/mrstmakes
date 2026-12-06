@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { PRODUCTS } from '../Honeycomb/products'
-import type { HoneycombStyle } from '../../navigate'
+import { HONEYCOMB_STYLES, type HoneycombStyle } from '../../navigate'
 import { ApiError, errorMessage } from '../../api/client'
 import { honeycombDesigns, type HoneycombDesign } from '../../api/designs'
 import { honeycomb, type HcQuote } from '../../api/honeycomb'
@@ -77,8 +77,10 @@ function Detail({ design }: { design: HoneycombDesign }) {
 
   return (
     <section aria-label={design.name}>
-      <Link href="/designs/honeycomb" className="link-button">← All honeycomb designs</Link>
-      <p className="eyebrow">{design.style === 'line' ? 'Line art · two colours' : 'Honeycomb portrait'}</p>
+      <Link href={`/designs/honeycomb?style=${design.style ?? 'honeycomb'}`} className="link-button">
+        ← More {PRODUCTS[(design.style ?? 'honeycomb') as HoneycombStyle].name.toLowerCase()} designs
+      </Link>
+      <p className="eyebrow">{PRODUCTS[(design.style ?? 'honeycomb') as HoneycombStyle].name}</p>
       <h1 ref={heading} tabIndex={-1}>{design.name}</h1>
       {design.description && <p className="lead">{design.description}</p>}
       <div className="create-grid">
@@ -146,7 +148,7 @@ function ResumeOrder({ saved, onGone }: { saved: SavedDesignQuote; onGone: () =>
   if (!quote?.final_price) return <p role="status">Opening your order…</p>
   return (
     <section aria-label={saved.name || 'Your order'}>
-      <p className="eyebrow">{saved.style === 'line' ? 'Line art · two colours' : 'Honeycomb portrait'}</p>
+      <p className="eyebrow">{PRODUCTS[(saved.style ?? 'honeycomb') as HoneycombStyle].name}</p>
       <h1>{saved.name || 'Your honeycomb order'}</h1>
       <div className="create-side">
         <p className="estimate-price"><span className="estimate-label">Price</span> {formatPrice(quote.final_price)}</p>
@@ -173,7 +175,19 @@ function NotOnSale({ id }: { id: number }) {
   )
 }
 
-/** Ready-made honeycomb designs (docs/06 "GET /store/designs/?kind=honeycomb"); `id` opens one. */
+/** What each product's design card says it is (#329). */
+const CHIPS: Record<HoneycombStyle, string> = {
+  duo: 'Black & white · two colours', honeycomb: 'On a desk stand', line: 'Line art · two colours',
+}
+
+/** The product a `?style=` asks for, or null for every product. */
+function styleAsked(): HoneycombStyle | null {
+  const style = new URLSearchParams(window.location.search).get('style')
+  return style && (HONEYCOMB_STYLES as string[]).includes(style) ? style as HoneycombStyle : null
+}
+
+/** Ready-made honeycomb designs (docs/06 "GET /store/designs/?kind=honeycomb"); `id` opens one. The list shows one
+ * product's with `?style=` (#329), with a chip per product. */
 export default function HoneycombDesigns({ id }: { id: number | null }) {
   const list = useApi((signal) => honeycombDesigns.list(signal))
   if (list.error) {
@@ -194,14 +208,29 @@ export default function HoneycombDesigns({ id }: { id: number | null }) {
   if (designs.length === 0) {
     return <p>No honeycomb designs are on sale right now. You can still <Link href="/photo/honeycomb">make one from your photo</Link>.</p>
   }
+  const only = styleAsked()
+  const shown = only ? designs.filter((d) => (d.style ?? 'honeycomb') === only) : designs
   return (
+    <>
+      <nav className="kind-tabs" aria-label="Honeycomb product">
+        <Link href="/designs/honeycomb" aria-current={only === null ? 'page' : undefined}>All</Link>
+        {HONEYCOMB_STYLES.map((st) => (
+          <Link key={st} href={`/designs/honeycomb?style=${st}`} aria-current={only === st ? 'page' : undefined}>
+            {PRODUCTS[st].name}
+          </Link>
+        ))}
+      </nav>
+      {shown.length === 0 && only ? (
+        <p>No {PRODUCTS[only].name.toLowerCase()} designs are on sale right now. You can still{' '}
+          <Link href={`/photo/honeycomb/${only}`}>make one from your photo</Link>.</p>
+      ) : (
     <ul className="product-grid" aria-label="Honeycomb designs">
-      {designs.map((d) => (
+      {shown.map((d) => (
         <li key={d.id} className="product-card">
           <Link href={`/designs/honeycomb/${d.id}`} className="product-link">
             <span className="product-media">
               <img src={d.image_url} alt="" loading="lazy" />
-              {d.style === 'line' && <span className="chip">Line art · two colours</span>}
+              <span className="chip">{CHIPS[(d.style ?? 'honeycomb') as HoneycombStyle]}</span>
             </span>
             <span className="product-body">
               <span className="product-name">{d.name}</span>
@@ -211,5 +240,7 @@ export default function HoneycombDesigns({ id }: { id: number | null }) {
         </li>
       ))}
     </ul>
+      )}
+    </>
   )
 }

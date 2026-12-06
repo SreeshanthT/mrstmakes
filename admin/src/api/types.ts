@@ -791,7 +791,8 @@ export interface HoneycombDesign {
   name: string
   description: string
   orient: 'portrait' | 'landscape'
-  /** the engine settings; `style` "line" is two-colour line art (#311) with `lines`, `weight` and `mesh` */
+  /** the engine settings; `style` "line" is two-colour line art (#311) with `lines`, `weight` and `mesh`; "duo" is
+   * black & white (#329) with `dark`; else the all-black honeycomb on its desk stand */
   settings: Record<string, number | string>
   status: 'no_art' | 'preparing' | 'ready' | 'failed'
   failure_reason: string

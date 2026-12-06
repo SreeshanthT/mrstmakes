@@ -147,6 +147,8 @@ describe('honeycomb page', () => {
     await user.click(within(links[1]).getByText('Honeycomb on a desk stand'))
     expect(window.location.pathname).toBe('/photo/honeycomb/honeycomb')
     expect(await screen.findByRole('heading', { name: 'Honeycomb on a desk stand', level: 1 })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Or pick a ready-made design' }))
+      .toHaveAttribute('href', '/designs/honeycomb?style=honeycomb')
     await screen.findByText('Choose photo')
     expect(screen.getByText(/Shown on its desk stand/)).toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'How it is made' })).toHaveTextContent('Its own stand')

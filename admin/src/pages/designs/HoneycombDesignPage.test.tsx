@@ -239,6 +239,34 @@ describe('ready-made honeycomb designs', () => {
     }
   })
 
+  it('sets a design to black & white with its dark areas, refusing one out of range', async () => {
+    let design: HoneycombDesign = { ...LOTUS, settings: { detail: 4 } }
+    const { calls } = mockApi(routes(LOTUS, [SMALL], {
+      'GET /honeycomb/designs/4/': () => ({ body: design }),
+      'PATCH /honeycomb/designs/4/': (c: Call) => {
+        design = { ...design, ...(c.body as object) }
+        return { body: design }
+      },
+    }))
+    const { user } = renderApp('/designs/honeycomb/4', { token: 't' })
+    const style = await screen.findByLabelText('Style')
+    expect(within(style).getAllByRole('option').map((o) => o.textContent))
+      .toEqual(['Honeycomb (desk stand)', 'Black & white', 'Line art'])
+    await user.selectOptions(style, 'duo')
+    expect(screen.queryByLabelText('Mesh (mm)')).not.toBeInTheDocument()
+    const dark = screen.getByLabelText('Dark areas')
+    expect(dark).toHaveValue(0.36)
+    await user.clear(dark)
+    await user.type(dark, '0.9')
+    expect(screen.getByText('From 0.15 to 0.6.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Save details' })).toBeDisabled()
+    await user.clear(dark)
+    await user.type(dark, '0.5')
+    await user.click(screen.getByRole('button', { name: 'Save details' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true))
+    expect(calls.find((c) => c.method === 'PATCH')!.body).toMatchObject({ settings: { detail: 4, style: 'duo', dark: 0.5 } })
+  })
+
   it('refuses an empty or out-of-range line setting, and a name-only save sends no settings', async () => {
     const line: HoneycombDesign = { ...LOTUS, settings: { style: 'line', lines: 0.7, weight: 0.1, mesh: 4.5 } }
     const { calls } = mockApi(routes(line, [SMALL], {

@@ -31,6 +31,11 @@ function Showcase({ card }: { card: ShowcaseCard }) {
   )
 }
 
+/** A featured honeycomb design's chip: which of the three products it is (#329). */
+const HONEYCOMB_CHIP: Record<'honeycomb' | 'duo' | 'line', string> = {
+  honeycomb: 'Honeycomb · desk stand', duo: 'Black & white', line: 'Line art',
+}
+
 /** An order under way in this tab (a reload, or Home from another page): where to go back to it. */
 function underWay(): { href: string; what: string } | null {
   const design = savedDesignQuote()
@@ -91,7 +96,7 @@ export default function HomePage() {
                   <span className="product-media">
                     <img src={d.image_url} alt="" loading="lazy" />
                     <span className="chip">
-                      {d.kind === 'lithophane' ? 'Lithophane' : d.style === 'line' ? 'Line art' : 'Honeycomb'}
+                      {d.kind === 'lithophane' ? 'Lithophane' : HONEYCOMB_CHIP[d.style ?? 'honeycomb']}
                     </span>
                   </span>
                   <span className="product-body">

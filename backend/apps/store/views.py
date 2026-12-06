@@ -105,7 +105,7 @@ class StoreDesignsView(PublicStoreView):
         if request.query_params.get("kind") == "honeycomb":
             from apps.honeycomb import services as honeycomb
 
-            return Response(honeycomb.store_designs())
+            return Response(honeycomb.store_designs(style=request.query_params.get("style") or None))
         return Response(StoreDesignSerializer(services.store_designs(), many=True).data)
 
 

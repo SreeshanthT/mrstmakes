@@ -47,7 +47,7 @@ function ShopDesigns({ kind, id }: { kind: PhotoKind; id: number | null }) {
   return (
     <section aria-label="Shop designs">
       <h1>Ready-made designs</h1>
-      <p className="lead">Our own artwork as a honeycomb portrait for the wall: pick a frame and order, no photo needed.</p>
+      <p className="lead">Our own artwork as a honeycomb portrait: pick a product and a frame and order, no photo needed.</p>
       {tabs}
       <HoneycombDesigns id={null} />
     </section>
