@@ -45,4 +45,22 @@ describe('the shop (#338)', () => {
     render(<ShopProductPage sku="GONE" />)
     expect(await screen.findByRole('alert')).toBeInTheDocument()
   })
+
+  it('says when a category could not load, and tries again', async () => {
+    let fail = true
+    mockApi({
+      'GET /store/shop/': { body: { categories: ['decor', 'accessory'], products: [STAND, DINO] } },
+      'GET /store/shop/?category=decor': () => (fail
+        ? { status: 429, body: { error: { code: 'throttled', message: 'Slow down', fields: {} } } }
+        : { body: { categories: ['decor', 'accessory'], products: [DINO] } }),
+    })
+    const user = userEvent.setup()
+    render(<ShopPage />)
+    await screen.findByRole('list', { name: 'Products' })
+    await user.click(screen.getByRole('button', { name: 'Decor' }))
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    fail = false
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByRole('list', { name: 'Products' })).toHaveTextContent('Desk dino')
+  })
 })

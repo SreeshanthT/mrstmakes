@@ -10,6 +10,8 @@ export default function ShopPage() {
   const [category, setCategory] = useState('')
   const list = useApi((signal) => shop.list('', signal))
   const [rows, setRows] = useState(list.data?.products ?? null)
+  const [chipError, setChipError] = useState<unknown>(null)
+  const [retry, setRetry] = useState(0)
 
   // a category asks the API again; "All" is the first answer
   useEffect(() => {
@@ -19,9 +21,12 @@ export default function ShopPage() {
     }
     const controller = new AbortController()
     setRows(null)
-    shop.list(category, controller.signal).then((d) => setRows(d.products)).catch(() => undefined)
+    setChipError(null)
+    shop.list(category, controller.signal).then((d) => setRows(d.products)).catch((err: unknown) => {
+      if (!(err instanceof DOMException && err.name === 'AbortError')) setChipError(err)
+    })
     return () => controller.abort()
-  }, [category, list.data])
+  }, [category, list.data, retry])
 
   const categories = list.data?.categories ?? []
   return (
@@ -38,10 +43,11 @@ export default function ShopPage() {
           ))}
         </nav>
       )}
-      {list.error ? (
+      {list.error || chipError ? (
         <div className="banner" role="alert">
-          <p>{errorMessage(list.error)}</p>
-          <button type="button" className="btn btn-secondary" onClick={list.reload}>Try again</button>
+          <p>{errorMessage(list.error ?? chipError)}</p>
+          <button type="button" className="btn btn-secondary"
+            onClick={list.error ? list.reload : () => setRetry((n) => n + 1)}>Try again</button>
         </div>
       ) : rows === null ? (
         <p role="status">Loading the shop…</p>

@@ -127,6 +127,9 @@ class ProductViewSet(NoDeleteViewSet):
             media.per_unit(product)
             product.save(update_fields=["weight_g", "print_minutes", "updated_at"])
         services.audit_product_change(actor=self.request.user, product=product, before=before)
+        from .shop import unlist_if_unlistable
+
+        unlist_if_unlistable(actor=self.request.user, product=product)  # e.g. made inactive: off the shop (#338)
         if not product.is_design:
             services.drop_design_image(actor=self.request.user, product=product)
 

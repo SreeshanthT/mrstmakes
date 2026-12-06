@@ -67,7 +67,7 @@ export function placeOf(path: string): Place {
   const p = path.replace(/\/+$/, '') || '/'
   if (p === '/privacy') return { page: 'privacy' }
   if (p === '/shop') return { page: 'shop', sku: null } // our stocked products (#338)
-  const item = /^\/shop\/([A-Za-z0-9._-]{1,40})$/.exec(p)
+  const item = /^\/shop\/([^/]{1,120})$/.exec(p) // any SKU, encoded
   if (item) return { page: 'shop', sku: decodeURIComponent(item[1]) }
   if (p === '/account') return { page: 'account' } // sign in, details, addresses, orders (#337)
   if (p === '/honeycomb') return { page: 'moved', to: '/photo/honeycomb' } // the page before #301

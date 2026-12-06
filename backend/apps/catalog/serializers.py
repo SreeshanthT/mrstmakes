@@ -33,17 +33,21 @@ class ProductSerializer(serializers.ModelSerializer):
     def get_suggested_store_price(self, product):
         from . import shop
 
-        if not can_see_costs(self.context):
-            return None
+        if not can_see_costs(self.context) or not self._one_product() or product.is_design                 or product.tracking_level != Product.Tracking.BATCH:
+            return None  # one stocked product's answer only: pricing costs several queries
         found = shop.suggested_store_price(product, self.context.setdefault("_shop_cache", {}))
         return None if found is None else {"price": str(found["price"]), "from": found["from"]}
+
+    def _one_product(self) -> bool:
+        view = self.context.get("view")
+        return view is not None and getattr(view, "action", None) != "list"
 
     def get_shop_problem(self, product):
         from . import shop
 
-        if product.shop_published or self.context.get("view") is None                 or getattr(self.context["view"], "action", None) == "list":
+        if not self._one_product():
             return None  # one product's answer only: it costs a query
-        return shop.listable_problem(product) if product.store_price else "Set a store price first."
+        return shop.listable_problem(product)
 
     def get_images(self, product):
         from apps.core import storage

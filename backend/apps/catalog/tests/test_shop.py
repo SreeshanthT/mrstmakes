@@ -1,6 +1,7 @@
 """The shop (#338): the Owner's store price and listing; the store's list and product page, with stock and no costs."""
 import tempfile
 from decimal import Decimal
+from unittest import mock
 
 from django.core.cache import cache
 from django.test import override_settings
@@ -86,8 +87,9 @@ class ShopTests(APITestCase):
         self.client.force_authenticate(None)
         data = self.client.get(SHOP).data
         self.assertEqual(data["categories"], ["decor", "accessory"])
+        # in the chips' order: decor first
         self.assertEqual([(p["sku"], p["price"], p["in_stock"]) for p in data["products"]],
-                         [("STAND-1-P", "199.00", True), ("DSK-001", "499.00", False)])
+                         [("DSK-001", "499.00", False), ("STAND-1-P", "199.00", True)])
         self.assertEqual([p["sku"] for p in self.client.get(SHOP, {"category": "decor"}).data["products"]],
                          ["DSK-001"])
         one = self.client.get(f"{SHOP}STAND-1-P/").data
@@ -101,3 +103,52 @@ class ShopTests(APITestCase):
         # made inactive: off the shop at once
         Product.objects.filter(pk=self.dino.pk).update(active=False)
         self.assertEqual(self.client.get(f"{SHOP}DSK-001/").status_code, 404)
+        self.assertNotIn("DSK-001", [p["sku"] for p in self.client.get(SHOP).data["products"]])
+
+    def test_the_suggestion_holds_the_store_gst_and_falls_back_to_the_estimate(self):
+        from apps.catalog import shop
+        from apps.core.models import Setting
+        from apps.sales import services as sales
+
+        Setting.objects.update_or_create(key="store_gst_pct", defaults={"value": "18"})
+        # no batch yet: from the print configuration's grams and minutes
+        Product.objects.filter(pk=self.dino.pk).update(weight_g=Decimal("40"), print_minutes=90)
+        self.dino.refresh_from_db()
+        with mock.patch("apps.catalog.media.estimated_price", return_value=Decimal("349.00")):
+            self.assertEqual(shop.suggested_store_price(self.dino), {"price": Decimal("349.00"), "from": "estimate"})
+        # a QC'd batch: its cost, priced with the store's GST on top
+        finished_batch_lot(self.owner, self.dino, make_printer(), make_spool(), qty=9, good=9)
+        website = Channel.objects.get(code="website")
+        with_gst = shop.suggested_store_price(self.dino)["price"]
+        without = sales.suggest_price(self.dino, website)["suggested_price"]
+        self.assertGreater(with_gst, without * Decimal("1.15"))
+        # the list never prices a row; only one product's answer does
+        self.assertIsNone(self.client.get(URL).data["results"][0]["suggested_store_price"])
+
+    def test_a_listed_product_that_stops_being_listable_is_unlisted(self):
+        image = self.photo(self.dino)
+        self.shop(self.dino, store_price="499.00", shop_published=True)
+        with self.captureOnCommitCallbacks(execute=True):
+            res = self.client.delete(f"{URL}{self.dino.pk}/images/{image.pk}/")
+        self.assertEqual(res.status_code, 200)
+        self.assertFalse(Product.objects.get(pk=self.dino.pk).shop_published)
+        self.assertEqual(self.client.get(f"{URL}{self.dino.pk}/").data["shop_problem"], "Add a photo first.")
+        self.photo(self.dino)
+        self.shop(self.dino, shop_published=True)
+        self.client.patch(f"{URL}{self.dino.pk}/", {"active": False}, format="json")
+        self.assertFalse(Product.objects.get(pk=self.dino.pk).shop_published)
+        self.assertTrue(AuditLog.objects.filter(table_name="catalog_product", after_json__shop_published=False)
+                        .exists())
+
+    def test_reserved_stock_is_not_in_stock(self):
+        from apps.inventory.models import StockLot
+
+        self.photo(self.dino)
+        self.shop(self.dino, store_price="499.00", shop_published=True)
+        finished_batch_lot(self.owner, self.dino, make_printer(), make_spool(), qty=5, good=5)
+        StockLot.objects.filter(product=self.dino).update(reserved=4)  # four ordered, one left
+        one = self.client.get(f"{SHOP}DSK-001/").data
+        self.assertEqual((one["in_stock"], one["few_left"]), (True, True))
+        StockLot.objects.filter(product=self.dino).update(reserved=5)
+        self.assertFalse(self.client.get(f"{SHOP}DSK-001/").data["in_stock"])
+        self.assertFalse(self.client.get(SHOP).data["products"][0]["in_stock"])

@@ -30,7 +30,7 @@ def listable_problem(product: Product) -> str | None:
     if product.tracking_level != Product.Tracking.BATCH:
         return "Only a batch-tracked product, sold from stock, can be listed."
     if not product.store_price:
-        return "Set a store price first."
+        return "Set a store price first."  # after the reasons no price can fix
     if not product.images.filter(ready=True).exists():
         return "Add a photo first."
     return None
@@ -64,6 +64,17 @@ def set_shop(*, actor, product_id, store_price=..., shop_published=None) -> Prod
         audit.log(actor, "update", "catalog_product", product.pk, {k: before[k] for k in changed},
                   {k: after[k] for k in changed})
     return product
+
+
+def unlist_if_unlistable(*, actor, product: Product) -> None:
+    """A listed product that stopped being listable (made inactive or unit-tracked, became a design, lost its last
+    photo) is unlisted, audited, so the panel never shows "Listed" for something the store hides. Listing it again is
+    the Owner's choice."""
+    if product.shop_published and listable_problem(product):
+        Product.objects.filter(pk=product.pk).update(shop_published=False)
+        product.shop_published = False
+        audit.log(actor, "update", "catalog_product", product.pk, {"shop_published": True},
+                  {"shop_published": False, "reason": listable_problem(product)})
 
 
 def suggested_store_price(product: Product, cache: dict | None = None) -> dict | None:
@@ -108,7 +119,7 @@ def _photos(product) -> list:
 
 
 def shop_rows(category: str | None = None) -> list[dict]:
-    """The listed products (newest first within a category order): first photo, price, in stock. No costs."""
+    """The listed products, in the shop's category order, then by name: first photo, price, in stock. No costs."""
     from django.db.models import Prefetch
 
     from apps.core import storage
@@ -117,11 +128,15 @@ def shop_rows(category: str | None = None) -> list[dict]:
     rows = _listed().prefetch_related(Prefetch("images", queryset=ProductImage.objects.filter(ready=True)))
     if category:
         rows = rows.filter(category=category)
-    rows = list(rows.order_by("category", "name", "id"))
+    order = {c: i for i, c in enumerate(Product.Category.values)}
+    rows = sorted(rows, key=lambda p: (order.get(p.category, len(order)), p.name.lower(), p.pk))
     stock = available_by_product([p.pk for p in rows])
     out = []
     for p in rows:
-        photo = _photos(p)[0]
+        photos = _photos(p)
+        if not photos:  # its last photo went between the two queries
+            continue
+        photo = photos[0]
         out.append({"sku": p.sku, "name": p.name, "category": p.category, "price": str(p.store_price),
                     "image_url": storage.download_url(photo.key), "image_alt": photo.alt or p.name,
                     "in_stock": stock.get(p.pk, 0) > 0})

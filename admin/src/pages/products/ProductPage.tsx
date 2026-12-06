@@ -214,7 +214,7 @@ export default function ProductPage() {
           onChanged={() => product.reload()} />
       )}
       {!perUnit && !p.is_design && (
-        <ShopCard key={`shop-${p.id}`} product={p} canPrice={can(user, PERM.priceProduct)} onChanged={() => product.reload()} />
+        <ShopCard key={`shop-${p.id}-${p.store_price ?? ''}-${p.shop_published}`} product={p} canPrice={can(user, PERM.priceProduct)} onChanged={() => product.reload()} />
       )}
       {perUnit && p.category === 'lithophane' && (
         <DesignPanel product={p} canChange={can(user, PERM.changeProduct)} onChanged={product.reload} />
