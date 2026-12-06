@@ -411,7 +411,7 @@ def _slice_and_price(quote) -> dict:
     from apps.production import lithophane_geometry as geo
     from apps.production.profiles import lithophane_profiles, version_ids
     from apps.production.slicer import slice_stl
-    from apps.sales.services import quote_price
+    from apps.sales.services import quote_price, steps_snapshot
 
     if storage.size(quote.photo_key) > MAX_PHOTO_BYTES:  # second line of defence after submit
         raise ValueError("The photo is larger than allowed.")
@@ -426,7 +426,8 @@ def _slice_and_price(quote) -> dict:
     stl = geo.to_stl(hm, params, standing=True)
     profiles = lithophane_profiles(quote.size)
     sliced = slice_stl(stl, profiles=profiles)
-    price = quote_price(grams=sliced.grams, minutes=sliced.minutes, parts=quote.size)["suggested_price"]
+    steps = quote_price(grams=sliced.grams, minutes=sliced.minutes, parts=quote.size)
+    price = steps["suggested_price"]
     # the files are written last, so a failure before this leaves nothing made from the photo behind
     folder = f"store/quotes/{quote.token}/checked"
     stl_key = storage.put_bytes(f"{folder}/{MODEL_FILE}", stl, "model/stl")
@@ -434,7 +435,8 @@ def _slice_and_price(quote) -> dict:
     built_with = {"min_mm": str(quote.size.min_thickness_mm), "max_mm": str(quote.size.max_thickness_mm),
                   "border_mm": str(quote.size.border_mm)}
     return {"stl_key": stl_key, "sliced_3mf_key": sliced_key, "final_grams": Decimal(str(sliced.grams)),
-            "final_minutes": sliced.minutes, "final_price": price, "slice_profiles": version_ids(profiles),
+            "final_minutes": sliced.minutes, "final_price": price, "price_steps": steps_snapshot(steps),
+            "slice_profiles": version_ids(profiles),
             "params": {**(quote.params or {}), "thickness": built_with}}
 
 
@@ -1196,7 +1198,7 @@ def run_design_slice(slice_id, request=None) -> str:
     from apps.production.lithophane_geometry import GeometryError
     from apps.production.profiles import lithophane_profiles, version_ids
     from apps.production.slicer import SliceFailed, slice_stl
-    from apps.sales.services import quote_price
+    from apps.sales.services import quote_price, steps_snapshot
 
     def current(row):
         return row is not None and row.status == DesignSlice.Status.SLICING and (
@@ -1218,10 +1220,12 @@ def run_design_slice(slice_id, request=None) -> str:
             hm = geo.heightmap(storage.read_bytes(product.design_image_key), params, geo.DEFAULT_MM_PER_PX)
             profiles = lithophane_profiles(size)
             sliced = slice_stl(geo.to_stl(hm, params, standing=True), profiles=profiles)
-            price = quote_price(grams=sliced.grams, minutes=sliced.minutes, parts=size)["suggested_price"]
+            steps = quote_price(grams=sliced.grams, minutes=sliced.minutes, parts=size)
+            price = steps["suggested_price"]
             key = storage.put_bytes(f"catalog/designs/{product.pk}/slices/{size.pk}-{request}.gcode.3mf",
                                     sliced.gcode_3mf, THREE_MF)
             result = {"grams": Decimal(str(sliced.grams)), "minutes": sliced.minutes, "suggested_price": price,
+                      "price_steps": steps_snapshot(steps),
                       "sliced_3mf_key": key, "slice_profiles": version_ids(profiles),
                       "params": {"thickness": {"min_mm": str(size.min_thickness_mm),
                                                "max_mm": str(size.max_thickness_mm),
@@ -1247,8 +1251,8 @@ def run_design_slice(slice_id, request=None) -> str:
         try:
             # priced again under the lock: a bill of materials or component cost changed while it sliced is
             # counted (re-pricing skips slices that are not ready yet; #320)
-            result["suggested_price"] = quote_price(grams=result["grams"], minutes=result["minutes"],
-                                                    parts=size)["suggested_price"]
+            steps = quote_price(grams=result["grams"], minutes=result["minutes"], parts=size)
+            result["suggested_price"], result["price_steps"] = steps["suggested_price"], steps_snapshot(steps)
         except DomainError:
             pass  # the price worked out when it sliced stands
         for field, value in result.items():
@@ -1366,6 +1370,7 @@ def create_design_quote(*, design_id, size_id):
                 params={"design": design.pk, "thickness": (row.params or {}).get("thickness")},
                 est_grams=row.grams, est_minutes=row.minutes, est_price=row.price,
                 final_grams=row.grams, final_minutes=row.minutes, final_price=row.price,
+                price_steps=dict(row.price_steps or {}),
                 status=LithophaneQuote.Status.READY, price_accepted_at=now,
                 photo_key=written[0], sliced_3mf_key=written[1], slice_profiles=dict(row.slice_profiles or {}),
                 expires_at=now + datetime.timedelta(days=QUOTE_DAYS))

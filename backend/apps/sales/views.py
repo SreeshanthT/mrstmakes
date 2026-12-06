@@ -154,7 +154,7 @@ class OrderViewSet(
     def get_queryset(self):
         qs = super().get_queryset()
         if self.action == "retrieve":
-            qs = qs.prefetch_related("items__product")
+            qs = qs.prefetch_related("items__product", "items__store_quote__size", "items__honeycomb_quote__frame")
         params = self.request.query_params
         if params.get("status"):
             qs = qs.filter(status=params["status"])
@@ -170,7 +170,7 @@ class OrderViewSet(
         return Response(OrderDetailSerializer(order, context=self.get_serializer_context()).data, status=201)
 
     def _detail(self, order):
-        order = SalesOrder.objects.select_related("channel", "customer").prefetch_related("items__product").get(
+        order = SalesOrder.objects.select_related("channel", "customer").prefetch_related("items__product", "items__store_quote__size", "items__honeycomb_quote__frame").get(
             pk=order.pk
         )
         return Response(OrderDetailSerializer(order, context=self.get_serializer_context()).data)

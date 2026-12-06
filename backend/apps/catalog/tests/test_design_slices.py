@@ -241,6 +241,8 @@ class RaceAndRecoveryTests(DesignSliceFixture):
                          quote_price(grams=40.0, minutes=150, parts=self.small)["suggested_price"])
         self.assertGreater(row.suggested_price, quote_price(grams=40.0, minutes=150)["suggested_price"] + 300)
         self.assertEqual(row.price_override, Decimal("999"))
+        self.assertEqual(row.price_steps["components"], "400.00")  # the steps follow the new price (#334)
+        self.assertEqual(row.price_steps["suggested_price"], str(row.suggested_price))
         self.assertEqual(other.suggested_price, before)  # its size does not use the stand
         # a change to the list re-prices too
         bom.remove_line(actor=None, owner=self.small, line_id=bom.lines(self.small).get().pk)

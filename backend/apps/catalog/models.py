@@ -296,6 +296,8 @@ class DesignSlice(TimeStamped):
     slice_started_at = models.DateTimeField(null=True, blank=True)
     # the slicer profile versions it was sliced with: {"machine": id, "process": id, "filament": id}
     slice_profiles = models.JSONField(default=dict, blank=True)
+    # the price steps as they were when the price was set (#334): the order page shows the Owner what it was sold at
+    price_steps = models.JSONField(default=dict, blank=True)
     # each request to slice counts up; a worker saves only the result of the latest one (an older run is dropped)
     slice_request = models.PositiveIntegerField(default=0)
 

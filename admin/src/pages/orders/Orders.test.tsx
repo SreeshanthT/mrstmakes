@@ -2,7 +2,7 @@ import { screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { Channel, Customer, LithophaneUnit, Order, OrderDetail, Product } from '../../api/types'
 import { apiError, mockApi, page, type Call } from '../../test/api'
-import { PRODUCTION, renderApp, SUPPORT } from '../../test/render'
+import { OWNER, PRODUCTION, renderApp, SUPPORT } from '../../test/render'
 
 const WHATSAPP: Channel = { id: 1, code: 'whatsapp', kind: 'whatsapp', commission_pct: '0.00', active: true }
 const AMAZON: Channel = { id: 2, code: 'amazon', kind: 'marketplace', commission_pct: '15.00', active: true }
@@ -237,6 +237,39 @@ describe('orders', () => {
     expect(await screen.findByText('order_RZP1')).toBeInTheDocument()
     expect(screen.getByText('pay_1')).toBeInTheDocument()
     expect(screen.getByText('Paid', { selector: 'dt' })).toBeInTheDocument()
+  })
+
+  it('shows each made-to-order line print, and the Owner its breakdown with an own price', async () => {
+    const print = { kind: 'honeycomb' as const, size: 'Large', style: 'duo' as const, grams: '180.00', minutes: 605, panels: 2,
+      profiles: [{ kind: 'process', profile: 3, name: 'Honeycomb 0.20 mm', number: 2 }],
+      price_steps: { filament: '162.00', frame_print: '58.60', suggested_price: '2799.00' }, sold_at: '2999.00' }
+    const order = { ...DETAIL, items: [{ ...DETAIL.items[0], sku: 'HONEYCOMB', print },
+      { ...DETAIL.items[0], id: 71, sku: 'DSK-001', print: null }] }
+    mockApi({ 'GET /me/': { body: OWNER }, 'GET /orders/7/': { body: order }, 'GET /lithophane/': { body: page([]) } })
+    renderApp('/orders/7', { token: 't' })
+    const details = await screen.findByRole('region', { name: 'Print details' })
+    const line = within(details).getByRole('article', { name: 'Print of HONEYCOMB' })
+    expect(line).toHaveTextContent('Honeycomb, Black & white · Large · 2 panels')
+    expect(line).toHaveTextContent('180 g')
+    expect(line).toHaveTextContent('10 h 5 min')
+    expect(line).toHaveTextContent('Honeycomb 0.20 mm v2')
+    const breakdown = within(line).getByRole('table', { name: 'Price breakdown, as priced' })
+    expect(within(breakdown).getByRole('row', { name: /Frame print/ })).toHaveTextContent('₹58.60')
+    expect(within(breakdown).getByRole('row', { name: /^Price/ })).toHaveTextContent('₹2,799.00')
+    expect(within(breakdown).getByRole('row', { name: /Sold at/ })).toHaveTextContent('₹2,999.00')
+    expect(within(details).queryByRole('article', { name: 'Print of DSK-001' })).not.toBeInTheDocument()
+  })
+
+  it('shows the print without money to a role without costs', async () => {
+    const print = { kind: 'lithophane' as const, size: '15 x 20 cm', style: null, grams: '42.50', minutes: 45, panels: 1,
+      profiles: [] }
+    mockApi({ 'GET /me/': { body: SUPPORT }, 'GET /orders/7/': { body: { ...DETAIL, items: [{ ...DETAIL.items[0], print }] } },
+      'GET /lithophane/': { body: page([]) } })
+    renderApp('/orders/7', { token: 't' })
+    const line = await screen.findByRole('article', { name: 'Print of LTH-A5' })
+    expect(line).toHaveTextContent('Lithophane · 15 x 20 cm')
+    expect(line).toHaveTextContent('45 min')
+    expect(within(line).queryByRole('table')).not.toBeInTheDocument()
   })
 
   it('shows no payment rows for an order paid outside the website', async () => {

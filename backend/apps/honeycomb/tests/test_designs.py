@@ -351,6 +351,9 @@ class DesignStoreTests(DesignFixture):
         self.assertFalse(quote.is_test)
         self.assertEqual((quote.frame, quote.settings, quote.frame_spec), (self.large, source.settings,
                                                                             source.frame_spec))
+        # the steps it was priced with go with it, beside the Owner's own price it sells at (#334)
+        self.assertTrue(source.price_steps)
+        self.assertEqual(quote.price_steps, source.price_steps)
         folder = f"store/honeycomb/{quote.token}/"
         for key in (quote.photo_key, quote.prepared_key, quote.stl_zip_key, quote.client_preview_key,
                     *quote.sliced_keys.values()):

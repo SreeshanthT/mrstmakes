@@ -48,6 +48,8 @@ class LithophaneQuote(TimeStamped):
     slice_started_at = models.DateTimeField(null=True, blank=True)  # the slicer worker began (not just queued)
     # the slicer profile versions of the exact slice: {"machine": id, "process": id, "filament": id}
     slice_profiles = models.JSONField(default=dict, blank=True)
+    # the price steps as they were when the price was set (#334): the order page shows the Owner what it was sold at
+    price_steps = models.JSONField(default=dict, blank=True)
     expires_at = models.DateTimeField()
 
     class Meta:

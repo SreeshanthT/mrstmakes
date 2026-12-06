@@ -890,6 +890,7 @@ def _start_pricing(quote, size: FrameSize, raw_settings: dict, *, lattice_mm2: D
     quote.frame, quote.frame_spec, quote.settings = size, size.spec(orient), settings
     quote.est_grams, quote.est_minutes, quote.est_price = estimate["grams"], estimate["minutes"], estimate["price"]
     quote.final_grams = quote.final_minutes = quote.final_price = quote.price_accepted_at = None
+    quote.price_steps = {}
     quote.stl_zip_key, quote.sliced_keys, quote.slice_profiles, quote.failure_reason = "", {}, {}, ""
     quote.client_preview_key = quote.client_preview_key or _quote_key(quote, "preview.png")
     quote.status, quote.price_started_at = HoneycombQuote.Status.PRICING, timezone.now()
@@ -1007,7 +1008,7 @@ def run_slice_parts(quote_id, started: str) -> str:
     from apps.core import storage
     from apps.production.profiles import resolve, version_ids
     from apps.production.slicer import SliceFailed, slice_stl
-    from apps.sales.services import quote_price
+    from apps.sales.services import quote_price, steps_snapshot
 
     from .models import HoneycombQuote
 
@@ -1051,9 +1052,10 @@ def run_slice_parts(quote_id, started: str) -> str:
                     raise ValueError("Enter the stand's grams and minutes for this frame.")
                 grams += size.stand_grams
                 minutes += size.stand_minutes
-            price = quote_price(grams=grams, minutes=minutes, parts=size)["suggested_price"]
+            steps = quote_price(grams=grams, minutes=minutes, parts=size)
+            price = steps["suggested_price"]
             result = {"final_grams": grams.quantize(Decimal("0.01")), "final_minutes": minutes, "final_price": price,
-                      "sliced_keys": sliced, "slice_profiles": used}
+                      "price_steps": steps_snapshot(steps), "sliced_keys": sliced, "slice_profiles": used}
             break
         except Exception as exc:  # noqa: BLE001 - every failure ends on the quote
             _delete_quiet(*written)
@@ -1074,8 +1076,8 @@ def run_slice_parts(quote_id, started: str) -> str:
             # a ready-made design's price, worked out again under the lock: a bill of materials or component cost
             # changed while it sliced is counted (re-pricing skips quotes not priced yet; #320)
             try:
-                result["final_price"] = quote_price(grams=result["final_grams"], minutes=result["final_minutes"],
-                                                    parts=quote.frame)["suggested_price"]
+                steps = quote_price(grams=result["final_grams"], minutes=result["final_minutes"], parts=quote.frame)
+                result["final_price"], result["price_steps"] = steps["suggested_price"], steps_snapshot(steps)
             except DomainError:
                 pass  # the price worked out when it sliced stands
         for field, value in result.items():
@@ -2016,6 +2018,7 @@ def create_design_quote(*, design_id, frame_id):
                 frame_spec=source.frame_spec, settings=source.settings,
                 est_grams=source.final_grams, est_minutes=source.final_minutes, est_price=price,
                 final_grams=source.final_grams, final_minutes=source.final_minutes, final_price=price,
+                price_steps=dict(source.price_steps or {}),
                 price_accepted_at=now, slice_profiles=dict(source.slice_profiles or {}),
                 expires_at=now + datetime.timedelta(hours=_keep_hours()))
     except Exception:

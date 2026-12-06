@@ -508,6 +508,12 @@ def quote_price(*, grams, minutes, parts=None, part_costs=None) -> dict:
                                components=part_costs.get("components", Decimal(0)), started_at=now)
 
 
+def steps_snapshot(steps: dict) -> dict:
+    """A price's steps as saved with what was priced (#334): money as strings, so the order page can show the
+    Owner the breakdown it was sold at, whatever the settings say later."""
+    return {k: str(v) for k, v in steps.items()}
+
+
 def _amount(name, value) -> Decimal:
     """A finite, non-negative number (via str, so a float such as 0.1 is not taken at binary precision)."""
     from decimal import InvalidOperation

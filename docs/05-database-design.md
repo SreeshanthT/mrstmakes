@@ -90,6 +90,7 @@ Check constraints: `is_design` only on a `lithophane` product with `unit` tracki
 | status | text | `slicing`, `ready`, `failed` (`failure_reason` for staff) |
 | slice_started_at | timestamptz | When the slicer worker began |
 | slice_profiles | jsonb | The `slicer_profile_version` ids it was sliced with: `{"machine", "process", "filament"}` (#237) |
+| price_steps | jsonb | (#334) The price steps (`quote_price`: filament, electricity, printer wear, frame print, components, … rounding, suggested_price) as strings, saved when the slice was priced (and re-priced by a bill-of-materials change) or worked out again; `{}` before #334. The order page shows them to the Owner |
 | slice_request | integer | Counts each request to slice; a worker saves only the latest request's result, an older run drops its file |
 
 The price a design sells at is `price_override`, else `suggested_price`. New artwork slices the design again at every active size (slices of inactive sizes are failed). A slice still `slicing` 30 minutes after it began, or not begun after 6 hours, is `failed` when the slices are read, and the Owner is alerted.
@@ -167,6 +168,7 @@ After payment, `sales.confirm_order` sends an item in the `honeycomb` category t
 | est_grams, est_minutes, est_price; final_grams, final_minutes, final_price | numeric, int | The instant estimate and the exact figures from the slice; `priced` needs `final_price` |
 | price_accepted_at | timestamptz | |
 | slice_profiles | jsonb | The slicer profile versions of the exact slice |
+| price_steps | jsonb | (#334) The price steps (`quote_price`: filament, electricity, printer wear, frame print, components, … rounding, suggested_price) as strings, saved by the exact price; a ready-made design's customer quote copies its pricing quote's or worked out again; `{}` before #334. The order page shows them to the Owner |
 | failure_reason | text | For staff and logs only; the customer sees a generic message |
 | prepare_started_at, price_started_at, expires_at | timestamptz | `price_started_at` marks the current price request (a step that finishes after a newer one, or after expiry, drops its files); `expires_at` = created + `HONEYCOMB_QUOTE_KEEP_HOURS` (env, default 48) |
 | is_test | bool | A staff test slice of a frame (reference portrait), or a design's pricing quote; never served on customer endpoints |
@@ -621,6 +623,7 @@ Customer photos are personal data (DPDP Act 2023): they are kept only as long as
 | price_accepted_at | timestamptz | The customer accepted the final price (needed when it is more than 10 % above the estimate) |
 | slice_started_at | timestamptz | When the slicer worker began, so time in the queue is not taken for a stuck slice |
 | slice_profiles | jsonb | The `slicer_profile_version` ids of the exact slice: `{"machine", "process", "filament"}`; a design quote copies its design slice's |
+| price_steps | jsonb | (#334) The price steps (`quote_price`: filament, electricity, printer wear, frame print, components, … rounding, suggested_price) as strings, saved by the final slice; a design quote copies its design slice's or worked out again; `{}` before #334. The order page shows them to the Owner |
 | expires_at | timestamptz | 7 days after the quote; index with `status` for the purge job |
 
 A quote with `is_test` is a **staff test slice** of a size (`POST /lithophane-sizes/{id}/test-slice/`): it uses the bundled sample photo, no customer, and `consent_at` is simply its creation time. Customer endpoints answer 404 for its token; it expires and is purged like any quote.

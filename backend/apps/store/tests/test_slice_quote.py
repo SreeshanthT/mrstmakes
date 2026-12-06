@@ -62,6 +62,9 @@ class SliceQuoteTests(QuoteFixture):
         self.assertEqual((self.quote.final_grams, self.quote.final_minutes),
                          (self.quote.est_grams, self.quote.est_minutes))
         self.assertEqual(self.quote.final_price, self.price_of(self.quote.est_grams, self.quote.est_minutes))
+        # the steps it was priced with are kept for the order page (#334)
+        self.assertEqual(self.quote.price_steps["suggested_price"], str(self.quote.final_price))
+        self.assertIn("filament", self.quote.price_steps)
         self.assertIsNotNone(self.quote.price_accepted_at)
         size = self.quote.size  # the thickness the model was built with, kept with the quote (#180)
         self.assertEqual(self.quote.params["thickness"], {"min_mm": str(size.min_thickness_mm),
