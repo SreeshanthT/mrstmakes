@@ -12,7 +12,6 @@ class LithophaneSizeOptionSerializer(serializers.Serializer):
     max_thickness_mm = serializers.DecimalField(max_digits=4, decimal_places=2)
     border_mm = serializers.DecimalField(max_digits=4, decimal_places=1)
     addon_name = serializers.CharField()
-    addon_price = serializers.DecimalField(max_digits=10, decimal_places=2)
     from_price = serializers.DecimalField(max_digits=12, decimal_places=2, allow_null=True)
 
 

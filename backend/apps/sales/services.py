@@ -429,17 +429,19 @@ def suggest_price(product, channel) -> dict:
     return {"batch_no": batch.batch_no, **_price_tail(steps, channel)}
 
 
-def price_from_estimate(*, grams, minutes, printer, cost_per_kg, channel, extras=Decimal(0),
-                        started_at=None) -> dict:
+def price_from_estimate(*, grams, minutes, printer, cost_per_kg, channel, frame_print=Decimal(0),
+                        components=Decimal(0), started_at=None) -> dict:
     """The price of a made-to-order print from the slicer's (or the estimate's) grams and minutes,
-    costed like a run (filament, electricity by the tariff, printer wear) and then priced like
-    `suggest_price`, with the own store's GST included (docs/05 "Price from an estimate").
+    costed like a run (filament, electricity by the tariff, printer wear), plus what goes with every piece (its
+    bill of materials: `frame_print` for the printed parts, `components` for the bought ones; #320), and then
+    priced like `suggest_price`, with the own store's GST included (docs/05 "Price from an estimate").
     Every step as Decimals; the named steps add up to `suggested_price`."""
-    extras = _amount("extras", extras)
+    frame_print, components = _amount("frame_print", frame_print), _amount("components", components)
     steps = {
         **_print_steps(grams=grams, minutes=minutes, printer=printer, cost_per_kg=cost_per_kg, started_at=started_at),
+        "frame_print": money(frame_print),
+        "components": money(components),
         **_unit_extras(),
-        "extras": money(extras),
     }
     return _price_tail(steps, channel, store_gst_rate=_setting("store_gst_pct") / 100)
 
@@ -484,16 +486,24 @@ def print_cost(*, grams, minutes, cost_per_kg=None, started_at=None) -> dict:
     return {**steps, "total": sum(steps.values(), Decimal("0.00"))}
 
 
-def quote_price(*, grams, minutes, extras=Decimal(0)) -> dict:
-    """The price of a store quote (a made-to-order lithophane) priced now, on the active Website channel and
-    the printer set in `store_pricing_printer`, with filament at `lithophane_cost_per_kg`. 409
-    store_not_configured when either is missing."""
+def quote_price(*, grams, minutes, parts=None) -> dict:
+    """The price of a store quote (a made-to-order lithophane or honeycomb piece) priced now, on the active Website
+    channel and the printer set in `store_pricing_printer`, with filament at `lithophane_cost_per_kg`. `parts` is
+    the lithophane size or honeycomb frame whose bill of materials goes into every piece (#320): its printed
+    parts as `frame_print`, its bought parts as `components`. 409 store_not_configured when the printer or the
+    channel is missing."""
+    from apps.catalog import bom
+
     printer = store_pricing_printer()
     channel = Channel.objects.filter(code="website", active=True).first()
     if channel is None:
         raise DomainError("store_not_configured", "The Website channel is missing or inactive", {"channel": "website"})
+    now = timezone.now()
+    frame_print = bom.printed_cost(parts, started_at=now) if parts is not None else Decimal(0)
+    components = bom.components_cost(parts) if parts is not None else Decimal(0)
     return price_from_estimate(grams=grams, minutes=minutes, printer=printer,
-                               cost_per_kg=_setting("lithophane_cost_per_kg"), channel=channel, extras=extras)
+                               cost_per_kg=_setting("lithophane_cost_per_kg"), channel=channel,
+                               frame_print=frame_print, components=components, started_at=now)
 
 
 def _amount(name, value) -> Decimal:

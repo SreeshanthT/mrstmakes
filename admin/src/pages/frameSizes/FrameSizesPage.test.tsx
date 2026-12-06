@@ -6,7 +6,7 @@ import { OWNER, PRODUCTION, renderApp, SUPPORT } from '../../test/render'
 
 const MEDIUM: FrameSize = {
   id: 2, name: 'Medium', shape: 'rect', art_width_mm: '180.0', art_height_mm: '228.0', frame_width_mm: '12.0',
-  allow_portrait: true, allow_landscape: true, addon_name: '', addon_price: '0.00', product: 5,
+  allow_portrait: true, allow_landscape: true, addon_name: '', product: 5,
   product_sku: 'HONEYCOMB', process_profile: null, filament_profile: null, white_filament_profile: null, active: true, sort_order: 2,
   orientations: [
     { orient: 'portrait', outer_mm: [204, 252], panels: 1, split: 'h', origin: [-12, -12],

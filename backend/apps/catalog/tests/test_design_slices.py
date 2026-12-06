@@ -220,13 +220,32 @@ class RaceAndRecoveryTests(DesignSliceFixture):
                 self.client.post(URL.format(self.design.pk) + "slice-design/")
         self.assertEqual(set(DesignSlice.objects.values_list("status", flat=True)), {"ready"})
 
-    def test_the_price_is_the_quote_price_with_the_add_on(self):
+    def test_the_price_is_the_quote_price_with_the_bill_of_materials(self):
+        from apps.catalog import bom
         from apps.sales.services import quote_price
-        catalog.update_size(actor=None, size_id=self.small.pk, addon_name="Wooden stand", addon_price=Decimal("150"))
+        stand = catalog.create_component(actor=None, name="Wooden stand", unit_cost=Decimal("150"))
+        bom.add_line(actor=None, owner=self.small, component_id=stand.pk, qty=1)
         self.slice_all()
         row = DesignSlice.objects.get(size=self.small)
         self.assertEqual(row.suggested_price,
-                         quote_price(grams=40.0, minutes=150, extras=Decimal("150"))["suggested_price"])
+                         quote_price(grams=40.0, minutes=150, parts=self.small)["suggested_price"])
+        self.assertEqual(quote_price(grams=40.0, minutes=150, parts=self.small)["components"], Decimal("150.00"))
+        # a new cost re-prices the ready slices at once (#320); the Owner's own price stays
+        DesignSlice.objects.filter(pk=row.pk).update(price_override=Decimal("999"))
+        other = DesignSlice.objects.get(size=self.large)
+        before = other.suggested_price
+        catalog.update_component(actor=None, component_id=stand.pk, unit_cost=Decimal("400"))
+        row.refresh_from_db()
+        other.refresh_from_db()
+        self.assertEqual(row.suggested_price,
+                         quote_price(grams=40.0, minutes=150, parts=self.small)["suggested_price"])
+        self.assertGreater(row.suggested_price, quote_price(grams=40.0, minutes=150)["suggested_price"] + 300)
+        self.assertEqual(row.price_override, Decimal("999"))
+        self.assertEqual(other.suggested_price, before)  # its size does not use the stand
+        # a change to the list re-prices too
+        bom.remove_line(actor=None, owner=self.small, line_id=bom.lines(self.small).get().pk)
+        row.refresh_from_db()
+        self.assertEqual(row.suggested_price, quote_price(grams=40.0, minutes=150)["suggested_price"])
 
     def test_no_active_size(self):
         for size in (self.small, self.large):

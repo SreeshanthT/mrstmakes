@@ -127,6 +127,40 @@ class DesignPipelineTests(DesignFixture):
         self.assertFalse(storage.exists(old_zip))
         self.assertEqual(row.quote.status, "priced")
 
+    def test_a_bill_of_materials_change_prices_the_design_again(self):
+        from apps.catalog import services as catalog
+        from apps.catalog.tests.test_bom import add_kit
+        from apps.sales.services import quote_price
+
+        design = self.upload_art(self.make())
+        res = self.client.patch(f"{DESIGNS}{design.pk}/prices/", {"frame": self.large.pk, "price_override": "1999"},
+                                format="json")
+        self.assertEqual(res.status_code, 200, res.data)
+        small = HoneycombDesignPrice.objects.get(design=design, frame=self.small).quote
+        large = HoneycombDesignPrice.objects.get(design=design, frame=self.large).quote
+        large_before = large.final_price
+        # a customer's quote priced before keeps its price
+        customer = HoneycombQuote.objects.create(status="priced", frame=self.small, final_grams=small.final_grams,
+                                                 final_minutes=small.final_minutes, final_price=small.final_price,
+                                                 expires_at=timezone.now() + datetime.timedelta(days=1))
+        hook = add_kit(self.small, "250", name="Wall hook")
+        small.refresh_from_db()
+        large.refresh_from_db()
+        want = quote_price(grams=small.final_grams, minutes=small.final_minutes, parts=self.small)["suggested_price"]
+        self.assertEqual(small.final_price, want)
+        self.assertGreater(want, customer.final_price)
+        self.assertEqual(large.final_price, large_before)  # its frame does not use the hook
+        customer.refresh_from_db()
+        self.assertLess(customer.final_price, want)
+        prices = {p["frame"]["name"]: p for p in self.client.get(f"{DESIGNS}{design.pk}/prices/").data}
+        self.assertEqual(prices["Small"]["suggested_price"], str(want))
+        self.assertEqual(prices["Large"]["price"], "1999.00")  # the Owner's own price stays
+        catalog.update_component(actor=None, component_id=hook.pk, unit_cost=Decimal("0"))
+        small.refresh_from_db()
+        self.assertEqual(small.final_price, quote_price(grams=small.final_grams, minutes=small.final_minutes,
+                                                        parts=self.small)["suggested_price"])
+        self.assertLess(small.final_price, want)
+
     def test_a_frame_that_cannot_be_priced_says_why_and_the_rest_go_on(self):
         from apps.core.models import Setting
 

@@ -44,11 +44,11 @@ const orient = (spec: Spec, o: 'portrait' | 'landscape') => ({
   art_poly: spec.art_poly, outer_poly: spec.outer_poly, art: spec.art, outer: spec.outer,
 })
 const SMALL: Frame = {
-  id: 1, name: 'Small', shape: 'rect', addon_name: '', addon_price: '0.00', from_price: '1499.00',
+  id: 1, name: 'Small', shape: 'rect', addon_name: '', from_price: '1499.00',
   orientations: [orient(specOf('rect portrait detail 1'), 'portrait'), orient(specOf('rect landscape zoom and pan'), 'landscape')],
 }
 const CIRCLE: Frame = {
-  id: 5, name: 'Medium', shape: 'circle', addon_name: '', addon_price: '0.00', from_price: '2199.00',
+  id: 5, name: 'Medium', shape: 'circle', addon_name: '', from_price: '2199.00',
   orientations: [orient(specOf('circle'), 'portrait')],
 }
 const OPTIONS: HoneycombOptions = { frames: [SMALL, CIRCLE], engine: ENGINE, eta_days: 7, currency: 'INR' }

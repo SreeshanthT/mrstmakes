@@ -122,7 +122,7 @@ A product without parts is printed as a whole and counts as one part, qty 1, wit
 | art_width_mm, art_height_mm | numeric(5,1) | The picture area inside the frame, entered as a portrait (landscape swaps them); 60–480 |
 | frame_width_mm | numeric(4,1) | Default 12; 9–30 (9 mm or more leaves room for the keyholes) |
 | allow_portrait, allow_landscape | bool | At least one; an equal-sided size is one piece (portrait only) |
-| addon_name, addon_price | text, numeric(10,2) | Optional extra added to every quote (e.g. a hanging kit). There is no fixed price: each piece is priced from its photo. Since P2.14 (#318) the add-on's price is a `bom_line`; `addon_price` is read-only until prices use the bill of materials (#320), and `addon_name` stays as the label customers see |
+| addon_name | text | Optional: what the store says comes with it (e.g. a hanging kit). There is no fixed price: each piece is priced from its photo, plus the frame's bill of materials (`bom_line`). `addon_price` was dropped in P2.14 (#320; honeycomb/0011), after `catalog/0018` turned it into a `bom_line` |
 | product_id | FK | A unit-tracked `honeycomb` product (checked when chosen) |
 | process_profile_id, filament_profile_id | FK, nullable | `slicer_profile` for this size instead of the honeycomb default; an active profile of that kind |
 | white_filament_profile_id | FK, nullable | (#309) The filament of the white part of line art; empty = the `honeycomb_white_filament_profile` default (seeded: "Matte white PLA") |
@@ -226,7 +226,7 @@ After payment, `sales.confirm_order` sends an item in the `honeycomb` category t
 | sort_order | int | The list order; a new line goes last |
 | created_at, updated_at | timestamptz | |
 
-Component line cost = `component.unit_cost × qty`, rounded to paise; `components_cost` adds them. **Printed part cost** = the print steps of "Price from an estimate" without the price tail (`sales.print_cost`): filament (grams × the line's cost per kg) + electricity by the tariff in force + printer wear for its minutes, on the store pricing printer (`store_pricing_printer`). Worked example: 50 g, 120 min, 900 / kg, a 100 W printer at 6.00 / h of wear, 8 / kWh: 45.00 + 1.60 + 12.00 = **58.60**. `printed_cost` adds the parts; a file part still waiting for its file counts 0. **Migration of the add-on** (`catalog/0018`): each size and frame with `addon_price > 0` got a component named after its `addon_name` (or "Add-on") at that price and a line × 1; an equal name at an equal price shares one component, the same name at another price gets the size's name added.
+Component line cost = `component.unit_cost × qty`, rounded to paise; `components_cost` adds them. **Printed part cost** = the print steps of "Price from an estimate" without the price tail (`sales.print_cost`): filament (grams × the line's cost per kg) + electricity by the tariff in force + printer wear for its minutes, on the store pricing printer (`store_pricing_printer`). Worked example: 50 g, 120 min, 900 / kg, a 100 W printer at 6.00 / h of wear, 8 / kWh: 45.00 + 1.60 + 12.00 = **58.60**. `printed_cost` adds the parts; a file part still waiting for its file counts 0. Every store price of the size or frame includes both, as the `frame_print` and `components` steps (#320, "Price from an estimate"). **Re-pricing (#320):** a change to a bill of materials (a line added, changed or removed, a sliced file read) or to a component's `unit_cost` works the suggested prices of the ready-made designs at the sizes and frames concerned out again, from the grams and minutes they were sliced at: a lithophane design's ready `design_slice.suggested_price`, a honeycomb design's priced staff quote's `final_price`. The Owner's own prices (`price_override`) and customers' quotes already priced are left as they are; when the store cannot price (no pricing printer or tariff) the old prices stay. **Migration of the add-on** (`catalog/0018`): each size and frame with `addon_price > 0` got a component named after its `addon_name` (or "Add-on") at that price and a line × 1; an equal name at an equal price shares one component, the same name at another price gets the size's name added.
 
 **lithophane_size** (P2.2): the flat lithophane sizes the store offers. They are data, so a new size needs no code; made inactive, never deleted.
 
@@ -237,7 +237,7 @@ Component line cost = `component.unit_cost × qty`, rounded to paise; `component
 | orientation | text | `portrait`, `landscape` or `square`, set from the sizes on save |
 | min_thickness_mm, max_thickness_mm | numeric(4,2) | Default 0.80 and 3.00; 0 < min < max (docs "Lithophane geometry") |
 | border_mm | numeric(4,1) | Default 3.0; twice the border must be less than both sides |
-| addon_name, addon_price | text, numeric(10,2) | Optional extra included with the size, such as a wooden stand; the price is added to the quote as extras. Not negative. Since P2.14 (#318) the add-on's price is a `bom_line`; `addon_price` is read-only until prices use the bill of materials (#320), and `addon_name` stays as the label customers see |
+| addon_name | text | Optional: what the store says comes with the size, such as a wooden stand. Its cost is a line of the size's bill of materials (`bom_line`). `addon_price` was dropped in P2.14 (#320; catalog/0020), after `catalog/0018` turned it into a `bom_line` |
 | product_id | FK | A unit-tracked lithophane product (checked when chosen, in the service and in Django admin), so orders and print plates group by size. A product that sizes use keeps its category and tracking level (400 `product_has_sizes`) |
 | active, sort_order | bool, int | The store lists active sizes by `sort_order` |
 | process_profile_id, filament_profile_id | FK, nullable | (P2.9) `slicer_profile` this size is sliced with instead of the lithophane default; an active profile of that kind |
@@ -776,8 +776,8 @@ Other store settings: `lithophane_cost_per_kg` (filament price for quotes), `sto
 
 Store payment settings: `store_payment_mode` (`offline`, the default: website orders are placed without payment and the money is collected outside the app, on WhatsApp or Instagram; `razorpay`: customers pay online at checkout), `store_contact_whatsapp` and `store_contact_instagram` (shown to customers to arrange payment; may be empty), and `store_offline_unpaid_days` (default 7, 0–90; 0 never cancels: how long an offline order may stay unpaid).
 
-A quote is priced with `sales.services.quote_price(grams, minutes, extras)`:
-- **Inputs:** `price_from_estimate` (next section) on the active `store` channel, with the printer in `store_pricing_printer` (its watts and wear) and filament at `lithophane_cost_per_kg`, priced as if printing started now.
+A quote is priced with `sales.services.quote_price(grams, minutes, parts)`:
+- **Inputs:** `price_from_estimate` (next section) on the active `store` channel, with the printer in `store_pricing_printer` (its watts and wear) and filament at `lithophane_cost_per_kg`, priced as if printing started now. `parts` is the lithophane size or honeycomb frame: its bill of materials gives `frame_print` (`printed_cost`) and `components` (`components_cost`), see "bom_line".
 - **Not configured:** a missing or inactive printer, or a missing or inactive `website` channel, gives `409 store_not_configured`. Quotes are priced on that channel's commission, whatever other store channels exist.
 - **Final quote:** the same function prices it from the real slice's grams and minutes.
 
@@ -790,13 +790,15 @@ A made-to-order store item (a lithophane quote) has no batch yet, so its cost co
 | Filament | `grams / 1000 x cost_per_kg` |
 | Electricity | the tariff in force at the start (now, by default) over `minutes`, at the printer's `avg_watts`, split by slot like a run |
 | Printer wear | `minutes / 60 x` the printer's wear rate |
-| Full unit cost | filament + electricity + printer wear + `wear_per_unit` + packing + own time + extras (for example a stand) |
+| Frame print | the printed parts of the size's or frame's bill of materials (`bom_line`, e.g. the photo frame), each costed like a print (#319, #320) |
+| Components | the bought parts of its bill of materials (LED strip, USB port, switch; #318, #320) |
+| Full unit cost | filament + electricity + printer wear + frame print + components + `wear_per_unit` + packing + own time |
 | Cost to cover, profit | as above |
 | Price | (cost to cover + profit) / (1 / (1 + s) - c x (1 + g)), rounded **up** to the price ending, with s = `store_gst_pct` / 100 (default 0, until a GSTIN is registered). The store price **includes** GST, and the payment fee (c, the store channel's commission) is charged on the whole amount paid |
 | Store GST | price - price / (1 + s) |
 | Rounding | price - (full unit cost + shipping + profit + commission + GST on commission + store GST) |
 
-With s = 0 this is the suggested-price formula. If `1 / (1 + s)` is not more than `c x (1 + g)` the answer is `409 fees_too_high`; no tariff in force gives `409 no_tariff`. A quote carries no batch waste: a reject allowance can be added through extras.
+With s = 0 this is the suggested-price formula. If `1 / (1 + s)` is not more than `c x (1 + g)` the answer is `409 fees_too_high`; no tariff in force gives `409 no_tariff`. A quote carries no batch waste.
 
 Worked example (it is a test, `test_price_from_estimate`):
 - Inputs: 50 g of PLA at 900 per kg and 120 minutes on a 100 W printer at 8 per kWh. The printer wears 6.00 per hour, and the store channel takes 2 %.

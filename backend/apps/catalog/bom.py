@@ -118,6 +118,7 @@ def add_line(*, actor, owner, component_id, qty, sort_order=None) -> BomLine:
             raise
         raise _duplicate(component) from None
     audit.log(actor, "create", TABLE, line.pk, None, _snapshot(line))
+    reprice_designs([owner])
     return line
 
 
@@ -152,6 +153,7 @@ def update_line(*, actor, owner, line_id, sort_order=None, **fields) -> BomLine:
         line.sort_order = sort_order
     _save_printed(line) if line.kind == BomLine.Kind.PRINTED else line.save()
     _audit_change(actor, line, before)
+    reprice_designs([owner])
     return line
 
 
@@ -165,6 +167,7 @@ def remove_line(*, actor, owner, line_id) -> None:
     storage.delete_after_commit(line.sliced_3mf_key, line.pending_3mf_key)
     line.delete()
     audit.log(actor, "delete", TABLE, pk, before, None)
+    reprice_designs([owner])
 
 
 # ---- printed parts (#319) ------------------------------------------------------------------------------------
@@ -294,6 +297,7 @@ def add_printed(*, actor, owner, name, source, grams=None, minutes=None, filamen
         raise _invalid({"source": ["Type grams and minutes, or use a sliced file, not both."]})
     _save_printed(line)
     audit.log(actor, "create", TABLE, line.pk, None, _snapshot(line))
+    reprice_designs([owner])
     return line
 
 
@@ -358,4 +362,47 @@ def confirm_part_file(*, actor, owner, line_id) -> BomLine:
     line.source, line.grams, line.minutes = BomLine.Source.FILE, _grams(grams), minutes
     line.save()
     _audit_change(actor, line, before)
+    reprice_designs([owner])
     return line
+
+
+# ---- re-pricing ready-made designs after a change (#320) -----------------------------------------------------
+
+def owners_using(component) -> list:
+    """Every lithophane size and honeycomb frame whose bill of materials holds this component."""
+    rows = BomLine.objects.filter(component=component).select_related("lithophane_size", "frame_size")
+    return [line.lithophane_size or line.frame_size for line in rows]  # a component is on a list at most once
+
+
+def reprice_designs(owners) -> int:
+    """Work the suggested prices of ready-made designs out again after these sizes' or frames' bills of materials
+    (or a component on them) changed, from the grams and minutes they were sliced at: a lithophane design's ready
+    slices, a honeycomb design's priced staff quotes. The Owner's own prices and customers' quotes are left as they
+    are. When the store cannot price (no pricing printer or tariff), the old prices stay. Returns how many changed."""
+    from apps.honeycomb.models import HoneycombQuote
+    from apps.sales.services import quote_price
+
+    from .models import DesignSlice
+
+    changed = 0
+    for owner in owners:
+        if isinstance(owner, LithophaneSize):
+            rows = DesignSlice.objects.select_for_update().filter(
+                size=owner, status=DesignSlice.Status.READY, grams__isnull=False, minutes__isnull=False)
+            grams, minutes, field = "grams", "minutes", "suggested_price"
+        else:
+            rows = HoneycombQuote.objects.select_for_update().filter(
+                frame=owner, design__isnull=False, is_test=True, status=HoneycombQuote.Status.PRICED,
+                final_grams__isnull=False, final_minutes__isnull=False)
+            grams, minutes, field = "final_grams", "final_minutes", "final_price"
+        for row in rows:
+            try:
+                price = quote_price(grams=getattr(row, grams), minutes=getattr(row, minutes),
+                                    parts=owner)["suggested_price"]
+            except DomainError:
+                return changed  # the store cannot price now: every old price stays
+            if price != getattr(row, field):
+                setattr(row, field, price)
+                row.save(update_fields=[field, "updated_at"])
+                changed += 1
+    return changed

@@ -50,7 +50,7 @@ class SliceQuoteTests(QuoteFixture):
         return SliceResult(minutes=minutes, grams=grams, layers=1250, gcode_3mf=FAKE_3MF)
 
     def price_of(self, grams, minutes):
-        return sales.quote_price(grams=grams, minutes=minutes, extras=self.size.addon_price)["suggested_price"]
+        return sales.quote_price(grams=grams, minutes=minutes, parts=self.size)["suggested_price"]
 
     def test_success_stores_the_files_and_the_exact_price(self):
         # the estimate's own figures: the final price matches, so it is accepted without asking

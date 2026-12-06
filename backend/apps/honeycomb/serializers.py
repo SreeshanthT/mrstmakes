@@ -39,11 +39,10 @@ class FrameSizeSerializer(serializers.ModelSerializer):
     class Meta:
         model = FrameSize
         fields = ["id", "name", "shape", "art_width_mm", "art_height_mm", "frame_width_mm", "allow_portrait",
-                  "allow_landscape", "addon_name", "addon_price", "product", "product_sku", "process_profile",
+                  "allow_landscape", "addon_name", "product", "product_sku", "process_profile",
                   "filament_profile", "white_filament_profile", "active", "sort_order", "orientations", "problem", "last_test", "components_cost",
                   "created_at", "updated_at"]
-        # addon_price became a bill-of-materials line (#318); kept to read until prices use the list (#320)
-        read_only_fields = ["addon_price", "created_at", "updated_at"]
+        read_only_fields = ["created_at", "updated_at"]
         validators = []  # the name check (any case, per shape) and the rules are in services
 
     def _problem(self, size):

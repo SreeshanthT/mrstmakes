@@ -5,6 +5,7 @@ from unittest import mock
 from django.core.cache import cache
 from rest_framework.test import APITestCase
 
+from apps.catalog.tests.test_bom import add_kit
 from apps.core.models import Setting
 from apps.core.tests.factories import make_printer
 from apps.honeycomb import engine, services
@@ -37,16 +38,17 @@ class EstimateFixture(APITestCase):
 
 
 class EstimateTests(EstimateFixture):
-    def test_the_price_is_quote_price_of_the_fitted_formula_with_the_add_on(self):
-        FrameSize.objects.filter(pk=self.medium.pk).update(addon_price=Decimal("150"))
-        self.medium.refresh_from_db()
+    def test_the_price_is_quote_price_of_the_fitted_formula_with_the_bill_of_materials(self):
+        add_kit(self.medium, "150", name="Wall hook")
         res = self.post()
         self.assertEqual(res.status_code, 200, res.data)
         lattice_cm3 = Decimal("16000") * Decimal("2.5") / 1000
         frame_cm3 = Decimal(str(self.frame_mm2)) * Decimal("3.5") / 1000
         grams = (Decimal("1.270459") * lattice_cm3 + Decimal("0.971115") * frame_cm3).quantize(Decimal("0.01"))
         minutes = round(Decimal("6.047845") + Decimal("1.035711") * grams + Decimal("0.013887") * 20000)
-        want = sales.quote_price(grams=grams, minutes=minutes, extras=Decimal("150"))["suggested_price"]
+        want = sales.quote_price(grams=grams, minutes=minutes, parts=self.medium)
+        self.assertEqual(want["components"], Decimal("150.00"))
+        want = want["suggested_price"]
         self.assertEqual(res.data, {"price": str(want), "eta_days": 7, "currency": "INR"})
 
     def test_the_settings_drive_the_price(self):
@@ -138,7 +140,8 @@ class FromPriceTests(EstimateFixture):
             fingerprint["value"] = "fixed-2"  # a setting changed: so does the real fingerprint
             second = self.options()["Medium", "rect"]["from_price"]
             self.assertGreater(Decimal(second), Decimal(first))
-            hc.update_size(actor=None, size_id=self.medium.pk, addon_price=Decimal("500"))
+            add_kit(self.medium, "500", name="Wall hook")
+            fingerprint["value"] = "fixed-3"  # a bill of materials changed: so does the real fingerprint (#320)
             self.assertGreater(Decimal(self.options()["Medium", "rect"]["from_price"]), Decimal(second))
 
     def test_no_pricing_printer_means_no_from_price_but_the_list_still_shows(self):

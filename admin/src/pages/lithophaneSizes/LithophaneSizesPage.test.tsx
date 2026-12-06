@@ -7,11 +7,11 @@ import { OWNER, PRODUCTION, renderApp, SUPPORT } from '../../test/render'
 const A5: LithophaneSize = {
   id: 1, name: '15 x 20 cm', width_mm: '150.0', height_mm: '200.0', orientation: 'portrait',
   min_thickness_mm: '0.80', max_thickness_mm: '3.00', border_mm: '3.0', addon_name: 'Wooden stand',
-  addon_price: '150.00', product: 7, product_sku: 'LITHO-A5', active: true, sort_order: 2, components_cost: '150.00',
+  product: 7, product_sku: 'LITHO-A5', active: true, sort_order: 2, components_cost: '150.00',
 }
 const SMALL: LithophaneSize = {
   ...A5, id: 2, name: '10 x 10 cm', width_mm: '100.0', height_mm: '100.0', orientation: 'square', addon_name: '',
-  addon_price: '0.00', active: false, sort_order: 1,
+  active: false, sort_order: 1,
 }
 const LITHO: Product = {
   id: 7, sku: 'LITHO-A5', name: 'Lithophane', category: 'lithophane', tracking_level: 'unit', base_price: '0.00',

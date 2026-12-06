@@ -178,10 +178,9 @@ class LithophaneSizeSerializer(serializers.ModelSerializer):
     class Meta:
         model = LithophaneSize
         fields = ["id", "name", "width_mm", "height_mm", "orientation", "min_thickness_mm", "max_thickness_mm",
-                  "border_mm", "addon_name", "addon_price", "product", "product_sku", "active", "sort_order",
+                  "border_mm", "addon_name", "product", "product_sku", "active", "sort_order",
                   "process_profile", "filament_profile", "last_test", "components_cost", "created_at", "updated_at"]
-        # addon_price became a bill-of-materials line (#318); kept to read until prices use the list (#320)
-        read_only_fields = ["orientation", "addon_price", "created_at", "updated_at"]
+        read_only_fields = ["orientation", "created_at", "updated_at"]
         validators = []  # the name check (any case) and the rules are in services.create_size / update_size
 
 

@@ -9,7 +9,6 @@ export interface SizeOption {
   max_thickness_mm: string
   border_mm: string
   addon_name: string
-  addon_price: string
   /** the lowest price for this size; null while the shop cannot quote */
   from_price: string | null
 }

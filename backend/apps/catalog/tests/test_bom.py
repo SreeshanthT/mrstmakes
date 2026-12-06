@@ -22,6 +22,15 @@ def litho_size(name="15 x 20 cm"):
                                 product=product)
 
 
+def add_kit(owner, cost, name="Light kit"):
+    """A bought part on a size's or frame's bill of materials (#320)."""
+    from apps.catalog import bom, services as catalog
+
+    part = catalog.create_component(actor=None, name=name, unit_cost=Decimal(cost))
+    bom.add_line(actor=None, owner=owner, component_id=part.pk, qty=1)
+    return part
+
+
 class BomServiceTests(TestCase):
     def setUp(self):
         self.owner = make_user()
@@ -119,10 +128,11 @@ class BomApiTests(APITestCase):
                                format="json")
         self.assertEqual((res.status_code, list(res.data["error"]["fields"])), (400, ["sort_order"]))
 
-    def test_addon_price_is_read_only(self):
+    def test_addon_price_is_gone(self):
         self.client.force_authenticate(make_user())
         res = self.client.patch(f"/api/v1/lithophane-sizes/{self.size.pk}/", {"addon_price": "99"}, format="json")
-        self.assertEqual((res.status_code, res.data["addon_price"]), (200, "0.00"))
+        self.assertEqual(res.status_code, 200)
+        self.assertNotIn("addon_price", res.data)
 
     def test_roles(self):
         bom.add_line(actor=None, owner=self.frame, component_id=self.led.pk, qty=1)

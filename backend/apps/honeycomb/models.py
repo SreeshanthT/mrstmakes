@@ -11,7 +11,7 @@ from apps.core.models import TimeStamped
 class FrameSize(TimeStamped):
     """A frame the store offers. Sizes are data (no code for a new one), made inactive, never deleted. The art
     size is entered as a portrait; landscape swaps it (engine.make_spec). There is no fixed price: each piece is
-    priced from its photo (estimate, then slice); `addon_price` is an optional extra such as a hanging kit."""
+    priced from its photo (estimate, then slice); what goes with every piece (a wall hook) is its bill of materials (#318, #320)."""
 
     class Shape(models.TextChoices):
         RECT = "rect", "Rectangle"
@@ -26,7 +26,6 @@ class FrameSize(TimeStamped):
     allow_portrait = models.BooleanField(default=True)
     allow_landscape = models.BooleanField(default=True)
     addon_name = models.CharField(max_length=80, blank=True)
-    addon_price = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     product = models.ForeignKey("catalog.Product", on_delete=models.PROTECT, related_name="frame_sizes")
     process_profile = models.ForeignKey("production.SlicerProfile", null=True, blank=True,
                                         on_delete=models.PROTECT, related_name="+")
@@ -49,7 +48,6 @@ class FrameSize(TimeStamped):
                                    name="frame_size_art_range"),
             models.CheckConstraint(condition=models.Q(frame_width_mm__gte=9, frame_width_mm__lte=30),
                                    name="frame_size_frame_range"),
-            models.CheckConstraint(condition=models.Q(addon_price__gte=0), name="frame_size_addon_not_negative"),
         ]
 
     @property

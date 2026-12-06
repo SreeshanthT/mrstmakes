@@ -417,8 +417,6 @@ export interface LithophaneSize {
   max_thickness_mm: string
   border_mm: string
   addon_name: string
-  /** read-only since #318: the add-on became a bill-of-materials line */
-  addon_price: string
   /** the bill of materials' bought parts; only with core.view_costs */
   components_cost?: string | null
   /** a unit-tracked lithophane product */
@@ -710,8 +708,6 @@ export interface FrameSize {
   allow_portrait: boolean
   allow_landscape: boolean
   addon_name: string
-  /** read-only since #318: the add-on became a bill-of-materials line */
-  addon_price: string
   /** the bill of materials' bought parts; only with core.view_costs */
   components_cost?: string | null
   /** a unit-tracked honeycomb product */

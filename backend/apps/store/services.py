@@ -82,12 +82,13 @@ def lithophane_options() -> dict:
 
 
 def _fingerprint() -> str:
-    from apps.catalog.models import LithophaneSize, Printer
+    from apps.catalog.models import BomLine, Component, LithophaneSize, Printer
     from apps.core.models import ElectricityTariff, Setting
     from apps.sales.models import Channel
 
     parts = []
-    for model in (LithophaneSize, Setting, ElectricityTariff, Printer, Channel):
+    # bills of materials and their components are in every price (#320)
+    for model in (LithophaneSize, Setting, ElectricityTariff, Printer, Channel, BomLine, Component):
         agg = model.objects.aggregate(n=Count("pk"), at=Max("updated_at"))
         parts.append(f"{agg['n']}@{agg['at'].timestamp() if agg['at'] else 0}")
     # a tariff that came into force, or a new time-of-day slot, changes prices without any row changing:
@@ -110,7 +111,7 @@ def _build_options() -> dict:
             "id": size.pk, "name": size.name, "width_mm": size.width_mm, "height_mm": size.height_mm,
             "orientation": size.orientation, "min_thickness_mm": size.min_thickness_mm,
             "max_thickness_mm": size.max_thickness_mm, "border_mm": size.border_mm,
-            "addon_name": size.addon_name, "addon_price": size.addon_price, "from_price": _from_price(size),
+            "addon_name": size.addon_name, "from_price": _from_price(size),
         })
     return {"sizes": sizes, "turnaround_days": _turnaround_days(), "currency": "INR"}
 
@@ -163,7 +164,7 @@ def price_for(size, *, volume_mm3, detail_mm) -> Decimal:
 
     estimate = estimate_lithophane(volume_mm3=volume_mm3, height_mm=size.height_mm, detail_mm=detail_mm)
     return quote_price(grams=estimate["grams"], minutes=estimate["minutes"],
-                       extras=size.addon_price)["suggested_price"]
+                       parts=size)["suggested_price"]
 
 
 def _from_price(size) -> Decimal | None:
@@ -415,7 +416,7 @@ def _slice_and_price(quote) -> dict:
     if storage.size(quote.photo_key) > MAX_PHOTO_BYTES:  # second line of defence after submit
         raise ValueError("The photo is larger than allowed.")
     # can the store price at all? (fails fast, before minutes of slicing)
-    quote_price(grams=quote.est_grams or 1, minutes=quote.est_minutes or 1, extras=quote.size.addon_price)
+    quote_price(grams=quote.est_grams or 1, minutes=quote.est_minutes or 1, parts=quote.size)
     base = geometry_params(quote.size)
     params = geo.LithophaneParams(
         width_mm=base.width_mm, height_mm=base.height_mm, min_mm=base.min_mm, max_mm=base.max_mm,
@@ -425,7 +426,7 @@ def _slice_and_price(quote) -> dict:
     stl = geo.to_stl(hm, params, standing=True)
     profiles = lithophane_profiles(quote.size)
     sliced = slice_stl(stl, profiles=profiles)
-    price = quote_price(grams=sliced.grams, minutes=sliced.minutes, extras=quote.size.addon_price)["suggested_price"]
+    price = quote_price(grams=sliced.grams, minutes=sliced.minutes, parts=quote.size)["suggested_price"]
     # the files are written last, so a failure before this leaves nothing made from the photo behind
     folder = f"store/quotes/{quote.token}/checked"
     stl_key = storage.put_bytes(f"{folder}/{MODEL_FILE}", stl, "model/stl")
@@ -777,7 +778,7 @@ def last_test(size, *, with_costs: bool) -> dict | None:
         if ready:
             try:
                 steps = {k: str(v) for k, v in quote_price(
-                    grams=quote.final_grams, minutes=quote.final_minutes, extras=size.addon_price).items()}
+                    grams=quote.final_grams, minutes=quote.final_minutes, parts=size).items()}
                 # today's settings may give another price than the one stored at slice time: show steps only
                 # while they still add up to it, so the panel never shows two prices that disagree
                 if steps["suggested_price"] == str(quote.final_price):
@@ -1217,7 +1218,7 @@ def run_design_slice(slice_id, request=None) -> str:
             hm = geo.heightmap(storage.read_bytes(product.design_image_key), params, geo.DEFAULT_MM_PER_PX)
             profiles = lithophane_profiles(size)
             sliced = slice_stl(geo.to_stl(hm, params, standing=True), profiles=profiles)
-            price = quote_price(grams=sliced.grams, minutes=sliced.minutes, extras=size.addon_price)["suggested_price"]
+            price = quote_price(grams=sliced.grams, minutes=sliced.minutes, parts=size)["suggested_price"]
             key = storage.put_bytes(f"catalog/designs/{product.pk}/slices/{size.pk}-{request}.gcode.3mf",
                                     sliced.gcode_3mf, THREE_MF)
             result = {"grams": Decimal(str(sliced.grams)), "minutes": sliced.minutes, "suggested_price": price,

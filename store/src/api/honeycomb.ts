@@ -12,7 +12,6 @@ export interface Frame {
   name: string
   shape: 'rect' | 'hexagon' | 'circle'
   addon_name: string
-  addon_price: string
   /** the price of a reference portrait at the default settings, or null while the shop cannot price */
   from_price: string | null
   /** the same in line art (#309); null while line art cannot be made in this frame (no white filament) */

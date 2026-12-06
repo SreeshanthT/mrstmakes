@@ -15,7 +15,7 @@ from . import engine
 from .models import FrameSize
 
 SIZE_FIELDS = ("name", "shape", "art_width_mm", "art_height_mm", "frame_width_mm", "allow_portrait",
-               "allow_landscape", "addon_name", "addon_price", "product", "process_profile", "filament_profile",
+               "allow_landscape", "addon_name", "product", "process_profile", "filament_profile",
                "white_filament_profile",
                "active", "sort_order")
 FKS = ("product", "process_profile", "filament_profile", "white_filament_profile")
@@ -69,8 +69,6 @@ def _check(size: FrameSize, *, check_product: bool, check_profiles: bool = True)
             errors[field] = ["Between 60 and 480 mm."]
     if not Decimal("9") <= size.frame_width_mm <= Decimal("30"):
         errors["frame_width_mm"] = ["Between 9 and 30 mm (9 mm or more leaves room for the keyholes)."]
-    if size.addon_price < 0:
-        errors["addon_price"] = ["Cannot be negative."]
     sides_ok = "art_width_mm" not in errors and "art_height_mm" not in errors
     if not (size.allow_portrait or size.allow_landscape) and not (sides_ok and size.is_round):
         errors["allow_portrait"] = ["Allow at least one orientation."]
@@ -196,7 +194,6 @@ def _build_options(fingerprint: str) -> dict:
         if problem(size):
             continue  # a size the printer cannot make is never offered
         frames.append({"id": size.pk, "name": size.name, "shape": size.shape, "addon_name": size.addon_name,
-                       "addon_price": str(size.addon_price),
                        "from_price": _money(from_price(size, fingerprint=fingerprint)),
                        "line_from_price": _money(from_price(size, fingerprint=fingerprint, style="line"))
                        if _white_ready(size) else None,
@@ -639,7 +636,7 @@ def checked_estimate(size: FrameSize, orient: str, *, lattice_mm2: Decimal | Non
         est = line_estimate(size, orient, black_mm2=black_mm2 if black_mm2 is not None else Decimal(-1), mesh=mesh)
         least = line_estimate(size, orient, black_mm2=Decimal(0), mesh=mesh)  # no strokes at all
         grams, minutes = max(est["grams"], least["grams"]), max(est["minutes"], least["minutes"])
-        price = quote_price(grams=grams, minutes=minutes, extras=size.addon_price)["suggested_price"]
+        price = quote_price(grams=grams, minutes=minutes, parts=size)["suggested_price"]
         return {"grams": grams, "minutes": minutes, "price": price}
     if lattice_mm2 is None or wall_mm is None:
         raise DomainError("bad_estimate", "These figures do not fit this frame; reload the page and try again",
@@ -661,7 +658,7 @@ def checked_estimate(size: FrameSize, orient: str, *, lattice_mm2: Decimal | Non
     # photo makes, and negative coefficients are allowed): the frame's floor, as lithophanes have
     least = floor(size, orient, frame_mm2)
     grams, minutes = max(grams, least["grams"]), max(minutes, least["minutes"])
-    price = quote_price(grams=grams, minutes=minutes, extras=size.addon_price)["suggested_price"]
+    price = quote_price(grams=grams, minutes=minutes, parts=size)["suggested_price"]
     return {"grams": grams, "minutes": minutes, "price": price}
 
 
@@ -931,7 +928,7 @@ def run_slice_parts(quote_id, started: str) -> str:
                 grams += purge
                 minutes += extra
                 used["filament_white"] = white["filament"].pk
-            price = quote_price(grams=grams, minutes=minutes, extras=size.addon_price)["suggested_price"]
+            price = quote_price(grams=grams, minutes=minutes, parts=size)["suggested_price"]
             result = {"final_grams": grams.quantize(Decimal("0.01")), "final_minutes": minutes, "final_price": price,
                       "sliced_keys": sliced, "slice_profiles": used}
             break
