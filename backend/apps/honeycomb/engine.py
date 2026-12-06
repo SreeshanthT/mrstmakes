@@ -40,11 +40,36 @@ DARK_EXP = 1.5
 DETAIL_CELL = {1: 4.5, 2: 4.0, 3: 3.5, 4: 3.0, 5: 2.75}
 
 # Line-art style (two colours: black drawing + frame, white mesh)
-STYLES = ("honeycomb", "line")
+STYLES = ("honeycomb", "line", "duo")
 LINE_T = 1.6         # black strokes, front layers; the white mesh fills around them and runs behind
 LINE_STEP = 0.25     # mm per grid square when turning the ink map into strokes
 LINE_GROW = 0.4      # every stroke grows by this radius, so strokes are at least 0.8 mm wide
 LINE_MIN_AREA = 1.0  # mm2: specks smaller than this are dropped before growing
+
+# Black & white honeycomb ("duo"): the honeycomb is white; it turns black only where the person is
+# dark or on a strong edge (outline, eyes, glasses, mouth). Colour sits on a front cap.
+DUO_WALL = 0.5        # per cell side in the subject (1.0 mm shared wall: white shows, holes stay open)
+DUO_BG_WALL = 0.5     # background grid walls (1.0 mm shared)
+DUO_SOLID_T = 0.08    # tone below this: solid cell (deepest shadows)
+DUO_INK = 150         # ink level (0..255) that counts as an edge
+CAP_T = 0.8           # front colour layer (4 layers at 0.2 mm); the rest of the lattice is black
+COLOUR_PPM = 6        # colour map resolution for printing (pixels per mm)
+
+# Desk stand (honeycomb style only: the all-black lattice looks best with light behind it, so it
+# stands on a desk instead of hanging on a wall). A low tapered plinth with a slot that follows
+# the frame's own bottom edge, tilted back a little.
+STAND_H = 16.0        # plinth height
+STAND_SINK = 8.0      # how far the frame sits into the slot (frame bar is 12 mm, so art stays clear)
+STAND_TILT = 12.0     # degrees the frame leans back
+STAND_CLEAR = 0.25    # slot clearance around the frame (each side)
+STAND_TAPER = 2.0     # top of the plinth is this much smaller on every side
+
+
+def stand_size(spec: dict) -> tuple[float, float]:
+    """Plinth length (left-right) and depth (front-back) for a frame. The store draws it too (#328)."""
+    ow, oh = spec["outer"]
+    return min(max(ow * 0.72, 100.0), 240.0), min(max(oh * 0.28, 60.0), 90.0)
+
 
 SHAPES = ("rect", "hexagon", "circle")
 ORIENTS = ("portrait", "landscape")
@@ -123,10 +148,10 @@ def spec_problem(spec: dict) -> str | None:
 
 
 DEFAULTS = {"style": "honeycomb", "orient": "portrait", "detail": 4, "brightness": 0.12, "contrast": 1.5,
-            "zoom": 1.0, "panx": 0.0, "pany": -0.2, "lines": 0.7, "weight": 0.1, "mesh": 4.5}
+            "zoom": 1.0, "panx": 0.0, "pany": -0.2, "lines": 0.7, "weight": 0.1, "mesh": 4.5, "dark": 0.36}
 LIMITS = {"detail": (1, 5), "brightness": (-0.4, 0.4), "contrast": (0.8, 2.2),
           "zoom": (1.0, 2.5), "panx": (-1.0, 1.0), "pany": (-1.0, 1.0),
-          "lines": (0.0, 1.0), "weight": (0.0, 0.6), "mesh": (3.5, 6.0)}
+          "lines": (0.0, 1.0), "weight": (0.0, 0.6), "mesh": (3.5, 6.0), "dark": (0.15, 0.6)}
 
 
 def clean_settings(raw: dict | None) -> dict:
@@ -294,7 +319,14 @@ def make_cells(la: Image.Image, s: dict, spec: dict) -> list[Cell]:
             y = row * vh
             x = a if row % 2 else 0.0
             while x <= aw + a:
-                if samp.subject(x, y) == sub:
+                if samp.subject(x, y) == sub and s.get("style") == "duo":
+                    if sub:
+                        t = min(1.0, max(0.0, (samp.lum(x, y, r0) - 0.5) * s["contrast"] + 0.5 + s["brightness"]))
+                        lw = a if t < DUO_SOLID_T else DUO_WALL
+                    else:
+                        lw = DUO_BG_WALL
+                    cells.append(Cell(x, y, r0, 0.0 if lw >= a * 0.92 else r0 - lw / C30))
+                elif samp.subject(x, y) == sub:
                     if sub:
                         l = samp.lum(x, y, r0)
                         l = min(1.0, max(0.0, (l - 0.5) * s["contrast"] + 0.5 + s["brightness"])) ** GAMMA
@@ -507,15 +539,91 @@ def line_geometry(mask: np.ndarray, cells: list[Cell], spec: dict) -> dict:
     return {"lines": lines, "frame": frame, "white_front": front, "white_back": back, "dropped": dropped}
 
 
+def colour_map(img: Image.Image, s: dict, spec: dict, ppm: int = COLOUR_PPM):
+    """Black & white style: (black, subject) maps over the art box, ppm pixels per mm (row = y).
+    Black = on the person and darker than s["dark"], or on an edge (ink >= DUO_INK).
+    The store's preview paints the same rule per pixel (#328)."""
+    aw, ah = spec["art"]
+    samp = Sampler(img, aw, ah, s)
+    ink = np.asarray(samp.I if samp.I is not None else upgrade_prepared(img).getchannel("G"))
+    W, H = int(round(aw * ppm)), int(round(ah * ppm))
+    X, Y = np.meshgrid((np.arange(W) + 0.5) / ppm, (np.arange(H) + 0.5) / ppm)
+    px = np.floor((X - samp.ox) / samp.k).astype(np.int64)
+    py = np.floor((Y - samp.oy) / samp.k).astype(np.int64)
+    inside = (px >= 0) & (px < samp.iw) & (py >= 0) & (py < samp.ih)
+    px, py = np.clip(px, 0, samp.iw - 1), np.clip(py, 0, samp.ih - 1)
+    subj = inside & samp.A[py, px]
+    t = np.clip((samp.L[py, px] - 0.5) * s["contrast"] + 0.5 + s["brightness"], 0, 1)
+    black = subj & ((t < s["dark"]) | (ink[py, px] >= DUO_INK))
+    return black, subj
+
+
+def duo_geometry(cells: list[Cell], black: np.ndarray, spec: dict) -> dict:
+    """Lattice (one connected part incl. frame) + the white front cap (lattice minus black areas)."""
+    from shapely.geometry import Polygon
+    geom, frame, dropped = lattice_geometry(cells, spec)
+    art = Polygon(spec["art_poly"])
+    black_geom = mask_geometry(black.astype(np.uint8), 1.0 / COLOUR_PPM) if black.any() else Polygon()
+    cap = _opening(geom.intersection(art).difference(black_geom), 0.15)     # no white slivers under 0.3 mm
+    return {"geom": geom, "frame": frame, "cap": cap, "dropped": dropped}
+
+
+def render_duo_preview(geom, frame, spec: dict, black: np.ndarray, subj: np.ndarray, ppm: int = COLOUR_PPM,
+                       scale: int = 6) -> Image.Image:
+    """Black & white style on a white wall. Holes show the wall; small holes look darker
+    because the wall behind them is in shade."""
+    ow, oh = spec["outer"]
+    ox, oy = spec["origin"]
+    aw, ah = spec["art"]
+    pad = 14
+    W, H = int((ow + 2 * pad) * scale), int((oh + 2 * pad) * scale)
+    T = lambda cs: [((x - ox + pad) * scale, (y - oy + pad) * scale) for x, y in cs]
+
+    def mask_of(g):
+        m = Image.new("L", (W, H), 0)
+        d = ImageDraw.Draw(m)
+        for p in sorted([p for p in getattr(g, "geoms", [g]) if p.geom_type == "Polygon"], key=lambda p: -p.area):
+            d.polygon(T(p.exterior.coords), fill=255)
+            for h in p.interiors:
+                d.polygon(T(h.coords), fill=0)
+        return np.array(m) > 127
+    piece, fr = mask_of(geom), mask_of(frame)
+    Xs = (np.arange(W) + 0.5) / scale - pad + ox
+    Ys = (np.arange(H) + 0.5) / scale - pad + oy
+    ix = np.clip(np.floor(Xs * ppm).astype(int), 0, black.shape[1] - 1)
+    iy = np.clip(np.floor(Ys * ppm).astype(int), 0, black.shape[0] - 1)
+    inart = ((Ys >= 0) & (Ys < ah))[:, None] & ((Xs >= 0) & (Xs < aw))[None, :]
+    B = black[iy][:, ix] & inart
+    Sb = subj[iy][:, ix] & inart
+    img = np.empty((H, W, 3), np.uint8)
+    img[:] = (240, 239, 235)
+    img[Sb & ~piece] = (120, 118, 114)
+    img[~Sb & inart & ~piece] = (226, 224, 219)
+    img[piece & ~B] = (250, 249, 246)
+    img[piece & B] = (20, 20, 20)
+    img[fr] = (20, 20, 20)
+    out = Image.fromarray(img)
+    if spec["panels"] == 2:
+        d = ImageDraw.Draw(out)
+        if spec["split"] == "h":
+            y = (ah / 2 - oy + pad) * scale
+            d.line([(0, y), (W, y)], fill=(200, 60, 60), width=1)
+        else:
+            x = (aw / 2 - ox + pad) * scale
+            d.line([(x, 0), (x, H)], fill=(200, 60, 60), width=1)
+    return out
+
+
 # --------------------------------------------------------------------------
 # Renders
 # --------------------------------------------------------------------------
-def render_preview(geom, spec: dict, scale: int = 6, white=None) -> Image.Image:
+def render_preview(geom, spec: dict, scale: int = 6, white=None, stand: bool = False) -> Image.Image:
     """Black lattice (and, for line art, the white mesh under it) on a white wall, as the client saw it."""
     ow, oh = spec["outer"]
     ox, oy = spec["origin"]
     pad = 14
-    W, H = int((ow + 2 * pad) * scale), int((oh + 2 * pad) * scale)
+    extra = STAND_H - STAND_SINK if stand else 0
+    W, H = int((ow + 2 * pad) * scale), int((oh + 2 * pad + extra) * scale)
     T = lambda cs: [((x - ox + pad) * scale, (y - oy + pad) * scale) for x, y in cs]
 
     from shapely.geometry import Polygon
@@ -542,6 +650,14 @@ def render_preview(geom, spec: dict, scale: int = 6, white=None) -> Image.Image:
     if wmask is not None:
         img.paste((255, 255, 255), mask=wmask)
     img.paste((18, 18, 18), mask=mask)
+    if stand:                                   # front view of the plinth, frame sunk into it
+        L, _ = stand_size(spec)
+        cx = (ow / 2 + pad) * scale
+        top, bot = (oh + pad - STAND_SINK) * scale, (oh + pad + extra) * scale
+        tw, bw = (L / 2 - STAND_TAPER) * scale, (L / 2) * scale
+        dd = ImageDraw.Draw(img)
+        dd.polygon([(cx - tw, top), (cx + tw, top), (cx + bw, bot), (cx - bw, bot)], fill=(38, 38, 38))
+        dd.line([(cx - tw, top), (cx + tw, top)], fill=(70, 70, 70), width=max(1, scale // 3))
     if spec["panels"] == 2:
         aw, ah = spec["art"]
         d = ImageDraw.Draw(img)
@@ -659,16 +775,27 @@ def _line_bodies(g, keyholes):
 
 def build_parts(la: Image.Image, settings: dict, spec: dict, order_label: str = "honeycomb") -> tuple[dict, Image.Image, dict]:
     """Return ({file name: STL bytes}, preview image, stats) for one order: each part is sliced on its own plate.
-    Line art has two parts per panel, <label>..._black.stl and <label>..._white.stl, printed as one object."""
+    Line art and black & white have two parts per panel, <label>..._black.stl and <label>..._white.stl, printed
+    as one object. The all-black honeycomb stands on a desk: no keyholes, and a <label>_stand.stl."""
     import trimesh
     from shapely.geometry import box
     from shapely.ops import unary_union
 
     s = clean_settings(settings)
+    # the all-black honeycomb stands on a desk (#326); a piece sold as wall art before that keeps its keyholes
+    # (honeycomb migration 0012 marks those settings "mount": "wall")
+    desk = s["style"] == "honeycomb" and (settings or {}).get("mount") != "wall"
     aw, ah = spec["art"]
-    if s["style"] == "line":
-        if la.mode != "RGBA":
-            la = upgrade_prepared(la)  # a prepared image from before line art: add its ink
+    if s["style"] in ("line", "duo") and la.mode != "RGBA":
+        la = upgrade_prepared(la)  # a prepared image from before line art: add its ink
+    if s["style"] == "duo":
+        cells = make_cells(la, s, spec)
+        black, subj = colour_map(la, s, spec)
+        g = duo_geometry(cells, black, spec)
+        dropped, frame = g.pop("dropped"), g["frame"]
+        preview = render_duo_preview(g["geom"], frame, spec, black, subj)
+        bodies = lambda gg, k: _duo_bodies(gg, k)  # noqa: E731
+    elif s["style"] == "line":
         cells = mesh_cells(spec, s["mesh"])
         g = line_geometry(line_mask(la, s, spec), cells, spec)
         dropped, frame = g.pop("dropped"), g["frame"]
@@ -678,9 +805,10 @@ def build_parts(la: Image.Image, settings: dict, spec: dict, order_label: str = 
         cells = make_cells(la, s, spec)
         geom, frame, dropped = lattice_geometry(cells, spec)
         g = {"geom": geom, "frame": frame}
-        preview = render_preview(geom, spec)
+        preview = render_preview(geom, spec, stand=desk)
         bodies = lambda gg, k: {"": _body(gg["geom"], gg["frame"], k)}  # noqa: E731
-    keys = find_keyholes(spec, frame)
+    # the all-black honeycomb stands on a desk: no keyholes, a stand instead
+    keys = [] if desk else find_keyholes(spec, frame)
     ox, oy = spec["origin"]
     ow, oh = spec["outer"]
     clip = lambda b: {k: v.intersection(b) for k, v in g.items()}  # noqa: E731
@@ -707,10 +835,13 @@ def build_parts(la: Image.Image, settings: dict, spec: dict, order_label: str = 
         add("_panel_right", bodies(clip(box(cut, oy - 1, ox + ow + 1, oy + oh + 1)), _cutters(rk)), (-cut, 0, 0))
     if spec["panels"] == 2:
         files[f"{order_label}_joiner_x2.stl"] = trimesh.creation.box(extents=(9, 60, 2.0))
+    if desk:
+        files[f"{order_label}_stand.stl"] = _to_trimesh(make_stand(spec))
 
     stats = {"style": s["style"], "cells": len(cells), "loose_bits_removed": dropped, "outer_mm": list(spec["outer"]),
              "shape": spec["shape"], "orient": spec["orient"], "keyholes": len(keys),
              "keyhole_spacing_mm": round(abs(keys[1][0] - keys[0][0]), 1) if len(keys) == 2 else None,
+             "stand_mm": [round(v, 1) for v in stand_size(spec)] if desk else None,
              "parts": {}, "settings": s}
     parts = {}
     for name, mesh in files.items():
@@ -735,6 +866,46 @@ def package(parts: dict, preview: Image.Image, stats: dict, spec: dict) -> bytes
     return buf.getvalue()
 
 
+def make_stand(spec: dict):
+    """Desk stand as a manifold: tapered rounded plinth with a tilted slot shaped like the bottom
+    of this frame (straight for rectangles, V for pointy hexagons, curved for circles)."""
+    from manifold3d import CrossSection, JoinType, Manifold
+    from shapely.affinity import translate
+    from shapely.geometry import Polygon, box
+    from shapely.geometry.polygon import orient
+
+    L, D = stand_size(spec)
+    r = 6.0
+    base_cs = CrossSection.square((L - 2 * r, D - 2 * r), True).offset(r, JoinType.Round, circular_segments=48)
+    base = Manifold.extrude(base_cs, STAND_H, scale_top=((L - 2 * STAND_TAPER) / L, (D - 2 * STAND_TAPER) / D))
+
+    outer = Polygon([(x, -y) for x, y in spec["outer_poly"]])          # frame outline, y up
+    x0, y0, x1, _ = outer.bounds
+    band = outer.intersection(box(x0 - 1, y0 - 1, x1 + 1, y0 + STAND_SINK + STAND_H)).buffer(STAND_CLEAR, join_style=2)
+    band = translate(band, -(x0 + x1) / 2, -y0)                        # bottom centre at the origin
+    band = max(getattr(band, "geoms", [band]), key=lambda p: p.area)
+    t = FRAME_T + 2 * STAND_CLEAR
+    band = orient(band, 1.0)                                            # counter-clockwise = solid
+    cutter = Manifold.extrude(CrossSection([list(band.exterior.coords)[:-1]]), t).translate((0, 0, -t / 2))
+    # frame plane (x, y up, z thickness) -> world (X, Z up, Y depth), then lean back
+    cutter = cutter.rotate((90, 0, 0)).rotate((-STAND_TILT, 0, 0))
+    lowest = cutter.bounding_box()[2]
+    slot_y = -D / 2 + D * 0.36
+    cutter = cutter.translate((0, slot_y, STAND_H - STAND_SINK * math.cos(math.radians(STAND_TILT)) - lowest))
+    return base - cutter
+
+
+def _duo_bodies(g, keyholes):
+    """Black lattice + frame, with the white cap (front CAP_T mm) cut out of it, and the cap itself."""
+    from manifold3d import Manifold
+    black = _body(g["geom"], g["frame"], keyholes)
+    out = {"_black": black}
+    if not g["cap"].is_empty and g["cap"].area > 0.5:
+        cap = Manifold.extrude(_cs(g["cap"]), CAP_T)
+        out = {"_black": black - cap, "_white": cap}
+    return out
+
+
 def build_package(la: Image.Image, settings: dict, spec: dict, order_label: str = "honeycomb") -> tuple[bytes, Image.Image, dict]:
     """Return (zip bytes, preview image, stats) for one order."""
     parts, preview, stats = build_parts(la, settings, spec, order_label)
@@ -747,7 +918,19 @@ SHAPE_NAMES = {"rect": "rectangle", "hexagon": "hexagon", "circle": "circle/oval
 def _readme(spec, s, stats):
     frame = (f"Frame: {spec.get('label') or ''} {SHAPE_NAMES[spec['shape']]}, {spec['orient']}, "
              f"{spec['outer'][0]:.0f} x {spec['outer'][1]:.0f} mm.")
-    if s.get("style") == "line":
+    if s.get("style") == "duo":
+        lines = [
+            "Mr. ST Makes - black & white honeycomb", "",
+            f"{frame} Detail {s['detail']} ({DETAIL_CELL[s['detail']]} mm face cells).", "",
+            "Print (Bambu Studio, Bambu Lab A1 with AMS lite), two colours:",
+            "- Import the *_black.stl and *_white.stl of a piece together and answer Yes to",
+            "  'Load as a single object with multiple parts'. Set the black part to black PLA",
+            "  and the white part to white PLA (matte looks best). Front face is on the bed (z = 0).",
+            f"- White is only the front {CAP_T} mm of the honeycomb (the light areas); everything behind it",
+            "  is black. So colour changes happen in the first 4 layers only.",
+            "- 0.4 mm nozzle, 0.2 mm layers, Arachne walls with Detect thin walls on, 2 walls, 15% infill, no supports.",
+        ]
+    elif s.get("style") == "line":
         lines = [
             "Mr. ST Makes - line art on honeycomb", "",
             f"{frame} Line art, {s['mesh']:g} mm white mesh.", "",
@@ -768,11 +951,19 @@ def _readme(spec, s, stats):
             "- One colour: black PLA (matte looks best). Front face is already on the bed (z = 0).",
             "- 0.4 mm nozzle, 0.2 mm layers, Arachne walls with Detect thin walls on, 2 walls, 15% infill, no supports.",
         ]
+        if stats.get("stand_mm"):
+            lines += [
+                "- Desk stand (*_stand.stl): print it as it is, flat side down, black PLA, 3 walls, 25% infill",
+                "  (heavier = steadier). Slide the bottom of the frame into the slot; it leans back 12 degrees.",
+                "  Looks best with light behind it, e.g. on a desk in front of a window.",
+            ]
     lines += [
         "- Elephant foot compensation 0.15 mm, first layer line width 0.42 mm, Avoid crossing walls on.",
         "- Clean the plate; add a brim only if corners lift.",
     ]
-    if stats["keyholes"] == 2:
+    if stats.get("stand_mm"):
+        lines.append("- Desk piece: no keyholes, it stands in the printed stand.")
+    elif stats["keyholes"] == 2:
         lines.append(f"- Hang on two screws {stats['keyhole_spacing_mm']} mm apart (keyholes in the back of the top of the frame).")
     elif stats["keyholes"] == 1:
         lines.append("- Hang on one screw (keyhole in the back of the top of the frame).")

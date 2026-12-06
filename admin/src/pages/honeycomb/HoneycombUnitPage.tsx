@@ -281,7 +281,9 @@ export default function HoneycombUnitPage() {
             </tbody>
           </table>
         )}
-        {typeof stats.keyholes === 'number' && (
+        {stats.stand_mm ? (
+          <p>Desk piece: stands in its printed stand ({stats.stand_mm[0]} × {stats.stand_mm[1]} mm), no keyholes.</p>
+        ) : typeof stats.keyholes === 'number' && (
           <p>
             {stats.keyholes === 2
               ? `Two keyholes, hang on two screws ${stats.keyhole_spacing_mm} mm apart.`

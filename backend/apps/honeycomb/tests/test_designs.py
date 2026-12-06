@@ -278,6 +278,11 @@ class DesignRuleTests(DesignFixture):
         design = self.upload_art(design)
         self.assertEqual((design.status, design.published), ("ready", False))
 
+    def test_black_and_white_designs_wait_for_their_product(self):
+        res = self.client.post(DESIGNS, {"name": "Lotus", "orient": "portrait", "settings": {"style": "duo"}},
+                               format="json")
+        self.assertEqual((res.status_code, list(res.data["error"]["fields"])), (400, ["settings"]))
+
     def test_roles(self):
         design = self.make()
         self.client.force_authenticate(make_user("maker", role="Production Manager"))

@@ -86,6 +86,17 @@ describe('honeycomb units', () => {
     await vi.waitFor(() => expect(assign).toHaveBeenCalledWith('/media/top.gcode.3mf?token=1'))
   })
 
+  it('shows a desk piece with its stand instead of keyholes', async () => {
+    const desk = { ...DETAIL, build_stats: { ...DETAIL.build_stats, keyholes: 0, keyhole_spacing_mm: null,
+      stand_mm: [130.0, 60.0] as [number, number] } }
+    mockApi(routes(OWNER, { 'GET /honeycomb/units/1/': { body: desk } }))
+    renderApp('/honeycomb/1', { token: 't' })
+    const files = await screen.findByRole('region', { name: 'Print files' })
+    expect(within(files).getByText('Desk piece: stands in its printed stand (130 × 60 mm), no keyholes.'))
+      .toBeInTheDocument()
+    expect(within(files).queryByText(/keyholes, hang/)).not.toBeInTheDocument()
+  })
+
   it('moves a unit through printing to done', async () => {
     let unit: HoneycombUnitDetail = DETAIL
     const { calls } = mockApi(

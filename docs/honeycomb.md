@@ -179,12 +179,12 @@ Placement works for any shape. It starts 42% of the art width either side of cen
 
 ### STL parts and package: `build_parts` / `package` / `build_package`
 
-1. Make the cells and geometry, render the preview PNG, and place the keyholes.
+1. Make the cells and geometry, render the preview PNG, and place the keyholes (line art and black & white; the all-black honeycomb is a desk piece with no keyholes and a stand, see "Desk stand", unless its settings say `"mount": "wall"`).
 2. Extrude: geometry 0 → 2.5 mm, frame ring 2.5 → 6.0 mm. Union and subtract the keyholes with manifold3d. The result is always closed (watertight).
-3. **Panels:** for one-panel sizes, a single STL. For two panels, cut the geometry at the art centre (left/right or top/bottom), add the keyholes to the panel(s) holding the top of the frame, move the second panel near the origin, and add `joiner_x2.stl` (9 × 60 × 2 mm, print two).
-4. `build_parts` returns the STL bytes per part, the preview and the stats: the slicer slices each part on its own plate. `package` zips the STL(s), `preview.png` and `README.txt` with print settings, hanging instructions and per-part grams and size. `build_package` is both together (the staff download).
+3. **Panels:** for one-panel sizes, a single STL (two, `_black` and `_white`, for line art and black & white; plus `_stand.stl` for a desk piece). For two panels, cut the geometry at the art centre (left/right or top/bottom), add the keyholes to the panel(s) holding the top of the frame, move the second panel near the origin, and add `joiner_x2.stl` (9 × 60 × 2 mm, print two).
+4. `build_parts` returns the STL bytes per part, the preview and the stats: the slicer slices each part on its own plate. `package` zips the STL(s), `preview.png` and `README.txt` with print settings, hanging or stand instructions and per-part grams and size. `build_package` is both together (the staff download).
 
-`stats` (to be saved on the honeycomb unit as `build_stats`, P2.10 "Checkout and units") has the cell count, `loose_bits_removed`, outer size, shape, orientation, keyhole count and spacing, and for each part whether it's watertight, its volume, grams of PLA (at 1.24 g/cm³) and bounding box.
+`stats` (to be saved on the honeycomb unit as `build_stats`, P2.10 "Checkout and units") has the style, cell count, `loose_bits_removed`, outer size, shape, orientation, keyhole count and spacing, `stand_mm` (the desk stand's length and depth, or null), and for each part whether it's watertight, its volume, grams of PLA (at 1.24 g/cm³) and bounding box.
 
 ### Tuning guide
 
@@ -221,6 +221,26 @@ A second style, `style = "line"`, from the honeycomb app (commit `4136eff`): a b
 - **In the store (#310):** card 2 has **Style: Honeycomb | Line art**. Line art shows its own sliders (Lines, Line weight, Mesh; zoom and pan are shared) and draws the white mesh, the black strokes and the frame live (`store/src/honeycomb/cells.ts`: `meshCells`, `lineMask`, `lineStats`, `buildArt`, `draw`). The estimate sends the strokes' area. Line art is disabled for a photo prepared before line art ("Upload your photo again") and for a frame with no line-art price. `fixtures/lines.json`, written from `reference/prepared_rgba.png` by `export_honeycomb_fixtures`, keeps the browser's strokes identical to the engine's (row and column counts, `black_mm2`, the mesh stats).
 - **Ready-made designs (#311):** a design's Details form has **Style** (Honeycomb or Line art) with Lines, Line weight and Mesh. A change prices the design again (off sale, own prices cleared); the store shows "Line art · two colours" on its card and page.
 - **Printing:** import both STLs of a piece together and answer Yes to "Load as a single object with multiple parts". Black part: black PLA; white part: white PLA. Colour changes happen only in the first ~13 layers; keep the prime tower on. The README in the zip says the same.
+
+## Black & white (two colours; #326)
+
+`style = "duo"`, wall-mounted. The first real all-black print hung on a wall showed a dark, unclear subject, so this style keeps the honeycomb white and turns it black only where the face needs it. Ported from the old app (`honeycomb_app` `f3569a9`).
+
+- **Cells:** `make_cells` with even walls: `DUO_WALL` 0.5 mm per side in the subject and `DUO_BG_WALL` 0.5 mm in the background (1.0 mm shared). A cell turns solid only below `DUO_SOLID_T` (0.08) tone, in the deepest shadows. The tone is carried by colour, not by wall width.
+- **Colour map:** `colour_map(prepared, settings, spec)` works at `COLOUR_PPM` 6 px/mm over the art box. A pixel is black when it is on the person **and** either darker than the `dark` setting (0.36, range 0.15 to 0.6, "Dark areas") or on an edge (ink ≥ `DUO_INK` 150: the outline, eyes, glasses, mouth). The background is never black. It needs the ink channel, so an old LA image is upgraded with `upgrade_prepared`, as for line art.
+- **Bodies:** `duo_geometry` builds the lattice and frame as one connected part, plus the white **cap**: the lattice inside the art minus the black areas, opened by 0.15 mm so no white sliver is under 0.3 mm. `_duo_bodies` makes `_black` (lattice and frame, minus the cap) and `_white` (the cap, the front `CAP_T` 0.8 mm only, 4 layers). Colour changes happen in the first 4 layers only.
+- **Parts:** `<label>_black.stl` and `<label>_white.stl` per panel, printed as one object on the AMS, with keyholes like line art. The preview `render_duo_preview` shows white walls, black where the map is black, and holes that show the wall (darker in the subject, where the wall behind is in shade).
+- **Store:** the engine builds it now; the store prices and sells it from #327–#328 (until then `honeycomb.services.STORE_STYLES` leaves it out and the estimate refuses it).
+
+## Desk stand (all-black honeycomb; #326)
+
+The all-black honeycomb (`style = "honeycomb"`) now stands on a desk, where light from behind brings the face out, instead of hanging on a wall.
+
+- **Parts:** the piece has **no keyholes**, and the parts file gains `<label>_stand.stl`. `build_parts` stats carry `stand_mm` (length, depth) and `keyholes: 0`; the README says how to print the stand and that it is a desk piece. The panel's unit page shows "Desk piece: stands in its printed stand (L × D mm), no keyholes."
+- **Shape:** `make_stand(spec)` is a low tapered plinth (`STAND_H` 16 mm, `STAND_TAPER` 2 mm smaller on every side at the top, 6 mm rounded corners). Its slot follows the frame's own bottom edge (straight for rectangles, a V for pointy hexagons, curved for circles) with `STAND_CLEAR` 0.25 mm each side, sinks `STAND_SINK` 8 mm and leans back `STAND_TILT` 12°. Size: `stand_size(spec)` = length `clamp(outer width × 0.72, 100, 240)`, depth `clamp(outer height × 0.28, 60, 90)`.
+- **Print:** flat side down, black PLA, 3 walls, 25 % infill (heavier is steadier).
+- **Price:** the stand is not sliced with the piece. Its grams and minutes are typed on the frame (#327).
+- **Pieces sold before:** quotes and units that existed when the stand came in were sold as wall art. Migration `honeycomb/0012` marks their settings `"mount": "wall"`, so a rebuild keeps their keyholes and adds no stand. New pricing cleans the settings, so a quote priced again is a desk piece.
 
 ## Print profiles (#243)
 

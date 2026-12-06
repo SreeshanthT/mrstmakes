@@ -103,4 +103,4 @@ class LineArtTests(SimpleTestCase):
         self.assertEqual(engine.cell_stats(engine.make_cells(self.img, s, spec), spec),
                          engine.cell_stats(engine.make_cells(la, s, spec), spec))
         parts, _, stats = engine.build_parts(self.img, {}, spec, "T")
-        self.assertEqual((list(parts), stats["style"]), (["T.stl"], "honeycomb"))
+        self.assertEqual((list(parts), stats["style"]), (["T.stl", "T_stand.stl"], "honeycomb"))  # a desk piece: its stand (#326)

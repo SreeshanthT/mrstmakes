@@ -21,6 +21,7 @@
     "lines": 0.7,
     "weight": 0.1,
     "mesh": 4.5,
+    "dark": 0.36,
     "frame": null
    },
    "spec": {
@@ -1189,6 +1190,7 @@
     "lines": 0.9,
     "weight": 0.1,
     "mesh": 3.5,
+    "dark": 0.36,
     "frame": null
    },
    "spec": {
@@ -2845,6 +2847,7 @@
     "lines": 0.4,
     "weight": 0.5,
     "mesh": 4.5,
+    "dark": 0.36,
     "frame": null
    },
    "spec": {
@@ -4553,6 +4556,7 @@
     "lines": 0.7,
     "weight": 0.1,
     "mesh": 6.0,
+    "dark": 0.36,
     "frame": null
    },
    "spec": {
@@ -6693,6 +6697,7 @@
     "lines": 0.1,
     "weight": 0.0,
     "mesh": 4.5,
+    "dark": 0.36,
     "frame": null
    },
    "spec": {
