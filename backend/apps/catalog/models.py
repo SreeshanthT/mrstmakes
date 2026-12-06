@@ -16,6 +16,7 @@ class Product(TimeStamped):
         TOY = "toy"
         LITHOPHANE = "lithophane"
         HONEYCOMB = "honeycomb"  # honeycomb wall art (apps.honeycomb), one unit per piece
+        ACCESSORY = "accessory"  # sold with another piece or on its own, e.g. a honeycomb's desk stand (#335)
 
     class Tracking(models.TextChoices):
         BATCH = "batch"
@@ -44,6 +45,24 @@ class Product(TimeStamped):
     # shown after the numbered ones)
     store_featured = models.BooleanField(default=False, db_default=False)
     store_sort = models.PositiveIntegerField(default=0, db_default=0)
+    # shown with the product (#335): a short list of {"label", "value"}, e.g. Size, Colour, Material
+    specs = models.JSONField(default=list, blank=True)
+    # how it is printed (#335), kept with the product so every reprint starts from it
+    process_profile = models.ForeignKey("production.SlicerProfile", null=True, blank=True, on_delete=models.PROTECT,
+                                        related_name="+")
+    filament_profile = models.ForeignKey("production.SlicerProfile", null=True, blank=True,
+                                         on_delete=models.PROTECT, related_name="+")
+    filament_material = models.CharField(max_length=40, blank=True, default="")
+    filament_colour = models.CharField(max_length=40, blank=True, default="")
+    units_per_plate = models.PositiveIntegerField(default=1)
+    # the sliced Bambu file its grams and minutes per unit were read from; never returned, links only
+    sliced_3mf_key = models.CharField(max_length=300, blank=True, default="")
+    # that file's totals for one plate, so the figures per unit follow a change of units_per_plate
+    plate_grams = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    plate_minutes = models.PositiveIntegerField(null=True, blank=True)
+    # uploads asked for but not confirmed yet (the two-step upload)
+    stl_pending_key = models.CharField(max_length=300, blank=True, default="")
+    sliced_pending_key = models.CharField(max_length=300, blank=True, default="")
 
     class Meta:
         constraints = [
@@ -60,17 +79,36 @@ class Product(TimeStamped):
                 name="product_featured_is_published",
             ),
             models.CheckConstraint(
-                condition=models.Q(category__in=["brain-toy", "decor", "gadget", "toy", "lithophane", "honeycomb"]),
+                condition=models.Q(category__in=["brain-toy", "decor", "gadget", "toy", "lithophane", "honeycomb",
+                                                  "accessory"]),
                 name="product_category_valid",
             ),
             models.CheckConstraint(
                 condition=models.Q(tracking_level__in=["batch", "unit"]), name="product_tracking_valid"
             ),
+            models.CheckConstraint(condition=models.Q(units_per_plate__gte=1), name="product_units_per_plate_valid"),
         ]
 
     def __str__(self):
         return f"{self.sku} {self.name}"
 
+
+
+class ProductImage(TimeStamped):
+    """A product's photo (#335), shown in the store in `sort_order`. Uploaded in two steps: the row is made with the
+    key when the link is asked for, and is `ready` once the file has arrived. The key is never returned."""
+
+    product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="images")
+    key = models.CharField(max_length=300)
+    alt = models.CharField(max_length=160, blank=True, default="")
+    sort_order = models.PositiveIntegerField(default=0)
+    ready = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ["sort_order", "id"]
+
+    def __str__(self):
+        return f"{self.product} photo {self.sort_order}"
 
 class ProductPart(TimeStamped):
     """One part of a product made of several printed pieces, e.g. Dino: Leg x 4 (docs/05). A product

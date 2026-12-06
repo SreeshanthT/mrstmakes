@@ -54,14 +54,32 @@ class BatchSerializer(serializers.ModelSerializer):
     lithophane_units = serializers.SlugRelatedField(many=True, read_only=True, slug_field="unit_code")
     runs = serializers.SerializerMethodField()
     assignments = serializers.SerializerMethodField()
+    print_config = serializers.SerializerMethodField()
 
     class Meta:
         model = PrintBatch
         fields = [
             "id", "batch_no", "product", "qty_planned", "qty_good", "qty_rejected", "status", "started_at",
-            "ended_at", "lithophane_units", "runs", "assignments",
+            "ended_at", "lithophane_units", "runs", "assignments", "print_config",
         ]
         read_only_fields = [f for f in fields if f not in ("product", "qty_planned")]
+
+    def get_print_config(self, batch):
+        """How the product is printed (#335): its profiles, filament, units per plate, grams and minutes per unit, and
+        5-minute links to its STL and sliced file, so production prints the right file. Null for a made-to-order
+        product (each piece has its own file)."""
+        from apps.core import storage
+
+        product = batch.product
+        if product.tracking_level != product.Tracking.BATCH:
+            return None
+        return {"process_profile": product.process_profile.name if product.process_profile_id else None,
+                "filament_profile": product.filament_profile.name if product.filament_profile_id else None,
+                "filament_material": product.filament_material, "filament_colour": product.filament_colour,
+                "units_per_plate": product.units_per_plate, "grams_per_unit": str(product.weight_g),
+                "minutes_per_unit": product.print_minutes,
+                "stl_url": storage.download_url(product.stl_key) if product.stl_key else None,
+                "sliced_3mf_url": storage.download_url(product.sliced_3mf_key) if product.sliced_3mf_key else None}
 
     def get_assignments(self, batch):
         rows = sorted(batch.assignments.all(), key=lambda a: a.printer.code)  # prefetched by the views

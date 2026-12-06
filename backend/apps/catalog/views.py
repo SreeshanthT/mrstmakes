@@ -28,7 +28,78 @@ class ProductViewSet(NoDeleteViewSet):
                        "design_image": "catalog.change_product", "confirm_design_image": "catalog.change_product",
                        "slice_design": "catalog.change_product", "design_slices": "catalog.view_product",
                        "set_design_price": "catalog.change_product", "designs": "catalog.view_product",
-                       "create_design": "catalog.add_product"}
+                       "create_design": "catalog.add_product", "images": "catalog.change_product",
+                       "image": "catalog.change_product", "confirm_image": "catalog.change_product",
+                       "upload_file": "catalog.change_product", "confirm_file": "catalog.change_product"}
+
+    # DELETE is for a photo only (#335): the product itself is never deleted (405, as before)
+    http_method_names = ["get", "post", "patch", "delete", "head", "options"]
+
+    def destroy(self, request, *args, **kwargs):
+        from rest_framework.exceptions import MethodNotAllowed
+
+        raise MethodNotAllowed(request.method)
+
+    def get_queryset(self):
+        return super().get_queryset().prefetch_related("images")
+
+    def _answer(self, product_id):
+        return Response(ProductSerializer(Product.objects.prefetch_related("images").get(pk=product_id),
+                                          context=self.get_serializer_context()).data)
+
+    @action(detail=True, methods=["post"])
+    def images(self, request, pk=None):
+        """A new photo, step 1 (#335): {content_type, alt?} -> the photo's id and a link to PUT the file to."""
+        from . import media
+
+        image, upload_url = media.start_image(actor=request.user, product_id=self.get_object().pk,
+                                              content_type=str(request.data.get("content_type", "")),
+                                              alt=request.data.get("alt", ""))
+        return Response({"id": image.id, "upload_url": upload_url})
+
+    @action(detail=True, methods=["post"], url_path=r"images/(?P<image_id>\d+)/confirm")
+    def confirm_image(self, request, pk=None, image_id=None):
+        from . import media
+
+        product = self.get_object()
+        media.confirm_image(actor=request.user, product_id=product.pk, image_id=int(image_id))
+        return self._answer(product.pk)
+
+    @action(detail=True, methods=["patch", "delete"], url_path=r"images/(?P<image_id>\d+)")
+    def image(self, request, pk=None, image_id=None):
+        """Change a photo's alt text or position, or remove it."""
+        from . import media
+
+        product = self.get_object()
+        if request.method == "DELETE":
+            media.remove_image(actor=request.user, product_id=product.pk, image_id=int(image_id))
+        else:
+            order = request.data.get("sort_order")
+            if order is not None and (not isinstance(order, int) or isinstance(order, bool) or not 0 <= order <= 100000):
+                from apps.core.exceptions import DomainError
+                raise DomainError("validation_error", "Some inputs are not valid",
+                                  {"sort_order": ["A whole number, 0 to 100000."]}, status_code=400)
+            media.update_image(actor=request.user, product_id=product.pk, image_id=int(image_id),
+                               alt=request.data.get("alt"), sort_order=order)
+        return self._answer(product.pk)
+
+    @action(detail=True, methods=["post"], url_path=r"(?P<kind>stl|sliced)")
+    def upload_file(self, request, pk=None, kind=None):
+        """A new STL or sliced .3mf, step 1: a link to PUT the file to; the current one stays until step 2."""
+        from . import media
+
+        upload_url = media.start_file(actor=request.user, product_id=self.get_object().pk, kind=kind,
+                                      content_type=str(request.data.get("content_type", "")))
+        return Response({"upload_url": upload_url})
+
+    @action(detail=True, methods=["post"], url_path=r"(?P<kind>stl|sliced)/confirm")
+    def confirm_file(self, request, pk=None, kind=None):
+        """Step 2: the STL replaces the old one; a sliced file's grams and minutes per unit fill the product's."""
+        from . import media
+
+        product = self.get_object()
+        (media.confirm_stl if kind == "stl" else media.confirm_sliced)(actor=request.user, product_id=product.pk)
+        return self._answer(product.pk)
 
     def perform_create(self, serializer):
         product = serializer.save()
@@ -38,6 +109,11 @@ class ProductViewSet(NoDeleteViewSet):
     def perform_update(self, serializer):
         before = services.product_snapshot(serializer.instance)
         product = serializer.save()
+        if "units_per_plate" in serializer.validated_data:  # the per-unit figures follow (#335)
+            from . import media
+
+            media.per_unit(product)
+            product.save(update_fields=["weight_g", "print_minutes", "updated_at"])
         services.audit_product_change(actor=self.request.user, product=product, before=before)
         if not product.is_design:
             services.drop_design_image(actor=self.request.user, product=product)

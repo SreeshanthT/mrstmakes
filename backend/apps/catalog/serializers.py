@@ -12,11 +12,52 @@ from .secrets import encrypt_code
 
 class ProductSerializer(serializers.ModelSerializer):
     design_image_url = serializers.SerializerMethodField()
+    # photos, print file and sliced file as 5-minute links; the keys are never returned (#335)
+    images = serializers.SerializerMethodField()
+    stl_url = serializers.SerializerMethodField()
+    sliced_3mf_url = serializers.SerializerMethodField()
+    # what one unit would sell for from its print configuration, before a batch has a real cost; costs only
+    estimated_price = serializers.SerializerMethodField()
 
     class Meta:
         model = Product
-        exclude = ["deleted_at", "design_image_key", "design_image_pending_key"]  # keys are never returned
-        read_only_fields = ["created_at", "updated_at"]
+        exclude = ["deleted_at", "design_image_key", "design_image_pending_key", "stl_key", "sliced_3mf_key",
+                   "stl_pending_key", "sliced_pending_key"]  # keys are never returned
+        read_only_fields = ["created_at", "updated_at", "weight_g", "print_minutes", "plate_grams", "plate_minutes"]
+
+    def get_images(self, product):
+        from apps.core import storage
+
+        return [{"id": img.id, "url": storage.download_url(img.key), "alt": img.alt, "sort_order": img.sort_order}
+                for img in product.images.all() if img.ready]
+
+    def get_stl_url(self, product):
+        from apps.core import storage
+
+        return storage.download_url(product.stl_key) if product.stl_key else None
+
+    def get_sliced_3mf_url(self, product):
+        from apps.core import storage
+
+        return storage.download_url(product.sliced_3mf_key) if product.sliced_3mf_key else None
+
+    def get_estimated_price(self, product):
+        from . import media
+
+        if not can_see_costs(self.context):
+            return None
+        price = media.estimated_price(product, self.context.setdefault("_estimate_cache", {}))
+        return None if price is None else str(price)
+
+    def validate_specs(self, value):
+        from . import media
+
+        return media.clean_specs(value)
+
+    def validate_units_per_plate(self, value):
+        if value < 1:
+            raise serializers.ValidationError("At least 1.")
+        return value
 
     def get_design_image_url(self, product):
         from apps.core import storage
@@ -57,6 +98,14 @@ class ProductSerializer(serializers.ModelSerializer):
             raise DomainError("parts_not_allowed", "A product with parts cannot be unit-tracked.",
                               {"tracking_level": ["Remove the parts first, or keep it batch-tracked."]},
                               status_code=400)
+        from . import media
+
+        # checked when chosen: a profile made inactive later does not block other edits that resend it unchanged
+        def chosen(field):
+            new = attrs.get(field)
+            return None if self.instance is not None and new is not None and \
+                getattr(self.instance, f"{field}_id") == new.pk else new
+        media.check_profiles(process_profile=chosen("process_profile"), filament_profile=chosen("filament_profile"))
         # a product that lithophane sizes point at stays a unit-tracked lithophane (docs/05 lithophane_size)
         if self.instance is not None and self.instance.lithophane_sizes.exists():
             moved = {f: attrs[f] for f in ("category", "tracking_level")
