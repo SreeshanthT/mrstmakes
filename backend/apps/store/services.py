@@ -904,6 +904,60 @@ def _existing_order(quote, details: dict, account):
     return order
 
 
+def check_orderable(quote) -> None:
+    """A quote can be ordered now: priced, its price accepted, not expired or ordered, its design still on sale
+    (409 naming why). The caller holds the quote's lock. Shared by the single-quote order and the cart (#339)."""
+    from apps.honeycomb import services as honeycomb
+    from apps.honeycomb.models import HoneycombQuote
+
+    from .models import LithophaneQuote
+
+    S = LithophaneQuote.Status
+    is_honeycomb = isinstance(quote, HoneycombQuote)
+    if quote.status == S.ORDERED:
+        raise DomainError("quote_ordered", "This quote is already ordered", {"status": quote.status})
+    if quote.status == S.EXPIRED:
+        raise DomainError("quote_expired", "This quote has expired; start a new one", {"status": quote.status})
+    orderable = HoneycombQuote.Status.PRICED if is_honeycomb else S.READY
+    if quote.status != orderable:
+        raise DomainError("quote_not_ready", f"This quote is {quote.status}; it has no final price yet",
+                          {"status": quote.status})
+    if quote.price_accepted_at is None:
+        raise DomainError("price_not_accepted", "Accept the final price before ordering",
+                          {"final_price": str(quote.final_price)})
+    if is_honeycomb:
+        honeycomb.check_design_still_on_sale(quote)
+    if not is_honeycomb and quote.design_id and not _published_designs().filter(pk=quote.design_id).exists():
+        raise DomainError("design_unavailable", "This design is no longer on sale.", {"design": quote.design_id})
+    if quote.final_price < 1:  # below Rs 1 no gateway takes it: the size is priced wrong
+        raise DomainError("store_not_configured", "This quote cannot be paid online; please contact us",
+                          {"final_price": str(quote.final_price)})
+
+
+def quote_item(quote) -> dict:
+    """The order line of an orderable quote (without the price)."""
+    from apps.honeycomb.models import HoneycombQuote
+
+    if isinstance(quote, HoneycombQuote):
+        return {"product": quote.frame.product, "honeycomb_quote": quote}
+    return {"product": quote.design or quote.size.product, "store_quote": quote}
+
+
+def mark_ordered(quote) -> None:
+    """The quote is ordered (the caller holds its lock): the same word for both kinds; a honeycomb keeps the
+    preview the customer saw."""
+    from django.utils import timezone
+
+    from apps.honeycomb import services as honeycomb
+    from apps.honeycomb.models import HoneycombQuote
+
+    quote.status = "ordered"
+    quote.consent_at = quote.consent_at or timezone.now()
+    quote.save(update_fields=["status", "consent_at", "updated_at"])
+    if isinstance(quote, HoneycombQuote):
+        honeycomb.seal_client_preview(quote)
+
+
 def place_store_order(*, quote_token, name, phone, email, address: dict, account) -> tuple[dict, bool]:
     """Turn a ready, accepted quote into a website order of the signed-in `account` (#337) and open its Razorpay
     order. The caller has checked Turnstile and photo consent. Returns (checkout details, created). Placing it again
@@ -933,6 +987,10 @@ def place_store_order(*, quote_token, name, phone, email, address: dict, account
         _refresh_state(quote_token)
     created = False
     with transaction.atomic():
+        from .models import StoreAccount
+
+        # the account first, then the quote: the same lock order as the cart's checkout (#339)
+        StoreAccount.objects.select_for_update().filter(pk=account.pk).first()
         quote = honeycomb.lock_for_order(quote_token) if is_honeycomb else _locked_quote(quote_token)
         if quote.status == S.ORDERED:
             order = _existing_order(quote, details, account)
@@ -945,24 +1003,7 @@ def place_store_order(*, quote_token, name, phone, email, address: dict, account
                 order.save(update_fields=["payment_mode", "updated_at"])
                 transaction.on_commit(lambda pk=order.pk: _queue_order_received(pk))
         else:
-            if quote.status == S.EXPIRED:
-                raise DomainError("quote_expired", "This quote has expired; start a new one",
-                                  {"status": quote.status})
-            orderable = HoneycombQuote.Status.PRICED if is_honeycomb else S.READY
-            if quote.status != orderable:
-                raise DomainError("quote_not_ready", f"This quote is {quote.status}; it has no final price yet",
-                                  {"status": quote.status})
-            if quote.price_accepted_at is None:
-                raise DomainError("price_not_accepted", "Accept the final price before ordering",
-                                  {"final_price": str(quote.final_price)})
-            if is_honeycomb:
-                honeycomb.check_design_still_on_sale(quote)
-            if not is_honeycomb and quote.design_id and not _published_designs().filter(pk=quote.design_id).exists():
-                raise DomainError("design_unavailable", "This design is no longer on sale.",
-                                  {"design": quote.design_id})
-            if quote.final_price < 1:  # below Rs 1 no gateway takes it: the size is priced wrong
-                raise DomainError("store_not_configured", "This quote cannot be paid online; please contact us",
-                                  {"final_price": str(quote.final_price)})
+            check_orderable(quote)
             channel = Channel.objects.filter(code=WEBSITE).first()
             if channel is None or not channel.active:
                 raise DomainError("store_not_configured", "The Website channel is missing or inactive",
@@ -971,21 +1012,14 @@ def place_store_order(*, quote_token, name, phone, email, address: dict, account
             accounts.remember_address(account, name=name, phone=phone, address=address)
             gst_pct = get_decimal("store_gst_pct")
             net, _gst = gst_split(quote.final_price, gst_pct)
-            if is_honeycomb:
-                item = {"product": quote.frame.product, "honeycomb_quote": quote}
-            else:
-                item = {"product": quote.design or quote.size.product, "store_quote": quote}
+            item = quote_item(quote)
             order = sales.create_order(
                 actor=None, channel=channel, customer=customer, channel_order_ref=order_ref(quote),
                 shipping_fee=0, items=[{**item, "qty": 1, "unit_price": net, "gst_rate": gst_pct}])
             # how it is to be paid is fixed now: a later switch of store_payment_mode never changes it
             order.payment_mode = store_payment_mode()
             order.save(update_fields=["payment_mode", "updated_at"])
-            quote.status = S.ORDERED  # the same word for both kinds
-            quote.consent_at = quote.consent_at or timezone.now()
-            quote.save(update_fields=["status", "consent_at", "updated_at"])
-            if is_honeycomb:
-                honeycomb.seal_client_preview(quote)
+            mark_ordered(quote)
             created = True
             if order.payment_mode == SalesOrder.Mode.OFFLINE:
                 transaction.on_commit(lambda pk=order.pk: _queue_order_received(pk))
@@ -1141,15 +1175,18 @@ def order_email(order, kind) -> dict | None:
         logging.getLogger("apps.core.alerts").error(
             "Owner alert: STORE_PUBLIC_URL is not set, so the %s of order %s was not sent", label, order.order_no)
         return None
-    items = []
-    for item in order.items.select_related("store_quote__size", "product"):
+    items, photo = [], False
+    for item in order.items.select_related("store_quote__size", "product", "honeycomb_quote"):
         size = item.store_quote.size if item.store_quote_id else None
         design = item.store_quote_id and item.store_quote.design_id
         name = (f"{item.product.name}, {size.name}" if design else f"Lithophane {size.name}") if size else item.product.name
-        items.append({"name": name,
+        items.append({"name": name, "qty": item.qty,
                       "addon": size.addon_name if size else ""})
+        # the photo note only when the customer's own photo is in it (a cart may hold only stocked things, #339)
+        photo = photo or bool(item.store_quote_id and not design) or bool(
+            item.honeycomb_quote_id and not item.honeycomb_quote.sold_design_id)
     context = {
-        "name": order.customer.name, "order_no": order.order_no, "items": items, "total": order.total,
+        "name": order.customer.name, "order_no": order.order_no, "items": items, "total": order.total, "photo": photo,
         "turnaround_days": _turnaround_days(),
         "status_url": f"{settings.STORE_PUBLIC_URL}/orders/{order.public_token}",
     }

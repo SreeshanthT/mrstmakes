@@ -1630,3 +1630,19 @@ section > .link-button:first-child {
 .shop-specs dd {
   margin: 0;
 }
+
+/* ---- the cart (#339) ---- */
+.cart-line {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+.cart-line img {
+  width: 72px;
+  height: 72px;
+  object-fit: cover;
+  border-radius: 6px;
+}
+.wish {
+  margin-top: 8px;
+}

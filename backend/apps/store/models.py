@@ -195,3 +195,47 @@ class StoreSession(models.Model):
     class Meta:
         constraints = [models.CheckConstraint(condition=Q(method__in=["code", "password"]),
                                               name="store_session_method_valid")]
+
+
+# ---- cart and wishlist (docs/05 "store_cart_line"; #339) ------------------------------------------------------
+
+class StoreCartLine(TimeStamped):
+    """A line in an account's cart: a listed stocked product × qty, or a priced quote (a lithophane or honeycomb,
+    a ready-made design's too) by its token. Re-priced and re-checked on every read (apps/store/cart.py)."""
+
+    account = models.ForeignKey(StoreAccount, on_delete=models.CASCADE, related_name="cart_lines")
+    product = models.ForeignKey("catalog.Product", null=True, blank=True, on_delete=models.CASCADE, related_name="+")
+    quote_token = models.UUIDField(null=True, blank=True)
+    qty = models.PositiveIntegerField(default=1)
+    seen_price = models.DecimalField(max_digits=12, decimal_places=2)  # the unit price when added: "price changed"
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [
+            models.CheckConstraint(condition=Q(product__isnull=False, quote_token__isnull=True)
+                                   | Q(product__isnull=True, quote_token__isnull=False, qty=1),
+                                   name="store_cart_line_one_kind"),
+            models.CheckConstraint(condition=Q(qty__gte=1), name="store_cart_line_qty_positive"),
+            models.UniqueConstraint(fields=["account", "product"], name="store_cart_one_line_per_product"),
+            models.UniqueConstraint(fields=["account", "quote_token"], name="store_cart_one_line_per_quote"),
+        ]
+
+
+class StoreWishlistItem(TimeStamped):
+    """Something a customer keeps for later: a shop product, a lithophane design (both products) or a honeycomb
+    design."""
+
+    account = models.ForeignKey(StoreAccount, on_delete=models.CASCADE, related_name="wishlist")
+    product = models.ForeignKey("catalog.Product", null=True, blank=True, on_delete=models.CASCADE, related_name="+")
+    honeycomb_design = models.ForeignKey("honeycomb.HoneycombDesign", null=True, blank=True,
+                                         on_delete=models.CASCADE, related_name="+")
+
+    class Meta:
+        ordering = ["-id"]
+        constraints = [
+            models.CheckConstraint(condition=Q(product__isnull=False, honeycomb_design__isnull=True)
+                                   | Q(product__isnull=True, honeycomb_design__isnull=False),
+                                   name="store_wishlist_one_kind"),
+            models.UniqueConstraint(fields=["account", "product"], name="store_wishlist_one_per_product"),
+            models.UniqueConstraint(fields=["account", "honeycomb_design"], name="store_wishlist_one_per_design"),
+        ]

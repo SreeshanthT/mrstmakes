@@ -16,6 +16,8 @@ import OrderStatusPage from './pages/OrderStatus/OrderStatusPage'
 import Privacy from './pages/Privacy'
 import AccountPage from './pages/Account/AccountPage'
 import ShopPage from './pages/Shop/ShopPage'
+import CartPage from './pages/Cart/CartPage'
+import { useCartCount } from './api/cart'
 import ShopProductPage from './pages/Shop/ShopProductPage'
 import { useAccount } from './api/account'
 import { useApi } from './useApi'
@@ -62,6 +64,7 @@ function ShopDesigns({ kind, id }: { kind: PhotoKind; id: number | null }) {
 export default function App() {
   const { path, visit } = useLocation()
   const me = useAccount()
+  const inCart = useCartCount()
   const place = placeOf(path)
   const main = useRef<HTMLElement>(null)
   useEffect(() => {
@@ -78,6 +81,7 @@ export default function App() {
   if (place.page === 'order') page = <OrderStatusPage token={place.token} />
   else if (place.page === 'privacy') page = <Privacy />
   else if (place.page === 'account') page = <AccountPage />
+  else if (place.page === 'cart') page = <CartPage />
   else if (place.page === 'shop') page = place.sku ? <ShopProductPage key={place.sku} sku={place.sku} /> : <ShopPage />
   else if (place.page === 'photo') page = <YourPhoto kind={place.kind} style={place.style} />
   else if (place.page === 'moved') page = <YourPhoto kind="honeycomb" />
@@ -99,6 +103,7 @@ export default function App() {
           {link('/photo/lithophane', 'Your photo', section === 'photo')}
           {link('/designs', 'Shop designs', section === 'designs')}
           {link('/shop', 'Shop', section === 'shop')}
+          {link('/cart', inCart ? `Cart (${inCart})` : 'Cart', section === 'cart')}
           {link('/account', me ? 'Account' : 'Sign in', section === 'account')}
         </nav>
       </header>

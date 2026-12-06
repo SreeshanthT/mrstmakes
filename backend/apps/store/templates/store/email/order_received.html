@@ -6,7 +6,7 @@
       <p style="margin:0 0 16px;font-size:16px;">Hello {{ name }},</p>
       <p style="margin:0 0 16px;font-size:16px;">Thank you! We have your order <strong>{{ order_no }}</strong>.</p>
       <ul style="margin:0 0 16px;padding-left:20px;font-size:15px;">
-        {% for item in items %}<li>{{ item.name }}{% if item.addon %} with {{ item.addon }}{% endif %}</li>{% endfor %}
+        {% for item in items %}<li>{{ item.name }}{% if item.qty > 1 %} × {{ item.qty }}{% endif %}{% if item.addon %} with {{ item.addon }}{% endif %}</li>{% endfor %}
       </ul>
       <p style="margin:0 0 8px;font-size:15px;">Amount to pay: <strong>Rs {{ total }}</strong></p>
       <p style="margin:0 0 16px;font-size:15px;">We will message you on WhatsApp shortly with the payment details (UPI or bank transfer). We start making it once the payment is in, and dispatch it in about {{ turnaround_days }} working days after that.</p>

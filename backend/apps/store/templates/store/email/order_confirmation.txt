@@ -2,7 +2,7 @@
 
 Thank you! We have your payment for order {{ order_no }}.
 
-{% for item in items %}- {{ item.name }}{% if item.addon %} with {{ item.addon }}{% endif %}
+{% for item in items %}- {{ item.name }}{% if item.qty > 1 %} × {{ item.qty }}{% endif %}{% if item.addon %} with {{ item.addon }}{% endif %}
 {% endfor %}
 Amount paid: Rs {{ total }}
 We will dispatch it in about {{ turnaround_days }} working days.
@@ -10,7 +10,7 @@ We will dispatch it in about {{ turnaround_days }} working days.
 Follow your order here:
 {{ status_url }}
 
-Your photo is used only to make your lithophane. We delete it, and the 3D model made from it, once the return window after delivery has passed.
+{% if photo %}Your photo is used only to make your piece. We delete it, and the 3D model made from it, once the return window after delivery has passed.{% endif %}
 
 Questions? Just reply to this email.
 

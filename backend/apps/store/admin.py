@@ -2,7 +2,10 @@ from django.contrib import admin
 
 from apps.core.admin_base import ReadOnlyAdmin
 
-from .models import LithophaneQuote, StoreAccount, StoreAddress, StoreLoginCode, StoreSession, StoreShowcase
+from .models import (
+    LithophaneQuote, StoreAccount, StoreAddress, StoreCartLine, StoreLoginCode, StoreSession, StoreShowcase,
+    StoreWishlistItem,
+)
 
 
 @admin.register(LithophaneQuote)
@@ -46,3 +49,15 @@ class StoreLoginCodeAdmin(ReadOnlyAdmin):
 class StoreSessionAdmin(ReadOnlyAdmin):
     list_display = ["account", "method", "created_at", "expires_at"]
     exclude = ["key_hash"]
+
+
+@admin.register(StoreCartLine)
+class StoreCartLineAdmin(ReadOnlyAdmin):
+    # the customer's own; a quote token is their secret, so it is not shown
+    list_display = ["account", "product", "qty", "seen_price", "created_at"]
+    exclude = ["quote_token"]
+
+
+@admin.register(StoreWishlistItem)
+class StoreWishlistItemAdmin(ReadOnlyAdmin):
+    list_display = ["account", "product", "honeycomb_design", "created_at"]

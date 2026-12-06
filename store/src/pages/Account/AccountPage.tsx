@@ -1,5 +1,10 @@
 import { useState, type FormEvent } from 'react'
 import { account, setAccount, useAccount, type Account, type AddressInput, type SavedAddress } from '../../api/account'
+import { cartApi } from '../../api/cart'
+import { api } from '../../api/client'
+import type { Checkout } from '../../api/orders'
+import { goTo } from '../../navigate'
+import { pay } from '../../razorpay'
 import { errorMessage, fieldErrors } from '../../api/client'
 import { formatPrice } from '../../format'
 import Link from '../../Link'
@@ -197,6 +202,34 @@ function Addresses() {
   )
 }
 
+/** Pay an unpaid online order again (the window was closed, the gateway was down at checkout; #339). */
+function PayNow({ token }: { token: string }) {
+  const [error, setError] = useState<unknown>(null)
+  const [busy, setBusy] = useState(false)
+  async function go() {
+    setBusy(true)
+    setError(null)
+    try {
+      const checkout = await api.post<Checkout>(`/store/account/orders/${token}/pay/`)
+      if (!checkout.key_id) {
+        goTo(`/orders/${token}`)
+        return
+      }
+      if ((await pay(checkout, `Order ${checkout.order_no}`)) === 'paid') goTo(`/orders/${token}`)
+    } catch (err) {
+      setError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <>
+      {' '}<button type="button" className="link-button" disabled={busy} onClick={() => void go()}>Pay now</button>
+      <Problem error={error} />
+    </>
+  )
+}
+
 function Orders() {
   const list = useApi((signal) => account.orders(signal))
   return (
@@ -210,6 +243,7 @@ function Orders() {
             <Link href={`/orders/${o.public_token}`}>{o.order_no}</Link>{' '}
             · {new Date(o.placed_at).toLocaleDateString('en-IN')} · {formatPrice(o.total)} · {STATUS[o.status] ?? o.status}
             {o.payment_status === 'pending' && o.status !== 'cancelled' && <span className="muted"> (awaiting payment)</span>}
+            {o.payment_status === 'pending' && o.status === 'new' && o.payment_mode !== 'offline' && <PayNow token={o.public_token} />}
             <br />{o.items.map((i) => (i.qty > 1 ? `${i.name} × ${i.qty}` : i.name)).join(', ')}
             {o.shipments.map((s) => (
               <span key={s.awb}><br />Shipped by {s.carrier || 'courier'}, tracking number {s.awb}</span>
@@ -218,6 +252,31 @@ function Orders() {
         ))}
       </ul>
       <Problem error={list.error} />
+    </section>
+  )
+}
+
+function Wishlist() {
+  const list = useApi((signal) => cartApi.wishlist(signal))
+  const [error, setError] = useState<unknown>(null)
+  return (
+    <section className="account-card" aria-label="Wishlist">
+      <h2>Wishlist</h2>
+      {list.data && list.data.length === 0 && <p className="muted">Nothing saved yet. “Save to wishlist” keeps a product or a design here.</p>}
+      <ul className="plain-list">
+        {(list.data ?? []).map((w) => (
+          <li key={w.id}>
+            <Link href={w.link}>{w.name}</Link>
+            {w.price && <span> · {formatPrice(w.price)}</span>}
+            {!w.on_sale && <span className="muted"> (not on sale right now)</span>}{' '}
+            <button type="button" className="link-button" onClick={() => {
+              setError(null)
+              cartApi.unwish(w.id).then(list.reload).catch(setError)
+            }}>Remove<span className="visually-hidden"> {w.name}</span></button>
+          </li>
+        ))}
+      </ul>
+      <Problem error={error ?? list.error} />
     </section>
   )
 }
@@ -247,6 +306,7 @@ export default function AccountPage() {
     <div className="account-page">
       <h1>Your account</h1>
       <Orders />
+      <Wishlist />
       <Addresses />
       <Profile me={me} />
       <Password me={me} />

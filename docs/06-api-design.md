@@ -266,6 +266,23 @@ Our stocked products at the Owner's store price. `store_read`, no sign-in, never
 | GET `/store/shop/?category=` | `{"categories": [...], "products": [{"sku", "name", "category", "price", "image_url", "image_alt", "in_stock"}]}`: listed, active products with a photo (`apps/catalog/shop.py`), in category order; `categories` are those with a listed product. `in_stock`: on hand minus reserved above 0 |
 | GET `/store/shop/{sku}/` | `{"sku", "name", "category", "price", "description", "specs", "images": [{"url", "alt"}], "in_stock", "few_left"}` (`few_left`: 1 to 3 available). 404 when not listed |
 
+### Cart and wishlist (#339)
+
+Signed in (the account cookie, JSON only; signed out 401 `sign_in_required`). A signed-out visitor's cart lives in the browser and is sent to `merge` at sign-in. Rules in `apps/store/cart.py`.
+
+| Method and path | What it does |
+|---|---|
+| GET `/store/cart/` | `{"lines": [{"id", "kind": "product" \| "quote", "sku"?, "quote"?, "name", "detail", "image_url", "qty", "available"?, "unit_price", "line_total", "problem", "price_changed"}], "total", "can_checkout", "photo"}`. Every read prices and checks each line again and changes nothing: `problem` is "No longer on sale.", "Out of stock.", "Only N left." or a quote's refusal (expired, ordered, design off sale); `price_changed` is the unit price when the line was added, while it differs. `line_total` and `total` are exactly what the order charges (each GST-inclusive price split into net and GST, the line's GST rounded as `create_order` does). `can_checkout` when there are lines and none has a problem; `photo` when a line is made from the customer's own photo (the checkout then asks to use it) |
+| POST `/store/cart/` | `{"product": sku, "qty"?}` (a listed product; adds to the qty already there, at most 20) or `{"quote": token}` (an orderable quote: 409 `quote_not_orderable` with the reason); 404 for an unknown one; at most 30 lines. 201 with the cart |
+| PATCH/DELETE `/store/cart/{id}/` | `{"qty"}` (1 to 20; a quote's line is always 1: 400) / remove. Another account's line is 404 |
+| POST `/store/cart/merge/` | `{"lines": [{"product", "qty"} \| {"quote"}]}`: the browser's cart into the account's; lines that cannot be added are skipped. The cart |
+| POST `/store/cart/checkout/` | `store_order`, Turnstile. The ship-to as `POST /store/orders/` (`name`, `phone`, `address`, `photo_consent`, `turnstile_token`) plus `total`, the cart total the customer saw. One order with an item per line (`channel_order_ref` `C<random>`), in one transaction: the account locked, then the products in id order (the lot order of `confirm_order`), then the quotes, each checked as for one quote; the stocked lines reserved (`inventory.reserve`); the quotes marked ordered; the cart emptied; the ship-to saved. 400 `cart_empty`; 409 `price_changed` with `fields.total` when the cart now costs something else (read it again); 409 `unpaid_order` with `fields.public_token` while an earlier cart order of the account waits for payment (one at a time, so unpaid orders never hold the shop's stock without limit); 409 with `fields.line`: `out_of_stock` (with `available`), `not_on_sale`, `quote_gone` or a quote's own code. A payment gateway failure after the order is made keeps it (the error has `fields.public_token`; pay it from the account). Answer as `POST /store/orders/` |
+| POST `/store/account/orders/{public_token}/pay/` | `store_order`. Opens the payment again for one of the account's own website orders still new and unpaid (the same Razorpay order); an offline one answers its how-to-pay details. 404 for anyone else's; 409 `not_payable`. The account page's **Pay now** |
+| GET/POST `/store/account/wishlist/` | `[{"id", "kind", "name", "price", "link", "image_url", "on_sale"}]`, newest first (an item off sale stays, `on_sale` false). POST `{"product": sku}` (a listed shop product or a published lithophane design) or `{"honeycomb_design": id}` (published); once each; 404 otherwise |
+| DELETE `/store/account/wishlist/{id}/` | Remove it |
+
+A cart order's stock is reserved at checkout; `confirm_order` (on payment) reserves only what an item does not hold yet. Cancelling an unpaid order releases it, as any order.
+
 ### Customer accounts (#337)
 
 A customer signs in by a 6-digit code emailed to them (which also makes the account and verifies the email) or by email and password. Rules in `apps/store/accounts.py`.
@@ -283,7 +300,7 @@ A customer signs in by a 6-digit code emailed to them (which also makes the acco
 | POST `/store/account/password/` | `{"current_password"?, "new_password"}`: sets or changes it (Django's password rules: 400 naming `new_password`). The current one is needed unless none is set or this browser signed in by a code (the forgotten-password path); 400 `current_password`. The account's other sessions end |
 | GET/POST `/store/account/addresses/` | The address book `[{"id", "name", "phone", "is_default", "address": {"line1", "line2", "city", "state", "pin"}}]`, default first; POST adds one (the checkout's checks; at most 10; the first, or `is_default: true`, is the default) |
 | PATCH/DELETE `/store/account/addresses/{id}/` | Change one (or make it the default) / remove it (the next one becomes the default). Another account's is 404 |
-| GET `/store/account/orders/` | The account's website orders, newest first (50): `{"order_no", "public_token", "placed_at", "status", "payment_status", "total", "items": [{"name", "qty"}], "shipments": [{"carrier", "awb", "status", "shipped_at"}]}` |
+| GET `/store/account/orders/` | The account's website orders, newest first (50): `{"order_no", "public_token", "placed_at", "status", "payment_status", "payment_mode", "total", "items": [{"name", "qty"}], "shipments": [{"carrier", "awb", "status", "shipped_at"}]}` |
 
 Signed out, every endpoint that needs an account is 401 `sign_in_required`. Staff see only `has_account` on a customer and `customer_has_account` on an order.
 

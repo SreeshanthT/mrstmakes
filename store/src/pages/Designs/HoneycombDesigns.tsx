@@ -10,6 +10,7 @@ import { turnstileToken } from '../../turnstile'
 import { useApi } from '../../useApi'
 import { saveDesignQuote as save, savedDesignQuote, type SavedDesignQuote } from '../../honeycomb/designSession'
 import CheckoutForm from '../Checkout/CheckoutForm'
+import { WishButton } from '../Cart/AddToCart'
 
 const SHAPE: Record<string, string> = { rect: 'rectangle', hexagon: 'hexagon', circle: 'circle' }
 
@@ -83,6 +84,7 @@ function Detail({ design }: { design: HoneycombDesign }) {
       <p className="eyebrow">{PRODUCTS[(design.style ?? 'honeycomb') as HoneycombStyle].name}</p>
       <h1 ref={heading} tabIndex={-1}>{design.name}</h1>
       {design.description && <p className="lead">{design.description}</p>}
+      <WishButton item={{ honeycomb_design: design.id }} />
       <div className="create-grid">
         <div>
           <img className="design-art" src={design.image_url} alt={`${design.name} artwork`} />

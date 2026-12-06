@@ -315,6 +315,42 @@ class AccountOrderSerializer(serializers.Serializer):
     placed_at = serializers.DateTimeField()
     status = serializers.CharField()
     payment_status = serializers.CharField()
+    payment_mode = serializers.CharField()
     total = serializers.DecimalField(max_digits=12, decimal_places=2)
     items = serializers.ListField(child=serializers.DictField())
     shipments = serializers.ListField(child=serializers.DictField())
+
+
+# ---- cart and wishlist (#339) ----------------------------------------------------------------------------------
+
+class CartAddSerializer(serializers.Serializer):
+    product = serializers.CharField(max_length=40, required=False)
+    qty = serializers.IntegerField(min_value=1, max_value=20, default=1)
+    quote = serializers.UUIDField(required=False)
+
+
+class CartQtySerializer(serializers.Serializer):
+    qty = serializers.IntegerField(min_value=1, max_value=20)
+
+
+class CartMergeSerializer(serializers.Serializer):
+    lines = serializers.ListField(child=serializers.DictField(), max_length=30)
+
+
+class CartCheckoutSerializer(ShipToSerializer):
+    """The ship-to of the whole cart; the consent covers the photos and the terms."""
+
+    photo_consent = serializers.BooleanField()
+    turnstile_token = serializers.CharField(max_length=2048, allow_blank=True)
+    # the total the customer saw: the order is refused when the cart now costs something else
+    total = serializers.DecimalField(max_digits=12, decimal_places=2)
+
+    def validate_photo_consent(self, value):
+        if value is not True:
+            raise serializers.ValidationError("Please agree to the terms (and the use of your photos) to order.")
+        return value
+
+
+class WishlistAddSerializer(serializers.Serializer):
+    product = serializers.CharField(max_length=40, required=False)
+    honeycomb_design = serializers.IntegerField(min_value=1, required=False)
