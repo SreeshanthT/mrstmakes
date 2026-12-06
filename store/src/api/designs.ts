@@ -38,7 +38,7 @@ export interface HoneycombDesign {
   image_url: string
   orient: 'portrait' | 'landscape'
   /** line art (#311): black lines on a white honeycomb, two colours */
-  style?: 'honeycomb' | 'line'
+  style?: 'honeycomb' | 'duo' | 'line'
   frames: { frame: { id: number; name: string; shape: 'rect' | 'hexagon' | 'circle'; addon_name: string }; price: string }[]
 }
 

@@ -663,8 +663,8 @@ def grams_minutes(*, lattice_mm2: Decimal, frame_mm2: Decimal, wall_mm: Decimal)
 
 # the styles the store sells: one product each, with its own frames (#327)
 STORE_STYLES = ("honeycomb", "duo", "line")
-# the styles a ready-made design can have; black & white designs come with #329
-DESIGN_STYLES = ("honeycomb", "line")
+# the styles a ready-made design can have: one per product (#329)
+DESIGN_STYLES = STORE_STYLES
 LINE_REF_BLACK_SHARE = Decimal("0.20")  # strokes of the reference portrait, share of the art (0.21 to 0.27 measured)
 
 
@@ -1546,7 +1546,7 @@ def _clean_design_settings(raw) -> dict:
     if raw is not None and not isinstance(raw, dict):
         raise _invalid({"settings": ["Must be an object."]})
     cleaned = engine.clean_settings(raw or {})
-    if cleaned["style"] not in DESIGN_STYLES:  # black & white designs come with #329
+    if cleaned["style"] not in DESIGN_STYLES:
         raise _invalid({"settings": [f"Style must be one of: {', '.join(DESIGN_STYLES)}."]})
     cleaned.pop("frame", None)
     cleaned.pop("orient", None)
@@ -1928,14 +1928,18 @@ def _on_sale():
         .exclude(art_key="")
 
 
-def store_designs(featured_only=False) -> list[dict]:
+def store_designs(featured_only=False, style: str | None = None) -> list[dict]:
     """The honeycomb designs on sale, each with the frames it is priced at (the Owner's price, else the sliced
-    one). No costs, no keys."""
+    one); `style`: one product's only (#329). No costs, no keys."""
     from apps.core import storage
 
+    if style is not None and style not in DESIGN_STYLES:
+        raise _invalid({"style": [f"One of: {', '.join(DESIGN_STYLES)}."]})
     designs = _on_sale().filter(**({"featured": True} if featured_only else {})).order_by(*_store_order())
     out = []
     for design in designs:
+        if style is not None and engine.clean_settings(design.settings or {})["style"] != style:
+            continue
         frames = _sellable(design)
         if not frames:
             continue

@@ -45,7 +45,21 @@ describe('honeycomb designs', () => {
     const card = await screen.findByRole('link', { name: /Lotus/ })
     expect(card).toHaveTextContent('Line art · two colours')
     await user.click(card)
-    expect(await screen.findByText('Line art · two colours', { selector: '.eyebrow' })).toBeInTheDocument()
+    expect(await screen.findByText('Line art on honeycomb', { selector: '.eyebrow' })).toBeInTheDocument()
+  })
+
+  it('lists one product with ?style=, with a chip per product', async () => {
+    window.history.pushState(null, '', '/designs/honeycomb?style=duo')
+    mockApi({ [LIST]: { body: [{ ...LOTUS, style: 'duo' }, { ...LOTUS, id: 5, name: 'Rose', style: 'line' }] } })
+    const user = userEvent.setup()
+    render(<App />)
+    const card = await screen.findByRole('link', { name: /Lotus/ })
+    expect(card).toHaveTextContent('Black & white · two colours')
+    expect(screen.queryByRole('link', { name: /Rose/ })).not.toBeInTheDocument()
+    const chips = screen.getByRole('navigation', { name: 'Honeycomb product' })
+    expect(within(chips).getByRole('link', { name: 'Black & white' })).toHaveAttribute('aria-current', 'page')
+    await user.click(within(chips).getByRole('link', { name: 'All' }))
+    expect(await screen.findByRole('link', { name: /Rose/ })).toBeInTheDocument()
   })
 
   it('opens a design, picks a frame and orders it straight into checkout, no upload', async () => {

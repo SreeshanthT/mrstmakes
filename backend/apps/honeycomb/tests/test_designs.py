@@ -282,10 +282,20 @@ class DesignRuleTests(DesignFixture):
         design = self.upload_art(design)
         self.assertEqual((design.status, design.published), ("ready", False))
 
-    def test_black_and_white_designs_wait_for_their_product(self):
-        res = self.client.post(DESIGNS, {"name": "Lotus", "orient": "portrait", "settings": {"style": "duo"}},
-                               format="json")
-        self.assertEqual((res.status_code, list(res.data["error"]["fields"])), (400, ["settings"]))
+    def test_a_black_and_white_design_is_sold_at_its_own_frames(self):
+        duo_small, _ = services.copy_size(actor=None, size_id=self.small.pk, style="duo")
+        design = self.on_sale(settings={"style": "duo", "dark": 0.5})
+        self.assertEqual((design.settings["style"], design.settings["dark"]), ("duo", 0.5))
+        rows = {row.frame_id: row for row in HoneycombDesignPrice.objects.filter(design=design)}
+        self.assertEqual(set(rows), {duo_small.pk})  # not the desk-stand frames
+        self.assertEqual(rows[duo_small.pk].quote.settings["style"], "duo")
+        self.client.force_authenticate(None)
+        for style, names in (("duo", ["Lotus"]), ("line", []), ("honeycomb", []), (None, ["Lotus"])):
+            with self.subTest(style):
+                data = self.client.get(f"{STORE}designs/?kind=honeycomb" + (f"&style={style}" if style else "")).data
+                self.assertEqual([d["name"] for d in data], names)
+        res = self.client.get(f"{STORE}designs/?kind=honeycomb&style=neon")
+        self.assertEqual((res.status_code, list(res.data["error"]["fields"])), (400, ["style"]))
 
     def test_roles(self):
         design = self.make()

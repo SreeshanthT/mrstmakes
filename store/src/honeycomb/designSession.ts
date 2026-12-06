@@ -9,7 +9,7 @@ export interface SavedDesignQuote {
   name: string
   frame: string
   /** line art (#311): the label the checkout shows */
-  style?: 'honeycomb' | 'line'
+  style?: 'honeycomb' | 'duo' | 'line'
 }
 
 export function savedDesignQuote(design?: number): SavedDesignQuote | null {
@@ -18,7 +18,7 @@ export function savedDesignQuote(design?: number): SavedDesignQuote | null {
     if (!saved || typeof saved.token !== 'string' || typeof saved.design !== 'number') return null
     if (design !== undefined && saved.design !== design) return null
     return { token: saved.token, design: saved.design, name: saved.name ?? '', frame: saved.frame ?? '',
-      style: saved.style === 'line' ? 'line' : 'honeycomb' }
+      style: saved.style === 'line' || saved.style === 'duo' ? saved.style : 'honeycomb' }
   } catch {
     return null
   }

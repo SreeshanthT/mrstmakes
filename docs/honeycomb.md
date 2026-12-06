@@ -38,6 +38,8 @@ A unit's photo and every file made from it are deleted by the lithophane photo r
 
 ## Ready-made designs (#298)
 
+**Per product (#329):** a design has the style of one product (`settings.style`: `honeycomb`, `duo` with its `dark`, or `line` with its line settings) and is priced and sold only at that product's frames. The admin's design page offers all three styles; the store lists a product's designs with `?style=`, and each product's studio links to them.
+
 The shop's own artworks, sold in any frame with no upload. In the admin panel (Store → Ready-made designs → Honeycomb) the Owner or Production Manager:
 
 1. creates a design (name, description, portrait or landscape);

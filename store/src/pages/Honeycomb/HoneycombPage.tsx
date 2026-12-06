@@ -188,7 +188,10 @@ export default function HoneycombPage({ tabs = null, style }: { tabs?: ReactNode
         <p className="eyebrow">Honeycomb portrait</p>
         <h1>{product.name}</h1>
         <p className="hc-lede">{product.lede} Adjust it until you love it, then see the exact price and order.</p>
-        <p><Link href="/photo/honeycomb" className="hc-back">All honeycomb portraits</Link></p>
+        <p className="hc-inline">
+          <Link href="/photo/honeycomb" className="hc-back">All honeycomb portraits</Link>
+          <Link href={`/designs/honeycomb?style=${style}`} className="hc-back">Or pick a ready-made design</Link>
+        </p>
         {asked && (
           <p className="hc-continue" role="status">
             You have a {product.name.toLowerCase()} piece in progress, so it opened here.{' '}
