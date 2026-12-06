@@ -10,6 +10,8 @@ const HOME: StoreHome = {
     { kind: 'honeycomb', id: 4, name: 'Lotus', description: '', image_url: '/media/a.jpg', from_price: '1899.00',
       style: 'line' },
     { kind: 'lithophane', id: 9, name: 'Starry night', description: '', image_url: '/media/b.png', from_price: '349.00' },
+    { kind: 'honeycomb', id: 6, name: 'Rose', description: '', image_url: '/media/c.jpg', from_price: '2199.00',
+      style: 'duo' },
   ],
   showcase: [
     { id: 1, title: 'Custom keychains', text: 'Your name, printed.', link: '/photo/lithophane', badge: 'new',
@@ -32,10 +34,12 @@ describe('home page', () => {
       .toHaveAttribute('aria-current', 'page')
     const trending = await screen.findByRole('list', { name: 'Trending designs' })
     const cards = within(trending).getAllByRole('link')
-    expect(cards.map((a) => a.getAttribute('href'))).toEqual(['/designs/honeycomb/4', '/designs/lithophane?d=9'])
+    expect(cards.map((a) => a.getAttribute('href')))
+      .toEqual(['/designs/honeycomb/4', '/designs/lithophane?d=9', '/designs/honeycomb/6'])
     expect(cards[0]).toHaveTextContent('Line art') // a honeycomb design in line art (#311)
     expect(cards[0]).toHaveTextContent('from ₹1,899')
     expect(cards[1]).toHaveTextContent('Lithophane')
+    expect(cards[2]).toHaveTextContent('Black & white') // a black & white design (#329)
     const photo = screen.getByRole('list', { name: 'Made from your photo' })
     expect(within(photo).getAllByRole('link').map((a) => a.getAttribute('href')))
       .toEqual(['/photo/lithophane', '/photo/honeycomb'])

@@ -108,7 +108,7 @@ function DetailsForm({ design, hasOwnPrices, onSaved }: {
   async function submit(event: FormEvent) {
     event.preventDefault()
     if (pictureChanged && (design.published || hasOwnPrices)
-      && !window.confirm('A new orientation, style or style setting prices the design again in every frame: it goes '
+      && !window.confirm('A new orientation, style, Dark areas or line setting prices the design again in every frame: it goes '
         + 'off sale until then, and your own prices are cleared. Go on?')) return
     setBusy(true)
     setError(null)

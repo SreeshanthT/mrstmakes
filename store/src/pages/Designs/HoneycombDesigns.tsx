@@ -77,7 +77,9 @@ function Detail({ design }: { design: HoneycombDesign }) {
 
   return (
     <section aria-label={design.name}>
-      <Link href="/designs/honeycomb" className="link-button">← All honeycomb designs</Link>
+      <Link href={`/designs/honeycomb?style=${design.style ?? 'honeycomb'}`} className="link-button">
+        ← More {PRODUCTS[(design.style ?? 'honeycomb') as HoneycombStyle].name.toLowerCase()} designs
+      </Link>
       <p className="eyebrow">{PRODUCTS[(design.style ?? 'honeycomb') as HoneycombStyle].name}</p>
       <h1 ref={heading} tabIndex={-1}>{design.name}</h1>
       {design.description && <p className="lead">{design.description}</p>}

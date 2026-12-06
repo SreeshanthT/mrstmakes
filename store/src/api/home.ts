@@ -10,8 +10,8 @@ export interface FeaturedDesign {
   image_url: string
   /** the lowest price it sells at */
   from_price: string
-  /** honeycomb designs: line art is two colours (#311) */
-  style?: 'honeycomb' | 'line'
+  /** honeycomb designs: the product (#311, #329) */
+  style?: 'honeycomb' | 'duo' | 'line'
 }
 
 export interface ShowcaseCard {

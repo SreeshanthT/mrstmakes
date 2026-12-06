@@ -46,6 +46,8 @@ describe('honeycomb designs', () => {
     expect(card).toHaveTextContent('Line art · two colours')
     await user.click(card)
     expect(await screen.findByText('Line art on honeycomb', { selector: '.eyebrow' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /More line art on honeycomb designs/ }))
+      .toHaveAttribute('href', '/designs/honeycomb?style=line')
   })
 
   it('lists one product with ?style=, with a chip per product', async () => {
