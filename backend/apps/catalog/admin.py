@@ -2,7 +2,8 @@ from django.contrib import admin
 
 from apps.core.admin_base import AuditedAdmin, ReadOnlyAdmin
 
-from .models import BomLine, Component, DesignSlice, FilamentSpool, LithophaneSize, PartAlias, Printer, Product, ProductPart
+from .models import (BomLine, Component, DesignSlice, FilamentSpool, LithophaneSize, PartAlias, Printer, Product,
+                     ProductImage, ProductPart)
 
 
 @admin.register(Product)
@@ -84,6 +85,14 @@ class ComponentAdmin(AuditedAdmin):
     list_display = ["name", "unit", "unit_cost", "active"]
     list_filter = ["unit", "active"]
     search_fields = ["name"]
+
+
+@admin.register(ProductImage)
+class ProductImageAdmin(ReadOnlyAdmin):
+    """Photos are added in the panel (two-step upload), where the file checks and the audit apply."""
+
+    list_display = ["product", "sort_order", "alt", "ready"]
+    search_fields = ["product__sku", "product__name"]
 
 
 @admin.register(BomLine)

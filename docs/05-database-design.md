@@ -74,6 +74,14 @@ Every table also has `id`, `created_at` and `updated_at` (see conventions). Only
 | store_description | text (up to 1000) | The line the store shows under the design |
 | store_featured | boolean, default false | Shown in the store home page's "Trending" row; only while on sale |
 | store_sort | integer ≥ 0, default 0 | Position in the store and on the home page: 1, 2, … first, then the designs without one (0), each by name |
+| specs | jsonb, default `[]` | (#335) Shown with the product: at most 20 `{label, value}` (each up to 80 characters), e.g. Size, Colour, Material |
+| process_profile_id, filament_profile_id | FK `slicer_profile`, nullable | (#335) How it is printed: an active profile of that kind when chosen |
+| filament_material, filament_colour | text (40) | (#335) e.g. `PLA Matte`, `Black` |
+| units_per_plate | integer ≥ 1, default 1 | (#335) How many come off one plate of its sliced file |
+| sliced_3mf_key | text | (#335) The sliced Bambu file its grams and minutes per unit were read from (`production.slice_totals.read_totals`, every plate added up, divided by `units_per_plate`, into `weight_g` and `print_minutes`, which are read-only in the API). Never returned |
+| stl_pending_key, sliced_pending_key | text | (#335) Uploads asked for but not confirmed yet (the two-step upload) |
+
+**product_image** (#335): a product's photos, in `sort_order`; at most 12. `key` (never returned), `alt` (160), `sort_order`, `ready` (false until the file arrived). Removed photos are deleted after commit. Category `accessory` (#335) is for pieces sold with another or on their own, such as a honeycomb's desk stand.
 
 Check constraints: `is_design` only on a `lithophane` product with `unit` tracking; `store_published` only on a design; `store_featured` only while `store_published`. A design created from the admin's Ready-made designs page gets the next free SKU `DSN-0001`, `DSN-0002`, …. Publishing also needs artwork and at least one `ready` design slice of an active size (checked by the API).
 

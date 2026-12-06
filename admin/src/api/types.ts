@@ -281,6 +281,21 @@ export interface Product {
   /** on the store home page's "Trending" row (only while on sale), and the position there (low first) */
   store_featured?: boolean
   store_sort?: number
+  /** the store details and print configuration (#335) */
+  images?: { id: number; url: string; alt: string; sort_order: number }[]
+  specs?: { label: string; value: string }[]
+  process_profile?: number | null
+  filament_profile?: number | null
+  filament_material?: string
+  filament_colour?: string
+  units_per_plate?: number
+  weight_g?: string
+  print_minutes?: number
+  /** 5-minute links */
+  stl_url?: string | null
+  sliced_3mf_url?: string | null
+  /** what one unit would sell for from its print configuration; only with core.view_costs */
+  estimated_price?: string | null
 }
 
 /** GET /products/designs/: a design for the Ready-made designs list. */
