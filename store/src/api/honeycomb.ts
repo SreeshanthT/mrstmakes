@@ -1,3 +1,4 @@
+import type { StandOffer } from '../pages/Cart/AddToCart'
 /** Honeycomb wall art (docs/06 "/store/honeycomb/"): options, quotes, estimate, final price. */
 import type { CellStats, EngineNumbers, Settings, Spec, Style } from '../honeycomb/cells'
 import { api } from './client'
@@ -17,6 +18,8 @@ export interface Frame {
   /** the price of a reference portrait at the default settings, or null while the shop cannot price */
   from_price: string | null
   orientations: FrameOrientation[]
+  /** the desk stand that fits each orientation while it is listed and in stock (#340) */
+  stands?: { portrait: StandOffer | null; landscape: StandOffer | null }
 }
 
 export interface HoneycombOptions {

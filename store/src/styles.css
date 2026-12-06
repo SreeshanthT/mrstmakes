@@ -1646,3 +1646,23 @@ section > .link-button:first-child {
 .wish {
   margin-top: 8px;
 }
+
+/* ---- the desk stand add-on (#340) ---- */
+.stand-card {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 12px;
+  margin: 12px 0;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+}
+.stand-card img {
+  width: 64px;
+  height: 64px;
+  object-fit: cover;
+  border-radius: 6px;
+}
+.stand-card p {
+  margin: 0;
+}

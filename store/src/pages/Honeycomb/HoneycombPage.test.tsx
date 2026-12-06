@@ -175,7 +175,8 @@ describe('honeycomb page', () => {
     expect(calls.filter((c) => c.path === '/store/honeycomb/estimate/').at(-1)!.body).toMatchObject({
       frame: 1, orient: 'portrait', style: 'honeycomb',
     })
-    expect(screen.getByText(/cells · on a desk stand/)).toBeInTheDocument()
+    // the stand is optional now (#340): the piece line no longer says it stands on one
+    expect(screen.getByText(/\d cells/)).not.toHaveTextContent('desk stand')
     get.next([READY, quote({ status: 'pricing' }), quote({ status: 'priced', final_price: '2499.00', needs_acceptance: true })])
     await user.click(screen.getByRole('button', { name: 'Get the final price' }))
     expect(await screen.findByText(/Working out the exact print time/)).toBeInTheDocument()
@@ -191,6 +192,29 @@ describe('honeycomb page', () => {
     // a change after pricing needs a new final price
     fireEvent.change(screen.getByRole('slider', { name: 'Detail' }), { target: { value: '3' } })
     expect(await screen.findByRole('button', { name: 'Get the final price' })).toBeInTheDocument()
+  })
+
+  it('offers the desk stand in stock and adds the piece and the stand to the cart together (#340)', async () => {
+    const get = polls([quote(), READY])
+    const stand = { sku: 'STAND-1-P', name: 'Desk stand – Small', price: '249.00', image_url: null }
+    const { calls } = mockApi(routes(get, {
+      'GET /store/honeycomb/options/': { body: { ...OPTIONS, frames: [{ ...SMALL, stands: { portrait: stand, landscape: null } }, CIRCLE] } },
+      [`POST ${Q}/accept/`]: { body: quote({ status: 'priced', final_price: '2499.00', needs_acceptance: false }) },
+      'POST /store/cart/': { status: 201, body: { lines: [], total: '0', can_checkout: false } },
+    }))
+    const user = await design()
+    const card = screen.getByRole('group', { name: 'Goes well with' })
+    expect(card).toHaveTextContent('₹249')
+    get.next([READY, quote({ status: 'priced', final_price: '2499.00', needs_acceptance: true })])
+    await user.click(screen.getByRole('button', { name: 'Get the final price' }))
+    await tick(POLL_MS * 2 + 50)
+    await user.click(await screen.findByRole('button', { name: 'Accept ₹2,499' }))
+    expect(await screen.findByRole('form', { name: 'Checkout' })).toBeInTheDocument()  // without the stand: as before
+    await user.click(within(screen.getByRole('group', { name: 'Goes well with' })).getByRole('checkbox'))
+    await user.click(screen.getByRole('button', { name: 'Add the piece and the desk stand to the cart' }))
+    await screen.findByText(/Added to your cart/)
+    expect(calls.filter((c) => c.method === 'POST' && c.path === '/store/cart/').map((c) => c.body))
+      .toEqual([{ quote: TOKEN }, { product: 'STAND-1-P', qty: 1 }])
   })
 
   it('rides out a failed check while pricing', async () => {

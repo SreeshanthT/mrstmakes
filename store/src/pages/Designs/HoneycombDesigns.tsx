@@ -10,7 +10,7 @@ import { turnstileToken } from '../../turnstile'
 import { useApi } from '../../useApi'
 import { saveDesignQuote as save, savedDesignQuote, type SavedDesignQuote } from '../../honeycomb/designSession'
 import CheckoutForm from '../Checkout/CheckoutForm'
-import { WishButton } from '../Cart/AddToCart'
+import AddToCart, { StandCard, WishButton } from '../Cart/AddToCart'
 
 const SHAPE: Record<string, string> = { rect: 'rectangle', hexagon: 'hexagon', circle: 'circle' }
 
@@ -28,6 +28,10 @@ function Detail({ design }: { design: HoneycombDesign }) {
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => heading.current?.focus(), [])
   const chosen = design.frames.find((f) => f.frame.id === frameId) ?? design.frames[0]
+  // the frame's desk stand, while in stock (#340): with it, the piece and the stand go to the cart together
+  const [standOn, setStandOn] = useState(false)
+  const standOffer = chosen?.stand ?? null
+  const [standSku, setStandSku] = useState<string | null>(null)
 
   // a quote from before a reload: back to its checkout while it can still be ordered
   useEffect(() => {
@@ -62,6 +66,7 @@ function Detail({ design }: { design: HoneycombDesign }) {
       const frame = `${chosen.frame.name} ${SHAPE[chosen.frame.shape] ?? ''}`.trim()
       save({ token: made.token, design: design.id, name: design.name, frame, style: design.style })
       setQuote({ token: made.token, price: made.final_price ?? chosen.price, frame })
+      setStandSku(standOn && standOffer ? standOffer.sku : null)  // chosen with the frame (#340)
     } catch (err) {
       setProblem(err instanceof ApiError && err.status === 404
         ? 'This design is no longer on sale in that frame. Please choose another.'
@@ -95,9 +100,14 @@ function Detail({ design }: { design: HoneycombDesign }) {
           ) : quote ? (
             <div className="checkout-wrap">
               <p className="estimate-price"><span className="estimate-label">Price</span> {formatPrice(quote.price)}</p>
+              {standSku ? (
+                <AddToCart lines={[{ quote: quote.token }, { product: standSku, qty: 1 }]}
+                  label="Add the piece and the desk stand to the cart" />
+              ) : (
               <CheckoutForm quoteToken={quote.token} price={quote.price} productName={PRODUCTS[(design.style ?? 'honeycomb') as HoneycombStyle].productName}
                 sizeName={quote.frame} design={design.name} onStartAgain={startAgain}
                 clearSession={() => save(null)} />
+              )}
             </div>
           ) : design.frames.length === 0 ? (
             <p>This design is not on sale in any frame right now.</p>
@@ -115,6 +125,7 @@ function Detail({ design }: { design: HoneycombDesign }) {
                 ))}
               </fieldset>
               <p className="estimate-price"><span className="estimate-label">Price</span> {formatPrice(chosen.price)}</p>
+              {standOffer && <StandCard offer={standOffer} checked={standOn} onChange={setStandOn} />}
               <div ref={box} className="turnstile" />
               <button type="button" className="btn btn-primary" disabled={step !== 'idle'} onClick={() => void order()}>
                 Order this design

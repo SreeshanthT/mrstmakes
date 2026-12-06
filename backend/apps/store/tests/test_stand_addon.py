@@ -1,0 +1,60 @@
+"""The desk stand offered with a honeycomb piece (#340): only while listed and in stock, per orientation; ordered
+with the piece through the cart as a second line."""
+from decimal import Decimal
+from unittest import mock
+
+from django.core.cache import cache
+
+from apps.catalog import shop
+from apps.catalog.models import Product, ProductImage
+from apps.core.tests.factories import finished_batch_lot, make_printer, make_spool, make_user
+from apps.honeycomb.models import FrameSize
+from apps.honeycomb.tests.test_checkout import CheckoutFixture
+from apps.inventory.models import StockLot
+from apps.sales.models import OrderItem, SalesOrder
+
+OPTIONS = "/api/v1/store/honeycomb/options/"
+CART = "/api/v1/store/cart/"
+
+
+@mock.patch("apps.store.tasks.send_order_received.delay")
+class StandAddonTests(CheckoutFixture):
+    def setUp(self):
+        super().setUp()
+        cache.clear()
+        self.owner = make_user()
+        self.stand = Product.objects.create(sku="STAND-L-P", name="Desk stand – Large", category="accessory")
+        ProductImage.objects.create(product=self.stand, key="catalog/products/s/a.png", ready=True, sort_order=1)
+        FrameSize.objects.filter(pk=self.frame.pk).update(stand_portrait=self.stand)
+
+    def frame_stands(self):
+        frames = self.client.get(OPTIONS, {"style": "honeycomb"}).data["frames"]
+        return next(f for f in frames if f["id"] == self.frame.pk)["stands"]
+
+    def test_offered_only_while_listed_and_in_stock_and_read_live(self, _received):
+        self.assertEqual(self.frame_stands(), {"portrait": None, "landscape": None})  # not listed
+        shop.set_shop(actor=self.owner, product_id=self.stand.pk, store_price=Decimal("249.00"), shop_published=True)
+        self.assertIsNone(self.frame_stands()["portrait"])  # listed, none in stock
+        finished_batch_lot(self.owner, self.stand, make_printer(), make_spool(), qty=2, good=2)
+        stands = self.frame_stands()  # the options are cached; the stand is read live
+        self.assertEqual((stands["portrait"]["sku"], stands["portrait"]["price"], stands["landscape"]),
+                         ("STAND-L-P", "249.00", None))
+        StockLot.objects.filter(product=self.stand).update(reserved=2)
+        self.assertIsNone(self.frame_stands()["portrait"])
+
+    def test_the_piece_and_its_stand_are_ordered_together(self, _received):
+        shop.set_shop(actor=self.owner, product_id=self.stand.pk, store_price=Decimal("249.00"), shop_published=True)
+        finished_batch_lot(self.owner, self.stand, make_printer(), make_spool(), qty=2, good=2)
+        self.client.post(CART, {"quote": str(self.quote.token)}, format="json")
+        cart = self.client.post(CART, {"product": "STAND-L-P"}, format="json").data
+        self.assertEqual([ln["kind"] for ln in cart["lines"]], ["quote", "product"])
+        body = {"name": "Anu Thomas", "phone": "9847012345", "photo_consent": True, "turnstile_token": "test-pass",
+                "total": cart["total"],
+                "address": {"line1": "12 MG Road", "line2": "", "city": "Kochi", "state": "Kerala", "pin": "682011"}}
+        with self.captureOnCommitCallbacks(execute=True):
+            res = self.client.post(f"{CART}checkout/", body, format="json")
+        self.assertEqual(res.status_code, 201, res.data)
+        order = SalesOrder.objects.get(order_no=res.data["order_no"])
+        self.assertEqual(sorted(OrderItem.objects.filter(order=order).values_list("product__sku", flat=True)),
+                         sorted(["STAND-L-P", self.frame.product.sku]))
+        self.assertEqual(StockLot.objects.get(product=self.stand).reserved, 1)

@@ -287,7 +287,7 @@ export default function CheckoutForm({ quoteToken, price, sizeName, onStartAgain
 
   // a single quote can also go into the cart, to order it with other things (#339)
   const toCart = placeOrder ? null : (
-    <AddToCart line={{ quote: quoteToken }} label="Add to cart instead" secondary />
+    <AddToCart lines={[{ quote: quoteToken }]} label="Add to cart instead" secondary />
   )
   if (me === undefined) return <p role="status">Checking whether you are signed in…</p>
   if (me === null) {

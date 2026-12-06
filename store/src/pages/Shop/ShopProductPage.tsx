@@ -52,7 +52,7 @@ export default function ShopProductPage({ sku }: { sku: string }) {
           ) : (
             <p className="problem">Out of stock right now.</p>
           )}
-          {p.in_stock && <AddToCart line={{ product: p.sku, qty: 1 }} />}
+          {p.in_stock && <AddToCart lines={[{ product: p.sku, qty: 1 }]} />}
           {!p.in_stock && number && (
             <a className="btn btn-secondary" href={`https://wa.me/${number}?text=${encodeURIComponent(`When will ${p.name} (${p.sku}) be back?`)}`}>
               Ask when it is back

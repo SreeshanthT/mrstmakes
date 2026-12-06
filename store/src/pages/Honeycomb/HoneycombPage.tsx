@@ -17,6 +17,7 @@ import './honeycomb.css'
 import PhotoUpload, { POLL_MS } from './PhotoUpload'
 import { PRODUCTS } from './products'
 import { Busy, Card, EmptyWall, HowItIsMade, ShapeIcon, Studio } from './Studio'
+import AddToCart, { StandCard } from '../Cart/AddToCart'
 
 const SHAPES: { shape: Frame['shape']; label: string }[] = [
   { shape: 'rect', label: 'Rectangle' },
@@ -266,6 +267,10 @@ function Designer({ style, frames, engine, etaDays, prepared, token, resume, onS
     : { ...engine.defaults, orient: frame.orientations[0].orient, style })
   const orientation = frame.orientations.find((o) => o.orient === settings.orient) ?? frame.orientations[0]
   const spec: Spec = orientation
+  // the desk stand that fits this frame and orientation, while in stock (#340); drawn and ordered only if ticked
+  const standOffer = frame.stands?.[orientation.orient] ?? null
+  const [standOn, setStandOn] = useState(false)
+  const withStand = Boolean(standOn && standOffer)
   // line art and black & white need the photo's ink (prepared since #308; older photos are upgraded on the server)
   const noInk = style !== 'honeycomb' && !prepared.I
   const shown = useMemo(() => ({ ...settings, style }), [settings, style])
@@ -361,8 +366,8 @@ function Designer({ style, frames, engine, etaDays, prepared, token, resume, onS
     const ctx = el?.getContext('2d')
     if (!el || !ctx) return
     const [ow, ohFrame] = spec.outer
-    // a desk piece shows its stand below the frame (#328)
-    const oh = ohFrame + (style === 'honeycomb' ? standDrop(engine) : 0)
+    // with the desk stand ticked, the preview shows it below the frame (#340)
+    const oh = ohFrame + (withStand ? standDrop(engine) : 0)
     const scale = Math.min((width || 480) / ow, 560 / oh)
     const dpr = Math.min(2, window.devicePixelRatio || 1)
     el.width = Math.round(ow * scale * dpr)
@@ -371,8 +376,8 @@ function Designer({ style, frames, engine, etaDays, prepared, token, resume, onS
     el.style.height = `${oh * scale}px`
     ctx.clearRect(0, 0, el.width, el.height)
     draw(ctx, art, spec, el.width / ow, { seam: true })
-    if (style === 'honeycomb') drawStand(ctx, spec, engine, el.width / ow)
-  }, [art, spec, width, style, engine])
+    if (withStand) drawStand(ctx, spec, engine, el.width / ow)
+  }, [art, spec, width, withStand, engine])
 
   function pickShape(shape: Frame['shape']) {
     const next = frames.find((f) => f.shape === shape && f.orientations.some((o) => o.orient === settings.orient))
@@ -402,15 +407,15 @@ function Designer({ style, frames, engine, etaDays, prepared, token, resume, onS
     if (!start || locked) return
     const rect = e.currentTarget.getBoundingClientRect()
     const mmX = spec.outer[0] / (rect.width || 1)
-    // the canvas is taller than the frame by the stand on a desk piece
-    const mmY = (spec.outer[1] + (style === 'honeycomb' ? standDrop(engine) : 0)) / (rect.height || 1)
+    // the canvas is taller than the frame by the stand when it is shown
+    const mmY = (spec.outer[1] + (withStand ? standDrop(engine) : 0)) / (rect.height || 1)
     const next = panBy(prepared, spec, settings, start, (e.clientX - start.x) * mmX, (e.clientY - start.y) * mmY)
     if (next.panx !== settings.panx || next.pany !== settings.pany) setSettings((s) => ({ ...s, ...next }))
   }
 
   async function previewPng(): Promise<Blob | null> {
     const [ow, ohFrame] = spec.outer
-    const oh = ohFrame + (style === 'honeycomb' ? standDrop(engine) : 0)
+    const oh = ohFrame  // the piece alone: the stand is its own product (#340)
     const out = document.createElement('canvas')
     out.width = Math.round(ow * 4)
     out.height = Math.round(oh * 4)
@@ -419,7 +424,6 @@ function Designer({ style, frames, engine, etaDays, prepared, token, resume, onS
     ctx.fillStyle = WALL
     ctx.fillRect(0, 0, out.width, out.height)
     draw(ctx, art, spec, out.width / ow)
-    if (style === 'honeycomb') drawStand(ctx, spec, engine, out.width / ow)
     return canvasPng(out)
   }
 
@@ -471,7 +475,7 @@ function Designer({ style, frames, engine, etaDays, prepared, token, resume, onS
   const meta = `${Math.round(ow)} × ${Math.round(oh)} mm · ` +
     (style === 'line' ? 'two colours: black lines on white'
       : style === 'duo' ? 'two colours: black and white'
-        : `${stats.cells.toLocaleString('en-IN')} cells · on a desk stand`) +
+        : `${stats.cells.toLocaleString('en-IN')} cells`) +
     (spec.panels === 2 ? ' · printed in two panels' : '')
   const where = PRODUCTS[style].where
   return (
@@ -609,6 +613,10 @@ function Designer({ style, frames, engine, etaDays, prepared, token, resume, onS
                   Accept {formatPrice(price.quote.final_price)}
                 </button>
               </>
+            ) : withStand && standOffer && !ordered ? (
+              // the piece and its stand: two lines, ordered together through the cart (#340)
+              <AddToCart lines={[{ quote: token }, { product: standOffer.sku, qty: 1 }]}
+                label="Add the piece and the desk stand to the cart" />
             ) : (
               <CheckoutForm quoteToken={token} price={price.quote.final_price} productName={PRODUCTS[style].productName}
                 sizeName={`${frame.name} ${SHAPES.find((sh) => sh.shape === frame.shape)?.label.toLowerCase() ?? ''}`}
@@ -616,6 +624,7 @@ function Designer({ style, frames, engine, etaDays, prepared, token, resume, onS
             )}
           </div>
         )}
+        {standOffer && !ordered && <StandCard offer={standOffer} checked={standOn} onChange={setStandOn} />}
         <p className="hc-fine">Nothing is printed until your order is paid. We message you on WhatsApp if anything needs a look.</p>
       </Card>
     </Studio>
