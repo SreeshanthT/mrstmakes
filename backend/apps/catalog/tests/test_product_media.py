@@ -88,10 +88,16 @@ class ProductMediaTests(APITestCase):
         self.assertEqual((done.data["weight_g"], done.data["print_minutes"]), ("20.00", 45))
         self.assertTrue(done.data["sliced_3mf_url"])
         self.assertNotIn("sliced_3mf_key", done.data)
+        huge = self.upload("sliced", sliced((7200, [10_000_000])), "model/3mf")  # no real plate weighs that
+        self.assertEqual((huge.status_code, huge.data["error"]["code"]), (400, "no_estimate"))
         bad = self.upload("sliced", b"PK not sliced", "model/3mf")
         self.assertEqual((bad.status_code, bad.data["error"]["code"]), (400, "no_estimate"))
         self.product.refresh_from_db()
         self.assertEqual((self.product.weight_g, self.product.print_minutes), (Decimal("20.00"), 45))
+        # a new number of units on a plate divides the same plate again: 80 g, 180 min over 2
+        res = self.client.patch(self.url, {"units_per_plate": 2}, format="json")
+        self.assertEqual((res.data["weight_g"], res.data["print_minutes"]), ("40.00", 90))
+        self.client.patch(self.url, {"units_per_plate": 4}, format="json")
         # the figures come from a file, not from a typed PATCH
         self.client.patch(self.url, {"weight_g": "1", "print_minutes": 1}, format="json")
         self.product.refresh_from_db()
@@ -118,6 +124,10 @@ class ProductMediaTests(APITestCase):
                          200)
         res = self.client.patch(self.url, {"units_per_plate": 0}, format="json")
         self.assertEqual(res.status_code, 400)
+        # a profile made inactive later does not block an edit that sends it again unchanged
+        SlicerProfile.objects.filter(pk=process.pk).update(active=False)
+        res = self.client.patch(self.url, {"process_profile": process.pk, "filament_colour": "Red"}, format="json")
+        self.assertEqual(res.status_code, 200, res.data)
 
     def test_the_estimated_price_is_for_costs_only(self):
         price_setup()

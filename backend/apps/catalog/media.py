@@ -22,6 +22,8 @@ MAX_STL = 100 * 1024 * 1024
 SLICED_TYPES = ("model/3mf", "application/vnd.ms-package.3dmanufacturing-3dmodel+xml", "application/octet-stream")
 MAX_SLICED = 50 * 1024 * 1024
 MAX_SPECS = 20
+MAX_PLATE_GRAMS = Decimal("100000")
+MAX_PLATE_MINUTES = 100000
 
 
 def _invalid(fields: dict) -> DomainError:
@@ -174,24 +176,42 @@ def confirm_sliced(*, actor, product_id) -> Product:
     if not key:
         raise DomainError("no_pending_file", "Ask for an upload link first.", {})
     _arrived(key, MAX_SLICED, "sliced file")
-    totals = read_totals(storage.read_head(key, MAX_SLICED + 1))
+    head = storage.read_head(key, MAX_SLICED + 1)
+    if len(head) > MAX_SLICED:  # what was read, not an earlier HEAD, decides (the link stays valid a while)
+        storage.delete(key)
+        raise DomainError("file_too_large", f"The sliced file is larger than {MAX_SLICED // (1024 * 1024)} MB.", {},
+                          status_code=400)
+    totals = read_totals(head)
+    if totals is not None and (totals[0] > MAX_PLATE_MINUTES or Decimal(str(totals[1])) > MAX_PLATE_GRAMS):
+        totals = None  # numbers no real plate has: treated as a file without an estimate
     if totals is None:
         storage.delete(key)
         raise DomainError("no_estimate", "This file has no slicer estimate. Slice it in Bambu Studio or OrcaSlicer "
                           "and export the sliced file (File > Export > Export plate sliced file).", {},
                           status_code=400)
     minutes, grams = totals
-    units = max(1, product.units_per_plate)
     before = {"sliced_3mf_key": product.sliced_3mf_key, "weight_g": str(product.weight_g),
               "print_minutes": product.print_minutes}
     storage.delete_after_commit(product.sliced_3mf_key)
     product.sliced_3mf_key, product.sliced_pending_key = key, ""
-    product.weight_g = (Decimal(str(grams)) / units).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-    product.print_minutes = max(1, round(minutes / units))
-    product.save(update_fields=["sliced_3mf_key", "sliced_pending_key", "weight_g", "print_minutes", "updated_at"])
+    product.plate_grams = Decimal(str(grams)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    product.plate_minutes = minutes
+    per_unit(product)
+    product.save(update_fields=["sliced_3mf_key", "sliced_pending_key", "plate_grams", "plate_minutes", "weight_g",
+                                "print_minutes", "updated_at"])
     _log(actor, product, before, {"sliced_3mf_key": product.sliced_3mf_key, "weight_g": str(product.weight_g),
                                   "print_minutes": product.print_minutes})
     return product
+
+
+def per_unit(product) -> None:
+    """The grams and minutes of one unit from the sliced file's plate totals and the units on a plate (set on the
+    product, not saved). Nothing to do without a sliced file."""
+    if product.plate_grams is None or product.plate_minutes is None:
+        return
+    units = max(1, product.units_per_plate)
+    product.weight_g = (product.plate_grams / units).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    product.print_minutes = max(1, round(product.plate_minutes / units))
 
 
 # ---- specs and print configuration ---------------------------------------------------------------------------
@@ -227,21 +247,26 @@ def check_profiles(*, process_profile, filament_profile) -> None:
         raise _invalid(errors)
 
 
-def estimated_price(product) -> Decimal | None:
+def estimated_price(product, cache: dict | None = None) -> Decimal | None:
     """What one unit would sell for on the Website from its grams and minutes per unit (the print configuration),
     before any batch has a real cost: `price_from_estimate` on the store pricing printer and the filament price of
-    the lithophane setting. None without numbers, or when the store cannot price."""
+    the lithophane setting. None without numbers, or when the store cannot price. `cache` (one per answer) holds the
+    channel, printer and filament price, read once for a whole list."""
     from apps.sales.models import Channel
     from apps.sales.services import _setting, price_from_estimate, store_pricing_printer
 
     if not product.weight_g or not product.print_minutes:
         return None
+    cache = {} if cache is None else cache
     try:
-        channel = Channel.objects.filter(code="website", active=True).first()
-        if channel is None:
+        if "channel" not in cache:
+            cache["channel"] = Channel.objects.filter(code="website", active=True).first()
+            cache["printer"] = store_pricing_printer() if cache["channel"] else None
+            cache["cost_per_kg"] = _setting("lithophane_cost_per_kg") if cache["channel"] else None
+        if cache["channel"] is None:
             return None
-        return price_from_estimate(grams=product.weight_g, minutes=product.print_minutes,
-                                   printer=store_pricing_printer(), cost_per_kg=_setting("lithophane_cost_per_kg"),
-                                   channel=channel)["suggested_price"]
+        return price_from_estimate(grams=product.weight_g, minutes=product.print_minutes, printer=cache["printer"],
+                                   cost_per_kg=cache["cost_per_kg"], channel=cache["channel"])["suggested_price"]
     except DomainError:
+        cache["channel"] = None
         return None

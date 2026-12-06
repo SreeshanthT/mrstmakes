@@ -57,6 +57,9 @@ class Product(TimeStamped):
     units_per_plate = models.PositiveIntegerField(default=1)
     # the sliced Bambu file its grams and minutes per unit were read from; never returned, links only
     sliced_3mf_key = models.CharField(max_length=300, blank=True, default="")
+    # that file's totals for one plate, so the figures per unit follow a change of units_per_plate
+    plate_grams = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    plate_minutes = models.PositiveIntegerField(null=True, blank=True)
     # uploads asked for but not confirmed yet (the two-step upload)
     stl_pending_key = models.CharField(max_length=300, blank=True, default="")
     sliced_pending_key = models.CharField(max_length=300, blank=True, default="")

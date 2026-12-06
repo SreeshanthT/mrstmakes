@@ -23,7 +23,7 @@ class ProductSerializer(serializers.ModelSerializer):
         model = Product
         exclude = ["deleted_at", "design_image_key", "design_image_pending_key", "stl_key", "sliced_3mf_key",
                    "stl_pending_key", "sliced_pending_key"]  # keys are never returned
-        read_only_fields = ["created_at", "updated_at", "weight_g", "print_minutes"]
+        read_only_fields = ["created_at", "updated_at", "weight_g", "print_minutes", "plate_grams", "plate_minutes"]
 
     def get_images(self, product):
         from apps.core import storage
@@ -46,7 +46,7 @@ class ProductSerializer(serializers.ModelSerializer):
 
         if not can_see_costs(self.context):
             return None
-        price = media.estimated_price(product)
+        price = media.estimated_price(product, self.context.setdefault("_estimate_cache", {}))
         return None if price is None else str(price)
 
     def validate_specs(self, value):
@@ -100,8 +100,12 @@ class ProductSerializer(serializers.ModelSerializer):
                               status_code=400)
         from . import media
 
-        # checked when chosen: a profile made inactive later does not block other edits
-        media.check_profiles(process_profile=attrs.get("process_profile"), filament_profile=attrs.get("filament_profile"))
+        # checked when chosen: a profile made inactive later does not block other edits that resend it unchanged
+        def chosen(field):
+            new = attrs.get(field)
+            return None if self.instance is not None and new is not None and \
+                getattr(self.instance, f"{field}_id") == new.pk else new
+        media.check_profiles(process_profile=chosen("process_profile"), filament_profile=chosen("filament_profile"))
         # a product that lithophane sizes point at stays a unit-tracked lithophane (docs/05 lithophane_size)
         if self.instance is not None and self.instance.lithophane_sizes.exists():
             moved = {f: attrs[f] for f in ("category", "tracking_level")

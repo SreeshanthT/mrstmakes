@@ -386,7 +386,7 @@ def design_rows():
     from .models import DesignSlice
 
     ready = Q(design_slices__status=DesignSlice.Status.READY, design_slices__size__active=True)
-    return (Product.objects.filter(is_design=True, deleted_at__isnull=True)
+    return (Product.objects.filter(is_design=True, deleted_at__isnull=True).prefetch_related("images")
             .annotate(ready_sizes=Count("design_slices", filter=ready),
                       from_price=Min(Coalesce("design_slices__price_override", "design_slices__suggested_price"),
                                      filter=ready))

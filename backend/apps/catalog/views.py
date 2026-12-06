@@ -109,6 +109,11 @@ class ProductViewSet(NoDeleteViewSet):
     def perform_update(self, serializer):
         before = services.product_snapshot(serializer.instance)
         product = serializer.save()
+        if "units_per_plate" in serializer.validated_data:  # the per-unit figures follow (#335)
+            from . import media
+
+            media.per_unit(product)
+            product.save(update_fields=["weight_g", "print_minutes", "updated_at"])
         services.audit_product_change(actor=self.request.user, product=product, before=before)
         if not product.is_design:
             services.drop_design_image(actor=self.request.user, product=product)

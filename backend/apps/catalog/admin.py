@@ -12,9 +12,13 @@ class ProductAdmin(AuditedAdmin):
     list_filter = ["category", "tracking_level", "active"]
     search_fields = ["sku", "name"]
     # designs are set up in the panel, where the publishing rules (artwork, a ready slice) are checked
-    readonly_fields = ["deleted_at", "is_design", "store_published", "store_featured", "store_sort"]
+    # the print figures come from the sliced file, and specs and profiles are checked in the panel (#335)
+    readonly_fields = ["deleted_at", "is_design", "store_published", "store_featured", "store_sort", "weight_g",
+                       "print_minutes", "plate_grams", "plate_minutes", "specs", "process_profile",
+                       "filament_profile", "units_per_plate"]
     # storage keys are never shown or typed in; files go through core/storage
-    exclude = ["stl_key", "design_image_key", "design_image_pending_key"]
+    exclude = ["stl_key", "design_image_key", "design_image_pending_key", "sliced_3mf_key", "stl_pending_key",
+               "sliced_pending_key"]
 
 
 @admin.register(Printer)
@@ -91,6 +95,7 @@ class ComponentAdmin(AuditedAdmin):
 class ProductImageAdmin(ReadOnlyAdmin):
     """Photos are added in the panel (two-step upload), where the file checks and the audit apply."""
 
+    exclude = ["key"]  # storage keys are never shown
     list_display = ["product", "sort_order", "alt", "ready"]
     search_fields = ["product__sku", "product__name"]
 

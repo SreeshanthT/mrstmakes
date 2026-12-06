@@ -88,11 +88,35 @@ export default function ProductDetails({ product, canChange, showCost, canSeePro
   function saveConfig(event: FormEvent) {
     event.preventDefault()
     const id = (v: string) => (v ? Number(v) : null)
-    void run('config', () => api.patch<Product>(base, {
+    const next: Record<string, unknown> = {
       process_profile: id(config.process_profile), filament_profile: id(config.filament_profile),
       filament_material: config.filament_material.trim(), filament_colour: config.filament_colour.trim(),
       units_per_plate: Number(config.units_per_plate),
-    }))
+    }
+    const was: Record<string, unknown> = {
+      process_profile: product.process_profile ?? null, filament_profile: product.filament_profile ?? null,
+      filament_material: product.filament_material ?? '', filament_colour: product.filament_colour ?? '',
+      units_per_plate: product.units_per_plate ?? 1,
+    }
+    // only what changed: an untouched profile made inactive since is not sent back
+    const body = Object.fromEntries(Object.entries(next).filter(([k, v]) => v !== was[k]))
+    if (Object.keys(body).length === 0) return
+    void run('config', () => api.patch<Product>(base, body))
+  }
+
+  /** Move a photo one place earlier: the photos are numbered 1..n in their new order, sending only the changes. */
+  function moveEarlier(i: number) {
+    const order = images.map((img) => img.id)
+    ;[order[i - 1], order[i]] = [order[i], order[i - 1]]
+    void run('photo', async () => {
+      let latest: Product = product
+      for (const [n, imageId] of order.entries()) {
+        if (images.find((img) => img.id === imageId)!.sort_order !== n + 1) {
+          latest = await api.patch<Product>(`${base}images/${imageId}/`, { sort_order: n + 1 })
+        }
+      }
+      return latest
+    })
   }
 
   const fileInput = (label: string, accept: string, onFile: (f: File) => void) => (
@@ -121,8 +145,7 @@ export default function ProductDetails({ product, canChange, showCost, canSeePro
                 {canChange && (
                   <span className="row-actions">
                     <button type="button" className="link-button" disabled={!!busy || i === 0}
-                      onClick={() => void run('photo', () => api.patch<Product>(`${base}images/${img.id}/`,
-                        { sort_order: Math.max(0, images[i - 1].sort_order - 1) }))}>
+                      onClick={() => moveEarlier(i)}>
                       Earlier<span className="visually-hidden"> photo {i + 1}</span>
                     </button>
                     <button type="button" className="link-button" disabled={!!busy}

@@ -62,6 +62,7 @@ class BatchSerializer(serializers.ModelSerializer):
             "id", "batch_no", "product", "qty_planned", "qty_good", "qty_rejected", "status", "started_at",
             "ended_at", "lithophane_units", "runs", "assignments", "print_config",
         ]
+        read_only_fields = [f for f in fields if f not in ("product", "qty_planned")]
 
     def get_print_config(self, batch):
         """How the product is printed (#335): its profiles, filament, units per plate, grams and minutes per unit, and
@@ -79,7 +80,6 @@ class BatchSerializer(serializers.ModelSerializer):
                 "minutes_per_unit": product.print_minutes,
                 "stl_url": storage.download_url(product.stl_key) if product.stl_key else None,
                 "sliced_3mf_url": storage.download_url(product.sliced_3mf_key) if product.sliced_3mf_key else None}
-        read_only_fields = [f for f in fields if f not in ("product", "qty_planned")]
 
     def get_assignments(self, batch):
         rows = sorted(batch.assignments.all(), key=lambda a: a.printer.code)  # prefetched by the views
