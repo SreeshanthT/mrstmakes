@@ -486,11 +486,12 @@ def print_cost(*, grams, minutes, cost_per_kg=None, started_at=None) -> dict:
     return {**steps, "total": sum(steps.values(), Decimal("0.00"))}
 
 
-def quote_price(*, grams, minutes, parts=None) -> dict:
+def quote_price(*, grams, minutes, parts=None, part_costs=None) -> dict:
     """The price of a store quote (a made-to-order lithophane or honeycomb piece) priced now, on the active Website
     channel and the printer set in `store_pricing_printer`, with filament at `lithophane_cost_per_kg`. `parts` is
     the lithophane size or honeycomb frame whose bill of materials goes into every piece (#320): its printed
-    parts as `frame_print`, its bought parts as `components`. 409 store_not_configured when the printer or the
+    parts as `frame_print`, its bought parts as `components`, read fresh (`bom.costs`); or `part_costs`, those two
+    already worked out (re-pricing many rows of one size). 409 store_not_configured when the printer or the
     channel is missing."""
     from apps.catalog import bom
 
@@ -499,11 +500,12 @@ def quote_price(*, grams, minutes, parts=None) -> dict:
     if channel is None:
         raise DomainError("store_not_configured", "The Website channel is missing or inactive", {"channel": "website"})
     now = timezone.now()
-    frame_print = bom.printed_cost(parts, started_at=now) if parts is not None else Decimal(0)
-    components = bom.components_cost(parts) if parts is not None else Decimal(0)
+    if part_costs is None:
+        part_costs = bom.costs(parts, now) if parts is not None else {}
     return price_from_estimate(grams=grams, minutes=minutes, printer=printer,
                                cost_per_kg=_setting("lithophane_cost_per_kg"), channel=channel,
-                               frame_print=frame_print, components=components, started_at=now)
+                               frame_print=part_costs.get("frame_print", Decimal(0)),
+                               components=part_costs.get("components", Decimal(0)), started_at=now)
 
 
 def _amount(name, value) -> Decimal:

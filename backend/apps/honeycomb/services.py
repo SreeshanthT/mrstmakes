@@ -947,6 +947,14 @@ def run_slice_parts(quote_id, started: str) -> str:
         if quote is None:
             storage.delete_after_commit(*result["sliced_keys"].values())
             return "skipped"
+        if quote.design_id is not None:
+            # a ready-made design's price, worked out again under the lock: a bill of materials or component cost
+            # changed while it sliced is counted (re-pricing skips quotes not priced yet; #320)
+            try:
+                result["final_price"] = quote_price(grams=result["final_grams"], minutes=result["final_minutes"],
+                                                    parts=quote.frame)["suggested_price"]
+            except DomainError:
+                pass  # the price worked out when it sliced stands
         for field, value in result.items():
             setattr(quote, field, value)
         quote.status = HoneycombQuote.Status.PRICED

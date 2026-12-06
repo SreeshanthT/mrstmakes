@@ -42,6 +42,13 @@ def printed_line_cost(line, started_at=None) -> Decimal | None:
                       started_at=started_at)["total"]
 
 
+def costs(owner, started_at=None) -> dict:
+    """What goes with every piece of this size or frame, from its list as stored now (never a prefetched copy, which
+    a change in this request has made stale): {"frame_print", "components"}. Raises as `printed_line_cost`."""
+    rows = list(lines(owner))
+    return {"frame_print": printed_cost(owner, rows, started_at), "components": components_cost(owner, rows)}
+
+
 def printed_cost(owner, rows=None, started_at=None) -> Decimal:
     """The printed parts of one piece added up; a part without numbers counts 0. Raises as `printed_line_cost`."""
     rows = owner.bom_lines.all() if rows is None else rows
@@ -386,6 +393,10 @@ def reprice_designs(owners) -> int:
 
     changed = 0
     for owner in owners:
+        try:
+            parts = costs(owner)  # once per size or frame, from the list as it is now
+        except DomainError:
+            return changed  # the store cannot price now: every old price stays
         if isinstance(owner, LithophaneSize):
             rows = DesignSlice.objects.select_for_update().filter(
                 size=owner, status=DesignSlice.Status.READY, grams__isnull=False, minutes__isnull=False)
@@ -398,7 +409,7 @@ def reprice_designs(owners) -> int:
         for row in rows:
             try:
                 price = quote_price(grams=getattr(row, grams), minutes=getattr(row, minutes),
-                                    parts=owner)["suggested_price"]
+                                    part_costs=parts)["suggested_price"]
             except DomainError:
                 return changed  # the store cannot price now: every old price stays
             if price != getattr(row, field):

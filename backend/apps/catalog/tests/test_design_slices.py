@@ -247,6 +247,40 @@ class RaceAndRecoveryTests(DesignSliceFixture):
         row.refresh_from_db()
         self.assertEqual(row.suggested_price, quote_price(grams=40.0, minutes=150)["suggested_price"])
 
+    def test_a_list_change_through_the_api_prices_the_design_again(self):
+        # the size API loads the list prefetched: the re-price must read it as changed, not that copy (#320)
+        from apps.sales.services import quote_price
+        self.slice_all()
+        stand = catalog.create_component(actor=None, name="Wooden stand", unit_cost=Decimal("150"))
+        url = f"/api/v1/lithophane-sizes/{self.small.pk}/bom/"
+        res = self.client.post(url, {"component": stand.pk, "qty": "1"}, format="json")
+        self.assertEqual(res.status_code, 201, res.data)
+        row = DesignSlice.objects.get(size=self.small)
+        self.assertEqual(row.suggested_price,
+                         quote_price(grams=40.0, minutes=150, parts=self.small)["suggested_price"])
+        self.assertGreater(row.suggested_price, quote_price(grams=40.0, minutes=150)["suggested_price"] + 100)
+        res = self.client.delete(f"{url}{res.data['lines'][0]['id']}/")
+        self.assertEqual(res.status_code, 200)
+        row.refresh_from_db()
+        self.assertEqual(row.suggested_price, quote_price(grams=40.0, minutes=150)["suggested_price"])
+
+    def test_a_cost_change_while_slicing_is_counted(self):
+        # each slice prices twice: when it slices (here a stale price, as if the cost changed meanwhile) and again
+        # under its lock as it is saved, which is the price kept (#320)
+        from apps.sales import services as sales
+        real, calls = sales.quote_price, []
+
+        def stale_then_real(**kw):
+            calls.append(kw)
+            return {"suggested_price": Decimal("1.00")} if len(calls) % 2 else real(**kw)
+
+        with mock.patch("apps.sales.services.quote_price", side_effect=stale_then_real):
+            self.slice_all()
+        for size in (self.small, self.large):
+            row = DesignSlice.objects.get(size=size)
+            self.assertEqual(row.suggested_price,
+                             real(grams=40.0, minutes=150, parts=size)["suggested_price"])
+
     def test_no_active_size(self):
         for size in (self.small, self.large):
             catalog.update_size(actor=None, size_id=size.pk, active=False)

@@ -1244,6 +1244,13 @@ def run_design_slice(slice_id, request=None) -> str:
             row.save(update_fields=["status", "failure_reason", "updated_at"])
             return "failed"
         old_file = row.sliced_3mf_key
+        try:
+            # priced again under the lock: a bill of materials or component cost changed while it sliced is
+            # counted (re-pricing skips slices that are not ready yet; #320)
+            result["suggested_price"] = quote_price(grams=result["grams"], minutes=result["minutes"],
+                                                    parts=size)["suggested_price"]
+        except DomainError:
+            pass  # the price worked out when it sliced stands
         for field, value in result.items():
             setattr(row, field, value)
         row.status, row.failure_reason = DesignSlice.Status.READY, ""
