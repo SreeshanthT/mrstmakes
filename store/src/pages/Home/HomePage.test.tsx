@@ -43,6 +43,9 @@ describe('home page', () => {
     const photo = screen.getByRole('list', { name: 'Made from your photo' })
     expect(within(photo).getAllByRole('link').map((a) => a.getAttribute('href')))
       .toEqual(['/photo/lithophane', '/photo/honeycomb'])
+    // the stand is optional (#341)
+    expect(photo).toHaveTextContent('for the wall or with an optional desk stand')
+    expect(photo).not.toHaveTextContent('on a desk stand')
     const workshop = screen.getByRole('list', { name: 'More from the workshop' })
     expect(within(workshop).getByRole('link', { name: /Custom keychains/ })).toHaveAttribute('href', '/photo/lithophane')
     // a card with no link is not a link, and says what is coming

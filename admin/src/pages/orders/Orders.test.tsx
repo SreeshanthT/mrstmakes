@@ -17,7 +17,7 @@ const ORDER: Order = {
 }
 const DETAIL: OrderDetail = {
   ...ORDER,
-  items: [{ id: 70, product: 11, sku: 'LTH-A5', qty: 1, unit_price: '899.00', gst_rate: '12.00', unit_cost: null }],
+  items: [{ id: 70, product: 11, sku: 'LTH-A5', name: 'Lithophane A5', from_stock: false, qty: 1, unit_price: '899.00', gst_rate: '12.00', unit_cost: null }],
   shipments: [],
 }
 const UNIT: LithophaneUnit = { id: 21, unit_code: 'LP-0001', order: 7, order_no: 'MST-10003', product: 11, status: 'awaiting_photo', size: '', approved_at: null, batch: null }
@@ -202,13 +202,15 @@ describe('orders', () => {
     const { calls } = mockApi({
       'GET /me/': { body: SUPPORT },
       'GET /orders/7/': { body: { ...DETAIL, customer_has_account: true,
-        items: [{ ...DETAIL.items[0], name: 'Lithophane A5', from_stock: false }] } },
+        items: [{ ...DETAIL.items[0], name: 'Lithophane A5', from_stock: false },
+          { ...DETAIL.items[0], id: 71, product: 10, sku: 'DSK-001', name: 'Desk dino', from_stock: true }] } },
       'POST /orders/7/cancel/': { body: { ...DETAIL, status: 'cancelled' } },
     })
     const { user } = renderApp('/orders/7', { token: 't' })
     expect(await screen.findByText(/Store account/)).toBeInTheDocument()  // ordered from a store account (#337)
     expect(screen.getByRole('table', { name: 'Items' })).toHaveTextContent('Made to order')  // packing reads it (#341)
     expect(screen.getByRole('table', { name: 'Items' })).toHaveTextContent('Lithophane A5')
+    expect(screen.getByRole('table', { name: 'Items' })).toHaveTextContent('From stock')
     await user.click(await screen.findByRole('button', { name: 'Cancel order' }))
     await user.click(within(screen.getByRole('group', { name: 'Confirm cancel' })).getByRole('button', { name: 'Keep it' }))
     expect(posts(calls)).toHaveLength(0)

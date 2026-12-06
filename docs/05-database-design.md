@@ -126,7 +126,7 @@ A product without parts is printed as a whole and counts as one part, qty 1, wit
 | product_id | FK | Copied from the part, so the database can keep an alias unique per product |
 | alias | text | An object name from the sliced file that means this part, saved when a person resolves a run; unique per product, ignoring case |
 
-**frame_size** (P2.10, `honeycomb` app; #244): the honeycomb frames the store offers ([honeycomb.md](honeycomb.md)). Sizes are data, made inactive, never deleted. Since #327 each honeycomb product (Honeycomb on its desk stand, Black & white, Line art) has its own frames.
+**frame_size** (P2.10, `honeycomb` app; #244): the honeycomb frames the store offers ([honeycomb.md](honeycomb.md)). Sizes are data, made inactive, never deleted. Since #327 each honeycomb product (Honeycomb (all black), Black & white, Line art) has its own frames.
 
 | Column | Type | Notes |
 |---|---|---|

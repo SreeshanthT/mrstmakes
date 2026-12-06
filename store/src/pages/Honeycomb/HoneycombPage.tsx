@@ -483,7 +483,8 @@ function Designer({ style, frames, engine, etaDays, prepared, token, resume, onS
       : style === 'duo' ? 'two colours: black and white'
         : `${stats.cells.toLocaleString('en-IN')} cells`) +
     (spec.panels === 2 ? ' · printed in two panels' : '')
-  const where = PRODUCTS[style].where
+  // the hint under the preview follows what it shows (#341)
+  const where = withStand ? 'Shown on its desk stand.' : PRODUCTS[style].where
   return (
     <Studio
       wall={

@@ -33,6 +33,7 @@ describe('honeycomb designs', () => {
     const card = within(list).getByRole('link', { name: /Lotus/ })
     expect(card).toHaveAttribute('href', '/designs/honeycomb/4')
     expect(card).toHaveTextContent('from ₹1,899')
+    expect(card).toHaveTextContent('All black · with an optional desk stand')  // its chip (#341)
     const tabs = screen.getByRole('navigation', { name: 'Product line' })
     expect(within(tabs).getByRole('link', { name: 'Honeycomb portrait' })).toHaveAttribute('aria-current', 'page')
   })
