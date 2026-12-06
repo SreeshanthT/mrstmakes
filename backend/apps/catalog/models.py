@@ -358,3 +358,42 @@ class Component(TimeStamped):
         self.notes = " ".join((self.notes or "").split())
         if self.name and Component.objects.filter(name__iexact=self.name).exclude(pk=self.pk).exists():
             raise ValidationError({"name": "A component with this name already exists (any case)."})
+
+
+class BomLine(TimeStamped):
+    """One line of a bill of materials (docs/05 "bom_line"; #318): what a lithophane size or a honeycomb frame
+    needs besides its own print, priced into every piece. Belongs to exactly one of them; it is configuration,
+    so a removed line is deleted (the audit log keeps it)."""
+
+    class Kind(models.TextChoices):
+        COMPONENT = "component"  # a bought part x qty
+
+    lithophane_size = models.ForeignKey(LithophaneSize, null=True, blank=True, on_delete=models.CASCADE,
+                                        related_name="bom_lines")
+    frame_size = models.ForeignKey("honeycomb.FrameSize", null=True, blank=True, on_delete=models.CASCADE,
+                                   related_name="bom_lines")
+    kind = models.CharField(max_length=12, choices=Kind.choices, default=Kind.COMPONENT)
+    component = models.ForeignKey(Component, null=True, blank=True, on_delete=models.PROTECT,
+                                  related_name="bom_lines")
+    qty = models.DecimalField(max_digits=10, decimal_places=3)
+    sort_order = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ["sort_order", "id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=(models.Q(lithophane_size__isnull=False, frame_size__isnull=True)
+                           | models.Q(lithophane_size__isnull=True, frame_size__isnull=False)),
+                name="bom_line_one_owner"),
+            models.CheckConstraint(condition=models.Q(kind__in=["component"]), name="bom_line_kind_valid"),
+            models.CheckConstraint(condition=~models.Q(kind="component") | models.Q(component__isnull=False),
+                                   name="bom_line_component_needs_component"),
+            models.CheckConstraint(condition=models.Q(qty__gt=0), name="bom_line_qty_positive"),
+            models.UniqueConstraint("lithophane_size", "component", condition=models.Q(lithophane_size__isnull=False),
+                                    name="bom_line_component_once_per_size"),
+            models.UniqueConstraint("frame_size", "component", condition=models.Q(frame_size__isnull=False),
+                                    name="bom_line_component_once_per_frame"),
+        ]
+
+    def __str__(self):
+        return f"{self.component} x {self.qty}"

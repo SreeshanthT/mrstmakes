@@ -94,7 +94,7 @@ describe('frame sizes page', () => {
     expect(await screen.findByText('Small hex')).toBeInTheDocument()
     expect(calls.find((c) => c.method === 'POST')!.body).toEqual({
       name: 'Small hex', shape: 'hexagon', art_width_mm: '150', art_height_mm: '170', frame_width_mm: '12.0',
-      addon_name: '', addon_price: '0.00', product: 5, sort_order: '0', allow_portrait: true,
+      addon_name: '', product: 5, sort_order: '0', allow_portrait: true,
       allow_landscape: false, active: true,
     })
   })

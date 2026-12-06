@@ -22,7 +22,7 @@ Live copy: https://claude.ai/artifact/UJbCKpN27NQJTJkHHTA1be
 flowchart TB
   subgraph CP[Catalog and production]
     product; product_part; part_alias; printer; printer_assignment
-    print_batch; print_run; print_run_line; print_run_spool_usage; filament_spool; component
+    print_batch; print_run; print_run_line; print_run_spool_usage; filament_spool; component; bom_line
   end
   subgraph INV[Inventory]
     stock_lot; stock_movement; stock_reservation
@@ -122,7 +122,7 @@ A product without parts is printed as a whole and counts as one part, qty 1, wit
 | art_width_mm, art_height_mm | numeric(5,1) | The picture area inside the frame, entered as a portrait (landscape swaps them); 60–480 |
 | frame_width_mm | numeric(4,1) | Default 12; 9–30 (9 mm or more leaves room for the keyholes) |
 | allow_portrait, allow_landscape | bool | At least one; an equal-sided size is one piece (portrait only) |
-| addon_name, addon_price | text, numeric(10,2) | Optional extra added to every quote (e.g. a hanging kit). There is no fixed price: each piece is priced from its photo |
+| addon_name, addon_price | text, numeric(10,2) | Optional extra added to every quote (e.g. a hanging kit). There is no fixed price: each piece is priced from its photo. Since P2.14 (#318) the add-on's price is a `bom_line`; `addon_price` is read-only until prices use the bill of materials (#320), and `addon_name` stays as the label customers see |
 | product_id | FK | A unit-tracked `honeycomb` product (checked when chosen) |
 | process_profile_id, filament_profile_id | FK, nullable | `slicer_profile` for this size instead of the honeycomb default; an active profile of that kind |
 | white_filament_profile_id | FK, nullable | (#309) The filament of the white part of line art; empty = the `honeycomb_white_filament_profile` default (seeded: "Matte white PLA") |
@@ -208,6 +208,21 @@ After payment, `sales.confirm_order` sends an item in the `honeycomb` category t
 | active | bool | An inactive component cannot be added to a bill of materials |
 | created_at, updated_at | timestamptz | |
 
+**bom_line** (P2.14): one line of a bill of materials: what a lithophane size or a honeycomb frame needs besides its own print (the LED strip, USB port and switch of a lithophane frame; a wall hook). The bought parts' total is `components_cost`; prices include it from #320. A line is configuration, so removing it deletes it (the audit log keeps it).
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| id | PK | |
+| lithophane_size_id | FK, nullable, cascade | Exactly one of this and `frame_size_id` is set (check) |
+| frame_size_id | FK, nullable, cascade | `honeycomb.frame_size` |
+| kind | varchar(12) | `component` (a bought part × quantity); printed parts come in #319 |
+| component_id | FK, nullable, protect | Required for `component` lines; active when added; once per size or frame (unique) |
+| qty | decimal(10,3) | Above 0, at most 3 decimal places (0.6 m of LED strip) |
+| sort_order | int | The list order; a new line goes last |
+| created_at, updated_at | timestamptz | |
+
+Line cost = `component.unit_cost × qty`, rounded to paise; `components_cost` adds the lines. **Migration of the add-on** (`catalog/0018`): each size and frame with `addon_price > 0` got a component named after its `addon_name` (or "Add-on") at that price and a line × 1; an equal name at an equal price shares one component, the same name at another price gets the size's name added.
+
 **lithophane_size** (P2.2): the flat lithophane sizes the store offers. They are data, so a new size needs no code; made inactive, never deleted.
 
 | Column | Type | Notes |
@@ -217,7 +232,7 @@ After payment, `sales.confirm_order` sends an item in the `honeycomb` category t
 | orientation | text | `portrait`, `landscape` or `square`, set from the sizes on save |
 | min_thickness_mm, max_thickness_mm | numeric(4,2) | Default 0.80 and 3.00; 0 < min < max (docs "Lithophane geometry") |
 | border_mm | numeric(4,1) | Default 3.0; twice the border must be less than both sides |
-| addon_name, addon_price | text, numeric(10,2) | Optional extra included with the size, such as a wooden stand; the price is added to the quote as extras. Not negative |
+| addon_name, addon_price | text, numeric(10,2) | Optional extra included with the size, such as a wooden stand; the price is added to the quote as extras. Not negative. Since P2.14 (#318) the add-on's price is a `bom_line`; `addon_price` is read-only until prices use the bill of materials (#320), and `addon_name` stays as the label customers see |
 | product_id | FK | A unit-tracked lithophane product (checked when chosen, in the service and in Django admin), so orders and print plates group by size. A product that sizes use keeps its category and tracking level (400 `product_has_sizes`) |
 | active, sort_order | bool, int | The store lists active sizes by `sort_order` |
 | process_profile_id, filament_profile_id | FK, nullable | (P2.9) `slicer_profile` this size is sliced with instead of the lithophane default; an active profile of that kind |

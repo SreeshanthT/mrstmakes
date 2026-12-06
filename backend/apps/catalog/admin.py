@@ -2,7 +2,7 @@ from django.contrib import admin
 
 from apps.core.admin_base import AuditedAdmin, ReadOnlyAdmin
 
-from .models import Component, DesignSlice, FilamentSpool, LithophaneSize, PartAlias, Printer, Product, ProductPart
+from .models import BomLine, Component, DesignSlice, FilamentSpool, LithophaneSize, PartAlias, Printer, Product, ProductPart
 
 
 @admin.register(Product)
@@ -68,7 +68,8 @@ class LithophaneSizeAdmin(AuditedAdmin):
                     "sort_order"]
     list_filter = ["active", "orientation"]
     search_fields = ["name"]
-    readonly_fields = ["orientation"]
+    # the add-on price is a bill-of-materials line since #318 (prices move over to the list in #320)
+    readonly_fields = ["orientation", "addon_price"]
 
 
 @admin.register(DesignSlice)
@@ -84,3 +85,11 @@ class ComponentAdmin(AuditedAdmin):
     list_display = ["name", "unit", "unit_cost", "active"]
     list_filter = ["unit", "active"]
     search_fields = ["name"]
+
+
+@admin.register(BomLine)
+class BomLineAdmin(ReadOnlyAdmin):
+    """Bills of materials are edited in the panel (sizes and frames), where the rules and the audit apply."""
+
+    list_display = ["lithophane_size", "frame_size", "component", "qty", "sort_order"]
+    search_fields = ["component__name", "lithophane_size__name", "frame_size__name"]

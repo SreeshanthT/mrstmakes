@@ -4,12 +4,15 @@ import type { FrameSize, Product, SlicerProfile } from '../../api/types'
 import { Button } from '../../ui/Button'
 import { ErrorBanner } from '../../ui/ErrorBanner'
 import { Field } from '../../ui/Field'
+import { useUser } from '../../auth/AuthContext'
+import { can, PERM } from '../../auth/permissions'
 import { Panel } from '../../ui/Panel'
+import BomEditor from '../bom/BomEditor'
 import FrameTestSlice from './FrameTestSlice'
 import { SHAPES } from './shapes'
 
 const TEXT_FIELDS = [
-  'name', 'shape', 'art_width_mm', 'art_height_mm', 'frame_width_mm', 'addon_name', 'addon_price', 'product',
+  'name', 'shape', 'art_width_mm', 'art_height_mm', 'frame_width_mm', 'addon_name', 'product',
   'sort_order', 'process_profile', 'filament_profile', 'white_filament_profile',
 ] as const
 type Name = (typeof TEXT_FIELDS)[number]
@@ -25,7 +28,6 @@ function initial(s?: FrameSize): Values {
     art_height_mm: s?.art_height_mm ?? '',
     frame_width_mm: s?.frame_width_mm ?? '12.0',
     addon_name: s?.addon_name ?? '',
-    addon_price: s?.addon_price ?? '0.00',
     product: s ? String(s.product) : '',
     sort_order: String(s?.sort_order ?? 0),
     process_profile: s?.process_profile ? String(s.process_profile) : '',
@@ -60,6 +62,7 @@ export default function FrameSizeForm({
   profiles,
   onSaved,
   onCancel,
+  onBomChanged,
 }: {
   size?: FrameSize
   products: Product[]
@@ -67,7 +70,10 @@ export default function FrameSizeForm({
   profiles?: SlicerProfile[]
   onSaved: () => void
   onCancel: () => void
+  /** the bill of materials changed: the list's parts cost is stale */
+  onBomChanged?: () => void
 }) {
+  const user = useUser()
   const [values, setValues] = useState<Values>(() => initial(size))
   const [local, setLocal] = useState<Partial<Record<string, string[]>>>({})
   const [error, setError] = useState<unknown>(null)
@@ -150,9 +156,6 @@ export default function FrameSizeForm({
           <Field label="Add-on" errors={errors('addon_name')} hint="Optional, e.g. Hanging kit">
             <input value={values.addon_name} onChange={set('addon_name')} />
           </Field>
-          <Field label="Add-on price (₹)" errors={errors('addon_price')} hint="Added to every piece in this frame">
-            <input inputMode="decimal" value={values.addon_price} onChange={set('addon_price')} />
-          </Field>
           <Field label="Product" errors={errors('product')} hint="Unit-tracked honeycomb products only">
             <select value={values.product} onChange={set('product')} required>
               <option value="">Choose…</option>
@@ -203,6 +206,14 @@ export default function FrameSizeForm({
           </Button>
         </div>
       </form>
+      {size && (
+        <BomEditor
+          base={`/honeycomb/frame-sizes/${size.id}/`}
+          canEdit={can(user, PERM.changeFrameSize)}
+          showCost={can(user, PERM.viewCosts)}
+          onChanged={onBomChanged}
+        />
+      )}
       {size && (
         <FrameTestSlice
           size={size}

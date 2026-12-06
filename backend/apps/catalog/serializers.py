@@ -162,6 +162,13 @@ class LithophaneSizeSerializer(serializers.ModelSerializer):
     product = serializers.PrimaryKeyRelatedField(queryset=Product.objects.filter(deleted_at__isnull=True))
     product_sku = serializers.CharField(source="product.sku", read_only=True)
     last_test = serializers.SerializerMethodField()
+    # the bill of materials' bought parts (#318), only with core.view_costs
+    components_cost = serializers.SerializerMethodField()
+
+    def get_components_cost(self, size):
+        from .bom_views import components_cost_field
+
+        return components_cost_field(size, self.context)
 
     def get_last_test(self, size):
         from apps.store.services import last_test
@@ -172,8 +179,9 @@ class LithophaneSizeSerializer(serializers.ModelSerializer):
         model = LithophaneSize
         fields = ["id", "name", "width_mm", "height_mm", "orientation", "min_thickness_mm", "max_thickness_mm",
                   "border_mm", "addon_name", "addon_price", "product", "product_sku", "active", "sort_order",
-                  "process_profile", "filament_profile", "last_test", "created_at", "updated_at"]
-        read_only_fields = ["orientation", "created_at", "updated_at"]
+                  "process_profile", "filament_profile", "last_test", "components_cost", "created_at", "updated_at"]
+        # addon_price became a bill-of-materials line (#318); kept to read until prices use the list (#320)
+        read_only_fields = ["orientation", "addon_price", "created_at", "updated_at"]
         validators = []  # the name check (any case) and the rules are in services.create_size / update_size
 
 

@@ -66,7 +66,9 @@ class RuleTests(FrameSizeFixture):
                          {"art_width_mm", "allow_portrait"})  # both at once
         lamp = Product.objects.create(sku="LAMP", name="Lamp", category="decor")
         self.assertEqual(self.fields(self.create(product=lamp.pk)), {"product"})
-        self.assertEqual(self.fields(self.create(addon_price="-1")), {"addon_price"})
+        # the add-on price is a bill-of-materials line now (#318): a value sent is ignored
+        res = self.create(name="Tiny", addon_price="-1")
+        self.assertEqual((res.status_code, res.data["addon_price"]), (201, "0.00"))
 
     def test_a_round_size_needs_no_orientation_flag(self):
         res = self.create(name="Round", shape="circle", art_width_mm="200", art_height_mm="200",
@@ -91,10 +93,10 @@ class RuleTests(FrameSizeFixture):
 
     def test_edit_audits_only_what_changed_and_there_is_no_delete(self):
         size = FrameSize.objects.get(name="Small", shape="rect")
-        res = self.client.patch(f"{URL}{size.pk}/", {"active": False, "addon_price": "150"}, format="json")
+        res = self.client.patch(f"{URL}{size.pk}/", {"active": False, "sort_order": 7}, format="json")
         self.assertEqual((res.status_code, res.data["active"]), (200, False))
         row = AuditLog.objects.filter(table_name="honeycomb_framesize", action="update").latest("pk")
-        self.assertEqual(set(row.after_json), {"active", "addon_price"})
+        self.assertEqual(set(row.after_json), {"active", "sort_order"})
         self.assertEqual(self.client.delete(f"{URL}{size.pk}/").status_code, 405)
         self.assertTrue(FrameSize.objects.filter(pk=size.pk).exists())
 

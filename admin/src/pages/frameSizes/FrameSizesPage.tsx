@@ -52,7 +52,7 @@ export default function FrameSizesPage() {
   })
   const [editing, setEditing] = useState<Editing>(null)
 
-  const columns: Column<FrameSize>[] = [
+  const allColumns: Column<FrameSize>[] = [
     {
       key: 'name',
       header: 'Frame',
@@ -83,11 +83,20 @@ export default function FrameSizesPage() {
     {
       key: 'addon',
       header: 'Add-on',
-      render: (s) => (s.addon_name ? `${s.addon_name} (${formatMoney(s.addon_price)})` : '—'),
+      render: (s) => s.addon_name || '—',
+    },
+    {
+      key: 'parts',
+      header: 'Parts cost',
+      align: 'right',
+      // the bill of materials' bought parts (#318); the API sends it only with core.view_costs
+      render: (s) => (s.components_cost == null ? '—' : formatMoney(s.components_cost)),
     },
     { key: 'product', header: 'Product', render: (s) => s.product_sku },
     { key: 'order', header: 'Order', align: 'right', render: (s) => s.sort_order },
   ]
+  // the parts cost is a cost figure: only with core.view_costs (#318)
+  const columns = allColumns.filter((c) => c.key !== 'parts' || can(user, PERM.viewCosts))
   if (mayChange) columns.push({
     key: 'edit',
     header: '',
@@ -119,6 +128,7 @@ export default function FrameSizesPage() {
           products={data.products}
           profiles={data.profiles ?? undefined}
           onSaved={saved}
+          onBomChanged={reload}
           onCancel={() => setEditing(null)}
         />
       )}
