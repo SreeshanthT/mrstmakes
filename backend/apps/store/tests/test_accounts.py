@@ -5,6 +5,7 @@ import re
 from unittest import mock
 
 from django.core import mail
+from django.contrib.auth.hashers import make_password
 from django.core.cache import cache
 from django.test import override_settings
 from django.utils import timezone
@@ -137,6 +138,56 @@ class SignInTests(APITestCase):
         sign_in(other, "someone@example.com")
         self.assertEqual(other.delete(f"{BASE}addresses/{first.data['id']}/").status_code, 404)
 
+    def test_an_address_is_changed_whole_and_the_book_holds_ten(self):
+        sign_in(self.client)
+        row = self.client.post(f"{BASE}addresses/", SHIP, format="json").data
+        res = self.client.patch(f"{BASE}addresses/{row['id']}/", {"name": "Anu T"}, format="json")
+        self.assertEqual((res.status_code, res.data["name"], res.data["address"]["city"]), (200, "Anu T", "Kochi"))
+        res = self.client.patch(f"{BASE}addresses/{row['id']}/", {"address": {"city": "Thrissur"}}, format="json")
+        self.assertEqual(res.status_code, 400)  # a part of an address is never taken: the whole one is
+        res = self.client.patch(f"{BASE}addresses/{row['id']}/", {"address": {**SHIP["address"], "city": "Thrissur",
+                                                                               "pin": "680001"}}, format="json")
+        self.assertEqual((res.status_code, res.data["address"]["city"]), (200, "Thrissur"))
+        for n in range(9):
+            self.assertEqual(self.client.post(f"{BASE}addresses/", {**SHIP, "name": f"N{n}"}, format="json")
+                             .status_code, 201)
+        res = self.client.post(f"{BASE}addresses/", SHIP, format="json")
+        self.assertEqual((res.status_code, list(res.data["error"]["fields"])), (400, ["address"]))
+
+    def test_a_closed_account_cannot_sign_in_and_no_code_is_a_bad_code(self):
+        res = self.client.post(f"{BASE}verify/", {"email": "anu@example.com", "code": "123456"}, format="json")
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (400, "bad_code"))
+        account = sign_in(APIClient())
+        account.password = make_password("lotus-frame-2026")
+        account.active = False
+        account.save()
+        self.ask()
+        res = self.client.post(f"{BASE}verify/", {"email": "anu@example.com", "code": self.last_code()},
+                               format="json")
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (403, "account_closed"))
+        self.assertIsNotNone(StoreLoginCode.objects.get().used_at)
+        res = self.client.post(f"{BASE}login/", {"email": "anu@example.com", "password": "lotus-frame-2026"},
+                               format="json")
+        self.assertEqual(res.data["error"]["code"], "bad_credentials")
+
+    def test_codes_are_capped_per_day(self):
+        StoreLoginCode.objects.bulk_create([
+            StoreLoginCode(email="anu@example.com", code_hash="x", expires_at=timezone.now())
+            for _ in range(accounts.CODES_PER_DAY)])
+        StoreLoginCode.objects.update(created_at=timezone.now() - datetime.timedelta(hours=3))
+        self.assertEqual(self.ask().status_code, 429)
+
+    def test_the_throttle_counts_per_ip_also_when_signed_in(self):
+        from rest_framework.test import APIRequestFactory
+
+        from apps.store.views import AccountLoginView, StoreIPThrottle
+
+        throttle = StoreIPThrottle()
+        throttle.scope = "store_account_login"
+        request = APIRequestFactory().post("/x", REMOTE_ADDR="10.0.0.9")
+        request.user = StoreAccount(pk=7, email="a@example.com")
+        self.assertEqual(throttle.get_cache_key(request, AccountLoginView()), "throttle_store_account_login_10.0.0.9")
+
     def test_signed_out_and_staff_are_refused(self):
         for path in ("addresses/", "orders/"):
             res = self.client.get(f"{BASE}{path}")
@@ -175,6 +226,17 @@ class AccountCheckoutTests(OrderFixture):
         # the account's orders list it; another account sees nothing and cannot take the quote over
         orders = self.client.get(f"{BASE}orders/").data
         self.assertEqual([(o["order_no"], o["items"][0]["qty"]) for o in orders], [(order.order_no, 1)])
+        # an order placed before the account existed shows once its email signs in by code
+        guest = SalesOrder.objects.get(pk=order.pk).customer
+        Customer.objects.filter(pk=guest.pk).update(store_account=None)
+        StoreAccount.objects.filter(pk=self.account.pk).delete()
+        self.client.cookies.clear()
+        StoreLoginCode.objects.create(email="anu@example.com",
+                                      code_hash=accounts._code_hash("anu@example.com", "424242"),
+                                      expires_at=timezone.now() + datetime.timedelta(minutes=5))
+        self.client.post(f"{BASE}verify/", {"email": "anu@example.com", "code": "424242"}, format="json")
+        self.assertEqual([o["order_no"] for o in self.client.get(f"{BASE}orders/").data], [order.order_no])
+        self.account = StoreAccount.objects.get(email="anu@example.com")
         self.client.cookies.clear()
         sign_in(self.client, "someone@example.com")
         self.assertEqual(self.client.get(f"{BASE}orders/").data, [])

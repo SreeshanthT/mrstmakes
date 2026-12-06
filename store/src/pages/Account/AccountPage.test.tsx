@@ -12,6 +12,18 @@ const ME = { email: 'anu@example.com', name: 'Anu', phone: '', has_password: tru
 afterEach(() => vi.unstubAllGlobals())
 
 describe('the account page (#337)', () => {
+  it('asks again on the next page when the API could not say who is signed in', async () => {
+    setAccount(undefined)
+    mockApi({})  // the account request fails: shown as signed out
+    const first = render(<AccountPage />)
+    expect(await screen.findByRole('button', { name: 'Email me a code' })).toBeInTheDocument()
+    first.unmount()
+    mockApi({ 'GET /store/account/': { body: { account: ME } }, 'GET /store/account/orders/': { body: [] },
+      'GET /store/account/addresses/': { body: [] } })
+    render(<AccountPage />)
+    expect(await screen.findByRole('region', { name: 'Your orders' })).toBeInTheDocument()
+  })
+
   it('signs in with a password', async () => {
     setAccount(null)
     const { calls } = mockApi({ 'POST /store/account/login/': { body: { account: ME } },

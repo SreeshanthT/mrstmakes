@@ -60,9 +60,12 @@ export const account = {
 /** Who is signed in, shared by every component: undefined until the API answers, null when nobody. */
 let current: Account | null | undefined
 let asking: Promise<void> | null = null
+// the last answer was a failure (the API down), not a real "signed out": the next page asks again
+let unsure = false
 const listeners = new Set<(a: Account | null | undefined) => void>()
 
 export function setAccount(next: Account | null | undefined): void {
+  unsure = false
   current = next
   for (const listener of listeners) listener(next)
 }
@@ -70,7 +73,10 @@ export function setAccount(next: Account | null | undefined): void {
 function ask(): void {
   asking ??= account.me()
     .then((answer) => setAccount(answer.account))
-    .catch(() => setAccount(null)) // the API down: signed out until it answers again
+    .catch(() => {
+      setAccount(null) // the API down: shown as signed out for now, asked again on the next page
+      unsure = true
+    })
     .finally(() => {
       asking = null
     })
@@ -82,7 +88,7 @@ export function useAccount(): Account | null | undefined {
   useEffect(() => {
     listeners.add(setValue)
     setValue(current)
-    if (current === undefined) ask()
+    if (current === undefined || unsure) ask()
     return () => {
       listeners.delete(setValue)
     }

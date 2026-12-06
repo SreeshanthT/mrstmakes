@@ -14,7 +14,7 @@ from django.conf import settings
 from django.contrib.auth.hashers import check_password, make_password
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 from rest_framework.authentication import BaseAuthentication
 from rest_framework.exceptions import NotFound
@@ -32,6 +32,7 @@ SESSION_DAYS = 30
 CODE_MINUTES = 10
 CODE_TRIES = 5
 CODES_PER_HOUR = 5
+CODES_PER_DAY = 20  # with 5 tries each: at most 100 guesses a day at one email's 1,000,000 codes
 MAX_ADDRESSES = 10
 _dummy = []
 
@@ -116,12 +117,13 @@ def send_code(email: str) -> None:
 
     email = clean_email(email)
     now = timezone.now()
-    if StoreLoginCode.objects.filter(email=email, created_at__gt=now - datetime.timedelta(hours=1)).count() \
-            >= CODES_PER_HOUR:
-        raise DomainError("too_many_codes", "Too many codes asked for; try again in an hour.", {}, status_code=429)
+    recent = StoreLoginCode.objects.filter(email=email, created_at__gt=now - datetime.timedelta(days=1))
+    if recent.filter(created_at__gt=now - datetime.timedelta(hours=1)).count() >= CODES_PER_HOUR \
+            or recent.count() >= CODES_PER_DAY:
+        raise DomainError("too_many_codes", "Too many codes asked for; try again later.", {}, status_code=429)
     code = f"{secrets.randbelow(1_000_000):06d}"
     with transaction.atomic():
-        StoreLoginCode.objects.filter(created_at__lt=now - datetime.timedelta(days=1)).delete()  # no use after a day
+        StoreLoginCode.objects.filter(created_at__lt=now - datetime.timedelta(days=2)).delete()  # past the daily cap
         StoreLoginCode.objects.filter(email=email, used_at__isnull=True).update(used_at=now)
         StoreLoginCode.objects.create(email=email, code_hash=_code_hash(email, code),
                                       expires_at=now + datetime.timedelta(minutes=CODE_MINUTES))
@@ -147,21 +149,26 @@ def verify_code(email: str, code: str) -> StoreAccount:
         row = (StoreLoginCode.objects.select_for_update()
                .filter(email=email, used_at__isnull=True, expires_at__gt=now).order_by("-id").first())
         ok = row is not None and row.tries < CODE_TRIES and hmac.compare_digest(row.code_hash, _code_hash(email, code))
-        if row is not None and not ok:
-            row.tries += 1
-            if row.tries >= CODE_TRIES:
-                row.used_at = now
+        if row is not None:
+            if ok:
+                row.used_at = now  # under the lock: a second request with the same code finds it used
+            else:
+                row.tries += 1
+                if row.tries >= CODE_TRIES:
+                    row.used_at = now
             row.save(update_fields=["tries", "used_at"])
     if not ok:
         raise DomainError("bad_code", "That code is wrong or has expired. Ask for a new one.",
                           {"code": ["Wrong or expired code."]}, status_code=400)
-    with transaction.atomic():
-        StoreLoginCode.objects.filter(pk=row.pk).update(used_at=now)
-        account, created = StoreAccount.objects.get_or_create(email=email, defaults={"verified_at": now})
-        if not account.active:
-            raise DomainError("account_closed", "This account is closed. Please contact us.", {}, status_code=403)
-        if created:
-            _link_earlier_customers(account)
+    try:
+        with transaction.atomic():
+            account, created = StoreAccount.objects.get_or_create(email=email, defaults={"verified_at": now})
+            if created:
+                _link_earlier_customers(account)
+    except IntegrityError:  # made at the same moment by another sign-in
+        account = StoreAccount.objects.get(email=email)
+    if not account.active:
+        raise DomainError("account_closed", "This account is closed. Please contact us.", {}, status_code=403)
     return account
 
 
@@ -260,6 +267,7 @@ def remember_address(account: StoreAccount, *, name, phone, address: dict) -> No
     """A ship-to used at checkout goes into the address book, unless it is already there or the book is full."""
     values = {"name": name, "phone": phone, "line1": address["line1"], "line2": address.get("line2", ""),
               "city": address["city"], "state": address["state"], "pincode": address["pincode"]}
+    StoreAccount.objects.select_for_update().filter(pk=account.pk).first()  # the count and the add together
     if StoreAddress.objects.filter(account=account, **values).exists():
         return
     if StoreAddress.objects.filter(account=account).count() >= MAX_ADDRESSES:

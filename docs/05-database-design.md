@@ -520,7 +520,7 @@ The migrations seed `amazon`, `flipkart` and `whatsapp` at 0 %, and `website` (k
 | source_channel_id | FK | Where we first saw them |
 | store_account_id | FK store_account, null | The store account whose orders these are (#337). One account has a row per ship-to it ordered to (an order keeps the details it was placed with); website customers from before the account are linked by their verified email at its first sign-in. Staff see only whether a customer has one |
 
-Customers are separate from staff logins. A store account, if added in phase 2, links to this table.
+Customers are separate from staff logins. A store account (#337, "Store customer accounts" below) links to it through `store_account_id`.
 
 **sales_order**
 
@@ -911,7 +911,7 @@ Example with parts: a run printing 4 Heads of 20 g and 8 Legs of 5 g costs 60.00
 
 **store_address**: an account's address book: name, phone, line1, line2, city, state, pincode, is_default (at most one per account, `store_address_one_default`). At most 10. A ship-to used at checkout is saved here when new.
 
-**store_login_code**: a 6-digit sign-in code: email, `code_hash` (HMAC-SHA256 with the secret key; the code itself is never stored), expires_at (10 minutes), tries (5, then dead), used_at. Asking for a new code ends the email's older ones; codes older than a day are deleted.
+**store_login_code**: a 6-digit sign-in code: email, `code_hash` (HMAC-SHA256 with the secret key; the code itself is never stored), expires_at (10 minutes), tries (5, then dead), used_at. Asking for a new code ends the email's older ones; at most 5 an hour and 20 a day per email; codes older than two days are deleted.
 
 **store_session**: a signed-in browser: account, `key_hash` (SHA-256 of the cookie's key), method (`code` or `password`), expires_at (30 days). Changing the password ends the account's other sessions; signing out deletes the row.
 

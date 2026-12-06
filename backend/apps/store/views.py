@@ -1,4 +1,5 @@
-"""Public store endpoints (docs/06 "Public store API"): no login, throttled, Turnstile on the costly ones."""
+"""Public store endpoints (docs/06 "Public store API"): no staff login, throttled per IP, Turnstile on the costly ones;
+ordering and the account pages need a customer account (#337)."""
 from rest_framework.decorators import action
 from rest_framework.parsers import JSONParser
 from rest_framework.response import Response
@@ -28,13 +29,22 @@ def client_ip(request) -> str | None:
     return ScopedRateThrottle().get_ident(request)
 
 
+class StoreIPThrottle(ScopedRateThrottle):
+    """Per IP by scope, also for a signed-in customer (#337): DRF's own keys an authenticated user by id, so fresh
+    accounts would each get their own allowance."""
+
+    def get_cache_key(self, request, view):
+        return self.cache_format % {"scope": self.scope, "ident": self.get_ident(request)}
+
+
 class PublicStoreView(APIView):
-    """Base for every store view: anonymous, rate-limited per IP by `throttle_scope`."""
+    """Base for every store view: rate-limited per IP by `throttle_scope`. No staff token is ever read; the account
+    and order views read only the customer's account cookie (#337)."""
 
     public_store = True
     authentication_classes = []
     permission_classes = [PublicStorePermission]
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [StoreIPThrottle]
     throttle_scope = "store_read"
 
 
@@ -283,6 +293,8 @@ class AccountLoginView(SignInView):
 
 class AccountLogoutView(SignInView):
     """POST /store/account/logout/: this browser signs out (signed out already: the same answer)."""
+
+    throttle_scope = "store_account"  # never blocked by the sign-in limit
 
     def post(self, request):
         response = Response({"account": None})

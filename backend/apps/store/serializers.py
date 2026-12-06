@@ -149,7 +149,11 @@ class ShipToSerializer(serializers.Serializer):
         return digits
 
     def validate_address(self, value):
-        """Stored the way the admin panel writes it (docs/05 "customer"): only the lines filled in."""
+        """Stored the way the admin panel writes it (docs/05 "customer"): only the lines filled in. Always the whole
+        address, also in a partial change of an address-book row."""
+        missing = [k for k in ("line1", "city", "state", "pin") if k not in value]
+        if missing:
+            raise serializers.ValidationError({k: "This field is required." for k in missing})
         clean = {k: " ".join(str(v).split()) for k, v in value.items()}
         address = {"line1": clean["line1"], "city": clean["city"], "state": clean["state"], "pincode": clean["pin"]}
         if clean.get("line2"):
