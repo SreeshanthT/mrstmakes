@@ -87,7 +87,8 @@ def add_line(*, actor, owner, component_id, qty, sort_order=None) -> BomLine:
 
 
 def _owned_line(owner, line_id) -> BomLine:
-    line = BomLine.objects.select_for_update().select_related("component") \
+    # lock the line only: the component join is an outer join (it can be null), which PostgreSQL will not lock
+    line = BomLine.objects.select_for_update(of=("self",)).select_related("component") \
         .filter(pk=line_id, **{owner_field(owner): owner}).first()
     if line is None:
         raise NotFound("Line not found.")
