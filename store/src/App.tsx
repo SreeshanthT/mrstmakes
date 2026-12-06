@@ -15,6 +15,8 @@ import HoneycombProducts from './pages/Honeycomb/HoneycombProducts'
 import OrderStatusPage from './pages/OrderStatus/OrderStatusPage'
 import Privacy from './pages/Privacy'
 import AccountPage from './pages/Account/AccountPage'
+import ShopPage from './pages/Shop/ShopPage'
+import ShopProductPage from './pages/Shop/ShopProductPage'
 import { useAccount } from './api/account'
 import { useApi } from './useApi'
 import logoBlack from '../../branding/mr-st-makes-logo-black.svg'
@@ -76,6 +78,7 @@ export default function App() {
   if (place.page === 'order') page = <OrderStatusPage token={place.token} />
   else if (place.page === 'privacy') page = <Privacy />
   else if (place.page === 'account') page = <AccountPage />
+  else if (place.page === 'shop') page = place.sku ? <ShopProductPage key={place.sku} sku={place.sku} /> : <ShopPage />
   else if (place.page === 'photo') page = <YourPhoto kind={place.kind} style={place.style} />
   else if (place.page === 'moved') page = <YourPhoto kind="honeycomb" />
   else if (place.page === 'designs') page = <ShopDesigns kind={place.kind} id={place.id} />
@@ -95,6 +98,7 @@ export default function App() {
           {link('/', 'Home', section === 'home')}
           {link('/photo/lithophane', 'Your photo', section === 'photo')}
           {link('/designs', 'Shop designs', section === 'designs')}
+          {link('/shop', 'Shop', section === 'shop')}
           {link('/account', me ? 'Account' : 'Sign in', section === 'account')}
         </nav>
       </header>
@@ -111,6 +115,7 @@ export default function App() {
             <Link href="/photo/lithophane">Lithophane photo gifts</Link>
             <Link href="/photo/honeycomb">Honeycomb portraits</Link>
             <Link href="/designs">Ready-made designs</Link>
+            <Link href="/shop">The shop</Link>
             <Link href="/privacy">Privacy and terms</Link>
           </nav>
         </div>

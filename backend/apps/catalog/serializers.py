@@ -18,12 +18,36 @@ class ProductSerializer(serializers.ModelSerializer):
     sliced_3mf_url = serializers.SerializerMethodField()
     # what one unit would sell for from its print configuration, before a batch has a real cost; costs only
     estimated_price = serializers.SerializerMethodField()
+    # the shop (#338): the Website's suggested price beside the Owner's store price (costs only), and why it
+    # cannot be listed yet
+    suggested_store_price = serializers.SerializerMethodField()
+    shop_problem = serializers.SerializerMethodField()
 
     class Meta:
         model = Product
         exclude = ["deleted_at", "design_image_key", "design_image_pending_key", "stl_key", "sliced_3mf_key",
                    "stl_pending_key", "sliced_pending_key"]  # keys are never returned
-        read_only_fields = ["created_at", "updated_at", "weight_g", "print_minutes", "plate_grams", "plate_minutes"]
+        read_only_fields = ["created_at", "updated_at", "weight_g", "print_minutes", "plate_grams", "plate_minutes",
+                            "store_price", "shop_published"]  # set by POST /products/{id}/shop/ (the Owner)
+
+    def get_suggested_store_price(self, product):
+        from . import shop
+
+        if not can_see_costs(self.context) or not self._one_product() or product.is_design                 or product.tracking_level != Product.Tracking.BATCH:
+            return None  # one stocked product's answer only: pricing costs several queries
+        found = shop.suggested_store_price(product, self.context.setdefault("_shop_cache", {}))
+        return None if found is None else {"price": str(found["price"]), "from": found["from"]}
+
+    def _one_product(self) -> bool:
+        view = self.context.get("view")
+        return view is not None and getattr(view, "action", None) != "list"
+
+    def get_shop_problem(self, product):
+        from . import shop
+
+        if not self._one_product():
+            return None  # one product's answer only: it costs a query
+        return shop.listable_problem(product)
 
     def get_images(self, product):
         from apps.core import storage
@@ -301,3 +325,10 @@ class ComponentSerializer(serializers.ModelSerializer):
         if not can_see_costs(self.context):  # costs are read only with core.view_costs, as a spool's are
             data.pop("unit_cost", None)
         return data
+
+
+class ShopSerializer(serializers.Serializer):
+    """POST /products/{id}/shop/ (#338)."""
+
+    store_price = serializers.DecimalField(max_digits=12, decimal_places=2, allow_null=True, required=False)
+    shop_published = serializers.BooleanField(required=False)

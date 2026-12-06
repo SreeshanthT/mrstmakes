@@ -11,6 +11,8 @@ export const PERM = {
   viewProducts: 'catalog.view_product',
   addProduct: 'catalog.add_product',
   changeProduct: 'catalog.change_product',
+  /** the store price and the shop listing (#338), the Owner */
+  priceProduct: 'catalog.price_product',
   viewParts: 'catalog.view_productpart',
   addPart: 'catalog.add_productpart',
   changePart: 'catalog.change_productpart',

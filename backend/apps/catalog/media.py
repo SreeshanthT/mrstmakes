@@ -126,6 +126,9 @@ def remove_image(*, actor, product_id, image_id) -> None:
     pk = image.pk
     image.delete()
     audit.log(actor, "delete", "catalog_productimage", pk, {"product": product.pk}, None)
+    from .shop import unlist_if_unlistable
+
+    unlist_if_unlistable(actor=actor, product=product)  # its last photo: off the shop (#338)
 
 
 # ---- the print file and the sliced file ----------------------------------------------------------------------

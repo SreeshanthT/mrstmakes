@@ -48,7 +48,7 @@ const SUPPORT_PERMS = [
 
 const OWNER_PERMS = [
   ...PRODUCTION_PERMS, 'catalog.add_component', 'catalog.change_component', 'catalog.add_lithophanesize', 'catalog.add_printer', 'catalog.change_lithophanesize',
-  'catalog.change_printer', 'core.change_setting', 'core.view_costs',
+  'catalog.change_printer', 'catalog.price_product', 'core.change_setting', 'core.view_costs',
   'inventory.adjust_partstocklot',
   'core.view_setting', 'auth.view_user', 'auth.add_user', 'auth.change_user',
   'store.view_storeshowcase', 'store.add_storeshowcase', 'store.change_storeshowcase',

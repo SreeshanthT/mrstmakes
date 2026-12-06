@@ -63,9 +63,18 @@ class Product(TimeStamped):
     # uploads asked for but not confirmed yet (the two-step upload)
     stl_pending_key = models.CharField(max_length=300, blank=True, default="")
     sliced_pending_key = models.CharField(max_length=300, blank=True, default="")
+    # the shop (#338): the price on the store (MRP, GST included) the Owner sets, and whether it is listed there.
+    # Listed needs a price, a photo and batch tracking (apps/catalog/shop.py)
+    store_price = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    shop_published = models.BooleanField(default=False)
 
     class Meta:
+        permissions = [("price_product", "Can set the store price and list a product in the shop")]
         constraints = [
+            models.CheckConstraint(condition=models.Q(shop_published=False) | models.Q(store_price__gt=0),
+                                   name="product_shop_needs_price"),
+            models.CheckConstraint(condition=models.Q(store_price__isnull=True) | models.Q(store_price__gt=0),
+                                   name="product_store_price_positive"),
             models.CheckConstraint(
                 condition=models.Q(is_design=False) | models.Q(category="lithophane", tracking_level="unit"),
                 name="product_design_is_lithophane",

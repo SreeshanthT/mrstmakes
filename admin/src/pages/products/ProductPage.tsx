@@ -13,6 +13,7 @@ import { PageHeader, Panel } from '../../ui/Panel'
 import { Table, type Column } from '../../ui/Table'
 import { DesignPanel } from './DesignPanel'
 import ProductDetails from './ProductDetails'
+import ShopCard from './ShopCard'
 import { PartStock } from './PartStock'
 
 interface PartValues {
@@ -211,6 +212,9 @@ export default function ProductPage() {
         <ProductDetails key={p.id} product={p} canChange={can(user, PERM.changeProduct)}
           showCost={can(user, PERM.viewCosts)} canSeeProfiles={can(user, PERM.viewProfiles)}
           onChanged={() => product.reload()} />
+      )}
+      {!perUnit && !p.is_design && (
+        <ShopCard key={`shop-${p.id}-${p.store_price ?? ''}-${p.shop_published}`} product={p} canPrice={can(user, PERM.priceProduct)} onChanged={() => product.reload()} />
       )}
       {perUnit && p.category === 'lithophane' && (
         <DesignPanel product={p} canChange={can(user, PERM.changeProduct)} onChanged={product.reload} />

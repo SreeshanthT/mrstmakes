@@ -1585,3 +1585,48 @@ section > .link-button:first-child {
   gap: 8px;
   margin-bottom: 12px;
 }
+
+/* ---- the shop (#338) ---- */
+.shop-thumbs {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 0;
+}
+.shop-thumbs button {
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 6px;
+  background: none;
+  cursor: pointer;
+}
+.shop-thumbs button[aria-pressed='true'] {
+  border-color: var(--ink-100);
+}
+.shop-thumbs img {
+  display: block;
+  width: 64px;
+  height: 64px;
+  object-fit: cover;
+  border-radius: 4px;
+}
+.shop-specs {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+.shop-specs div {
+  display: flex;
+  gap: 12px;
+  border-bottom: 1px solid var(--line-soft);
+  padding-bottom: 6px;
+}
+.shop-specs dt {
+  min-width: 120px;
+  color: var(--ink-200);
+}
+.shop-specs dd {
+  margin: 0;
+}

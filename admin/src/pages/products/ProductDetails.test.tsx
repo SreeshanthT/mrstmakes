@@ -62,4 +62,31 @@ describe('a stocked product’s details and print configuration', () => {
     expect(within(config).queryByRole('button', { name: 'Save print configuration' })).not.toBeInTheDocument()
     expect(screen.queryByText('Add a photo')).not.toBeInTheDocument()
   })
+
+  it('lets the Owner price and list it in the shop, with the suggested price', async () => {
+    const { calls } = mockApi(routes({
+      'GET /products/8/': { body: { ...STAND, store_price: null, shop_published: false,
+        suggested_store_price: { price: '249.00', from: 'batch' }, shop_problem: 'Set a store price first.' } },
+      'POST /products/8/shop/': { body: { ...STAND, store_price: '249.00', shop_published: true } },
+    }))
+    const { user } = renderApp('/products/8', { token: 't' })
+    const card = await screen.findByRole('form', { name: 'Shop' })
+    expect(card).toHaveTextContent('₹249.00')
+    expect(card).toHaveTextContent('Set a store price first.')
+    await user.click(within(card).getByRole('button', { name: 'Use suggested' }))
+    expect(within(card).getByLabelText('Store price (₹, GST included)')).toHaveValue('249.00')
+    await user.click(within(card).getByLabelText('Listed in the shop'))
+    await user.click(within(card).getByRole('button', { name: 'Save shop settings' }))
+    await waitFor(() => expect(calls.some((c) => c.path === '/products/8/shop/')).toBe(true))
+    expect(calls.find((c) => c.path === '/products/8/shop/')!.body).toEqual({ store_price: '249.00', shop_published: true })
+  })
+
+  it('shows the shop settings read-only to a role that cannot price', async () => {
+    mockApi({ ...routes(), 'GET /me/': { body: PRODUCTION },
+      'GET /products/8/': { body: { ...STAND, store_price: '249.00', shop_published: true } } })
+    renderApp('/products/8', { token: 't' })
+    const card = await screen.findByRole('form', { name: 'Shop' })
+    expect(within(card).getByLabelText('Store price (₹, GST included)')).toBeDisabled()
+    expect(within(card).queryByRole('button', { name: 'Save shop settings' })).not.toBeInTheDocument()
+  })
 })

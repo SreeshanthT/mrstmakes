@@ -375,3 +375,24 @@ def _address_values(v: dict) -> dict:
         out.update(line1=a["line1"], line2=a.get("line2", ""), city=a["city"], state=a["state"],
                    pincode=a["pincode"])
     return out
+
+
+# ---- the shop (docs/06 "/store/shop/"; #338) -----------------------------------------------------------------
+
+class ShopView(PublicStoreView):
+    """GET /store/shop/?category=: the listed products and the categories that have one. No costs."""
+
+    def get(self, request):
+        from apps.catalog import shop
+
+        category = request.query_params.get("category") or None
+        return Response({"categories": shop.shop_categories(), "products": shop.shop_rows(category)})
+
+
+class ShopProductView(PublicStoreView):
+    """GET /store/shop/<sku>/: one listed product (404 when it is not)."""
+
+    def get(self, request, sku):
+        from apps.catalog import shop
+
+        return Response(shop.shop_product(sku))
