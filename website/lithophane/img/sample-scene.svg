@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800" role="img" aria-label="A sample scene: a mother and child under a full moon">
+  <!-- A grey-tone sample picture for the before/after slider until real print photos are added (see README.md). -->
+  <defs>
+    <radialGradient id="sky" cx="50%" cy="30%" r="80%">
+      <stop offset="0" stop-color="#f2f2f2"/>
+      <stop offset="0.45" stop-color="#9a9a9a"/>
+      <stop offset="1" stop-color="#2e2e2e"/>
+    </radialGradient>
+    <radialGradient id="moon" cx="45%" cy="40%" r="60%">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#d6d6d6"/>
+    </radialGradient>
+  </defs>
+  <rect width="600" height="800" fill="url(#sky)"/>
+  <circle cx="300" cy="250" r="120" fill="url(#moon)"/>
+  <path d="M0 610 Q150 540 300 590 T600 560 V800 H0Z" fill="#4a4a4a"/>
+  <path d="M0 680 Q200 620 380 670 T600 650 V800 H0Z" fill="#262626"/>
+  <!-- mother and child, in silhouette against the moon -->
+  <g fill="#1a1a1a">
+    <circle cx="270" cy="400" r="34"/>
+    <path d="M236 440 Q270 425 304 440 L322 600 Q270 615 218 600Z"/>
+    <circle cx="335" cy="468" r="22"/>
+    <path d="M314 494 Q335 484 356 494 L366 600 Q335 608 304 600Z"/>
+    <path d="M300 470 Q318 480 330 500 L322 510 Q308 492 296 484Z"/>
+  </g>
+</svg>

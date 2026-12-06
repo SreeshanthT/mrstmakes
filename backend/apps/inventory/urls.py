@@ -5,5 +5,6 @@ from . import views
 
 router = DefaultRouter()
 router.register("lots", views.LotViewSet, basename="lot")
+router.register("part-stock", views.PartStockViewSet, basename="part-stock")
 
 urlpatterns = [path("stock/", views.StockView.as_view())] + router.urls

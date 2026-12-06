@@ -3,6 +3,22 @@ __pycache__/
 .venv/
 .env
 db.sqlite3
+backend/media/
 node_modules/
+admin/coverage/
 .DS_Store
 Thumbs.db
+
+# Claude Code: personal overrides and local drafts
+.claude/settings.local.json
+.claude/plans/
+*.egg-info/
+.pytest_cache/
+printer-bridge/bridge.toml
+*.log
+
+# Slicer spike: sliced samples (large)
+slicer/out/
+
+# Django collectstatic output
+backend/staticfiles/

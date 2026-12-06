@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/SreeshanthT/mrstmakes/actions/workflows/backend-tests.yml"><img alt="backend tests" src="https://github.com/SreeshanthT/mrstmakes/actions/workflows/backend-tests.yml/badge.svg"></a>
+  <a href="https://github.com/SreeshanthT/mrstmakes/actions/workflows/backend-tests.yml"><img alt="ci" src="https://github.com/SreeshanthT/mrstmakes/actions/workflows/backend-tests.yml/badge.svg"></a>
   <img alt="Django" src="https://img.shields.io/badge/Django-6-092E20?logo=django&logoColor=white">
   <img alt="PostgreSQL" src="https://img.shields.io/badge/PostgreSQL-ready-4169E1?logo=postgresql&logoColor=white">
   <img alt="status" src="https://img.shields.io/badge/status-phase%201%20build-black">
@@ -23,7 +23,7 @@
 
 ## What this is
 
-One small custom system, the **Ops core**, tracks what the business makes and sells: print batches, filament, stock lots, orders, shipments and made-to-order lithophanes. Everything else (payments, shipping, marketplaces, the online store) is bought or rented and only talks to the Ops core, so stock and orders are never held in two places.
+One small custom system, the **Ops core**, tracks what the business makes and sells: print batches, filament, stock lots, orders, shipments and made-to-order lithophanes. The phase-2 online store is our own build as well, starting with lithophanes. Everything else (payments, shipping, marketplaces) is bought or rented and only talks to the Ops core, so stock and orders are never held in two places.
 
 ```mermaid
 flowchart LR
@@ -55,6 +55,7 @@ flowchart LR
 |---|---|
 | [`docs/`](docs/README.md) | Architecture plan, tech stack, roles, user flows, database design, API design |
 | [`backend/`](backend/README.md) | Django + DRF Ops core: models, migrations, services, API, tests |
+| [`admin/`](admin/README.md) | React admin panel for staff (production screens first) |
 | [`website/`](website/README.md) | 3D landing page and category explorer |
 | [`branding/`](branding/brand-guide.md) | Logos, avatars, banners, colour palette, brand guide |
 | [`scripts/`](scripts) | CI entry point and helper scripts |
@@ -73,7 +74,7 @@ flowchart LR
 | Phase | Goal |
 |---|---|
 | 1 | Ops core, Amazon and Flipkart orders, lithophane orders through WhatsApp |
-| 2 | Own online store (Shopify or own build, decided then) |
+| 2 | Own online store (own build, lithophanes first: 3D preview, sliced price, Razorpay) |
 | 3 | Automation (n8n) and AI chatbot |
 | 4 | Call assistant |
 
@@ -88,12 +89,48 @@ pip install -r requirements.txt
 python manage.py migrate
 python manage.py create_roles
 python manage.py runserver
-python manage.py test
+python manage.py test --parallel auto
 ```
+
+## Run the admin panel
+
+Needs Node 22 or newer. Start the backend first; the panel's dev server forwards `/api` to it.
+
+```bash
+cd admin
+npm ci
+npm run dev        # http://localhost:5173
+npm test
+```
+
+## Run everything with Docker
+
+[docker-compose.yml](docker-compose.yml) runs the whole stack on one machine: PostgreSQL, Redis, the API (gunicorn), the Celery worker and scheduler, the slicer worker (OrcaSlicer), the honeycomb worker (photo cut-out and STL build), and nginx serving the website, the admin panel and the store. Needs Docker with Compose v2.17 or newer.
+
+```bash
+cp .env.example .env            # optional: every setting has a local default
+docker compose up -d --build    # first build takes a few minutes (Node builds, OrcaSlicer and cut-out model downloads)
+docker compose exec api python manage.py createsuperuser
+docker compose exec api python manage.py create_bridge shop-pc   # token for the printer bridge
+```
+
+| Address | What |
+|---|---|
+| http://localhost:8080 | Website and lithophane page |
+| http://localhost:8081 | Admin panel; Django admin at `/admin/` |
+| http://localhost:8082 | Store |
+
+- Each address also serves the API at `/api/v1`. Run the printer bridge on the host with `api_url = "http://127.0.0.1:8081/api/v1"`.
+- The stack has its own database and file store (Docker volumes `pgdata` and `media`). It does not use `backend/db.sqlite3` or `backend/media/`.
+- `DJANGO_DEBUG=1` (the default) uses the fake payment gateway, the fake carrier and the fake Turnstile token, and prints emails to the log (`docker compose logs worker`). Change the ports and secrets in `.env`. Leave `VITE_TURNSTILE_SITEKEY` and `TURNSTILE_SECRET` empty locally: the store then sends the development token, which the API accepts only with `TURNSTILE_ALLOW_FAKE` (on by default with `DJANGO_DEBUG`) and no secret. A live API refuses it and logs that the store was built without `VITE_TURNSTILE_SITEKEY`. To try the real widget, use Cloudflare's test keys (site key `1x00000000000000000000AA`, secret `1x0000000000000000000000000000000AA`) and rebuild `web`.
+- The site sends `Cache-Control: no-cache` on `index.html` and the website's files, so a rebuild shows at once; the hashed `/assets/` are cached for a year.
+- `migrate` runs at every start, before the API and the workers.
+- Honeycomb photos are prepared and built by the `honeycomb` service (`docker compose logs honeycomb`). It needs about 1 GB of RAM; without it, honeycomb quotes stay at "preparing".
+- `docker compose down` stops everything; `docker compose down -v` also deletes the data.
 
 ## Working in this repo
 
-- Branch from `main`, open a pull request; tests run on every push (`scripts/ci.sh`).
+- Branch from `dev`, open a pull request to `dev`; `scripts/ci.sh` checks the backend and the admin panel on every push.
 - Business rules live in each app's `services.py`; views stay thin. See [API design](docs/06-api-design.md).
 - Stock changes only through `apps/inventory/services.py`.
 

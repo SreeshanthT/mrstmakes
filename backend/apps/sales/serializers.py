@@ -1,0 +1,163 @@
+from rest_framework import serializers
+
+from apps.catalog.models import Product
+from apps.core.permissions import can_see_costs
+
+from .models import Channel, ChannelListing, Customer, OrderItem, SalesOrder
+from .services import MANUAL_METHODS, MAX_REFERENCE
+
+
+class ChannelSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Channel
+        fields = "__all__"
+        read_only_fields = ["created_at", "updated_at"]
+        extra_kwargs = {"commission_pct": {"min_value": 0, "max_value": 100}}
+
+    # Webhooks and imports find a channel by code, so code and kind are fixed once created.
+    FIXED_AFTER_CREATE = ("code", "kind")
+
+    def validate(self, attrs):
+        if self.instance is not None:
+            changed = {
+                f: "Cannot be changed after the channel is created"
+                for f in self.FIXED_AFTER_CREATE
+                if f in attrs and attrs[f] != getattr(self.instance, f)
+            }
+            if changed:
+                raise serializers.ValidationError(changed)
+        return attrs
+
+
+class ListingSerializer(serializers.ModelSerializer):
+    sku = serializers.CharField(source="product.sku", read_only=True)
+    channel_code = serializers.CharField(source="channel.code", read_only=True)
+    qty_to_push = serializers.SerializerMethodField()
+    needs_push = serializers.SerializerMethodField()
+
+    def _to_push(self, listing):
+        from . import services
+
+        available = self.context.get("available", {}).get(listing.product_id)
+        return services.qty_to_push(listing, available=available, buffer=self.context.get("buffer"))
+
+    def get_qty_to_push(self, listing):
+        return self._to_push(listing)
+
+    def get_needs_push(self, listing):
+        from . import services
+
+        return services.needs_push(listing, self._to_push(listing))
+
+    class Meta:
+        model = ChannelListing
+        fields = [
+            "id", "product", "sku", "channel", "channel_code", "external_id", "price", "qty_pushed", "qty_to_push",
+            "needs_push", "last_synced_at", "created_at", "updated_at",
+        ]
+        read_only_fields = ["qty_pushed", "last_synced_at", "created_at", "updated_at"]
+        extra_kwargs = {"price": {"min_value": 0}}
+        # The service answers a duplicate (product, channel) with 409 duplicate_listing, not a 400.
+        validators = []
+
+    def validate(self, attrs):
+        if self.instance is not None:
+            changed = {
+                f: "Cannot be changed; create a new listing instead"
+                for f in ("product", "channel")
+                if f in attrs and attrs[f] != getattr(self.instance, f)
+            }
+            if changed:
+                raise serializers.ValidationError(changed)
+            attrs.pop("product", None)
+            attrs.pop("channel", None)
+        return attrs
+
+
+class CustomerSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Customer
+        fields = "__all__"
+        read_only_fields = ["created_at", "updated_at"]
+
+
+class OrderItemInputSerializer(serializers.Serializer):
+    product = serializers.PrimaryKeyRelatedField(queryset=Product.objects.all())
+    qty = serializers.IntegerField(min_value=1, max_value=10000)
+    # Leave out to use the channel listing price, else the product base price. GST-exclusive.
+    unit_price = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=0, required=False)
+    gst_rate = serializers.DecimalField(max_digits=5, decimal_places=2, min_value=0, max_value=100, required=False)
+
+
+class OrderCreateSerializer(serializers.Serializer):
+    channel = serializers.PrimaryKeyRelatedField(queryset=Channel.objects.all())
+    channel_order_ref = serializers.CharField(max_length=120, required=False, allow_blank=True, default="")
+    customer = serializers.PrimaryKeyRelatedField(queryset=Customer.objects.all())
+    items = OrderItemInputSerializer(many=True, allow_empty=False)
+    shipping_fee = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=0, default=0)
+    payment_status = serializers.ChoiceField(choices=SalesOrder.Payment.choices, default=SalesOrder.Payment.PENDING)
+    placed_at = serializers.DateTimeField(required=False)
+
+    def validate_items(self, items):
+        products = [i["product"].pk for i in items]
+        if len(products) != len(set(products)):
+            raise serializers.ValidationError("Each product can appear only once; set its qty instead.")
+        return items
+
+
+class OrderItemSerializer(serializers.ModelSerializer):
+    sku = serializers.CharField(source="product.sku", read_only=True)
+
+    class Meta:
+        model = OrderItem
+        fields = ["id", "product", "sku", "qty", "unit_price", "gst_rate", "unit_cost", "store_quote"]
+        read_only_fields = ["store_quote"]  # set only by the website checkout
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if not can_see_costs(self.context):  # the cost snapshot taken at ship time needs core.view_costs
+            data.pop("unit_cost", None)
+        return data
+
+
+class OrderSerializer(serializers.ModelSerializer):
+    channel_code = serializers.CharField(source="channel.code", read_only=True)
+    customer_name = serializers.CharField(source="customer.name", read_only=True)
+
+    class Meta:
+        model = SalesOrder
+        fields = [
+            "id", "order_no", "channel", "channel_code", "channel_order_ref", "customer", "customer_name",
+            "status", "subtotal", "shipping_fee", "gst_amount", "total", "payment_status", "payment_mode",
+            "payment_method", "placed_at", "paid_at", "created_at", "updated_at",
+        ]
+        read_only_fields = fields
+
+
+class RecordPaymentSerializer(serializers.Serializer):
+    """POST /orders/{id}/record-payment/: a payment staff collected outside the app."""
+    method = serializers.ChoiceField(choices=MANUAL_METHODS)
+    reference = serializers.CharField(max_length=MAX_REFERENCE, required=False, allow_blank=True, default="")
+    paid_at = serializers.DateTimeField(required=False, allow_null=True, default=None)
+
+
+class OrderDetailSerializer(OrderSerializer):
+    items = OrderItemSerializer(many=True, read_only=True)
+    shipments = serializers.SerializerMethodField()
+
+    class Meta(OrderSerializer.Meta):
+        fields = OrderSerializer.Meta.fields + ["payment_ref", "payment_id", "public_token", "items", "shipments"]
+        read_only_fields = fields
+
+    def get_shipments(self, order):
+        from apps.fulfilment.serializers import ShipmentSummarySerializer
+
+        from django.db.models import F
+
+        shipments = order.shipments.order_by(F("shipped_at").desc(nulls_last=True), "-id")
+        return ShipmentSummarySerializer(shipments, many=True).data
+
+
+class MarkPushedSerializer(serializers.Serializer):
+    # exactly the figure entered on the marketplace (the shown qty_to_push may have changed since)
+    qty = serializers.IntegerField(min_value=0, max_value=100000)

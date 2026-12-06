@@ -2,7 +2,7 @@
 
 Nov 9, 2026 · Live version (with drawn diagrams): https://claude.ai/artifact/C78LnTetAeymkTvbJvK24i
 
-Detail page for the [system architecture plan](01-system-architecture-plan.md). It shows what each kind of user does, step by step. In phase 1 orders come from Amazon, Flipkart and WhatsApp (lithophane); the own store comes in phase 2 and is not decided yet (Shopify or our own build).
+Detail page for the [system architecture plan](01-system-architecture-plan.md). It shows what each kind of user does, step by step. In phase 1 orders come from Amazon, Flipkart and WhatsApp (lithophane); the own store comes in phase 2 as our own build, starting with lithophanes (decided Nov 30, 2026).
 
 The diagrams below use Mermaid, which GitHub and VS Code (with a Mermaid extension) render.
 
@@ -40,24 +40,127 @@ flowchart LR
 
 Made to order: no stock lot is involved, and each lithophane is tracked per unit.
 
+## Store pages (#301)
+
+The store's top bar is **Home · Your photo · Shop designs**:
+
+| Path | Page |
+|---|---|
+| `/` | Home: what the workshop makes, **Trending** (the designs the Owner put on the home page, both kinds, `GET /store/home/`), the two made-from-your-photo products, **More from the workshop** (the Owner's cards: custom printables, lines coming soon), and how it works |
+| `/photo/lithophane`, `/photo/honeycomb` | **Your photo**, one tab per product, each tab its own link (`/photo` opens lithophane; the old `/honeycomb` moves to `/photo/honeycomb`) |
+| `/designs/lithophane`, `/designs/honeycomb` | **Shop designs**, the same tabs (`/designs` opens lithophane). `/designs/lithophane?d=<id>` opens one lithophane design; `/designs/honeycomb/<id>` one honeycomb design: pick a frame, Order (priced at once, no upload), then checkout |
+| `/orders/<token>`, `/privacy` | Order status, privacy and terms |
+
+Pages change without a reload, so Back works and every page can be shared as a link; a link to the page already open starts it afresh. When an order is under way in the tab (a lithophane, a honeycomb portrait or a ready-made honeycomb design), the home page offers **Continue**. A ready-made honeycomb design ordered and then taken off sale can still be paid from its page.
+
+## Web lithophane order
+
+From phase 2 the customer can order on the website instead. The WhatsApp flow above stays for customers who prefer it.
+
+```mermaid
+flowchart LR
+  A["Pick a size<br/>flat panel"] --> B["Upload and crop photo<br/>consent checkbox"]
+  B --> C["Live 3D preview<br/>light on and off"]
+  C --> D["Instant estimate<br/>price in about a second"]
+  D --> E["Final quote<br/>server slices the model"]
+  E --> F["Checkout<br/>Razorpay"]
+  F --> G["Paid order in Ops core<br/>unit already approved"]
+  G --> H["Print, QC, ship<br/>as any lithophane unit"]
+  H --> I["Delivered<br/>photo deleted after<br/>the return window"]
+```
+
+- **Instant estimate:** the browser builds the model and sends its volume, height and image detail; the server turns them into grams and minutes by fitted settings (docs/05 "Lithophane estimate", within about 8 % of a real slice) and prices them. The **final quote** comes from a real slice, usually within a minute, and holds for 7 days. If it is lower than the estimate or at most 10 % above it, it is accepted as it is; otherwise the customer accepts the new price before paying. The slice runs on the slicer worker: it builds the model from the uploaded (already cropped) photo with the customer's brightness and contrast at 0.4 mm per pixel, slices it and prices the real grams and minutes; a passing error (storage, worker) is tried once more, while a bad photo, a model the slicer refuses or times out on, or a missing setting fails at once; a failed quote keeps the reason for staff, and the Owner is alerted.
+- **Checkout:** the customer gives name, mobile, email and address and agrees to the photo use; the order is created with the quote's price (GST and add-on included, no shipping fee). In offline mode the button reads "Place order", the customer lands on the order page ("Order received. We'll message you on WhatsApp to collect payment", with WhatsApp and Instagram links) and gets an "order received" email; in online mode Razorpay Checkout opens. The customer's link to the order is its random `public_token`, never the order number.
+- **Payment, offline mode** (`store_payment_mode` `offline`, the default until Razorpay is set up): the order is placed unpaid; staff collect the money on WhatsApp or Instagram (UPI, bank, cash) and press **Record payment** on the order, which confirms it exactly as an online payment would. An offline order still unpaid after `store_offline_unpaid_days` (default 7) is cancelled.
+- **Payment, online mode:** Razorpay's signed webhook marks the order paid and confirms it, and the customer gets a confirmation email (order number, size, amount, estimated dispatch, the order status link and the photo-deletion notice; sent by the worker, retried 3 times, then the Owner is alerted); a payment that does not fit (wrong amount, paid twice, paid after the unpaid cancel, confirm refused) is kept on record and the Owner is alerted.
+- **Unpaid orders:** a website order still unpaid 24 hours after it was placed is cancelled at 04:00 IST. Its photo and sliced file are kept 3 more days (a late payment can still be made into an order by staff), then the quote purge deletes them. The same happens to a website order staff cancel by hand before any unit exists, unpaid or refunded.
+- The customer approved the 3D preview at checkout, so once paid the unit is created `approved`, with its own copy of the photo and preview, the size and the customer's settings: it skips the WhatsApp preview step and can go straight onto a plate. The sliced file is kept for the printer, and is deleted with the photo when the return window ends.
+- A ready-made design works the same way, without the photo upload.
+- **Setting up ready-made designs (admin panel, Store → Ready-made designs):** one tab per product line. Lithophane: New design (name, description), then artwork, Slice at every size, own prices, On sale. Honeycomb (#299): New design (name, description, orientation), then artwork; it is prepared and priced in every frame by itself (the page follows it), then own prices per frame, Re-price, On sale. On either, a design on sale can be shown on the store home page (Trending) with a position. Staff who see lithophane products and may change them, or who see honeycomb designs, get the menu item; each tab needs its own permission.
+- A quote that never becomes a paid order is deleted with its photo and sliced file when it expires (7 days). Photos of paid orders follow the lithophane retention rule (deleted after the return window, docs/05).
+
+## Web honeycomb order (P2.10)
+
+Customers reach it from the website's "Honeycomb wall art" card (category 06), which links to the store.
+
+The store page `/photo/honeycomb` (the old `/honeycomb` still works and moves there):
+1. The customer ticks consent and chooses a portrait. Turnstile runs, then the photo is sent straight to storage and submitted.
+2. The honeycomb worker (the `honeycomb` service) cuts the person out. The page polls until the prepared photo is there.
+3. The customer picks a shape, size and orientation and adjusts detail, brightness, contrast and zoom. Dragging the picture moves the face. The live preview draws the same cells the print will have (`store/src/honeycomb/cells.ts`, kept equal to the engine by a parity test).
+4. An instant price follows each change (debounced).
+5. "Get the final price" builds and slices the real parts (a minute or two). A price more than 10 % above the estimate needs the customer's yes. Any change afterwards asks for a new final price.
+6. Order: the shop's checkout (the same form and payment mode as lithophanes) places the order `H<quote id>`. Once paid, on Razorpay or recorded by staff, the order is confirmed and a honeycomb unit is made with its print files ready.
+
+A photo that cannot be prepared, or a price that cannot be worked out, shows a plain message, and the customer can try again.
+
 ## Staff: batch to shipment
 
-Staff plan and print a batch, count what passes QC, then pick, pack and ship against that stock.
+A batch is one product's production run toward a target quantity. Staff plan it, assign printers to it, and every print on those printers becomes a **print run** of the batch, with its own times, filament, cost and part counts. Each run is QC'd; when enough good parts exist, the batch is closed and the complete products become stock. Picking, packing and shipping then run against that stock.
 
 ```mermaid
 flowchart LR
   subgraph Production
-    A["Plan batch<br/>SKU, qty, printer"] --> B["Print<br/>start and end buttons"]
-    B --> C{{"QC<br/>count good, rejected"}}
-    C --> D["Create lot<br/>batch no. on label"]
+    A["Plan batch<br/>product, target qty"] --> B["Assign printers<br/>and their spools"]
+    B --> C["Print runs<br/>from the printer or by hand"]
+    C --> D{{"QC per run<br/>good, rejected per part"}}
+    D --> E["Close batch<br/>products to stock,<br/>leftover parts to parts stock"]
   end
   subgraph Inventory and shipping
-    E["Pick and pack<br/>oldest lot first"] --> F["Create label<br/>stock is deducted"]
-    F --> G["Courier pickup<br/>tracking starts"]
-    G --> H["Return or RTO<br/>inspect, then restock"]
+    F["Pick and pack<br/>oldest lot first"] --> G["Create label<br/>stock is deducted"]
+    G --> H["Courier pickup<br/>tracking starts"]
+    H --> I["Return or RTO<br/>inspect, then restock"]
   end
-  D --> E
+  E --> F
 ```
+
+### Products and parts
+
+A product can be made of parts, each with how many go into one product. For example Dino is Head × 1, Body × 1, Tail × 1 and Leg × 4. A part also has the weight of one piece, used to share a run's cost between its parts. A product without parts is printed as a whole: it counts as one part, qty 1. Lithophanes (tracked per unit) have no parts. The Production Manager creates products and sets their parts.
+
+### Plan, assign, print
+
+1. **Plan.** The batch gets a product and a target quantity, and a number like `MSM-20261128-01`. No printer is chosen yet.
+2. **Assign.** Before printing, a printer is assigned to the batch ("A1-01 now prints for MSM-20261128-01"), with the spool that feeds each filament number of the sliced job. A printer works for one batch at a time; a batch can have several printers at once. Assigning the printer to another batch moves it. A closed or cancelled batch has no printers, and a printer that is made inactive leaves its batch.
+3. **Print runs.** Every print on an assigned printer is a run of that batch. On a connected printer the run is recorded by itself (next section). On a printer without a connection, or when the bridge is down, the run is started (on a printer assigned to the batch) and finished by hand with the same figures: end time, finished or failed, grams per spool, and how many pieces of each part came off the plate.
+4. **QC per run.** People count the good and rejected pieces of each part on the run. A failed or stopped run is all rejected. QC moves no stock.
+5. **Summary.** The batch shows, per part: needed (qty per product × target), printed, good, rejected, still to print, and good pieces already in parts stock. Complete products = the lowest of `good pieces ÷ qty per product` over the parts. Example, target 20: Head 22, Body 20, Tail 18, Leg 76 good gives 18 complete Dinos (Tail is short), with Tail 2 and Leg 4 still to print.
+6. **Close.** When no run is printing, waiting for review or waiting for QC, the batch is closed (a lithophane batch closes with its unit QC instead). A batch can be cancelled only before anything was printed on it; after that it is closed, so what was printed is counted. Parts stock of the same product can fill a shortfall (on by default). The complete products become one stock lot. The good parts left over go to parts stock, at their own cost, for the next batch of that product. The batch is then `closed`.
+
+The rule stays: only pieces that pass QC reach stock, products and parts alike.
+
+Lithophanes print through runs too. Their QC stays per unit: the units QC (each unit `qc_done` or `rejected`) also finishes the runs and closes the batch, and no stock lot is ever created. Rejected units count as waste. When units were printed in several runs, a failed or stopped run is all rejected, and the units judged are kept on the finished runs, newest first, so the per-printer reject rate charges those printers.
+
+### Cost and waste
+
+- Each run is priced when it ends: filament from the spools, electricity from the time-of-day tariff, and printer wear per hour.
+- The run's cost is shared between its part lines by part weight × pieces printed (by piece count when no weights are set), so every piece has a cost. A part's cost in the batch is the average over its good pieces from all runs.
+- A complete product costs the sum of the parts it uses: this batch's pieces at their cost, and pieces from parts stock at the cost they came in with. Leftover parts go to parts stock at the same cost.
+- **Waste** is the cost of what is never sold: rejected pieces, skipped objects and failed or stopped runs (the whole run, counted once), shown on the batch; plus parts scrapped from parts stock (with a reason), which the waste report shows on the day they are scrapped. The waste report gives it per product and part for any period, also as a share of the print cost.
+- The suggested price still pays for waste: it adds the batch's waste per complete product (docs/05).
+
+### Batches follow the printer
+
+When an assigned printer is connected through the printer bridge (docs/02), its reports record the runs:
+
+1. **Run start.** A new job seen preparing or printing on an assigned printer becomes a run of that batch, started at the report's time, with the assignment's spools and the tariff and wear rate in force. If a run started by hand is already printing on that printer, the job is linked to it instead (its start moves to the report), so a print is never counted twice. A job that was already running when the printer was assigned, or whose run was ended or cancelled by hand, is not recorded again; the same file printed again after it ended is a new run. If the printer reports another job while a run prints, that run is ended as stopped at its last report. A run waiting for a person (step 5) is off the printer, so the next print is recorded as usual. A start the rules refuse (a closed batch, unapproved lithophanes) records nothing and leaves a line in the audit log.
+2. **Plate contents.** The bridge reads the plate's objects from the sliced file. Each object is one piece. Pieces the printer skips ("skip object") are counted as skipped.
+3. **Run end.** When the job finishes, fails, or is stopped on the printer (it goes idle), the run ends with the report's figures:
+   - the end time is the report time, and the hours are start to end;
+   - the filament is the slicer's grams per filament number times the share printed (100 % when finished, else the last progress), taken from the matching spools.
+4. **Object names to parts.** Each object name is matched to a part of the batch's product:
+   - a remembered name (alias);
+   - the part name itself (`Leg`);
+   - a name ending in `_Leg` or `-Leg` (`DINO-01_Leg`).
+
+   Case, surrounding spaces and file extensions (`.stl`, `.step`, `.stp`, `.3mf`, `.obj`) are ignored. Each rule is tried on the name as written first, then without copy suffixes (`_2`, `-2`, ` (2)`), so a part called `Leg-1` matches `Leg-1.stl` and `Leg_3` is a Leg. When several part names end the object name, the longest wins (`DINO-01_Back-Leg` is Back-Leg, not Leg). Parts that are no longer active, and their aliases, match nothing; a product whose parts are all inactive needs a part activated before its runs can be resolved. A product without parts takes every object. A remembered name is saved as written (without its extension). Later copies match it through its base name, unless two remembered names with the same base mean different parts (Bambu Studio's `Part_1`, `Part_2`); then each copy needs its own pick.
+5. **Needs review.** The run waits for a person when:
+   - a name matches no part, or a multi-part plate has no objects;
+   - the figures cannot be used: no estimate, nothing used, a filament number without a spool, or a spool with too little left.
+
+   The run's lines are built from the plate either way: one line per matched part (pieces and skipped pieces), and one line per unknown name. The run waits in `needs_review` with the unknown names listed (`printer_report.unknown_objects`), or with `pending_reason` `no_objects` when the plate is unknown (a lithophane batch then counts its units instead). The person picks the part for each unknown name once, and it is remembered for the next run, or confirms the figures with the finish form; the printer's grams, when it gave them, are kept, and lines already resolved stay when the form sends none.
+6. **No assignment, no run.** A printer that is not assigned to a batch prints without being recorded.
+
+Printers without a connection use the manual start and finish forms.
 
 ## Marketplace order
 
