@@ -68,7 +68,7 @@ class DesignListTests(DesignFixture):
         self.assertEqual(design["sizes"], [{"size": {"id": self.size.pk, "name": "10 x 15 cm", "width_mm": "100.0",
                                                      "height_mm": "150.0", "orientation": "portrait",
                                                      "addon_name": ""},
-                                            "price": "499.00"}])  # the override wins
+                                            "price": "499.00", "stock": None}])  # the override wins; none printed ahead
 
     def test_no_costs_or_keys(self):
         text = json.dumps(self.client.get(DESIGNS).data)
