@@ -1,5 +1,6 @@
 from rest_framework import mixins, serializers, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
 from apps.core import storage
@@ -8,8 +9,8 @@ from apps.catalog.bom_views import BomActionsMixin, bom_perms
 from apps.core.viewsets import NoDeleteViewSet
 
 from . import services
-from .models import FrameSize, HoneycombDesign, HoneycombUnit
-from .serializers import DesignPriceSerializer, FrameSizeSerializer, HoneycombDesignSerializer
+from .models import FrameSize, HoneycombDesign, HoneycombDesignPrice, HoneycombUnit
+from .serializers import DesignPriceSerializer, DesignStockSerializer, FrameSizeSerializer, HoneycombDesignSerializer
 
 
 class CopyFrameSerializer(serializers.Serializer):
@@ -147,7 +148,9 @@ class HoneycombDesignViewSet(NoDeleteViewSet):
     serializer_class = HoneycombDesignSerializer
     perms_by_action = {**DESIGN_PERMS, "art": DESIGN_PERMS["partial_update"],
                        "confirm_art": DESIGN_PERMS["partial_update"], "prices": DESIGN_PERMS["retrieve"],
-                       "set_price": DESIGN_PERMS["partial_update"], "reprice": DESIGN_PERMS["partial_update"]}
+                       "set_price": DESIGN_PERMS["partial_update"], "reprice": DESIGN_PERMS["partial_update"],
+                       # a new catalogue product: the design's editors who may add products (#361)
+                       "stock": "catalog.add_product"}
 
     def get_queryset(self):
         return services.design_queryset()
@@ -204,6 +207,20 @@ class HoneycombDesignViewSet(NoDeleteViewSet):
         services.set_design_price(actor=request.user, design_id=design.pk, frame_id=data.validated_data["frame"],
                                   price_override=data.validated_data["price_override"])
         return Response(services.design_prices(design))
+
+    @action(detail=True, methods=["post"])
+    def stock(self, request, pk=None):
+        """Make the design's stock product at one frame ({"frame"}), to print ahead and sell from stock (#361).
+        Answers the prices with the new product; a frame that has one answers the same."""
+        design = self.get_object()
+        if not request.user.has_perm(DESIGN_PERMS["partial_update"]):
+            raise PermissionDenied()
+        data = DesignStockSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        had = HoneycombDesignPrice.objects.filter(design=design, frame_id=data.validated_data["frame"],
+                                                  stock_product__isnull=False).exists()
+        services.make_design_stock(actor=request.user, design_id=design.pk, frame_id=data.validated_data["frame"])
+        return Response(services.design_prices(design), status=200 if had else 201)
 
     @action(detail=True, methods=["post"])
     def reprice(self, request, pk=None):

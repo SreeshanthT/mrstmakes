@@ -1666,3 +1666,12 @@ section > .link-button:first-child {
 .stand-card p {
   margin: 0;
 }
+
+/* a ready-made design out of stock (#361): printed to order, with the wait said plainly */
+.design-stock-note {
+  margin: 0 0 var(--space-4, 16px);
+  padding: 8px 12px;
+  border-left: 3px solid var(--ink-100, #000);
+  background: var(--surface-200, #f4f4f4);
+  color: var(--ink-200, #333);
+}

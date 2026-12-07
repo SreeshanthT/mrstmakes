@@ -157,6 +157,8 @@ def update_size(*, actor, size_id, **changes) -> FrameSize:
         if field in SIZE_FIELDS:
             setattr(size, field, value)
     _unlink_stale_stands(size, before)
+    if any(snapshot(size)[f] != before[f] for f in GEOMETRY):
+        _unlink_frame_design_stock(actor, size)  # pieces printed at the old size are not this frame any more
     # the product and the profiles are checked when they are chosen, so a size can still be made inactive if
     # one of them changed since
     _check(size, check_product=size.product_id != product_before,
@@ -1701,7 +1703,8 @@ def _price_state(row) -> tuple[str, Decimal | None, str]:
 def _sellable(design) -> list:
     """The frames a design is on sale at: offered, priced; each (row, price) with the Owner's price first."""
     out = []
-    for row in design.prices.select_related("frame", "quote").order_by("frame__sort_order", "frame_id"):
+    for row in design.prices.select_related("frame", "quote", "stock_product").order_by("frame__sort_order",
+                                                                                       "frame_id"):
         status, price, _ = _price_state(row)
         if status == "priced" and _offered(design, row.frame):
             out.append((row, row.price_override if row.price_override is not None else price))
@@ -1748,6 +1751,8 @@ def update_design(*, actor, design_id, **changes):
     if reprice:
         design.published = design.featured = False  # its prices are being worked out again
     design.save()
+    if reprice:
+        _unlink_design_stock(actor, design)
     if reprice and design.status == design.Status.READY:
         price_design(design, clear_overrides=True)
     after = _design_snapshot(design)
@@ -1801,6 +1806,7 @@ def confirm_design_art(*, actor, design_id):
     design.prepare_request += 1
     design.published = design.featured = False
     design.save()
+    _unlink_design_stock(actor, design)
     audit.log(actor, "update", "honeycomb_design", design.pk, {}, {"art": "replaced", "status": "preparing"})
     pk, request = design.pk, design.prepare_request
     transaction.on_commit(lambda: tasks.prepare_design.delay(pk, request))
@@ -1996,11 +2002,24 @@ def reprice_design(*, actor, design_id) -> list:
 
 def design_prices(design) -> list[dict]:
     """Staff: the design at each frame: state, the sliced price, the Owner's price, the price sold at, a 5-minute
-    link to the parts zip, and why it failed."""
+    link to the parts zip, and why it failed; its stock product and the frame's desk stand for the design's
+    orientation, each with what is available (#361)."""
     from apps.core import storage
+    from apps.inventory.services import available_by_product
+
+    rows = list(design.prices.select_related("frame", "quote", "stock_product", "frame__stand_portrait",
+                                             "frame__stand_landscape").order_by("frame__sort_order", "frame_id"))
+    stand_of = {row.pk: getattr(row.frame, "stand_portrait" if design.orient == "portrait" else "stand_landscape")
+                for row in rows}
+    available = available_by_product({p.pk for p in [r.stock_product for r in rows] + list(stand_of.values()) if p})
+
+    def stock(product):
+        if product is None:
+            return None
+        return {"product": product.pk, "sku": product.sku, "available": available.get(product.pk, 0)}
 
     out = []
-    for row in design.prices.select_related("frame", "quote").order_by("frame__sort_order", "frame_id"):
+    for row in rows:
         if row.quote is not None:
             row.quote = refresh_quote(row.quote.token, include_tests=True)  # a stuck price fails here
         status, price, reason = _price_state(row)
@@ -2012,7 +2031,8 @@ def design_prices(design) -> list[dict]:
                     if status == "priced" else None,
                     "zip_url": storage.download_url(row.quote.stl_zip_key, DESIGN_LINK_SECONDS)
                     if row.quote is not None and row.quote.stl_zip_key else None,
-                    "failure_reason": reason or row.failure_reason})
+                    "failure_reason": reason or row.failure_reason,
+                    "stock": stock(row.stock_product), "stand": stock(stand_of[row.pk])})
     return out
 
 
@@ -2029,6 +2049,108 @@ def set_design_price(*, actor, design_id, frame_id, price_override):
     row.save(update_fields=["price_override", "updated_at"])
     audit.log(actor, "update", "honeycomb_design_price", row.pk, before, {"price_override": _money(price_override)})
     return row
+
+
+# ---- ready-made designs in stock (#361) -------------------------------------------------------------------------
+
+def _unlink_frame_design_stock(actor, size) -> None:
+    """A frame's new geometry: the designs printed ahead for it no longer match it (#361). Their stock stays."""
+    from .models import HoneycombDesignPrice
+
+    for row in HoneycombDesignPrice.objects.select_for_update().filter(frame=size, stock_product__isnull=False):
+        audit.log(actor, "update", "honeycomb_design_price", row.pk, {"stock_product": row.stock_product_id},
+                  {"stock_product": None, "why": "new frame size"})
+        row.stock_product = None
+        row.save(update_fields=["stock_product", "updated_at"])
+
+
+def _unlink_design_stock(actor, design) -> None:
+    """New art, orientation or settings: the pieces printed ahead are not this design any more. Their products keep
+    their stock (sell them off from the panel); Make stock product makes fresh ones. The caller holds the lock."""
+    from .models import HoneycombDesignPrice
+
+    for row in HoneycombDesignPrice.objects.select_for_update().filter(design=design, stock_product__isnull=False):
+        audit.log(actor, "update", "honeycomb_design_price", row.pk, {"stock_product": row.stock_product_id},
+                  {"stock_product": None, "why": "new art, orientation or settings"})
+        row.stock_product = None
+        row.save(update_fields=["stock_product", "updated_at"])
+
+
+@transaction.atomic
+def make_design_stock(*, actor, design_id, frame_id):
+    """The design in one frame as a batch-tracked product, to print ahead and sell from stock (#361): "<design> –
+    <frame> frame", category honeycomb, with the priced piece's grams and minutes, linked to the design's row. Made
+    once: a linked row answers its product. 400 unless the design is priced and offered at that frame."""
+    from apps.catalog.models import Product
+
+    from .models import HoneycombDesignPrice
+
+    design = _locked_design(design_id)
+    # only the row is locked: the quote is a nullable join, which PostgreSQL cannot lock
+    row = (HoneycombDesignPrice.objects.select_for_update(of=("self",)).select_related("frame", "quote")
+           .filter(design=design, frame_id=frame_id).first())
+    if row is None:
+        raise NotFound("This design has no price at that frame.")
+    if row.stock_product_id:
+        return row.stock_product
+    status, _, _ = _price_state(row)
+    if design.status != design.Status.READY or status != "priced" or not _offered(design, row.frame):
+        raise _invalid({"frame": ["Price the design at this frame first."]})
+    base = sku = f"HCD-{design.pk}-{row.frame_id}"
+    n = 1
+    while Product.objects.filter(sku=sku).exists():  # made before and unlinked since: a fresh one
+        n += 1
+        sku = f"{base}-{n}"
+    style = engine.clean_settings(design.settings or {})["style"]
+    product = Product.objects.create(
+        sku=sku, name=f"{design.name} – {row.frame.name} frame"[:160], category=Product.Category.HONEYCOMB,
+        tracking_level=Product.Tracking.BATCH, units_per_plate=1,
+        weight_g=row.quote.final_grams or 0, print_minutes=row.quote.final_minutes or 0,
+        specs=[{"label": "Design", "value": design.name[:80]}, {"label": "Frame", "value": row.frame.name[:80]},
+               {"label": "Style", "value": style}],
+        store_description=design.description[:1000])
+    audit.log(actor, "create", "catalog_product", product.pk, None,
+              {"sku": product.sku, "name": product.name, "made_for_design": design.pk, "frame": row.frame_id})
+    row.stock_product = product
+    row.save(update_fields=["stock_product", "updated_at"])
+    audit.log(actor, "update", "honeycomb_design_price", row.pk, {"stock_product": None},
+              {"stock_product": product.pk})
+    return product
+
+
+def design_stock_offer(product, *, lock=False):
+    """A design's stock product as the cart sells it: {price, name, image_key, design} while the product is active
+    and the design is on sale at its frame (the design's own price, so in stock or not the customer pays the same),
+    else None (#361). Only its own row is checked. `lock` (checkout): the design, then the row, are locked, in the
+    order the design's editors lock them, so an unpublish or a new price waits for the order or the order sees it."""
+    from .models import HoneycombDesignPrice
+
+    if not product.active or product.deleted_at is not None:
+        return None
+    row = HoneycombDesignPrice.objects.filter(stock_product=product).only("pk", "design_id").first()
+    if row is None:
+        return None
+    if lock:
+        design = _locked_design(row.design_id)
+        row = HoneycombDesignPrice.objects.select_for_update().filter(pk=row.pk, stock_product=product).first()
+        if row is None:  # unlinked meanwhile
+            return None
+    else:
+        design = row.design
+    row = HoneycombDesignPrice.objects.select_related("frame", "quote").get(pk=row.pk)
+    if not (design.published and design.active and design.status == design.Status.READY and design.art_key):
+        return None
+    status, price, _ = _price_state(row)
+    if status != "priced" or not _offered(design, row.frame):
+        return None
+    return {"price": row.price_override if row.price_override is not None else price, "name": product.name,
+            "image_key": design.art_key, "design": design.pk}
+
+
+def is_design_stock(product) -> bool:
+    from .models import HoneycombDesignPrice
+
+    return HoneycombDesignPrice.objects.filter(stock_product=product).exists()
 
 
 def design_queryset():
@@ -2055,6 +2177,8 @@ def store_designs(featured_only=False, style: str | None = None) -> list[dict]:
     """The honeycomb designs on sale, each with the frames it is priced at (the Owner's price, else the sliced
     one); `style`: one product's only (#329). No costs, no keys."""
     from apps.core import storage
+    from apps.inventory.services import available_by_product
+    from apps.store.services import design_print_days
 
     if style is not None and style not in DESIGN_STYLES:
         raise _invalid({"style": [f"One of: {', '.join(DESIGN_STYLES)}."]})
@@ -2066,6 +2190,15 @@ def store_designs(featured_only=False, style: str | None = None) -> list[dict]:
         sellable[design.pk] = _sellable(design)
     offers = stand_offers(FrameSize.objects.filter(
         pk__in={row.frame_id for rows in sellable.values() for row, _ in rows}))
+    # printed ahead (#361): read live, like the stands; a frame with none in stock is printed to order
+    stocked = {row.pk: row.stock_product for rows in sellable.values() for row, _ in rows if row.stock_product_id}
+    on_hand = available_by_product({p.pk for p in stocked.values()})
+    print_days = design_print_days()
+
+    def stock(row):
+        product = stocked.get(row.pk)
+        left = on_hand.get(product.pk, 0) if product else 0
+        return {"sku": product.sku, "available": left} if left > 0 else None
     for design in designs:
         if design.pk not in sellable:
             continue
@@ -2078,8 +2211,10 @@ def store_designs(featured_only=False, style: str | None = None) -> list[dict]:
                     "frames": [{"frame": {"id": row.frame_id, "name": row.frame.name, "shape": row.frame.shape,
                                           "addon_name": row.frame.addon_name}, "price": _money(price),
                                 # the desk stand that fits it in the design's orientation, while in stock (#340)
-                                "stand": offers.get((row.frame_id, design.orient))}
+                                "stand": offers.get((row.frame_id, design.orient)),
+                                "stock": stock(row)}
                                for row, price in frames],
+                    "print_days": print_days,
                     **({"sort": design.sort} if featured_only else {})})  # the home page merges both kinds
     return out
 

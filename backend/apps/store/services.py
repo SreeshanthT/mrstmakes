@@ -116,17 +116,22 @@ def _build_options() -> dict:
     return {"sizes": sizes, "turnaround_days": _turnaround_days(), "currency": "INR"}
 
 
-def _turnaround_days() -> int:
-    """The setting, or its default (with a warning) when a stored value breaks its rule: the public
+def _turnaround_days(key: str = "lithophane_turnaround_days") -> int:
+    """A days setting, or its default (with a warning) when a stored value breaks its rule: the public
     list never fails over it."""
     from apps.core.services import DEFAULTS, get_setting, parse_setting
 
-    raw = get_setting("lithophane_turnaround_days")
+    raw = get_setting(key)
     try:
-        return int(parse_setting("lithophane_turnaround_days", raw))
+        return int(parse_setting(key, raw))
     except (ValueError, TypeError):
-        log.warning("Setting lithophane_turnaround_days %r is not valid; showing the default", raw)
-        return int(DEFAULTS["lithophane_turnaround_days"])
+        log.warning("Setting %s %r is not valid; showing the default", key, raw)
+        return int(DEFAULTS[key])
+
+
+def design_print_days() -> int:
+    """A ready-made design out of stock is printed to order and ships within this many days (#361)."""
+    return _turnaround_days("design_print_days")
 
 
 def geometry_params(size):

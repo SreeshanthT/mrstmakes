@@ -31,6 +31,8 @@ function Detail({ design }: { design: HoneycombDesign }) {
   // the frame's desk stand, while in stock (#340): with it, the piece and the stand go to the cart together
   const [standOn, setStandOn] = useState(false)
   const standOffer = chosen?.stand ?? null
+  // printed ahead (#361): in stock it goes to the cart and ships from stock; otherwise it is printed to order
+  const inStock = chosen?.stock ?? null
   const [standSku, setStandSku] = useState<string | null>(null)
 
   // a quote from before a reload: back to its checkout while it can still be ordered
@@ -135,16 +137,28 @@ function Detail({ design }: { design: HoneycombDesign }) {
                 ))}
               </fieldset>
               <p className="estimate-price"><span className="estimate-label">Price</span> {formatPrice(chosen.price)}</p>
-              {standOffer && <StandCard offer={standOffer} checked={standOn} onChange={setStandOn} />}
-              <div ref={box} className="turnstile" />
-              <button type="button" className="btn btn-primary" disabled={step !== 'idle'} onClick={() => void order()}>
-                Order this design
-              </button>
-              {step !== 'idle' && (
-                <p role="status">{step === 'checking' ? 'Checking you are not a robot…' : 'Getting your price…'}</p>
+              {!inStock && (
+                <p className="design-stock-note">
+                  Out of stock: printed to order, ships within {design.print_days ?? 7} days. No photo needed.
+                </p>
               )}
-              {problem && <p className="problem" role="alert">{problem}</p>}
-              <p className="muted">Printed to order in the frame you pick: no photo needed.</p>
+              {standOffer && <StandCard offer={standOffer} checked={standOn} onChange={setStandOn} />}
+              {inStock ? (
+                <AddToCart key={chosen.frame.id}
+                  lines={[{ product: inStock.sku, qty: 1 }, ...(standOn && standOffer ? [{ product: standOffer.sku, qty: 1 }] : [])]}
+                  label={standOn && standOffer ? 'Add the piece and the desk stand to the cart' : 'Add to cart'} />
+              ) : (
+                <>
+                  <div ref={box} className="turnstile" />
+                  <button type="button" className="btn btn-primary" disabled={step !== 'idle'} onClick={() => void order()}>
+                    Order this design
+                  </button>
+                  {step !== 'idle' && (
+                    <p role="status">{step === 'checking' ? 'Checking you are not a robot…' : 'Getting your price…'}</p>
+                  )}
+                  {problem && <p className="problem" role="alert">{problem}</p>}
+                </>
+              )}
             </>
           )}
         </div>

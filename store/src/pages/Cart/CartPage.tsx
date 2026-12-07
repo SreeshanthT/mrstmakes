@@ -74,7 +74,7 @@ export default function CartPage() {
             <li key={l.id} className="cart-line">
               {l.image_url && <img src={l.image_url} alt="" />}
               <div>
-                <strong>{l.kind === 'product' ? <Link href={`/shop/${encodeURIComponent(l.sku ?? '')}`}>{l.name}</Link> : l.name}</strong>
+                <strong>{l.kind === 'product' ? <Link href={l.link ?? `/shop/${encodeURIComponent(l.sku ?? '')}`}>{l.name}</Link> : l.name}</strong>
                 {l.detail && <span className="muted"> · {l.detail}</span>}
                 <br />
                 {l.unit_price && formatPrice(l.unit_price)}

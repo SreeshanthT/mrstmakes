@@ -31,6 +31,7 @@ DEFAULTS = {
     "lithophane_cost_per_kg": "900.00",  # filament price used for store quotes
     "store_pricing_printer": "0",  # printer id whose watts and wear price store quotes; 0 = not set
     "lithophane_turnaround_days": "7",  # days from payment to dispatch, shown in the store
+    "design_print_days": "7",  # a ready-made design out of stock: printed to order, ships within this many days (#361)
     # Honeycomb instant estimate (docs/honeycomb.md "Instant estimate"; fitted in slicer/README.md, #243)
     "honeycomb_grams_lattice": "1.270459",  # grams per cm3 of lattice (area x 2.5 mm)
     "honeycomb_grams_frame": "0.971115",  # fitted for the whole frame ring, per cm3 of (frame area x 3.5 mm)
@@ -85,6 +86,7 @@ SETTING_RULES = {
     "lithophane_cost_per_kg": ("decimal", Decimal("0"), Decimal("100000")),
     "store_pricing_printer": ("integer", 0, 1_000_000_000),
     "lithophane_turnaround_days": ("integer", 1, 90),
+    "design_print_days": ("integer", 1, 90),
     "honeycomb_grams_lattice": ("precise", Decimal("0.1"), Decimal("3")),
     "honeycomb_grams_frame": ("precise", Decimal("0.1"), Decimal("3")),
     "honeycomb_minutes_a": ("precise", Decimal("-1000"), Decimal("1000")),
