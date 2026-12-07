@@ -144,7 +144,7 @@ function Detail({ design }: { design: HoneycombDesign }) {
               )}
               {standOffer && <StandCard offer={standOffer} checked={standOn} onChange={setStandOn} />}
               {inStock ? (
-                <AddToCart key={`${chosen.frame.id}-${standOn}`}
+                <AddToCart key={chosen.frame.id}
                   lines={[{ product: inStock.sku, qty: 1 }, ...(standOn && standOffer ? [{ product: standOffer.sku, qty: 1 }] : [])]}
                   label={standOn && standOffer ? 'Add the piece and the desk stand to the cart' : 'Add to cart'} />
               ) : (

@@ -20,7 +20,7 @@ ADDRESS = {"line1": "12 MG Road", "line2": "", "city": "Kochi", "state": "Kerala
 class DesignStockTests(DesignFixture):
     def make_stock(self, design, frame):
         res = self.client.post(f"{DESIGNS}{design.pk}/stock/", {"frame": frame.pk}, format="json")
-        self.assertEqual(res.status_code, 201, res.data)
+        self.assertIn(res.status_code, (200, 201), res.data)  # 201 made, 200 it had one
         return HoneycombDesignPrice.objects.get(design=design, frame=frame).stock_product
 
     def stock_up(self, product, qty=2):
@@ -101,6 +101,14 @@ class DesignStockTests(DesignFixture):
         order.refresh_from_db()
         self.assertEqual(order.status, "ready")  # nothing to print: straight to packing
         self.assertFalse(HoneycombUnit.objects.filter(order_item__order=order).exists())
+        from django.test import override_settings
+
+        from apps.fulfilment import services as fulfilment
+
+        with override_settings(SHIPPING_CARRIER="fake", SHIPPING_ALLOW_FAKE=True, SHIPPING_FAKE_FAIL=False):
+            fulfilment.ship_order(actor=self.owner, order_id=order.pk, weight_g=900, dimensions_cm=[40, 35, 8])
+        lot = StockLot.objects.get(product=product)
+        self.assertEqual((lot.on_hand, lot.reserved), (1, 0))  # shipped from stock
 
     @mock.patch("apps.store.tasks.send_order_received.delay")
     def test_off_sale_the_stock_line_is_refused(self, _received):
@@ -179,3 +187,76 @@ class DesignStockTests(DesignFixture):
             self.client.force_authenticate(make_user(role.lower(), role))
             res = self.client.post(f"{DESIGNS}{design.pk}/stock/", {"frame": self.large.pk}, format="json")
             self.assertEqual(res.status_code, code, role)
+
+
+class DesignStockEdgeTests(DesignFixture):
+    make_stock = DesignStockTests.make_stock
+    stock_up = DesignStockTests.stock_up
+
+    def test_out_of_stock_the_design_is_still_printed_to_order(self):
+        from apps.store import services as store
+
+        design = self.on_sale()
+        self.make_stock(design, self.small)  # made, nothing printed
+        self.client.force_authenticate(None)
+        res = self.client.post(f"{STORE}honeycomb/quotes/", {"design": design.pk, "frame": self.small.pk,
+                                                            "turnstile_token": "test-pass"}, format="json")
+        from apps.honeycomb.models import HoneycombQuote
+
+        quote = HoneycombQuote.objects.get(token=res.data["token"])
+        self.assertEqual(store.quote_item(quote)["product"], self.small.product)  # the unit-tracked frame product
+
+    def test_the_cart_price_follows_a_new_sliced_price(self):
+        from apps.store import design_stock
+
+        design = self.on_sale()
+        product = self.make_stock(design, self.small)
+        row = HoneycombDesignPrice.objects.get(design=design, frame=self.small)
+        before = design_stock.offer(product)["price"]
+        type(row.quote).objects.filter(pk=row.quote_id).update(final_price=before + 100)
+        self.assertEqual(design_stock.offer(product)["price"], before + 100)
+        Product.objects.filter(pk=product.pk).update(active=False)
+        product.refresh_from_db()
+        self.assertIsNone(design_stock.offer(product))  # a product made inactive is not sold
+
+    def test_it_can_never_be_listed_on_the_shop(self):
+        from apps.catalog import shop
+
+        design = self.on_sale()
+        product = self.make_stock(design, self.small)
+        self.assertIn("design's page", shop.listable_problem(product))
+
+    def test_a_new_frame_size_unlinks_its_stock(self):
+        design = self.on_sale()
+        self.make_stock(design, self.small)
+        self.make_stock(design, self.large)
+        res = self.client.patch(f"/api/v1/honeycomb/frame-sizes/{self.small.pk}/",
+                                {"art_width_mm": str(self.small.art_width_mm + 10)}, format="json")
+        self.assertEqual(res.status_code, 200, res.data)
+        linked = set(HoneycombDesignPrice.objects.filter(stock_product__isnull=False).values_list("frame_id", flat=True))
+        self.assertEqual(linked, {self.large.pk})
+
+    def test_the_stock_action_needs_both_permissions(self):
+        design = self.on_sale()
+        url = f"{DESIGNS}{design.pk}/stock/"
+        for name, perms in (("art", ["honeycomb.view_honeycombdesign", "honeycomb.change_honeycombdesign"]),
+                            ("cat", ["honeycomb.view_honeycombdesign", "catalog.add_product"])):
+            self.client.force_authenticate(make_user(name, perms=perms))
+            self.assertEqual(self.client.post(url, {"frame": self.small.pk}, format="json").status_code, 403, name)
+        self.client.force_authenticate(self.owner)
+        self.assertEqual(self.client.post(url, {"frame": self.small.pk}, format="json").status_code, 201)
+        self.assertEqual(self.client.post(url, {"frame": self.small.pk}, format="json").status_code, 200)  # had one
+
+    def test_a_signed_out_cart_brings_a_design_stock_line_in_at_sign_in(self):
+        from apps.store import cart
+        from apps.store.models import StoreAccount
+
+        design = self.on_sale()
+        product = self.make_stock(design, self.small)
+        self.stock_up(product)
+        self.client.force_authenticate(None)
+        sign_in(self.client)
+        account = StoreAccount.objects.get()
+        self.assertEqual(cart.merge(account, [{"product": product.sku, "qty": 1}]), 1)
+        line = cart.read_cart(account)["lines"][0]
+        self.assertEqual((line["sku"], line["link"]), (product.sku, f"/designs/honeycomb/{design.pk}"))

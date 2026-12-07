@@ -9,7 +9,7 @@ from apps.catalog.bom_views import BomActionsMixin, bom_perms
 from apps.core.viewsets import NoDeleteViewSet
 
 from . import services
-from .models import FrameSize, HoneycombDesign, HoneycombUnit
+from .models import FrameSize, HoneycombDesign, HoneycombDesignPrice, HoneycombUnit
 from .serializers import DesignPriceSerializer, DesignStockSerializer, FrameSizeSerializer, HoneycombDesignSerializer
 
 
@@ -217,8 +217,10 @@ class HoneycombDesignViewSet(NoDeleteViewSet):
             raise PermissionDenied()
         data = DesignStockSerializer(data=request.data)
         data.is_valid(raise_exception=True)
+        had = HoneycombDesignPrice.objects.filter(design=design, frame_id=data.validated_data["frame"],
+                                                  stock_product__isnull=False).exists()
         services.make_design_stock(actor=request.user, design_id=design.pk, frame_id=data.validated_data["frame"])
-        return Response(services.design_prices(design), status=201)
+        return Response(services.design_prices(design), status=200 if had else 201)
 
     @action(detail=True, methods=["post"])
     def reprice(self, request, pk=None):

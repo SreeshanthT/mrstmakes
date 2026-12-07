@@ -133,7 +133,7 @@ def read_cart(account: StoreAccount) -> dict:
             image = design["image_key"] if design else (photos[0].key if photos else None)
             row = {"id": line.pk, "kind": "product", "sku": p.sku, "name": p.name, "detail": "",
                    "image_url": storage.download_url(image) if image else None, "qty": line.qty,
-                   "available": max(available, 0)}
+                   "available": max(available, 0), "link": design_stock.link(p, design)}
         else:
             quote = _find_quote(line.quote_token)
             if quote is None:
@@ -316,7 +316,7 @@ def checkout(*, account: StoreAccount, name, phone, address: dict, expected_tota
             if product.shop_published and not listable_problem(product):
                 price = product.store_price
             else:  # a ready-made design's stock product sells at the design's price while it is on sale (#361)
-                design = design_stock.offer(product)
+                design = design_stock.offer(product, lock=True)
                 if design is None:
                     raise refuse("not_on_sale", f"{product.name} is no longer on sale.", line.pk)
                 price = design["price"]

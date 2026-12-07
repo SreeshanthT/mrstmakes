@@ -157,6 +157,8 @@ def update_size(*, actor, size_id, **changes) -> FrameSize:
         if field in SIZE_FIELDS:
             setattr(size, field, value)
     _unlink_stale_stands(size, before)
+    if any(snapshot(size)[f] != before[f] for f in GEOMETRY):
+        _unlink_frame_design_stock(actor, size)  # pieces printed at the old size are not this frame any more
     # the product and the profiles are checked when they are chosen, so a size can still be made inactive if
     # one of them changed since
     _check(size, check_product=size.product_id != product_before,
@@ -2012,7 +2014,9 @@ def design_prices(design) -> list[dict]:
     available = available_by_product({p.pk for p in [r.stock_product for r in rows] + list(stand_of.values()) if p})
 
     def stock(product):
-        return {"product": product.pk, "sku": product.sku, "available": available.get(product.pk, 0)}             if product else None
+        if product is None:
+            return None
+        return {"product": product.pk, "sku": product.sku, "available": available.get(product.pk, 0)}
 
     out = []
     for row in rows:
@@ -2048,6 +2052,17 @@ def set_design_price(*, actor, design_id, frame_id, price_override):
 
 
 # ---- ready-made designs in stock (#361) -------------------------------------------------------------------------
+
+def _unlink_frame_design_stock(actor, size) -> None:
+    """A frame's new geometry: the designs printed ahead for it no longer match it (#361). Their stock stays."""
+    from .models import HoneycombDesignPrice
+
+    for row in HoneycombDesignPrice.objects.select_for_update().filter(frame=size, stock_product__isnull=False):
+        audit.log(actor, "update", "honeycomb_design_price", row.pk, {"stock_product": row.stock_product_id},
+                  {"stock_product": None, "why": "new frame size"})
+        row.stock_product = None
+        row.save(update_fields=["stock_product", "updated_at"])
+
 
 def _unlink_design_stock(actor, design) -> None:
     """New art, orientation or settings: the pieces printed ahead are not this design any more. Their products keep
@@ -2102,19 +2117,39 @@ def make_design_stock(*, actor, design_id, frame_id):
     return product
 
 
-def design_stock_offer(product):
-    """A design's stock product as the cart sells it: {price, name, image_key} while the design is on sale at its
-    frame (the design's own price, so in stock or not the customer pays the same), else None (#361)."""
+def design_stock_offer(product, *, lock=False):
+    """A design's stock product as the cart sells it: {price, name, image_key, design} while the product is active
+    and the design is on sale at its frame (the design's own price, so in stock or not the customer pays the same),
+    else None (#361). Only its own row is checked. `lock` (checkout): the design, then the row, are locked, in the
+    order the design's editors lock them, so an unpublish or a new price waits for the order or the order sees it."""
     from .models import HoneycombDesignPrice
 
-    row = HoneycombDesignPrice.objects.filter(stock_product=product).select_related("design").first()
+    if not product.active or product.deleted_at is not None:
+        return None
+    row = HoneycombDesignPrice.objects.filter(stock_product=product).only("pk", "design_id").first()
     if row is None:
         return None
-    design = _on_sale().filter(pk=row.design_id).first()
-    found = [price for r, price in (_sellable(design) if design else []) if r.pk == row.pk]
-    if not found:
+    if lock:
+        design = _locked_design(row.design_id)
+        row = HoneycombDesignPrice.objects.select_for_update().filter(pk=row.pk, stock_product=product).first()
+        if row is None:  # unlinked meanwhile
+            return None
+    else:
+        design = row.design
+    row = HoneycombDesignPrice.objects.select_related("frame", "quote").get(pk=row.pk)
+    if not (design.published and design.active and design.status == design.Status.READY and design.art_key):
         return None
-    return {"price": found[0], "name": product.name, "image_key": design.art_key}
+    status, price, _ = _price_state(row)
+    if status != "priced" or not _offered(design, row.frame):
+        return None
+    return {"price": row.price_override if row.price_override is not None else price, "name": product.name,
+            "image_key": design.art_key, "design": design.pk}
+
+
+def is_design_stock(product) -> bool:
+    from .models import HoneycombDesignPrice
+
+    return HoneycombDesignPrice.objects.filter(stock_product=product).exists()
 
 
 def design_queryset():
