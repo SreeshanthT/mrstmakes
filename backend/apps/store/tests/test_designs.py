@@ -200,3 +200,7 @@ class DesignQuoteDetailTests(DesignFixture):
             self.client.generic("POST", "/api/v1/hooks/razorpay/", body, content_type="application/json",
                                 HTTP_X_RAZORPAY_EVENT_ID="evt_m", HTTP_X_RAZORPAY_SIGNATURE=fake.sign_webhook(body))
         self.assertIn("Starry night, 10 x 15 cm", mail.outbox[0].body)
+        # a ready-made design printed to order says when it ships, by the design print days (#363)
+        self.assertIn("(printed to order, ships within 7 days)", mail.outbox[0].body)
+        self.assertNotIn("dispatch it in about", mail.outbox[0].body)
+        self.assertIn("ships within 7 days", mail.outbox[0].alternatives[0][0])

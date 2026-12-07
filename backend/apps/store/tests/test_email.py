@@ -32,6 +32,8 @@ class ConfirmationEmailTests(HookFixture):
             self.assertIn("10 x 15 cm", body)
             self.assertIn("349.00", body)
             self.assertIn("delete", body)  # the photo-deletion notice
+            self.assertIn("dispatch it in about", body)  # a piece from their own photo: the turnaround (#363)
+            self.assertNotIn("ships within", body)
         self.assertEqual(message.alternatives[0][1], "text/html")
 
     def test_no_email_on_a_replay_or_another_event(self):

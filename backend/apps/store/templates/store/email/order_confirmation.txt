@@ -2,10 +2,10 @@
 
 Thank you! We have your payment for order {{ order_no }}.
 
-{% for item in items %}- {{ item.name }}{% if item.qty > 1 %} × {{ item.qty }}{% endif %}{% if item.addon %} with {{ item.addon }}{% endif %}
+{% for item in items %}- {{ item.name }}{% if item.qty > 1 %} × {{ item.qty }}{% endif %}{% if item.addon %} with {{ item.addon }}{% endif %}{% if item.when %} ({{ item.when }}){% endif %}
 {% endfor %}
 Amount paid: Rs {{ total }}
-We will dispatch it in about {{ turnaround_days }} working days.
+{% if custom %}We will dispatch it in about {{ turnaround_days }} working days.{% else %}Each piece ships as said beside it.{% endif %}
 
 Follow your order here:
 {{ status_url }}

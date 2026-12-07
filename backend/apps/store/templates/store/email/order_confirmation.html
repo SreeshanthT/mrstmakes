@@ -6,10 +6,10 @@
       <p style="margin:0 0 16px;font-size:16px;">Hello {{ name }},</p>
       <p style="margin:0 0 16px;font-size:16px;">Thank you! We have your payment for order <strong>{{ order_no }}</strong>.</p>
       <ul style="margin:0 0 16px;padding-left:20px;font-size:15px;">
-        {% for item in items %}<li>{{ item.name }}{% if item.qty > 1 %} × {{ item.qty }}{% endif %}{% if item.addon %} with {{ item.addon }}{% endif %}</li>{% endfor %}
+        {% for item in items %}<li>{{ item.name }}{% if item.qty > 1 %} × {{ item.qty }}{% endif %}{% if item.addon %} with {{ item.addon }}{% endif %}{% if item.when %} <span style="color:#555555;">({{ item.when }})</span>{% endif %}</li>{% endfor %}
       </ul>
       <p style="margin:0 0 8px;font-size:15px;">Amount paid: <strong>Rs {{ total }}</strong></p>
-      <p style="margin:0 0 24px;font-size:15px;">We will dispatch it in about {{ turnaround_days }} working days.</p>
+      <p style="margin:0 0 24px;font-size:15px;">{% if custom %}We will dispatch it in about {{ turnaround_days }} working days.{% else %}Each piece ships as said beside it.{% endif %}</p>
       <p style="margin:0 0 24px;">
         <a href="{{ status_url }}" style="display:inline-block;padding:12px 20px;background:#1f1f1f;color:#ffffff;text-decoration:none;border-radius:6px;font-size:15px;">Follow your order</a>
       </p>

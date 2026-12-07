@@ -84,6 +84,15 @@ class SliceStockTests(DesignFixture):
         item = OrderItem.objects.get(order=SalesOrder.objects.get(order_no=res.data["order_no"]))
         self.assertEqual((item.product, item.store_quote), (product, None))
         self.assertEqual(StockLot.objects.get(product=product).reserved, 1)
+        # the order email says it ships from stock (#363)
+        from django.test import override_settings
+
+        from apps.store import services as store
+
+        with override_settings(STORE_PUBLIC_URL="https://store.example.com"):
+            email = store.order_email(item.order, "received")
+        self.assertIn("(in stock, ships soon)", email["text"])
+        self.assertIn("each piece ships as said beside it", email["text"])
 
     @mock.patch("apps.store.tasks.send_order_received.delay")
     def test_off_sale_or_new_artwork_and_a_new_size_shape_stop_it(self, _received):

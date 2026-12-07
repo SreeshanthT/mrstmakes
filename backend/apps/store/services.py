@@ -1180,19 +1180,30 @@ def order_email(order, kind) -> dict | None:
         logging.getLogger("apps.core.alerts").error(
             "Owner alert: STORE_PUBLIC_URL is not set, so the %s of order %s was not sent", label, order.order_no)
         return None
-    items, photo = [], False
+    from apps.catalog.models import Product
+
+    items, photo, custom = [], False, False
+    print_days = design_print_days()
     for item in order.items.select_related("store_quote__size", "product", "honeycomb_quote"):
         size = item.store_quote.size if item.store_quote_id else None
         design = item.store_quote_id and item.store_quote.design_id
         name = (f"{item.product.name}, {size.name}" if design else f"Lithophane {size.name}") if size else item.product.name
-        items.append({"name": name, "qty": item.qty,
-                      "addon": size.addon_name if size else ""})
+        # when it ships (#363): from stock soon; a ready-made design printed to order within the design print days;
+        # a piece from the customer's own photo by the turnaround below
+        ready_made = design or (item.honeycomb_quote_id and item.honeycomb_quote.sold_design_id)
+        if item.product.tracking_level == Product.Tracking.BATCH:
+            when = "in stock, ships soon"
+        elif ready_made:
+            when = f"printed to order, ships within {print_days} days"
+        else:
+            when, custom = "", True
+        items.append({"name": name, "qty": item.qty, "addon": size.addon_name if size else "", "when": when})
         # the photo note only when the customer's own photo is in it (a cart may hold only stocked things, #339)
         photo = photo or bool(item.store_quote_id and not design) or bool(
             item.honeycomb_quote_id and not item.honeycomb_quote.sold_design_id)
     context = {
         "name": order.customer.name, "order_no": order.order_no, "items": items, "total": order.total, "photo": photo,
-        "turnaround_days": _turnaround_days(),
+        "turnaround_days": _turnaround_days(), "custom": custom,
         "status_url": f"{settings.STORE_PUBLIC_URL}/orders/{order.public_token}",
     }
     if kind == "received":  # how to pay: only the offline order's email needs it
