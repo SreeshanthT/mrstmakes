@@ -13,8 +13,8 @@ import { Tabs } from '../../ui/Tabs'
 
 /** The list's tabs and the API filter each sends. */
 const VIEWS: { value: string; label: string; query: Record<string, string> }[] = [
-  { value: '', label: 'Active', query: { active: 'true' } },
-  { value: 'account', label: 'With store account', query: { has_account: 'true', active: 'true' } },
+  { value: '', label: 'All', query: {} },
+  { value: 'account', label: 'With store account', query: { has_account: 'true' } },
   { value: 'inactive', label: 'Inactive', query: { active: 'false' } },
 ]
 

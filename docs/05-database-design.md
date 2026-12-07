@@ -520,7 +520,7 @@ The migrations seed `amazon`, `flipkart` and `whatsapp` at 0 %, and `website` (k
 | phone, email | text | Optional; marketplaces may give neither |
 | address_json | jsonb | Shipping address as received. The admin panel writes `line1`, `line2`, `city`, `state`, `pincode` (only the lines filled in) |
 | source_channel_id | FK | Where we first saw them |
-| store_account_id | FK store_account, null | The store account whose orders these are (#337). One account has a row per ship-to it ordered to (an order keeps the details it was placed with); website customers from before the account are linked by their verified email at its first sign-in. Staff see only whether a customer has one |
+| store_account_id | FK store_account, null | The store account whose orders these are (#337). One account has a row per ship-to it ordered to (an order keeps the details it was placed with: once a customer has orders, only `active` changes, and new contact details or a new address are a new customer row, #352); website customers from before the account are linked by their verified email at its first sign-in. Staff see only whether a customer has one |
 
 Customers are separate from staff logins. A store account (#337, "Store customer accounts" below) links to it through `store_account_id`.
 

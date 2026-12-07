@@ -137,11 +137,11 @@ class CustomerViewSet(NoDeleteViewSet):
     def get_queryset(self):
         qs = super().get_queryset()
         params = self.request.query_params
-        for name, field in (("has_account", "store_account__isnull"), ("active", "active")):
-            value = params.get(name)
-            if value in ("true", "false"):
-                truth = value == "true"
-                qs = qs.filter(**{field: not truth if name == "has_account" else truth})
+        # other values are ignored, like the order list's status filter
+        if params.get("has_account") in ("true", "false"):
+            qs = qs.filter(store_account__isnull=params["has_account"] == "false")
+        if params.get("active") in ("true", "false"):
+            qs = qs.filter(active=params["active"] == "true")
         return qs
 
     def perform_create(self, serializer):

@@ -180,7 +180,7 @@ Printers without a connection use the manual start and finish forms.
 
 ### Customers (#352)
 
-**Sales → Customers** lists everyone who ordered or was added by staff: phone, email, whether they have a store account (never which one, nor its codes or password), how many orders and the last one, with a search and tabs (active, with a store account, inactive). A customer opens their contact details, address and orders; Support and the Owner can edit them, or mark them inactive so no new order can be placed for them. The order page links to its customer.
+**Sales → Customers** lists everyone who ordered or was added by staff: phone, email, whether they have a store account (never which one, nor its codes or password), how many orders and the last one, with a search and tabs (all, with a store account, inactive). A customer opens their contact details, address and orders. Support and the Owner can edit a customer with no orders yet; a customer with orders keeps its details, since its orders were placed with them, so only **Active** changes (inactive: no new order can be placed for them), and new contact details or a new address are a new customer. The order page links to its customer.
 
 ### Ship, track and take back (#351)
 

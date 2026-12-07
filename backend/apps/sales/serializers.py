@@ -86,8 +86,9 @@ class CustomerSerializer(serializers.ModelSerializer):
         return customer.store_account_id is not None
 
     def get_orders_count(self, customer):
-        count = getattr(customer, "orders_count", None)
-        return customer.orders.count() if count is None else count
+        if hasattr(customer, "orders_count"):
+            return customer.orders_count
+        return customer.orders.count()
 
     def get_last_order_at(self, customer):
         if hasattr(customer, "last_order_at"):

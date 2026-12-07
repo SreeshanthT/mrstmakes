@@ -22,7 +22,7 @@ describe('customers', () => {
     const anu = (await screen.findByRole('link', { name: 'Anu' })).closest('tr')!
     expect(within(anu).getByText('Yes')).toBeInTheDocument()
     expect(within(anu).getByText('2')).toBeInTheDocument()
-    expect(calls.find((c) => c.path === '/customers/')?.query.get('active')).toBe('true')
+    expect(calls.find((c) => c.path === '/customers/')?.query.get('active')).toBeNull() // All
 
     await user.click(screen.getByRole('link', { name: 'With store account' }))
     await user.type(screen.getByLabelText('Search customers'), 'anu')
@@ -31,12 +31,13 @@ describe('customers', () => {
     expect([last.query.get('has_account'), last.query.get('search')]).toEqual(['true', 'anu'])
   })
 
-  it('shows a customer with their orders and saves an edit', async () => {
+  it('shows a customer with their orders and saves only what changed', async () => {
+    const NEW = { ...ANU, orders_count: 0, last_order_at: null }
     const { calls } = mockApi({
       'GET /me/': { body: SUPPORT },
-      'GET /customers/5/': { body: ANU },
+      'GET /customers/5/': { body: NEW },
       'GET /orders/': { body: page([ORDER]) },
-      'PATCH /customers/5/': (call) => ({ body: { ...ANU, ...(call.body as object) } }),
+      'PATCH /customers/5/': (call) => ({ body: { ...NEW, ...(call.body as object) } }),
     })
     const { user } = renderApp('/customers/5', { token: 't' })
     expect(await screen.findByRole('heading', { name: 'Anu' })).toBeInTheDocument()
@@ -51,20 +52,38 @@ describe('customers', () => {
     await user.clear(within(form).getByLabelText('City'))
     await user.click(within(form).getByRole('button', { name: 'Save' }))
     expect(await screen.findByText('9811111111')).toBeInTheDocument()
-    expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({
-      name: 'Anu', phone: '9811111111', email: 'anu@example.com', address_json: { line1: '12 MG Road' }, active: true,
+    expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ phone: '9811111111', address_json: { line1: '12 MG Road' } })
+  })
+
+  it('lets a customer with orders change only Active', async () => {
+    const { calls } = mockApi({
+      'GET /me/': { body: SUPPORT },
+      'GET /customers/5/': { body: ANU },
+      'GET /orders/': { body: { count: 30, next: '/orders/?page=2', previous: null, results: [ORDER] } },
+      'PATCH /customers/5/': (call) => ({ body: { ...ANU, ...(call.body as object) } }),
     })
+    const { user } = renderApp('/customers/5', { token: 't' })
+    expect(await screen.findByText('The newest 1 of 30 orders.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Edit' }))
+    const form = screen.getByRole('group', { name: 'Edit customer' })
+    expect(within(form).queryByLabelText('Phone')).not.toBeInTheDocument()
+    expect(within(form).getByText(/add a new customer/)).toBeInTheDocument()
+    await user.click(within(form).getByLabelText(/Active/))
+    await user.click(within(form).getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Inactive')).toBeInTheDocument()
+    expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ active: false })
   })
 
   it('shows an edit refused by the API under its field', async () => {
     mockApi({
       'GET /me/': { body: OWNER },
-      'GET /customers/5/': { body: ANU },
+      'GET /customers/5/': { body: { ...ANU, orders_count: 0 } },
       'GET /orders/': { body: page([]) },
       'PATCH /customers/5/': apiError(400, 'validation_error', 'Invalid input', { email: ['Enter a valid email address.'] }),
     })
     const { user } = renderApp('/customers/5', { token: 't' })
     await user.click(await screen.findByRole('button', { name: 'Edit' }))
+    await user.type(screen.getByLabelText('Email'), 'x')
     await user.click(screen.getByRole('button', { name: 'Save' }))
     expect(await screen.findByText('Enter a valid email address.')).toBeInTheDocument()
   })
