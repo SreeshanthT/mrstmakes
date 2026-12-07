@@ -1,10 +1,14 @@
+from datetime import datetime, timedelta
 from decimal import Decimal
+
+from django.utils import timezone
 
 from rest_framework.test import APITestCase
 
 from apps.core.models import AuditLog
 from apps.core.tests.factories import make_product, make_user
 from apps.sales.models import Channel, Customer, SalesOrder
+from apps.store.models import StoreAccount
 
 
 class ApiTestCase(APITestCase):
@@ -116,6 +120,54 @@ class CustomerApiTests(ApiTestCase):
         for term, expected in (("thomas", "Anu Thomas"), ("9847", "Biju K"), ("mail.in", "Biju K")):
             res = self.client.get("/api/v1/customers/", {"search": term})
             self.assertEqual([c["name"] for c in res.data["results"]], [expected], term)
+
+    def test_list_counts_orders_and_filters_accounts_and_active(self):
+        channel, _ = Channel.objects.get_or_create(code="whatsapp", defaults={"kind": "whatsapp"})
+        anu = Customer.objects.create(name="Anu")
+        biju = Customer.objects.create(name="Biju", active=False,
+                                       store_account=StoreAccount.objects.create(email="biju@example.com", verified_at=timezone.now()))
+        now = timezone.now()
+        for n, when in enumerate((now - timedelta(days=3), now)):
+            SalesOrder.objects.create(order_no=f"MST-2000{n}", channel=channel, channel_order_ref=f"W{n}",
+                                      customer=anu, placed_at=when)
+        self.login("Support")
+        self.client.get("/api/v1/customers/")
+        with self.assertNumQueries(2):  # the count and the page, whatever the number of customers
+            rows = {c["name"]: c for c in self.client.get("/api/v1/customers/").data["results"]}
+        self.assertEqual((rows["Anu"]["orders_count"], rows["Biju"]["orders_count"]), (2, 0))
+        self.assertLess(abs((datetime.fromisoformat(rows["Anu"]["last_order_at"]) - now).total_seconds()), 1)
+        self.assertIsNone(rows["Biju"]["last_order_at"])
+        for query, names in (({"has_account": "true"}, ["Biju"]), ({"has_account": "false"}, ["Anu"]),
+                             ({"active": "false"}, ["Biju"]), ({"active": "true"}, ["Anu"])):
+            res = self.client.get("/api/v1/customers/", query)
+            self.assertEqual([c["name"] for c in res.data["results"]], names, query)
+        detail = self.client.get(f"/api/v1/customers/{anu.pk}/").data
+        self.assertEqual(detail["orders_count"], 2)
+        orders = self.client.get("/api/v1/orders/", {"customer": anu.pk}).data["results"]
+        self.assertEqual(sorted(o["order_no"] for o in orders), ["MST-20000", "MST-20001"])
+        self.assertEqual(self.client.get("/api/v1/orders/", {"customer": biju.pk}).data["results"], [])
+        self.assertEqual(self.client.get("/api/v1/orders/", {"customer": "x"}).data["results"], [])
+
+    def test_a_customer_with_orders_keeps_its_details(self):
+        channel, _ = Channel.objects.get_or_create(code="whatsapp", defaults={"kind": "whatsapp"})
+        anu = Customer.objects.create(name="Anu", phone="9800000000", address_json={"city": "Kochi"})
+        SalesOrder.objects.create(order_no="MST-20000", channel=channel, channel_order_ref="W0", customer=anu,
+                                  placed_at=timezone.now())
+        self.login("Support")
+        url = f"/api/v1/customers/{anu.pk}/"
+        res = self.client.patch(url, {"phone": "9811111111", "address_json": {"city": "Thrissur"}}, format="json")
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "customer_has_orders"))
+        self.assertEqual(set(res.data["error"]["fields"]), {"phone", "address_json"})
+        anu.refresh_from_db()
+        self.assertEqual((anu.phone, anu.address_json), ("9800000000", {"city": "Kochi"}))
+        # the same details sent back, and active, still save; the answer counts the orders (not annotated)
+        res = self.client.patch(url, {"name": "Anu", "phone": "9800000000", "active": False}, format="json")
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual((res.data["active"], res.data["orders_count"]), (False, 1))
+        self.assertIsNotNone(res.data["last_order_at"])
+        made = self.client.post("/api/v1/customers/", {"name": "New"}, format="json").data
+        self.assertEqual((made["orders_count"], made["last_order_at"]), (0, None))
+        self.assertEqual(self.client.patch(f"/api/v1/customers/{made['id']}/", {"phone": "1"}, format="json").status_code, 200)
 
     def test_production_and_packing_refused(self):
         customer = Customer.objects.create(name="Anu")

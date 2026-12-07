@@ -47,6 +47,7 @@ export const GROUPS: { title: string; items: Item[] }[] = [
     items: [
       { to: '/orders', label: 'Orders', icon: 'orders', perm: PERM.viewOrders },
       { to: '/shipments', label: 'Shipments', icon: 'shipments', perm: PERM.viewShipments },
+      { to: '/customers', label: 'Customers', icon: 'users', perm: PERM.viewCustomers },
     ],
   },
   {

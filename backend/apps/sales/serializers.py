@@ -1,3 +1,4 @@
+from django.db.models import Max
 from rest_framework import serializers
 
 from apps.catalog.models import Product
@@ -77,9 +78,24 @@ class ListingSerializer(serializers.ModelSerializer):
 class CustomerSerializer(serializers.ModelSerializer):
     # a store account's customer (#337): whether, never which account, its codes or password
     has_account = serializers.SerializerMethodField()
+    # annotated by the view (#352); absent on a customer just made or saved through a service
+    orders_count = serializers.SerializerMethodField()
+    last_order_at = serializers.SerializerMethodField()
 
     def get_has_account(self, customer):
         return customer.store_account_id is not None
+
+    def get_orders_count(self, customer):
+        if hasattr(customer, "orders_count"):
+            return customer.orders_count
+        return customer.orders.count()
+
+    def get_last_order_at(self, customer):
+        if hasattr(customer, "last_order_at"):
+            last = customer.last_order_at
+        else:
+            last = customer.orders.aggregate(m=Max("placed_at"))["m"]
+        return serializers.DateTimeField().to_representation(last) if last else None
 
     class Meta:
         model = Customer

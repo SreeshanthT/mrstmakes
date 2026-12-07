@@ -100,6 +100,16 @@ def create_customer(*, actor, **data) -> Customer:
 
 @transaction.atomic
 def update_customer(*, actor, customer_id, **changes) -> Customer:
+    """An order keeps the details it was placed with, and the customer row is its ship-to (docs/05): once a customer
+    has orders, only `active` may change; new contact details or a new address are a new customer (#352)."""
+    customer = Customer.objects.select_for_update().get(pk=customer_id)
+    changed = sorted(f for f, v in changes.items() if f != "active" and getattr(customer, f) != v)
+    if changed and customer.orders.exists():
+        raise DomainError(
+            "customer_has_orders",
+            "This customer already has orders, which keep these details. Add a new customer for new details.",
+            {f: "locked" for f in changed},
+        )
     return _update(actor, Customer, "sales_customer", customer_id, **changes)
 
 
