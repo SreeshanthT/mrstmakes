@@ -27,7 +27,8 @@ function ProductsTab() {
   const tracked = stock.data.filter((r) => r.tracking_level === 'batch')
   const rows = tracked.filter((r) => (!lowOnly || r.low)
     && (!words || r.sku.toLowerCase().includes(words) || r.name.toLowerCase().includes(words)))
-  const total = tracked.reduce((sum, r) => sum + Number(r.value ?? 0), 0)
+  // in paise, so many rows add up exactly
+  const total = tracked.reduce((sum, r) => sum + Math.round(Number(r.value ?? 0) * 100), 0) / 100
 
   const columns: Column<StockRow>[] = [
     { key: 'sku', header: 'SKU', render: (r) => <Link to={`/stock/${r.product}`}>{r.sku}</Link> },
@@ -56,7 +57,7 @@ function ProductsTab() {
           Search
           <input type="search" value={search} placeholder="SKU or name" onChange={(e) => setSearch(e.target.value)} />
         </label>
-        <label className="check">
+        <label>
           <input type="checkbox" checked={lowOnly} onChange={(e) => setLowOnly(e.target.checked)} /> Low stock only
         </label>
       </div>

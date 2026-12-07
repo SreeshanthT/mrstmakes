@@ -9,7 +9,7 @@ const DINO: StockRow = {
   reorder_level: 10, lots: 2, low: true, value: '90.00',
 }
 const CAT: StockRow = { ...DINO, product: 8, sku: 'CAT-01', name: 'Cat', available: 20, on_hand: 20, reserved: 0, low: false, value: '200.00' }
-const LITHO: StockRow = { ...DINO, product: 9, sku: 'LIT', name: 'Lithophane', tracking_level: 'unit', low: false, value: '0.00' }
+const LITHO: StockRow = { ...DINO, product: 9, sku: 'LIT', name: 'Lithophane', tracking_level: 'unit', low: false, value: '50.00' }
 const LOT: StockLot = {
   id: 4, product: 7, sku: 'DINO-01', product_name: 'Dino', batch: 3, batch_no: 'B-0003', on_hand: 7, reserved: 2,
   available: 5, location: 'Shelf A', unit_cost: '10.00', created_at: '2026-12-01T10:00:00Z',
@@ -88,6 +88,7 @@ describe('product stock page', () => {
     const { calls } = mockApi({
       'GET /me/': { body: OWNER },
       'GET /lots/': () => ({ body: page([lot]) }),
+      'GET /products/7/': { body: { id: 7, sku: 'DINO-01', name: 'Dino' } },
       'GET /lots/4/movements/': { body: MOVES },
       'POST /lots/4/adjust/': (call) => {
         lot = { ...lot, on_hand: 8, available: 6 }
@@ -100,9 +101,10 @@ describe('product stock page', () => {
     await user.click(screen.getByRole('button', { name: /Show ledger of lot 4/ }))
     const ledger = await screen.findByRole('table', { name: 'Ledger of lot 4' })
     const rows = within(ledger).getAllByRole('row').slice(1)
-    expect(rows.map((r) => within(r).getAllByRole('cell')[3].textContent)).toEqual(['9', '9', '7'])
+    expect(rows.map((r) => within(r).getAllByRole('cell')[4].textContent)).toEqual(['9', '9', '7'])
     expect(within(ledger).getByRole('link', { name: 'MST-10011' })).toHaveAttribute('href', '/orders/11')
     expect(within(ledger).getByText('broken')).toBeInTheDocument()
+    expect(rows.map((r) => within(r).getAllByRole('cell')[3].textContent)).toEqual(['+9', '—', '−2'])
 
     await user.click(screen.getByRole('button', { name: 'Adjust count' }))
     const form = screen.getByRole('group', { name: 'Adjust lot 4' })
@@ -135,5 +137,40 @@ describe('product stock page', () => {
     await screen.findByRole('table', { name: 'Ledger of lot 4' })
     expect(screen.queryByRole('button', { name: 'Adjust count' })).not.toBeInTheDocument()
     expect(screen.queryByText('Cost each')).not.toBeInTheDocument()
+  })
+})
+
+describe('stock menu item', () => {
+  it('shows Stock with parts stock but no product stock, opening on the Parts tab', async () => {
+    // the panel opens for order roles; this one may also read parts stock, not product stock
+    const PARTS_ONLY = { id: 5, username: 'parts', role: 'Custom', permissions: ['inventory.view_partstocklot', 'sales.view_salesorder'] }
+    mockApi({ 'GET /me/': { body: PARTS_ONLY }, 'GET /part-stock/': { body: page([LEG]) } })
+    renderApp('/stock', { token: 't' })
+    expect(await screen.findByText('Leg')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /^Stock$/ })).toHaveAttribute('href', '/stock')
+  })
+
+  it('shows Stock to Support and hides it without either permission', async () => {
+    mockApi({ 'GET /me/': { body: SUPPORT }, 'GET /stock/': { body: [] }, 'GET /orders/': { body: page([]) } })
+    renderApp('/stock', { token: 't' })
+    expect(await screen.findByRole('link', { name: /^Stock$/ })).toBeInTheDocument()
+  })
+
+  it('leaves Stock out of the menu without either permission', async () => {
+    const ORDERS_ONLY = { id: 6, username: 'orders', role: 'Custom', permissions: ['sales.view_salesorder'] }
+    mockApi({ 'GET /me/': { body: ORDERS_ONLY }, 'GET /orders/': { body: page([]) } })
+    renderApp('/orders', { token: 't' })
+    expect(await screen.findByRole('link', { name: /^Orders$/ })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /^Stock$/ })).not.toBeInTheDocument()
+  })
+
+  it('names the product on a page with no lots yet', async () => {
+    mockApi({
+      'GET /me/': { body: OWNER }, 'GET /lots/': { body: page([]) },
+      'GET /products/7/': { body: { id: 7, sku: 'DINO-01', name: 'Dino' } },
+    })
+    renderApp('/stock/7', { token: 't' })
+    expect(await screen.findByRole('heading', { name: 'DINO-01 Dino' })).toBeInTheDocument()
+    expect(screen.getByText('This product has no stock lots yet.')).toBeInTheDocument()
   })
 })

@@ -39,7 +39,8 @@ class StockView(APIView):
                 "product": p.pk, "sku": p.sku, "name": p.name, "tracking_level": p.tracking_level,
                 "on_hand": on_hand, "reserved": reserved, "available": on_hand - reserved,
                 "reorder_level": p.reorder_level, "lots": t.get("lots") or 0,
-                "low": p.reorder_level > 0 and on_hand - reserved < p.reorder_level,
+                "low": (p.tracking_level == Product.Tracking.BATCH and p.reorder_level > 0
+                        and on_hand - reserved < p.reorder_level),
             }
             if costs:
                 row["value"] = str((t.get("total_value") or Decimal(0)).quantize(Decimal("0.01")))

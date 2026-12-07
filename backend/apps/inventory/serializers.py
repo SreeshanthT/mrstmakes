@@ -37,7 +37,7 @@ class MovementSerializer(serializers.ModelSerializer):
 
 
 class AdjustSerializer(serializers.Serializer):
-    qty = serializers.IntegerField()
+    qty = serializers.IntegerField(min_value=-100000, max_value=100000)
     reason = serializers.CharField(max_length=200)
 
 

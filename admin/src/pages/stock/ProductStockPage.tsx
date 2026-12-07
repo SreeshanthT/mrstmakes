@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router'
 import { api, formErrorMessage } from '../../api/client'
-import type { StockLot, Movement } from '../../api/types'
+import type { Movement, Product, StockLot } from '../../api/types'
 import { useUser } from '../../auth/AuthContext'
 import { can, PERM } from '../../auth/permissions'
 import { formatDateTime, formatMoney } from '../../format'
@@ -40,6 +40,15 @@ function Ledger({ lot, onChanged }: { lot: StockLot; onChanged: () => void }) {
     { key: 'when', header: 'When', render: (m) => formatDateTime(m.occurred_at) },
     { key: 'type', header: 'Movement', render: (m) => MOVES[m.movement_type] },
     { key: 'qty', header: 'Qty', align: 'right', render: (m) => (m.movement_type === 'adjust' && m.qty > 0 ? `+${m.qty}` : m.qty) },
+    {
+      key: 'change',
+      header: 'On hand change',
+      align: 'right',
+      render: (m) => {
+        const change = onHandChange(m)
+        return change > 0 ? `+${change}` : change < 0 ? `−${-change}` : '—'
+      },
+    },
     { key: 'balance', header: 'On hand after', align: 'right', render: (m) => m.balance },
     { key: 'order', header: 'Order', render: (m) => (m.order_id ? <Link to={`/orders/${m.order_id}`}>{m.order_no}</Link> : '—') },
     { key: 'reason', header: 'Reason', render: (m) => m.reason || '—' },
@@ -83,12 +92,13 @@ export default function ProductStockPage() {
   const [params, setParams] = useSearchParams()
   const user = useUser()
   const lots = useApiData((signal) => api.getAll<StockLot>('/lots/', { query: { product: productId ?? '' }, signal }), [productId])
+  const product = useApiData((signal) => api.get<Product>(`/products/${productId}/`, { signal }), [productId])
   const showCost = can(user, PERM.viewCosts)
   const picked = Number(params.get('lot'))
 
   if (lots.loading && !lots.data) return <Loading label="Loading lots" />
   if (!lots.data) return <ErrorBanner message={formErrorMessage(lots.error)} onRetry={lots.reload} />
-  const first = lots.data[0]
+  const named = product.data ?? (lots.data[0] ? { sku: lots.data[0].sku, name: lots.data[0].product_name } : null)
   const open = lots.data.find((l) => l.id === picked)
 
   const columns: Column<StockLot>[] = [
@@ -117,7 +127,7 @@ export default function ProductStockPage() {
       <p>
         <Link to="/stock">← Stock</Link>
       </p>
-      <PageHeader title={first ? `${first.sku} ${first.product_name}` : 'Stock'} eyebrow="Stock lots" />
+      <PageHeader title={named ? `${named.sku} ${named.name}` : 'Stock'} eyebrow="Stock lots" />
       <Table caption="Lots" columns={columns} rows={lots.data} rowKey={(l) => l.id}
         rowClassName={(l) => (l.on_hand === 0 ? 'row-muted' : undefined)} empty="This product has no stock lots yet." />
       <p className="muted">Each closed batch adds a lot. Orders take from the oldest lot first.</p>

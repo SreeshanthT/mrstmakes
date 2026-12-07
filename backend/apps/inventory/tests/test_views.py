@@ -22,7 +22,9 @@ class StockScreenApiTests(APITestCase):
 
     def test_stock_rows_carry_low_lots_and_value_for_the_owner(self):
         self.as_user(self.owner)
-        rows = {r["sku"]: r for r in self.client.get("/api/v1/stock/").json()}
+        self.client.get("/api/v1/stock/")  # the session and permissions warm up first
+        with self.assertNumQueries(2):  # the lot totals and the products, whatever the number of products
+            rows = {r["sku"]: r for r in self.client.get("/api/v1/stock/").json()}
         dino = rows["DINO-01"]
         self.assertEqual((dino["on_hand"], dino["available"], dino["lots"], dino["low"]), (9, 9, 1, True))
         self.assertEqual(dino["value"], str((self.lot.unit_cost * 9).quantize(self.lot.unit_cost)))
@@ -39,7 +41,11 @@ class StockScreenApiTests(APITestCase):
         self.as_user(self.owner)
         _, empty = finished_batch_lot(self.owner, self.other, self.printer, self.spool, qty=2, good=2)
         services.adjust(actor=self.owner, lot=empty, qty=-2, reason="dropped")
-        lots = self.client.get("/api/v1/lots/", {"product": self.product.pk}).json()["results"]
+        _, sold_out = finished_batch_lot(self.owner, self.product, self.printer, self.spool, qty=1, good=1)
+        services.adjust(actor=self.owner, lot=sold_out, qty=-1, reason="dropped")
+        both = self.client.get("/api/v1/lots/", {"product": self.product.pk}).json()["results"]
+        self.assertEqual(sorted(lot["id"] for lot in both), sorted([self.lot.pk, sold_out.pk]))
+        lots = self.client.get("/api/v1/lots/", {"product": self.product.pk, "in_stock": "true"}).json()["results"]
         self.assertEqual([lot["id"] for lot in lots], [self.lot.pk])
         self.assertEqual((lots[0]["sku"], lots[0]["product_name"], lots[0]["batch_no"], lots[0]["location"]),
                          ("DINO-01", "Dino", self.batch.batch_no, "Shelf A"))
@@ -65,6 +71,17 @@ class StockScreenApiTests(APITestCase):
         services.reserve(actor=self.owner, order_item=make_order_item(self.product, qty=5))
         refused = self.client.post(url, {"qty": -3, "reason": "counted"}, format="json")
         self.assertEqual((refused.status_code, refused.json()["error"]["code"]), (409, "below_reserved"))
+
+    def test_a_made_to_order_product_is_never_low(self):
+        self.as_user(self.owner)
+        make_product("LIT-01", name="Lithophane", tracking_level="unit", reorder_level=5)
+        rows = {r["sku"]: r for r in self.client.get("/api/v1/stock/").json()}
+        self.assertFalse(rows["LIT-01"]["low"])
+
+    def test_adjust_refuses_a_huge_count(self):
+        self.as_user(self.owner)
+        answer = self.client.post(f"/api/v1/lots/{self.lot.pk}/adjust/", {"qty": 10**10, "reason": "x"}, format="json")
+        self.assertEqual(answer.status_code, 400)
 
     def test_packing_can_view_but_not_adjust(self):
         self.as_user(make_user("packer", role="Packing"))
