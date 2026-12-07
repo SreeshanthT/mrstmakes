@@ -30,6 +30,8 @@ import ProductsPage from './pages/products/ProductsPage'
 import WastePage from './pages/reports/WastePage'
 import SettingsPage from './pages/settings/SettingsPage'
 import SpoolsPage from './pages/spools/SpoolsPage'
+import ProductStockPage from './pages/stock/ProductStockPage'
+import StockPage from './pages/stock/StockPage'
 import ComponentsPage from './pages/components/ComponentsPage'
 import UsersPage from './pages/users/UsersPage'
 
@@ -224,6 +226,22 @@ export default function App() {
             element={
               <RequirePerm perm={PERM.viewComponents}>
                 <ComponentsPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="stock"
+            element={
+              <RequirePerm perm={PERM.viewStock} or={PERM.viewPartStock}>
+                <StockPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="stock/:productId"
+            element={
+              <RequirePerm perm={PERM.viewStock}>
+                <ProductStockPage />
               </RequirePerm>
             }
           />

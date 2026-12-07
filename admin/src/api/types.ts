@@ -151,12 +151,65 @@ export interface BatchSummaryData {
   complete_with_part_stock: number
 }
 
+/** A product's stock (GET /stock/, #350). */
+export interface StockRow {
+  product: number
+  sku: string
+  name: string
+  tracking_level: 'batch' | 'unit'
+  on_hand: number
+  reserved: number
+  available: number
+  reorder_level: number
+  /** lots with units on hand */
+  lots: number
+  /** available is under the reorder level (the dashboard's rule) */
+  low: boolean
+  /** on hand at each lot's unit cost; only with core.view_costs */
+  value?: string
+}
+
+/** A stock lot as the stock screen reads it (GET /lots/, #350). */
+export interface StockLot {
+  id: number
+  product: number
+  sku: string
+  product_name: string
+  batch: number | null
+  batch_no: string | null
+  on_hand: number
+  reserved: number
+  available: number
+  location: string
+  /** only with core.view_costs */
+  unit_cost?: string
+  created_at: string
+}
+
+/** One row of a lot's ledger (GET /lots/{id}/movements/). */
+export interface Movement {
+  id: number
+  lot: number
+  movement_type: 'batch_in' | 'reserve' | 'release' | 'ship_out' | 'return_in' | 'adjust'
+  /** signed for adjust, positive for the rest */
+  qty: number
+  order_item: number | null
+  order_id: number | null
+  order_no: string | null
+  reason: string
+  actor: number | null
+  actor_name: string | null
+  occurred_at: string
+}
+
 /** Good parts left over from a closed batch (GET /part-stock/). */
 export interface PartLot {
   id: number
   part: number
   part_name: string
   product: number
+  /** the product's SKU (#350) */
+  sku: string
   batch: number | null
   batch_no: string | null
   on_hand: number

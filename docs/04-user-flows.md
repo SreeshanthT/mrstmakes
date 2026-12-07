@@ -178,6 +178,10 @@ When an assigned printer is connected through the printer bridge (docs/02), its 
 
 Printers without a connection use the manual start and finish forms.
 
+### Stock and its ledger (#350)
+
+The panel's **Inventory → Stock** lists every stocked product: on hand, reserved, available against its reorder level (low ones marked), and for the Owner the value at cost. A product opens its lots (batch, location, counts, cost each for the Owner), and a lot opens its **ledger**: every movement in order (from batch, reserved, released, shipped, returned, adjusted) with on hand after it, the order, the reason and who did it. A count that does not match the shelf is corrected with **Adjust count** (a signed number and a reason; never below what is reserved), which is kept in the ledger and the audit log. The **Parts** tab lists the leftover parts of every product, with Scrap and Adjust.
+
 ### Packing a mixed order (#341)
 
 A website order may mix lines made for it (a lithophane, a honeycomb piece) with lines sold from stock (a shop product, the desk stand). The order page lists every line with **Packing**: *From stock* (reserved at checkout, picked from its lot) or *Made to order* (its unit). The order is **ready** once every stocked line is reserved and every made unit is done; shipping it takes the stocked lines out of stock (`ship_out`) and costs the made ones, as for any order.

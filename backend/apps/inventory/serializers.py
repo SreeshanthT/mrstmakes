@@ -7,10 +7,14 @@ from .models import PartStockLot, PartStockMovement, StockLot, StockMovement
 
 class LotSerializer(serializers.ModelSerializer):
     available = serializers.IntegerField(read_only=True)
+    sku = serializers.CharField(source="product.sku", read_only=True)
+    product_name = serializers.CharField(source="product.name", read_only=True)
+    batch_no = serializers.CharField(source="batch.batch_no", default=None, read_only=True)
 
     class Meta:
         model = StockLot
-        fields = ["id", "product", "batch", "on_hand", "reserved", "available", "location", "unit_cost", "created_at"]
+        fields = ["id", "product", "sku", "product_name", "batch", "batch_no", "on_hand", "reserved", "available",
+                  "location", "unit_cost", "created_at"]
         read_only_fields = fields
 
     def to_representation(self, instance):
@@ -21,9 +25,14 @@ class LotSerializer(serializers.ModelSerializer):
 
 
 class MovementSerializer(serializers.ModelSerializer):
+    actor_name = serializers.CharField(source="actor.username", default=None, read_only=True)
+    order_id = serializers.IntegerField(source="order_item.order_id", default=None, read_only=True)
+    order_no = serializers.CharField(source="order_item.order.order_no", default=None, read_only=True)
+
     class Meta:
         model = StockMovement
-        fields = ["id", "lot", "movement_type", "qty", "order_item", "reason", "actor", "occurred_at"]
+        fields = ["id", "lot", "movement_type", "qty", "order_item", "order_id", "order_no", "reason", "actor",
+                  "actor_name", "occurred_at"]
         read_only_fields = fields
 
 
@@ -36,11 +45,12 @@ class AdjustSerializer(serializers.Serializer):
 class PartLotSerializer(serializers.ModelSerializer):
     part_name = serializers.CharField(source="part.name", read_only=True)
     product = serializers.IntegerField(source="part.product_id", read_only=True)
+    sku = serializers.CharField(source="part.product.sku", read_only=True)
     batch_no = serializers.CharField(source="batch.batch_no", default=None, read_only=True)
 
     class Meta:
         model = PartStockLot
-        fields = ["id", "part", "part_name", "product", "batch", "batch_no", "on_hand", "unit_cost", "created_at"]
+        fields = ["id", "part", "part_name", "product", "sku", "batch", "batch_no", "on_hand", "unit_cost", "created_at"]
         read_only_fields = fields
 
     def to_representation(self, instance):
