@@ -52,10 +52,30 @@ class ShipmentSerializer(serializers.ModelSerializer):
 class ShipmentDetailSerializer(ShipmentSerializer):
     events = serializers.SerializerMethodField()
     label_url = serializers.SerializerMethodField()
+    order_status = serializers.CharField(source="order.status", read_only=True)
+    items = serializers.SerializerMethodField()
 
     class Meta(ShipmentSerializer.Meta):
-        fields = ShipmentSerializer.Meta.fields + ["label_url", "events"]
+        fields = ShipmentSerializer.Meta.fields + ["label_url", "events", "order_status", "items"]
         read_only_fields = fields
+
+    def get_items(self, shipment):
+        """The order's lines with what shipped from stock and what may still be restocked (#351). Order-level counts:
+        an order ships once (only from ready), so they are this shipment's."""
+        from apps.catalog.models import Product
+
+        from .services import line_counts
+
+        counts = line_counts(shipment.order)
+        rows = []
+        for item in shipment.order.items.select_related("product").order_by("id"):
+            shipped, restockable = counts.get(item.pk, (0, 0))
+            rows.append({
+                "order_item": item.pk, "sku": item.product.sku, "name": item.product.name, "qty": item.qty,
+                "from_stock": item.product.tracking_level == Product.Tracking.BATCH,
+                "shipped": shipped, "restockable": restockable,
+            })
+        return rows
 
     def get_events(self, shipment):
         events = shipment.events.order_by("-occurred_at", "-id")

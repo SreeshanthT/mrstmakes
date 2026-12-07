@@ -178,6 +178,10 @@ When an assigned printer is connected through the printer bridge (docs/02), its 
 
 Printers without a connection use the manual start and finish forms.
 
+### Ship, track and take back (#351)
+
+A `ready` order shows **Ship** in the panel: the packed parcel's weight (g) and length, width and height (cm). Shipping books the label with the courier, takes the stocked lines out of stock and opens the shipment. A courier that does not answer leaves the order `ready`; try again. **Sales → Shipments** lists every parcel by status (label booked, picked up, in transit, delivered, RTO, lost) with a search by AWB or order number. A shipment shows its label download, tracking and lines. When a parcel comes back (refused delivery or a customer return), **Mark returned** makes the order `returned`; after inspection, **Restock** puts the good units back into the lots they shipped from (up to what shipped and is not back yet), with what the inspection found. Damaged units are left out and stay off the shelf.
+
 ### Stock and its ledger (#350)
 
 The panel's **Inventory → Stock** lists every stocked product: on hand, reserved, available against its reorder level (low ones marked), and for the Owner the value at cost. A product opens its lots (batch, location, counts, cost each for the Owner), and a lot opens its **ledger**: every movement in order (from batch, reserved, released, shipped, returned, adjusted) with on hand after it, the order, the reason and who did it. A count that does not match the shelf is corrected with **Adjust count** (a signed number and a reason; never below what is reserved), which is kept in the ledger and the audit log. The **Parts** tab lists the leftover parts of every product, with Scrap and Adjust.
