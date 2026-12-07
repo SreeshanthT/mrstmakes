@@ -12,7 +12,7 @@ from . import services
 from .bom_views import BomActionsMixin, bom_perms
 from .models import Component, DesignSlice, FilamentSpool, LithophaneSize, PartAlias, Printer, Product, ProductPart
 from .serializers import (
-    ComponentSerializer, DesignCreateSerializer, DesignPriceSerializer, DesignRowSerializer, DesignSliceSerializer, FilamentSpoolSerializer, LithophaneSizeSerializer,
+    ComponentSerializer, DesignCreateSerializer, DesignPriceSerializer, DesignStockSerializer, DesignRowSerializer, DesignSliceSerializer, FilamentSpoolSerializer, LithophaneSizeSerializer,
     PartAliasSerializer, PrinterSerializer, ProductPartSerializer, ProductSerializer,
 )
 
@@ -28,6 +28,7 @@ class ProductViewSet(NoDeleteViewSet):
                        "design_image": "catalog.change_product", "confirm_design_image": "catalog.change_product",
                        "slice_design": "catalog.change_product", "design_slices": "catalog.view_product",
                        "set_design_price": "catalog.change_product", "designs": "catalog.view_product",
+                       "slice_stock": "catalog.add_product",  # a new catalogue product (#362)
                        "create_design": "catalog.add_product", "images": "catalog.change_product",
                        "image": "catalog.change_product", "confirm_image": "catalog.change_product",
                        "upload_file": "catalog.change_product", "confirm_file": "catalog.change_product",
@@ -175,9 +176,12 @@ class ProductViewSet(NoDeleteViewSet):
         from apps.store.services import fail_stuck_design_slices
 
         fail_stuck_design_slices(product.pk)
-        rows = (DesignSlice.objects.filter(product=product).select_related("size")
-                .order_by("size__sort_order", "size_id"))
-        return DesignSliceSerializer(rows, many=True, context={"request": self.request}).data
+        from apps.inventory.services import available_by_product
+
+        rows = list(DesignSlice.objects.filter(product=product).select_related("size", "stock_product")
+                    .order_by("size__sort_order", "size_id"))
+        available = available_by_product({r.stock_product_id for r in rows if r.stock_product_id})
+        return DesignSliceSerializer(rows, many=True, context={"request": self.request, "available": available}).data
 
     @action(detail=True, methods=["post"], url_path="slice-design")
     def slice_design(self, request, pk=None):
@@ -189,6 +193,18 @@ class ProductViewSet(NoDeleteViewSet):
     @action(detail=True, methods=["get"], url_path="design-slices")
     def design_slices(self, request, pk=None):
         return Response(self._slices(self.get_object()))
+
+    @action(detail=True, methods=["post"], url_path="design-slices/stock")
+    def slice_stock(self, request, pk=None):
+        """Make the design's stock product at one size ({"slice"}), to print ahead and sell from stock (#362).
+        201 with the slices; a size that has one answers 200."""
+        product = self.get_object()
+        data = DesignStockSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        had = DesignSlice.objects.filter(pk=data.validated_data["slice"], product=product,
+                                         stock_product__isnull=False).exists()
+        services.make_slice_stock(actor=request.user, product_id=product.pk, slice_id=data.validated_data["slice"])
+        return Response(self._slices(product), status=200 if had else 201)
 
     @design_slices.mapping.patch
     def set_design_price(self, request, pk=None):

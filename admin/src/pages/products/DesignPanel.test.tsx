@@ -169,3 +169,29 @@ describe('store design panel', () => {
     confirm.mockRestore()
   })
 })
+
+describe('lithophane designs in stock (#362)', () => {
+  it('makes a stock product for a ready size, then shows its stock and Plan a batch', async () => {
+    let rows = [slice()]
+    const { calls } = mockApi(routes(LITHO, {
+      'GET /products/5/design-slices/': () => ({ body: rows }),
+      'POST /products/5/design-slices/stock/': () => {
+        rows = [slice({ stock: { product: 60, sku: 'LITHO-STAR-2', available: 0 } })]
+        return { status: 201, body: rows }
+      },
+    }))
+    const { user } = renderApp('/products/5', { token: 't' })
+    const table = await screen.findByRole('table', { name: 'Design sizes' })
+    await user.click(within(table).getByRole('button', { name: /Make stock product/ }))
+    expect(calls.find((c) => c.method === 'POST' && c.path.endsWith('/stock/'))?.body).toEqual({ slice: 41 })
+    expect(await within(table).findByRole('link', { name: /Plan a batch/ })).toHaveAttribute('href', '/batches/new?product=60')
+    expect(within(table).getByRole('link', { name: /of LITHO-STAR-2 in stock/ })).toHaveAttribute('href', '/stock/60')
+  })
+
+  it('says printed to order for a size not ready', async () => {
+    mockApi(routes(LITHO, { 'GET /products/5/design-slices/': { body: [slice({ status: 'failed' })] } }))
+    renderApp('/products/5', { token: 't' })
+    const table = await screen.findByRole('table', { name: 'Design sizes' })
+    expect(within(table).getByText('Printed to order')).toBeInTheDocument()
+  })
+})

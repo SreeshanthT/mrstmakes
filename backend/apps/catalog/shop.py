@@ -27,9 +27,9 @@ def listable_problem(product: Product) -> str | None:
         return "Only an active product can be listed."
     if product.is_design:
         return "A ready-made design is sold from its own page, not the shop."
-    from apps.honeycomb.services import is_design_stock
+    from apps.store.design_stock import is_design_stock
 
-    if is_design_stock(product):  # sold at the design's price from the design's page (#361)
+    if is_design_stock(product):  # sold at the design's price from the design's page (#361, #362)
         return "A ready-made design printed ahead is sold from the design's page, not the shop."
     if product.tracking_level != Product.Tracking.BATCH:
         return "Only a batch-tracked product, sold from stock, can be listed."

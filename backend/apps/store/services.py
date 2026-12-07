@@ -1351,18 +1351,28 @@ def _sellable_slices(design_ids):
     from apps.catalog.models import DesignSlice
 
     return (DesignSlice.objects.filter(product_id__in=design_ids, status=DesignSlice.Status.READY, size__active=True)
-            .select_related("size").order_by("size__sort_order", "size_id"))
+            .select_related("size", "stock_product").order_by("size__sort_order", "size_id"))
 
 
 def store_designs() -> list:
     """The designs on sale, each with its price per size it is ready at (override, else suggested). No costs."""
     from apps.catalog.services import store_order
     from apps.core import storage
+    from apps.inventory.services import available_by_product
 
     designs = list(_published_designs().exclude(design_image_key="").order_by(*store_order()))
     by_design = {}
     for row in _sellable_slices([d.pk for d in designs]):
         by_design.setdefault(row.product_id, []).append(row)
+    # printed ahead (#362): read live; a size with none in stock is printed to order
+    on_hand = available_by_product({r.stock_product_id for rows in by_design.values() for r in rows
+                                    if r.stock_product_id})
+    print_days = design_print_days()
+
+    def stock(row):
+        left = on_hand.get(row.stock_product_id, 0) if row.stock_product_id else 0
+        return {"sku": row.stock_product.sku, "available": left} if left > 0 else None
+
     out = []
     for design in designs:
         rows = by_design.get(design.pk)
@@ -1374,7 +1384,8 @@ def store_designs() -> list:
             "sizes": [{"size": {"id": r.size_id, "name": r.size.name, "width_mm": r.size.width_mm,
                                 "height_mm": r.size.height_mm, "orientation": r.size.orientation,
                                 "addon_name": r.size.addon_name},
-                       "price": r.price} for r in rows],
+                       "price": r.price, "stock": stock(r)} for r in rows],
+            "print_days": print_days,
         })
     return out
 

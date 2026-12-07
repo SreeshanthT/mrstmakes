@@ -257,6 +257,8 @@ def update_size(*, actor, size_id, **changes) -> LithophaneSize:
     _check_size(size, check_product=size.product_id != product_before)
     _save_size(size)
     after = _size_snapshot(size)
+    if any(after[f] != before[f] for f in ("width_mm", "height_mm", "border_mm")):
+        _unlink_slice_stock(actor, size=size, why="new size")  # pieces printed at the old size do not fit it
     changed = [k for k in after if after[k] != before[k]]
     if changed:
         audit.log(actor, "update", "catalog_lithophanesize", size.pk,
@@ -319,6 +321,7 @@ def confirm_design_image(*, actor, product_id):
     product.design_image_key, product.design_image_pending_key = product.design_image_pending_key, ""
     product.save(update_fields=["design_image_key", "design_image_pending_key", "updated_at"])
     _design_image_audit(actor, product, before, "replaced" if before["design_image_key"] else "added")
+    _unlink_slice_stock(actor, design=product, why="new artwork")
     _reslice_after_new_artwork(product)
     return product
 
@@ -452,6 +455,85 @@ def _reslice_after_new_artwork(product) -> None:
             row.status, row.failure_reason = DesignSlice.Status.FAILED, "The artwork changed; this size is not on sale."
             row.slice_request += 1  # a run of the old artwork must not save over this
             row.save(update_fields=["status", "failure_reason", "slice_request", "updated_at"])
+
+
+# ---- ready-made lithophane designs in stock (#362) ------------------------------------------------------------
+
+def _unlink_slice_stock(actor, *, design=None, size=None, why: str) -> None:
+    """The pieces printed ahead no longer match (new artwork, or a size of another shape): unlink them; their
+    products keep their stock. Make stock product makes fresh ones."""
+    from .models import DesignSlice
+
+    rows = DesignSlice.objects.select_for_update().filter(stock_product__isnull=False)
+    rows = rows.filter(product=design) if design is not None else rows.filter(size=size)
+    for row in rows:
+        audit.log(actor, "update", "catalog_designslice", row.pk, {"stock_product": row.stock_product_id},
+                  {"stock_product": None, "why": why})
+        row.stock_product = None
+        row.save(update_fields=["stock_product", "updated_at"])
+
+
+@transaction.atomic
+def make_slice_stock(*, actor, product_id, slice_id):
+    """The design at one size as a batch-tracked product, to print ahead and sell from stock (#362): "<design> –
+    <size>", category lithophane, with the slice's grams and minutes, linked to the slice. Made once: a linked slice
+    answers its product. 400 unless the slice is ready at an active size."""
+    from .models import DesignSlice
+
+    design = _locked_product(product_id)
+    row = (DesignSlice.objects.select_for_update(of=("self",)).select_related("size")
+           .filter(pk=slice_id, product=design).first())
+    if row is None:
+        raise NotFound("Design slice not found.")
+    if row.stock_product_id:
+        return row.stock_product
+    if not design.is_design or row.status != DesignSlice.Status.READY or not row.size.active:
+        raise DomainError("validation_error", "Some inputs are not valid",
+                          {"slice": ["Slice the design at this size first."]}, status_code=400)
+    base = sku = f"{design.sku}-{row.size_id}"
+    n = 1
+    while Product.objects.filter(sku=sku).exists():  # made before and unlinked since: a fresh one
+        n += 1
+        sku = f"{base}-{n}"
+    product = Product.objects.create(
+        sku=sku, name=f"{design.name} – {row.size.name}"[:160], category=Product.Category.LITHOPHANE,
+        tracking_level=Product.Tracking.BATCH, units_per_plate=1, weight_g=row.grams or 0,
+        print_minutes=row.minutes or 0,
+        specs=[{"label": "Design", "value": design.name[:80]}, {"label": "Size", "value": row.size.name[:80]}],
+        store_description=design.store_description[:1000])
+    audit.log(actor, "create", "catalog_product", product.pk, None,
+              {"sku": product.sku, "name": product.name, "made_for_design": design.pk, "size": row.size_id})
+    row.stock_product = product
+    row.save(update_fields=["stock_product", "updated_at"])
+    audit.log(actor, "update", "catalog_designslice", row.pk, {"stock_product": None}, {"stock_product": product.pk})
+    return product
+
+
+def slice_stock_offer(product, *, lock=False):
+    """A lithophane design's stock product as the cart sells it: {price, name, image_key, link} while the product
+    is active and the design is on sale and ready at that size (the design's own price), else None (#362). `lock`
+    (checkout): the design, then the slice, as the design's editors lock them."""
+    from .models import DesignSlice
+
+    if not product.active or product.deleted_at is not None:
+        return None
+    row = DesignSlice.objects.filter(stock_product=product).only("pk", "product_id").first()
+    if row is None:
+        return None
+    if lock:
+        design = Product.objects.select_for_update().filter(pk=row.product_id).first()
+        row = DesignSlice.objects.select_for_update().filter(pk=row.pk, stock_product=product).first()
+        if design is None or row is None:
+            return None
+    else:
+        design = Product.objects.filter(pk=row.product_id).first()
+    row = DesignSlice.objects.select_related("size").get(pk=row.pk)
+    on_sale = (design.is_design and design.store_published and design.active and design.deleted_at is None
+               and design.design_image_key)
+    if not on_sale or row.status != DesignSlice.Status.READY or not row.size.active or row.price is None:
+        return None
+    return {"price": row.price, "name": product.name, "image_key": design.design_image_key,
+            "link": f"/designs/lithophane?d={design.pk}"}
 
 
 @transaction.atomic

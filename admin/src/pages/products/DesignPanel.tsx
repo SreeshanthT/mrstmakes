@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router'
 import { ApiError, api, fieldErrors, formErrorMessage } from '../../api/client'
 import type { DesignSlice, Product } from '../../api/types'
+import { useUser } from '../../auth/AuthContext'
+import { can, PERM } from '../../auth/permissions'
 import { formatMoney } from '../../format'
 import { Button } from '../../ui/Button'
 import { ErrorBanner } from '../../ui/ErrorBanner'
@@ -84,6 +87,9 @@ export function DesignPanel({ product, canChange, onChanged }: {
     setLastStored(stored)
     setDescription(stored)
   }
+  const user = useUser()
+  const canMakeStock = canChange && can(user, PERM.addProduct)
+  const canPlan = can(user, PERM.planBatch)
   const [slices, setSlices] = useState<DesignSlice[] | null>(null)
   const [sliceVersion, setSliceVersion] = useState(0)
   const isDesign = !!product.is_design
@@ -168,6 +174,23 @@ export function DesignPanel({ product, canChange, onChanged }: {
   columns.push({
     key: 'file', header: 'Print file',
     render: (r) => (r.sliced_3mf_url ? <a href={r.sliced_3mf_url}>.3mf<span className="visually-hidden"> for {r.size.name}</span></a> : '—'),
+  })
+  columns.push({
+    // printed ahead (#362): sold from stock while there is some, else printed to order
+    key: 'stock', header: 'In stock',
+    render: (r) => (r.stock ? (
+      <>
+        <Link to={`/stock/${r.stock.product}`}>{r.stock.available}<span className="visually-hidden"> of {r.stock.sku} in stock</span></Link>
+        {canPlan && <> · <Link to={`/batches/new?product=${r.stock.product}`}>Plan a batch<span className="visually-hidden"> of {r.size.name}</span></Link></>}
+      </>
+    ) : r.status === 'ready' && r.size.active && canMakeStock ? (
+      <button type="button" className="link-button" disabled={busy !== null}
+        onClick={() => void run('stock', async () => {
+          setSlices(await api.post<DesignSlice[]>(`/products/${product.id}/design-slices/stock/`, { slice: r.id }))
+        }, `A stock product for ${r.size.name} is made: plan a batch to print it ahead.`)}>
+        Make stock product<span className="visually-hidden"> for {r.size.name}</span>
+      </button>
+    ) : <span className="muted">Printed to order</span>),
   })
 
   return (

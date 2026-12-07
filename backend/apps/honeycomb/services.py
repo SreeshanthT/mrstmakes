@@ -2144,13 +2144,7 @@ def design_stock_offer(product, *, lock=False):
     if status != "priced" or not _offered(design, row.frame):
         return None
     return {"price": row.price_override if row.price_override is not None else price, "name": product.name,
-            "image_key": design.art_key, "design": design.pk}
-
-
-def is_design_stock(product) -> bool:
-    from .models import HoneycombDesignPrice
-
-    return HoneycombDesignPrice.objects.filter(stock_product=product).exists()
+            "image_key": design.art_key, "link": f"/designs/honeycomb/{design.pk}"}
 
 
 def design_queryset():

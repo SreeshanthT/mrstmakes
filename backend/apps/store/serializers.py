@@ -235,9 +235,16 @@ class StoreDesignSizeSerializer(serializers.Serializer):
     addon_name = serializers.CharField(allow_blank=True)
 
 
+class StoreDesignStockSerializer(serializers.Serializer):
+    sku = serializers.CharField()
+    available = serializers.IntegerField()
+
+
 class StoreDesignPriceSerializer(serializers.Serializer):
     size = StoreDesignSizeSerializer()
     price = serializers.DecimalField(max_digits=12, decimal_places=2)
+    # printed ahead and in stock at this size (#362), else null: printed to order
+    stock = StoreDesignStockSerializer(allow_null=True, required=False)
 
 
 class StoreDesignSerializer(serializers.Serializer):
@@ -246,6 +253,7 @@ class StoreDesignSerializer(serializers.Serializer):
     description = serializers.CharField(allow_blank=True)
     image_url = serializers.CharField()
     sizes = StoreDesignPriceSerializer(many=True)
+    print_days = serializers.IntegerField(required=False)
 
 
 
