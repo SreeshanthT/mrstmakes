@@ -132,6 +132,11 @@ export default function OrderPage() {
 
   return (
     <section>
+      {can(user, PERM.viewAudit) && (
+        <p>
+          <Link to={`/audit?table=sales_salesorder&row=${o.id}`}>History</Link>
+        </p>
+      )}
       <PageHeader title={o.order_no}>
         <Link to="/orders">Back to orders</Link>
       </PageHeader>

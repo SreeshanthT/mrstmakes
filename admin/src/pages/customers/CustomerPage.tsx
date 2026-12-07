@@ -118,8 +118,9 @@ export default function CustomerPage() {
 
   return (
     <section>
-      <p>
+      <p className="action-row">
         <Link to="/customers">← Customers</Link>
+        {can(user, PERM.viewAudit) && <Link to={`/audit?table=sales_customer&row=${c.id}`}>History</Link>}
       </p>
       <PageHeader title={c.name} eyebrow="Customer">
         {can(user, PERM.changeCustomer) && !editing && <Button variant="secondary" onClick={() => setEditing(true)}>Edit</Button>}

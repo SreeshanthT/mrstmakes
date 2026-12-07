@@ -151,6 +151,19 @@ export interface BatchSummaryData {
   complete_with_part_stock: number
 }
 
+/** One audit log row (GET /audit/, #353). */
+export interface AuditEntry {
+  id: number
+  occurred_at: string
+  /** the username, or null for a system job */
+  actor: string | null
+  action: 'create' | 'update' | 'delete' | 'login' | 'adjust_stock'
+  table: string
+  row: string
+  before: Record<string, unknown>
+  after: Record<string, unknown>
+}
+
 /** A product's stock (GET /stock/, #350). */
 export interface StockRow {
   product: number

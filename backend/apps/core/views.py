@@ -1,4 +1,7 @@
+import datetime
+
 from django.contrib.auth import authenticate
+from django.utils import timezone
 from rest_framework.authtoken.models import Token
 from django.contrib.auth.models import Group, User
 from django.db.models import Count, Q
@@ -9,6 +12,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from . import audit
+from .dates import check_order, parse_day
 from .exceptions import DomainError
 from .models import AuditLog
 from . import dashboard, services
@@ -152,7 +156,29 @@ class AuditLogView(ListAPIView):
             qs = qs.filter(action=params["action"])
         if params.get("actor"):
             qs = qs.filter(actor__username=params["actor"])
+        # IST days, both ends included (#353)
+        day_from, day_to = parse_day(params, "from"), parse_day(params, "to")
+        check_order(day_from, day_to)
+        if day_from:
+            qs = qs.filter(occurred_at__gte=_ist_midnight(day_from))
+        if day_to:
+            qs = qs.filter(occurred_at__lt=_ist_midnight(day_to + datetime.timedelta(days=1)))
         return qs
+
+
+def _ist_midnight(day):
+    """The start of `day` in the shop's time zone (IST), as an aware datetime."""
+    return timezone.make_aware(datetime.datetime.combine(day, datetime.time.min))
+
+
+class AuditTablesView(APIView):
+    """GET /audit/tables/: the tables with audit rows, for the audit screen's filter (#353)."""
+
+    perms_by_action = {"get": "core.view_auditlog"}
+
+    def get(self, request):
+        names = AuditLog.objects.order_by("table_name").values_list("table_name", flat=True).distinct()
+        return Response(list(names))
 
 
 class DashboardView(APIView):

@@ -50,7 +50,7 @@ const OWNER_PERMS = [
   ...PRODUCTION_PERMS, 'catalog.add_component', 'catalog.change_component', 'catalog.add_lithophanesize', 'catalog.add_printer', 'catalog.change_lithophanesize',
   'catalog.change_printer', 'catalog.price_product', 'core.change_setting', 'core.view_costs',
   'inventory.adjust_partstocklot', 'inventory.adjust_stocklot', 'sales.ship_salesorder', 'fulfilment.restock_shipment',
-  'core.view_setting', 'auth.view_user', 'auth.add_user', 'auth.change_user',
+  'core.view_setting', 'core.view_auditlog', 'auth.view_user', 'auth.add_user', 'auth.change_user',
   'store.view_storeshowcase', 'store.add_storeshowcase', 'store.change_storeshowcase',
   ...SUPPORT_PERMS.filter((p) => !PRODUCTION_PERMS.includes(p)),
 ].sort()
