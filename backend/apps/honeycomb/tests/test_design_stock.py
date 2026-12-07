@@ -260,3 +260,16 @@ class DesignStockEdgeTests(DesignFixture):
         self.assertEqual(cart.merge(account, [{"product": product.sku, "qty": 1}]), 1)
         line = cart.read_cart(account)["lines"][0]
         self.assertEqual((line["sku"], line["link"]), (product.sku, f"/designs/honeycomb/{design.pk}"))
+
+
+class DesignStockInactiveTests(DesignFixture):
+    make_stock = DesignStockTests.make_stock
+    stock_up = DesignStockTests.stock_up
+    store_frames = DesignStockTests.store_frames
+
+    def test_an_inactive_stock_product_is_not_shown_as_in_stock(self):
+        design = self.on_sale()
+        product = self.make_stock(design, self.small)
+        self.stock_up(product)
+        Product.objects.filter(pk=product.pk).update(active=False)
+        self.assertIsNone(self.store_frames()[1][self.small.pk]["stock"])

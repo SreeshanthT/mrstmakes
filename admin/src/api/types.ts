@@ -459,6 +459,8 @@ export interface DesignSlice {
   sliced_3mf_url: string | null
   failure_reason: string
   updated_at: string
+  /** the design printed ahead at this size (#362), or null until made */
+  stock?: DesignStockRef | null
 }
 
 /** The latest staff test slice of a size (the bundled sample photo through the quote pipeline). */

@@ -103,6 +103,7 @@ Check constraints: `is_design` only on a `lithophane` product with `unit` tracki
 | slice_profiles | jsonb | The `slicer_profile_version` ids it was sliced with: `{"machine", "process", "filament"}` (#237) |
 | price_steps | jsonb | (#334) The price steps (`quote_price`: filament, electricity, printer wear, frame print, components, … rounding, suggested_price) as strings, saved when the slice was priced (and re-priced by a bill-of-materials change) or worked out again; `{}` before #334. The order page shows them to the Owner |
 | slice_request | integer | Counts each request to slice; a worker saves only the latest request's result, an older run drops its file |
+| stock_product_id | FK `product`, one-to-one, protect, nullable | (#362) The design printed ahead at this size: a batch-tracked `lithophane` product (`<design sku>-<size>`, made by Make stock product). While it has stock the store sells it from stock at the slice's price (never through `store_price`, never on /shop); new artwork, or a size with a new width, height, border or thickness, unlinks it (the product keeps its stock); while the slice is being sliced again the size is off sale, its stock included |
 
 The price a design sells at is `price_override`, else `suggested_price`. New artwork slices the design again at every active size (slices of inactive sizes are failed). A slice still `slicing` 30 minutes after it began, or not begun after 6 hours, is `failed` when the slices are read, and the Owner is alerted.
 
