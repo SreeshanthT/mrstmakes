@@ -106,7 +106,8 @@ class ShipOrderServiceTests(ShipFixture, TestCase):
             with self.assertLogs("apps.fulfilment", level="WARNING") as logs:
                 with self.assertRaises(DomainError) as ctx:
                     self.ship(order)
-        self.assertEqual((ctx.exception.code, ctx.exception.status_code), ("carrier_unavailable", 502))
+        self.assertEqual((ctx.exception.code, ctx.exception.status_code), ("label_unavailable", 502))
+        self.assertEqual(ctx.exception.fields, {"awb": "LX1", "carrier": "Link Express"})
         self.assertTrue(any("cancel AWB LX1" in line for line in logs.output))
         order.refresh_from_db()
         self.assertEqual(order.status, "ready")

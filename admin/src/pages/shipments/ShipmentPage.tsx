@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { Link, useParams } from 'react-router'
-import { api, formErrorMessage } from '../../api/client'
+import { ApiError, api, formErrorMessage } from '../../api/client'
 import { newIdempotencyKey } from '../../api/idempotency'
 import type { ShipmentDetail, ShipmentItem } from '../../api/types'
 import { useUser } from '../../auth/AuthContext'
@@ -14,8 +14,15 @@ import { PageHeader, Panel } from '../../ui/Panel'
 import { StatusBadge } from '../../ui/StatusBadge'
 import { Table, type Column } from '../../ui/Table'
 
-/** Post an action with an Idempotency-Key kept across retries and dropped after a success. */
-function useAction<T>() {
+/** Refusals that mean the page is out of date: someone else returned or restocked it, or a lost answer was a success. */
+const STALE = ['wrong_status', 'restock_exceeds_shipped', 'idempotency_key_reused']
+
+/**
+ * Post an action with an Idempotency-Key. The API keeps only a success under the key: after an answered error the
+ * next try takes a new key, after a lost answer (status 0) the same one, so a retry gets the first success back.
+ * A refusal that means the page is stale reloads it.
+ */
+function useAction<T>(onStale: () => void) {
   const key = useRef<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>(null)
@@ -28,7 +35,9 @@ function useAction<T>() {
       key.current = null
       done(answer)
     } catch (err) {
-      setError(err) // the key is kept: the API stores only a success, so a retry after an error is safe
+      setError(err)
+      if (err instanceof ApiError && err.status !== 0) key.current = null
+      if (err instanceof ApiError && STALE.includes(err.code)) onStale()
     } finally {
       setBusy(false)
     }
@@ -37,10 +46,14 @@ function useAction<T>() {
 }
 
 /** The parcel came back: a refused delivery (RTO) or a customer return. The order becomes returned. */
-function MarkReturned({ shipment, onDone }: { shipment: ShipmentDetail; onDone: (s: ShipmentDetail) => void }) {
+function MarkReturned({ shipment, onDone, onStale }: {
+  shipment: ShipmentDetail
+  onDone: (s: ShipmentDetail) => void
+  onStale: () => void
+}) {
   const [open, setOpen] = useState(false)
   const [reason, setReason] = useState('')
-  const action = useAction<ShipmentDetail>()
+  const action = useAction<ShipmentDetail>(onStale)
   if (!open) return <Button variant="secondary" onClick={() => setOpen(true)}>Mark returned</Button>
   return (
     <div className="subform" role="group" aria-label="Mark returned">
@@ -66,18 +79,23 @@ function MarkReturned({ shipment, onDone }: { shipment: ShipmentDetail; onDone: 
 }
 
 /** After inspection, the good units go back to the lots they shipped from; damaged ones are left out. */
-function Restock({ shipment, onDone }: { shipment: ShipmentDetail; onDone: (s: ShipmentDetail) => void }) {
+function Restock({ shipment, onDone, onStale }: {
+  shipment: ShipmentDetail
+  onDone: (s: ShipmentDetail) => void
+  onStale: () => void
+}) {
   const lines = shipment.items.filter((i) => i.from_stock && i.restockable > 0)
   const [counts, setCounts] = useState<Record<number, string>>({})
   const [reason, setReason] = useState('inspected OK')
-  const action = useAction<ShipmentDetail>()
+  const action = useAction<ShipmentDetail>(onStale)
   if (lines.length === 0) return <p className="muted">Nothing left to restock from this shipment.</p>
 
   const asked = lines
     .map((i) => ({ item: i, qty: (counts[i.order_item] ?? '').trim() }))
-    .filter((l) => l.qty !== '' && l.qty !== '0')
-  const tooMany = asked.some((l) => !/^\d+$/.test(l.qty) || Number(l.qty) > l.item.restockable)
-  const valid = asked.length > 0 && !tooMany && reason.trim() !== ''
+    .filter((l) => l.qty !== '' && !(/^\d+$/.test(l.qty) && Number(l.qty) === 0))
+  const notNumber = asked.some((l) => !/^\d+$/.test(l.qty))
+  const tooMany = asked.some((l) => /^\d+$/.test(l.qty) && Number(l.qty) > l.item.restockable)
+  const valid = asked.length > 0 && !notNumber && !tooMany && reason.trim() !== ''
 
   return (
     <div className="subform" role="group" aria-label="Restock">
@@ -108,6 +126,7 @@ function Restock({ shipment, onDone }: { shipment: ShipmentDetail; onDone: (s: S
           Restock
         </Button>
       </div>
+      {notNumber && <p className="problem" role="alert">Counts are whole numbers.</p>}
       {tooMany && <p className="problem" role="alert">A count is more than can go back.</p>}
     </div>
   )
@@ -120,6 +139,10 @@ export default function ShipmentPage() {
   const loaded = useApiData((signal) => api.get<ShipmentDetail>(`/shipments/${id}/`, { signal }), [id])
   const [current, setCurrent] = useState<ShipmentDetail | null>(null)
   const s = current?.id === Number(id) ? current : loaded.data
+  const stale = () => {
+    setCurrent(null)
+    loaded.reload()
+  }
 
   if (loaded.loading && !s) return <Loading label="Loading the shipment" />
   if (!s) return <ErrorBanner message={formErrorMessage(loaded.error)} onRetry={loaded.reload} />
@@ -150,12 +173,12 @@ export default function ShipmentPage() {
 
       {returnable && can(user, PERM.markReturn) && (
         <Panel title="Return">
-          <MarkReturned shipment={s} onDone={setCurrent} />
+          <MarkReturned shipment={s} onDone={setCurrent} onStale={stale} />
         </Panel>
       )}
       {s.order_status === 'returned' && can(user, PERM.restock) && (
         <Panel title="Restock">
-          <Restock key={s.updated_at} shipment={s} onDone={setCurrent} />
+          <Restock key={s.items.reduce((n, i) => n + i.restockable, 0)} shipment={s} onDone={setCurrent} onStale={stale} />
         </Panel>
       )}
 

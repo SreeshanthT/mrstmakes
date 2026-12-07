@@ -26,7 +26,7 @@ const DETAIL: ShipmentDetail = {
 const posts = (calls: Call[]) => calls.filter((c) => c.method === 'POST')
 
 describe('shipping an order', () => {
-  it('ships a ready order with its weight and size, reusing the key after a courier failure', async () => {
+  it('ships a ready order with its weight and size, trying again after a courier failure', async () => {
     let tries = 0
     const { calls } = mockApi({
       'GET /me/': { body: PACKING },
@@ -55,14 +55,62 @@ describe('shipping an order', () => {
     const [first, second] = posts(calls)
     expect(first.body).toEqual({ weight_g: 380, dimensions_cm: ['20', '15', '8.5'] })
     expect(first.headers['Idempotency-Key']).toBeTruthy()
-    expect(second.headers['Idempotency-Key']).toBe(first.headers['Idempotency-Key'])
+    // the 502 stored nothing under the key, so the next try is a request of its own
+    expect(second.headers['Idempotency-Key']).not.toBe(first.headers['Idempotency-Key'])
   })
 
-  it('offers no Ship to Support, and none on an order not ready', async () => {
+  it('offers no Ship to Support', async () => {
     mockApi({ 'GET /me/': { body: SUPPORT }, 'GET /orders/7/': { body: READY } })
     renderApp('/orders/7', { token: 't' })
     await screen.findByRole('heading', { name: /MST-10003/ })
     expect(screen.queryByRole('region', { name: 'Ship' })).not.toBeInTheDocument()
+  })
+
+  it('offers no Ship on an order that is not ready', async () => {
+    mockApi({ 'GET /me/': { body: PACKING }, 'GET /orders/7/': { body: { ...READY, status: 'confirmed' } } })
+    renderApp('/orders/7', { token: 't' })
+    await screen.findByRole('heading', { name: /MST-10003/ })
+    expect(screen.queryByRole('region', { name: 'Ship' })).not.toBeInTheDocument()
+  })
+
+  it('says which AWB to cancel when the label failed after booking', async () => {
+    mockApi({
+      'GET /me/': { body: PACKING },
+      'GET /orders/7/': { body: READY },
+      'POST /orders/7/ship/': apiError(502, 'label_unavailable',
+        'AWB LX1 (Link Express) was booked but its label could not be saved. Cancel it in the courier panel, then ship again.',
+        { awb: 'LX1', carrier: 'Link Express' }),
+    })
+    const { user } = renderApp('/orders/7', { token: 't' })
+    const card = await screen.findByRole('region', { name: 'Ship' })
+    for (const [label, value] of [['Weight (g)', '380'], ['Length (cm)', '20'], ['Width (cm)', '15'], ['Height (cm)', '8']]) {
+      await user.type(within(card).getByLabelText(label), value)
+    }
+    await user.click(within(card).getByRole('button', { name: 'Ship order' }))
+    expect(await within(card).findByText(/AWB LX1 .* Cancel it/)).toBeInTheDocument()
+    expect(within(card).queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument()
+  })
+
+  it('reloads the order when someone else shipped it meanwhile', async () => {
+    let shipped = false
+    const { calls } = mockApi({
+      'GET /me/': { body: PACKING },
+      'GET /orders/7/': () => ({ body: shipped ? { ...READY, status: 'shipped', shipments: [SHIPMENT] } : READY }),
+      'POST /orders/7/ship/': () => {
+        shipped = true
+        return apiError(409, 'wrong_status', 'Order is shipped; this needs ready')
+      },
+      'GET /lithophane/': { body: page([]) },
+    })
+    const { user } = renderApp('/orders/7', { token: 't' })
+    const card = await screen.findByRole('region', { name: 'Ship' })
+    for (const [label, value] of [['Weight (g)', '380'], ['Length (cm)', '20'], ['Width (cm)', '15'], ['Height (cm)', '8']]) {
+      await user.type(within(card).getByLabelText(label), value)
+    }
+    await user.click(within(card).getByRole('button', { name: 'Ship order' }))
+    expect(await screen.findByRole('link', { name: 'fake FAKE123' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Ship' })).not.toBeInTheDocument()
+    expect(calls.filter((c) => c.path === '/orders/7/' && c.method === 'GET')).toHaveLength(2)
   })
 
   it('links a shipped order to its shipment', async () => {
@@ -121,6 +169,26 @@ describe('shipments', () => {
     expect(ret.body).toEqual({ reason: 'refused' })
     expect(rest.body).toEqual({ items: [{ order_item: 70, qty: 2, reason: 'inspected OK' }] })
     expect(rest.headers['Idempotency-Key']).toBeTruthy()
+    expect(await screen.findByLabelText(/up to 1/)).toBeInTheDocument()
+  })
+
+  it('reloads the caps when a restock is refused because someone restocked first', async () => {
+    let restocked = false
+    const RETURNED = { ...DETAIL, status: 'rto', order_status: 'returned' as const }
+    mockApi({
+      'GET /me/': { body: PACKING },
+      'GET /shipments/31/': () => ({
+        body: restocked ? { ...RETURNED, items: [{ ...DETAIL.items[0], restockable: 1 }, DETAIL.items[1]] } : RETURNED,
+      }),
+      'POST /shipments/31/restock/': () => {
+        restocked = true
+        return apiError(409, 'restock_exceeds_shipped', 'More units than were shipped and not yet returned')
+      },
+    })
+    const { user } = renderApp('/shipments/31', { token: 't' })
+    const restock = await screen.findByRole('group', { name: 'Restock' })
+    await user.type(within(restock).getByLabelText(/up to 3/), '3')
+    await user.click(within(restock).getByRole('button', { name: 'Restock' }))
     expect(await screen.findByLabelText(/up to 1/)).toBeInTheDocument()
   })
 

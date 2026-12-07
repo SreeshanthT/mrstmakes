@@ -63,6 +63,7 @@ class ReturnRestockTests(ShipFixture, APITestCase):
         self.assertEqual(detail["items"], [line])
         self.post("Owner", "return")
         self.post("Owner", "restock", self.restock_body(2))
+        self.assertEqual(services.line_counts(self.order), {self.item.pk: (3, 1)})
         self.client.force_authenticate(self.users["Support"])
         detail = self.client.get(url).json()
         self.assertEqual((detail["order_status"], detail["items"][0]["restockable"]), ("returned", 1))

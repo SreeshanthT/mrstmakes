@@ -47,8 +47,11 @@ export function ShipCard({ orderId, onShipped, onStale }: {
       onShipped(shipment)
     } catch (err) {
       setError(err)
-      // the key is kept: the API stores only a success, so a retry after an error is a fresh attempt
-      if (err instanceof ApiError && err.code === 'wrong_status') onStale()
+      // The API keeps only a success under the key. An answered error stored nothing, so the next try (maybe with a
+      // corrected weight) takes a new key; a lost answer (status 0) keeps it, so a retry gets the shipment back.
+      if (err instanceof ApiError && err.status !== 0) key.current = null
+      // someone else shipped or cancelled it, or a lost answer was a success: show the order as it is now
+      if (err instanceof ApiError && (err.code === 'wrong_status' || err.code === 'idempotency_key_reused')) onStale()
     } finally {
       setBusy(false)
     }
@@ -60,7 +63,8 @@ export function ShipCard({ orderId, onShipped, onStale }: {
       <h2>Ship</h2>
       <p className="muted">Weigh and measure the packed parcel. Shipping books the label and takes the stocked lines out of stock.</p>
       <ErrorBanner message={carrierDown
-        ? 'The courier did not answer, so the order is not shipped yet. Try again in a moment.'
+        ? "The courier did not answer, so the order is not shipped. Try again in a moment; if the courier's panel "
+          + 'already shows an AWB for this order, cancel it first.'
         : error ? formErrorMessage(error, ['weight_g', 'dimensions_cm']) : null} />
       <div className="action-row">
         <label>
