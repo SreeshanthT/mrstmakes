@@ -4,7 +4,7 @@ import logging
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import IntegrityError, transaction
-from django.db.models import IntegerField, Max, Q
+from django.db.models import IntegerField, Max, Q, Sum
 from django.db.models.functions import Cast, Substr
 from django.forms.models import model_to_dict
 from django.utils import timezone
@@ -100,6 +100,16 @@ def create_customer(*, actor, **data) -> Customer:
 
 @transaction.atomic
 def update_customer(*, actor, customer_id, **changes) -> Customer:
+    """An order keeps the details it was placed with, and the customer row is its ship-to (docs/05): once a customer
+    has orders, only `active` may change; new contact details or a new address are a new customer (#352)."""
+    customer = Customer.objects.select_for_update().get(pk=customer_id)
+    changed = sorted(f for f, v in changes.items() if f != "active" and getattr(customer, f) != v)
+    if changed and customer.orders.exists():
+        raise DomainError(
+            "customer_has_orders",
+            "This customer already has orders, which keep these details. Add a new customer for new details.",
+            {f: "locked" for f in changed},
+        )
     return _update(actor, Customer, "sales_customer", customer_id, **changes)
 
 
@@ -298,10 +308,14 @@ def refresh_order_status(order, actor=None) -> SalesOrder:
 @transaction.atomic
 def confirm_order(*, actor, order_id) -> SalesOrder:
     """new -> confirmed: reserve every batch-tracked item, oldest lot first (all or nothing), and
-    create one lithophane unit per qty for made-to-order items."""
+    create one lithophane unit per qty for made-to-order items. An item already holding stock (a store cart reserves
+    at checkout, #339) reserves only the rest."""
     order = _lock_order(order_id)
     _expect_status(order, SalesOrder.Status.NEW)
-    items = _batch_items(order)
+    # what the order's items already hold (their rows change only under the order's lock, held now)
+    held = dict(StockReservation.objects.filter(order_item__order=order, status=StockReservation.Status.ACTIVE)
+                .values("order_item_id").annotate(n=Sum("qty")).values_list("order_item_id", "n"))
+    items = [i for i in _batch_items(order) if i.qty > held.get(i.pk, 0)]
 
     # Lock every lot involved (in id order, so two confirms cannot deadlock), then check all items first.
     product_ids = sorted({i.product_id for i in items})
@@ -311,13 +325,13 @@ def confirm_order(*, actor, order_id) -> SalesOrder:
         available[lot.product_id] += lot.available
     shortfalls = []
     for item in items:
-        have = available[item.product_id]
-        if have < item.qty:
+        have, need = available[item.product_id], item.qty - held.get(item.pk, 0)
+        if have < need:
             shortfalls.append(
                 {"order_item_id": item.pk, "product_id": item.product_id, "sku": item.product.sku,
-                 "requested": item.qty, "available": max(have, 0), "shortfall": item.qty - max(have, 0)}
+                 "requested": need, "available": max(have, 0), "shortfall": need - max(have, 0)}
             )
-        available[item.product_id] = have - item.qty
+        available[item.product_id] = have - need
     if shortfalls:
         total = sum(s["shortfall"] for s in shortfalls)
         raise DomainError(
@@ -326,7 +340,7 @@ def confirm_order(*, actor, order_id) -> SalesOrder:
         )
 
     for item in items:
-        inventory.reserve(actor=actor, order_item=item)
+        inventory.reserve(actor=actor, order_item=item, qty=item.qty - held.get(item.pk, 0))
     from apps.fulfilment.services import create_lithophane_units  # fulfilment imports sales, so import late
     from apps.honeycomb.services import create_units as create_honeycomb_units
 
@@ -429,17 +443,30 @@ def suggest_price(product, channel) -> dict:
     return {"batch_no": batch.batch_no, **_price_tail(steps, channel)}
 
 
-def price_from_estimate(*, grams, minutes, printer, cost_per_kg, channel, extras=Decimal(0),
-                        started_at=None) -> dict:
+def price_from_estimate(*, grams, minutes, printer, cost_per_kg, channel, frame_print=Decimal(0),
+                        components=Decimal(0), started_at=None) -> dict:
     """The price of a made-to-order print from the slicer's (or the estimate's) grams and minutes,
-    costed like a run (filament, electricity by the tariff, printer wear) and then priced like
-    `suggest_price`, with the own store's GST included (docs/05 "Price from an estimate").
+    costed like a run (filament, electricity by the tariff, printer wear), plus what goes with every piece (its
+    bill of materials: `frame_print` for the printed parts, `components` for the bought ones; #320), and then
+    priced like `suggest_price`, with the own store's GST included (docs/05 "Price from an estimate").
     Every step as Decimals; the named steps add up to `suggested_price`."""
+    frame_print, components = _amount("frame_print", frame_print), _amount("components", components)
+    steps = {
+        **_print_steps(grams=grams, minutes=minutes, printer=printer, cost_per_kg=cost_per_kg, started_at=started_at),
+        "frame_print": money(frame_print),
+        "components": money(components),
+        **_unit_extras(),
+    }
+    return _price_tail(steps, channel, store_gst_rate=_setting("store_gst_pct") / 100)
+
+
+def _print_steps(*, grams, minutes, printer, cost_per_kg, started_at=None) -> dict:
+    """What one print costs to run: filament, electricity by the tariff in force, printer wear."""
     from apps.core import tariff
     from apps.production.services import time_costs
 
     grams, minutes = _amount("grams", grams), _amount("minutes", minutes)
-    extras, cost_per_kg = _amount("extras", extras), _amount("cost_per_kg", cost_per_kg)
+    cost_per_kg = _amount("cost_per_kg", cost_per_kg)
     start = started_at or timezone.now()
     in_force = tariff.tariff_at(start)
     if in_force is None:
@@ -447,20 +474,11 @@ def price_from_estimate(*, grams, minutes, printer, cost_per_kg, channel, extras
     end = start + datetime.timedelta(microseconds=int(minutes * 60_000_000))
     electricity, printer_wear = time_costs(start, end, printer.avg_watts, tariff.tariff_snapshot(in_force),
                                            printer.wear_rate_per_hour())
-    steps = {
-        "filament": money(grams / 1000 * cost_per_kg),
-        "electricity": electricity,
-        "printer_wear": printer_wear,
-        **_unit_extras(),
-        "extras": money(extras),
-    }
-    return _price_tail(steps, channel, store_gst_rate=_setting("store_gst_pct") / 100)
+    return {"filament": money(grams / 1000 * cost_per_kg), "electricity": electricity, "printer_wear": printer_wear}
 
 
-def quote_price(*, grams, minutes, extras=Decimal(0)) -> dict:
-    """The price of a store quote (a made-to-order lithophane) priced now, on the active Website channel and
-    the printer set in `store_pricing_printer`, with filament at `lithophane_cost_per_kg`. 409
-    store_not_configured when either is missing."""
+def store_pricing_printer():
+    """The active printer set in `store_pricing_printer`; 409 store_not_configured without one."""
     from apps.catalog.models import Printer
 
     printer_id = _setting("store_pricing_printer")
@@ -469,11 +487,45 @@ def quote_price(*, grams, minutes, extras=Decimal(0)) -> dict:
     if printer is None:
         raise DomainError("store_not_configured", "Choose the printer that prices store quotes in Settings",
                           {"key": "store_pricing_printer"})
+    return printer
+
+
+def print_cost(*, grams, minutes, cost_per_kg=None, started_at=None) -> dict:
+    """What a printed part costs to make now (docs/05 "bom_line"; #319): the print steps of `price_from_estimate`
+    on the store pricing printer, without the price tail. Filament at `cost_per_kg`, or `lithophane_cost_per_kg`
+    when None. {filament, electricity, printer_wear, total} as Decimals."""
+    steps = _print_steps(grams=grams, minutes=minutes, printer=store_pricing_printer(),
+                         cost_per_kg=_setting("lithophane_cost_per_kg") if cost_per_kg is None else cost_per_kg,
+                         started_at=started_at)
+    return {**steps, "total": sum(steps.values(), Decimal("0.00"))}
+
+
+def quote_price(*, grams, minutes, parts=None, part_costs=None) -> dict:
+    """The price of a store quote (a made-to-order lithophane or honeycomb piece) priced now, on the active Website
+    channel and the printer set in `store_pricing_printer`, with filament at `lithophane_cost_per_kg`. `parts` is
+    the lithophane size or honeycomb frame whose bill of materials goes into every piece (#320): its printed
+    parts as `frame_print`, its bought parts as `components`, read fresh (`bom.costs`); or `part_costs`, those two
+    already worked out (re-pricing many rows of one size). 409 store_not_configured when the printer or the
+    channel is missing."""
+    from apps.catalog import bom
+
+    printer = store_pricing_printer()
     channel = Channel.objects.filter(code="website", active=True).first()
     if channel is None:
         raise DomainError("store_not_configured", "The Website channel is missing or inactive", {"channel": "website"})
+    now = timezone.now()
+    if part_costs is None:
+        part_costs = bom.costs(parts, now) if parts is not None else {}
     return price_from_estimate(grams=grams, minutes=minutes, printer=printer,
-                               cost_per_kg=_setting("lithophane_cost_per_kg"), channel=channel, extras=extras)
+                               cost_per_kg=_setting("lithophane_cost_per_kg"), channel=channel,
+                               frame_print=part_costs.get("frame_print", Decimal(0)),
+                               components=part_costs.get("components", Decimal(0)), started_at=now)
+
+
+def steps_snapshot(steps: dict) -> dict:
+    """A price's steps as saved with what was priced (#334): money as strings, so the order page can show the
+    Owner the breakdown it was sold at, whatever the settings say later."""
+    return {k: str(v) for k, v in steps.items()}
 
 
 def _amount(name, value) -> Decimal:
@@ -515,7 +567,8 @@ def _price_tail(steps: dict, channel, store_gst_rate=None) -> dict:
     full_unit_cost = sum(steps.values(), Decimal("0"))
     shipping = money(_setting("shipping_cost_per_unit"))
     cost_to_cover = full_unit_cost + shipping
-    profit = money(cost_to_cover * _setting("profit_pct") / 100)
+    # the percentage of the cost, but never less than the minimum profit per unit (0 turns the floor off)
+    profit = max(money(cost_to_cover * _setting("profit_pct") / 100), money(_setting("min_profit_per_unit")))
     raw_price = (cost_to_cover + profit) / (keep_rate - fee_rate)  # fees are a share of the selling price
     suggested = round_to_ending(raw_price, ending)
     # The channel charges its commission on the price the product actually sells at.

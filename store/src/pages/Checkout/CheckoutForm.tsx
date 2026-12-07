@@ -1,19 +1,22 @@
 import { useEffect, useRef, useState } from 'react'
+import { account, setAccount, useAccount, type SavedAddress } from '../../api/account'
 import { ApiError, errorMessage } from '../../api/client'
-import { orders, type Checkout } from '../../api/orders'
+import { orders, type Checkout, type NewOrder } from '../../api/orders'
 import { payment, type PaymentMode } from '../../api/payment'
 import { formatPrice } from '../../format'
 import { goTo } from '../../navigate'
 import { pay } from '../../razorpay'
 import { turnstileToken } from '../../turnstile'
 import { saveQuote } from '../Create/quoteSession'
+import SignIn from '../Account/SignIn'
+import AddToCart from '../Cart/AddToCart'
 import { readPlaced, savePlaced } from './checkoutSession'
 import { type CheckoutErrors, type CheckoutValues, EMPTY, STATES, cleanPhone, validate } from './validate'
 
 /** Codes after which this quote cannot be ordered any more: the customer starts again. */
 // design_unavailable: a ready-made design went off sale meanwhile; the customer picks again
 const DEAD_QUOTE = new Set(['order_cancelled', 'quote_expired', 'quote_not_ready', 'design_unavailable'])
-const FIELD_ORDER: (keyof CheckoutValues)[] = ['name', 'phone', 'email', 'line1', 'line2', 'city', 'state', 'pin', 'consent']
+const FIELD_ORDER: (keyof CheckoutValues)[] = ['name', 'phone', 'line1', 'line2', 'city', 'state', 'pin', 'consent']
 
 const whatsapp = (): string => (import.meta.env.VITE_WHATSAPP_NUMBER as string | undefined) ?? ''
 
@@ -32,7 +35,7 @@ function serverErrors(err: ApiError): CheckoutErrors {
   const first = (value: unknown): string | undefined =>
     Array.isArray(value) ? String(value[0]) : typeof value === 'string' ? value : undefined
   const fields = err.fields as Record<string, unknown>
-  for (const key of ['name', 'phone', 'email'] as const) {
+  for (const key of ['name', 'phone'] as const) {
     const message = first(fields[key])
     if (message) out[key] = message
   }
@@ -48,13 +51,20 @@ function serverErrors(err: ApiError): CheckoutErrors {
   return out
 }
 
+/** A saved address as the form's values. */
+function fromSaved(a: SavedAddress, consent: boolean): CheckoutValues {
+  return { name: a.name, phone: a.phone, line1: a.address.line1, line2: a.address.line2, city: a.address.city,
+    state: a.address.state, pin: a.address.pin, consent }
+}
+
 /**
- * Checkout for a quote whose final price is confirmed: details, consent, the anti-bot check, the order, then
+ * Checkout for a quote whose final price is confirmed, for a signed-in customer (#337; signed out, it asks them to
+ * sign in first): where to send it (a saved address or a new one, saved for next time), consent, the anti-bot check, the order, then
  * Razorpay's payment window. Paying goes to the order's status page, which waits for Razorpay's word to the
  * shop. Closing the window keeps the order: Pay now opens it again.
  */
 export default function CheckoutForm({ quoteToken, price, sizeName, onStartAgain, design = null,
-  productName = 'Lithophane', clearSession = () => saveQuote(null) }: {
+  productName = 'Lithophane', clearSession = () => saveQuote(null), placeOrder, onPlaced }: {
   quoteToken: string
   price: string
   sizeName: string
@@ -65,9 +75,14 @@ export default function CheckoutForm({ quoteToken, price, sizeName, onStartAgain
   onStartAgain?: () => void
   /** a ready-made design: there is no photo of theirs, so the consent is to the terms only */
   design?: string | null
+  /** how the order is placed (default: this one quote); the cart places every line at once (#339) */
+  placeOrder?: (body: Omit<NewOrder, 'quote'>) => Promise<Checkout>
+  /** told once the order is placed (or was, before a reload): the page stops offering add-ons (#340) */
+  onPlaced?: () => void
 }) {
   // an order placed in this tab before a reload: offer to pay it, never ask for the details again
-  const [saved] = useState(() => readPlaced(quoteToken))
+  // (a cart's order is not kept in the tab: an unpaid one is paid from the account, #339)
+  const [saved] = useState(() => (placeOrder ? null : readPlaced(quoteToken)))
   const [values, setValues] = useState<CheckoutValues>(saved?.values ?? EMPTY)
   const [errors, setErrors] = useState<CheckoutErrors>({})
   const [step, setStep] = useState<Step>('idle')
@@ -75,12 +90,33 @@ export default function CheckoutForm({ quoteToken, price, sizeName, onStartAgain
   const [contactUs, setContactUs] = useState(false)
   const [deadQuote, setDeadQuote] = useState(false)
   const [placed, setPlaced] = useState<Checkout | null>(saved?.checkout ?? null)
+  useEffect(() => {
+    if (placed) onPlaced?.()
+  }, [placed, onPlaced])
   const [unpaid, setUnpaid] = useState(Boolean(saved))
   // until the shop's answer arrives (or if it fails) the button reads as before; the order's answer decides
   const [mode, setMode] = useState<PaymentMode>('razorpay')
   const box = useRef<HTMLDivElement>(null)
   const form = useRef<HTMLFormElement>(null)
   const [focusFirstError, setFocusFirstError] = useState(0)
+  const me = useAccount()
+  const [savedAddresses, setSavedAddresses] = useState<SavedAddress[]>([])
+  const [chosen, setChosen] = useState('')
+
+  useEffect(() => {
+    if (!me) return
+    const controller = new AbortController()
+    account.addresses(controller.signal).then((list) => {
+      setSavedAddresses(list)
+      const first = list.find((a) => a.is_default) ?? list[0]
+      // the default address fills an untouched form
+      if (first) {
+        setValues((v) => (v.name || v.line1 ? v : fromSaved(first, v.consent)))
+        setChosen((c) => c || String(first.id))
+      }
+    }).catch(() => undefined)
+    return () => controller.abort()
+  }, [me])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -146,18 +182,17 @@ export default function CheckoutForm({ quoteToken, price, sizeName, onStartAgain
       setStep('checking')
       const turnstile = await turnstileToken(box.current)
       setStep('ordering')
-      const checkout = await orders.create({
-        quote: quoteToken,
+      const body = {
         name: values.name.trim(),
         phone: cleanPhone(values.phone) ?? values.phone,
-        email: values.email.trim(),
         address: { line1: values.line1.trim(), line2: values.line2.trim(), city: values.city.trim(),
           state: values.state, pin: values.pin.trim() },
-        photo_consent: true,
+        photo_consent: true as const,
         turnstile_token: turnstile,
-      })
+      }
+      const checkout = placeOrder ? await placeOrder(body) : await orders.create({ quote: quoteToken, ...body })
       setPlaced(checkout)
-      savePlaced({ quoteToken, checkout, values })
+      if (!placeOrder) savePlaced({ quoteToken, checkout, values })
       await openPayment(checkout)
     } catch (err) {
       if (err instanceof ApiError && err.code === 'already_paid') {
@@ -168,6 +203,10 @@ export default function CheckoutForm({ quoteToken, price, sizeName, onStartAgain
           goTo(`/orders/${token}`)
           return
         }
+      }
+      if (err instanceof ApiError && err.code === 'sign_in_required') {
+        setAccount(null) // signed out meanwhile (another tab, an expired session): sign in again
+        return
       }
       if (err instanceof ApiError && err.code === 'order_exists') setContactUs(true)
       if (err instanceof ApiError && DEAD_QUOTE.has(err.code)) setDeadQuote(true)
@@ -251,12 +290,41 @@ export default function CheckoutForm({ quoteToken, price, sizeName, onStartAgain
     )
   }
 
+  // a single quote can also go into the cart, to order it with other things (#339)
+  const toCart = placeOrder ? null : (
+    <AddToCart lines={[{ quote: quoteToken }]} label="Add to cart instead" secondary />
+  )
+  if (me === undefined) return <p role="status">Checking whether you are signed in…</p>
+  if (me === null) {
+    return (
+      <>
+        {toCart}
+        <SignIn heading="Sign in to order" note="Sign in with your email to place the order and follow it in your account. New here? An emailed code makes your account." />
+      </>
+    )
+  }
+
   return (
     <form ref={form} className="checkout" aria-label="Checkout" noValidate onSubmit={(e) => void submit(e)}>
+      {toCart}
       <h3>Where should we send it?</h3>
+      <p className="muted">Ordering as {me.email}. We send the order emails there.</p>
+      {savedAddresses.length > 0 && (
+        <div className="field saved-addresses">
+          <label htmlFor="checkout-saved">Saved address</label>
+          <select id="checkout-saved" value={chosen} disabled={busy} onChange={(e) => {
+            setChosen(e.target.value)
+            const pick = savedAddresses.find((a) => String(a.id) === e.target.value)
+            setValues((v) => (pick ? fromSaved(pick, v.consent) : { ...EMPTY, consent: v.consent }))
+            setErrors({})
+          }}>
+            {savedAddresses.map((a) => <option key={a.id} value={a.id}>{a.name}, {a.address.line1}, {a.address.city}</option>)}
+            <option value="">A new address</option>
+          </select>
+        </div>
+      )}
       {field('name', 'Full name', { autoComplete: 'name', maxLength: 120 })}
       {field('phone', 'Mobile number', { autoComplete: 'tel', inputMode: 'tel', maxLength: 20 })}
-      {field('email', 'Email', { autoComplete: 'email', type: 'email', maxLength: 254 })}
       {field('line1', 'Address', { autoComplete: 'address-line1', maxLength: 200 })}
       {field('line2', 'Address line 2 (optional)', { autoComplete: 'address-line2', maxLength: 200 })}
       {field('city', 'City or town', { autoComplete: 'address-level2', maxLength: 80 })}

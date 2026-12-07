@@ -82,12 +82,13 @@ def lithophane_options() -> dict:
 
 
 def _fingerprint() -> str:
-    from apps.catalog.models import LithophaneSize, Printer
+    from apps.catalog.models import BomLine, Component, LithophaneSize, Printer
     from apps.core.models import ElectricityTariff, Setting
     from apps.sales.models import Channel
 
     parts = []
-    for model in (LithophaneSize, Setting, ElectricityTariff, Printer, Channel):
+    # bills of materials and their components are in every price (#320)
+    for model in (LithophaneSize, Setting, ElectricityTariff, Printer, Channel, BomLine, Component):
         agg = model.objects.aggregate(n=Count("pk"), at=Max("updated_at"))
         parts.append(f"{agg['n']}@{agg['at'].timestamp() if agg['at'] else 0}")
     # a tariff that came into force, or a new time-of-day slot, changes prices without any row changing:
@@ -110,7 +111,7 @@ def _build_options() -> dict:
             "id": size.pk, "name": size.name, "width_mm": size.width_mm, "height_mm": size.height_mm,
             "orientation": size.orientation, "min_thickness_mm": size.min_thickness_mm,
             "max_thickness_mm": size.max_thickness_mm, "border_mm": size.border_mm,
-            "addon_name": size.addon_name, "addon_price": size.addon_price, "from_price": _from_price(size),
+            "addon_name": size.addon_name, "from_price": _from_price(size),
         })
     return {"sizes": sizes, "turnaround_days": _turnaround_days(), "currency": "INR"}
 
@@ -163,7 +164,7 @@ def price_for(size, *, volume_mm3, detail_mm) -> Decimal:
 
     estimate = estimate_lithophane(volume_mm3=volume_mm3, height_mm=size.height_mm, detail_mm=detail_mm)
     return quote_price(grams=estimate["grams"], minutes=estimate["minutes"],
-                       extras=size.addon_price)["suggested_price"]
+                       parts=size)["suggested_price"]
 
 
 def _from_price(size) -> Decimal | None:
@@ -410,12 +411,12 @@ def _slice_and_price(quote) -> dict:
     from apps.production import lithophane_geometry as geo
     from apps.production.profiles import lithophane_profiles, version_ids
     from apps.production.slicer import slice_stl
-    from apps.sales.services import quote_price
+    from apps.sales.services import quote_price, steps_snapshot
 
     if storage.size(quote.photo_key) > MAX_PHOTO_BYTES:  # second line of defence after submit
         raise ValueError("The photo is larger than allowed.")
     # can the store price at all? (fails fast, before minutes of slicing)
-    quote_price(grams=quote.est_grams or 1, minutes=quote.est_minutes or 1, extras=quote.size.addon_price)
+    quote_price(grams=quote.est_grams or 1, minutes=quote.est_minutes or 1, parts=quote.size)
     base = geometry_params(quote.size)
     params = geo.LithophaneParams(
         width_mm=base.width_mm, height_mm=base.height_mm, min_mm=base.min_mm, max_mm=base.max_mm,
@@ -425,7 +426,8 @@ def _slice_and_price(quote) -> dict:
     stl = geo.to_stl(hm, params, standing=True)
     profiles = lithophane_profiles(quote.size)
     sliced = slice_stl(stl, profiles=profiles)
-    price = quote_price(grams=sliced.grams, minutes=sliced.minutes, extras=quote.size.addon_price)["suggested_price"]
+    steps = quote_price(grams=sliced.grams, minutes=sliced.minutes, parts=quote.size)
+    price = steps["suggested_price"]
     # the files are written last, so a failure before this leaves nothing made from the photo behind
     folder = f"store/quotes/{quote.token}/checked"
     stl_key = storage.put_bytes(f"{folder}/{MODEL_FILE}", stl, "model/stl")
@@ -433,7 +435,8 @@ def _slice_and_price(quote) -> dict:
     built_with = {"min_mm": str(quote.size.min_thickness_mm), "max_mm": str(quote.size.max_thickness_mm),
                   "border_mm": str(quote.size.border_mm)}
     return {"stl_key": stl_key, "sliced_3mf_key": sliced_key, "final_grams": Decimal(str(sliced.grams)),
-            "final_minutes": sliced.minutes, "final_price": price, "slice_profiles": version_ids(profiles),
+            "final_minutes": sliced.minutes, "final_price": price, "price_steps": steps_snapshot(steps),
+            "slice_profiles": version_ids(profiles),
             "params": {**(quote.params or {}), "thickness": built_with}}
 
 
@@ -777,7 +780,7 @@ def last_test(size, *, with_costs: bool) -> dict | None:
         if ready:
             try:
                 steps = {k: str(v) for k, v in quote_price(
-                    grams=quote.final_grams, minutes=quote.final_minutes, extras=size.addon_price).items()}
+                    grams=quote.final_grams, minutes=quote.final_minutes, parts=size).items()}
                 # today's settings may give another price than the one stored at slice time: show steps only
                 # while they still add up to it, so the panel never shows two prices that disagree
                 if steps["suggested_price"] == str(quote.final_price):
@@ -819,17 +822,17 @@ def _same_customer(customer, *, name, phone, email, address) -> bool:
             and customer.address_json == address)
 
 
-def _website_customer(*, name, phone, email, address):
-    """An active customer with exactly these details, else a new one. A public endpoint never edits an
-    existing customer: typing someone's phone number must not move their parcel."""
+def _website_customer(*, name, phone, email, address, account):
+    """The account's active customer with exactly these details, else a new one of the account's (#337). A store
+    endpoint never edits an existing customer: an order keeps the ship-to it was placed with."""
     from apps.sales import services as sales
     from apps.sales.models import Channel, Customer
 
-    for customer in Customer.objects.filter(phone=phone, active=True).order_by("-id")[:20]:
+    for customer in Customer.objects.filter(store_account=account, phone=phone, active=True).order_by("-id")[:20]:
         if _same_customer(customer, name=name, phone=phone, email=email, address=address):
             return customer
     return sales.create_customer(actor=None, name=name, phone=phone, email=email, address_json=address,
-                                 source_channel=Channel.objects.get(code=WEBSITE))
+                                 source_channel=Channel.objects.get(code=WEBSITE), store_account=account)
 
 
 def _contact() -> dict:
@@ -882,7 +885,7 @@ def order_ref(quote) -> str:
     return f"H{quote.pk}" if isinstance(quote, HoneycombQuote) else f"Q{quote.pk}"
 
 
-def _existing_order(quote, details: dict):
+def _existing_order(quote, details: dict, account):
     """The order a quote already became, for placing it again: only with the same details (so a quote token
     alone never shows whose order it is, and a changed address is not silently dropped) and only while it
     still waits for payment."""
@@ -893,7 +896,7 @@ def _existing_order(quote, details: dict):
     if order is None or order.status == SalesOrder.Status.CANCELLED:
         raise DomainError("order_cancelled", "This quote's order was cancelled; start a new quote",
                           {"status": order.status if order else None})
-    if not _same_customer(order.customer, **details):
+    if order.customer.store_account_id != account.pk or not _same_customer(order.customer, **details):
         raise DomainError("order_exists", "This quote is already ordered with other details. Please contact us "
                           "to change them.", {})
     if order.payment_status != SalesOrder.Payment.PENDING:
@@ -901,10 +904,66 @@ def _existing_order(quote, details: dict):
     return order
 
 
-def place_store_order(*, quote_token, name, phone, email, address: dict) -> tuple[dict, bool]:
-    """Turn a ready, accepted quote into a website order and open its Razorpay order. The caller has
-    checked Turnstile and photo consent. Returns (checkout details, created). Placing it again with the same
-    quote and details returns the same order (channel_order_ref = order_ref(quote))."""
+def check_orderable(quote) -> None:
+    """A quote can be ordered now: priced, its price accepted, not expired or ordered, its design still on sale
+    (409 naming why). The caller holds the quote's lock. Shared by the single-quote order and the cart (#339)."""
+    from apps.honeycomb import services as honeycomb
+    from apps.honeycomb.models import HoneycombQuote
+
+    from .models import LithophaneQuote
+
+    S = LithophaneQuote.Status
+    is_honeycomb = isinstance(quote, HoneycombQuote)
+    if quote.status == S.ORDERED:
+        raise DomainError("quote_ordered", "This quote is already ordered", {"status": quote.status})
+    if quote.status == S.EXPIRED:
+        raise DomainError("quote_expired", "This quote has expired; start a new one", {"status": quote.status})
+    orderable = HoneycombQuote.Status.PRICED if is_honeycomb else S.READY
+    if quote.status != orderable:
+        raise DomainError("quote_not_ready", f"This quote is {quote.status}; it has no final price yet",
+                          {"status": quote.status})
+    if quote.price_accepted_at is None:
+        raise DomainError("price_not_accepted", "Accept the final price before ordering",
+                          {"final_price": str(quote.final_price)})
+    if is_honeycomb:
+        honeycomb.check_design_still_on_sale(quote)
+    if not is_honeycomb and quote.design_id and not _published_designs().filter(pk=quote.design_id).exists():
+        raise DomainError("design_unavailable", "This design is no longer on sale.", {"design": quote.design_id})
+    if quote.final_price < 1:  # below Rs 1 no gateway takes it: the size is priced wrong
+        raise DomainError("store_not_configured", "This quote cannot be paid online; please contact us",
+                          {"final_price": str(quote.final_price)})
+
+
+def quote_item(quote) -> dict:
+    """The order line of an orderable quote (without the price)."""
+    from apps.honeycomb.models import HoneycombQuote
+
+    if isinstance(quote, HoneycombQuote):
+        return {"product": quote.frame.product, "honeycomb_quote": quote}
+    return {"product": quote.design or quote.size.product, "store_quote": quote}
+
+
+def mark_ordered(quote) -> None:
+    """The quote is ordered (the caller holds its lock): the same word for both kinds; a honeycomb keeps the
+    preview the customer saw."""
+    from django.utils import timezone
+
+    from apps.honeycomb import services as honeycomb
+    from apps.honeycomb.models import HoneycombQuote
+
+    quote.status = "ordered"
+    quote.consent_at = quote.consent_at or timezone.now()
+    quote.save(update_fields=["status", "consent_at", "updated_at"])
+    if isinstance(quote, HoneycombQuote):
+        honeycomb.seal_client_preview(quote)
+
+
+def place_store_order(*, quote_token, name, phone, email, address: dict, account) -> tuple[dict, bool]:
+    """Turn a ready, accepted quote into a website order of the signed-in `account` (#337) and open its Razorpay
+    order. The caller has checked Turnstile and photo consent. Returns (checkout details, created). Placing it again
+    with the same quote and details returns the same order (channel_order_ref = order_ref(quote)); another account's
+    is `order_exists`. The ship-to goes into the account's address book."""
+    from . import accounts
     from django.db import transaction
     from django.utils import timezone
 
@@ -928,9 +987,13 @@ def place_store_order(*, quote_token, name, phone, email, address: dict) -> tupl
         _refresh_state(quote_token)
     created = False
     with transaction.atomic():
+        from .models import StoreAccount
+
+        # the account first, then the quote: the same lock order as the cart's checkout (#339)
+        StoreAccount.objects.select_for_update().filter(pk=account.pk).first()
         quote = honeycomb.lock_for_order(quote_token) if is_honeycomb else _locked_quote(quote_token)
         if quote.status == S.ORDERED:
-            order = _existing_order(quote, details)
+            order = _existing_order(quote, details, account)
             if (order.payment_mode != SalesOrder.Mode.OFFLINE and not order.payment_ref
                     and store_payment_mode() == SalesOrder.Mode.OFFLINE):
                 # Razorpay never opened for it (gateway down) and the shop now takes payments by hand: no money
@@ -940,46 +1003,23 @@ def place_store_order(*, quote_token, name, phone, email, address: dict) -> tupl
                 order.save(update_fields=["payment_mode", "updated_at"])
                 transaction.on_commit(lambda pk=order.pk: _queue_order_received(pk))
         else:
-            if quote.status == S.EXPIRED:
-                raise DomainError("quote_expired", "This quote has expired; start a new one",
-                                  {"status": quote.status})
-            orderable = HoneycombQuote.Status.PRICED if is_honeycomb else S.READY
-            if quote.status != orderable:
-                raise DomainError("quote_not_ready", f"This quote is {quote.status}; it has no final price yet",
-                                  {"status": quote.status})
-            if quote.price_accepted_at is None:
-                raise DomainError("price_not_accepted", "Accept the final price before ordering",
-                                  {"final_price": str(quote.final_price)})
-            if is_honeycomb:
-                honeycomb.check_design_still_on_sale(quote)
-            if not is_honeycomb and quote.design_id and not _published_designs().filter(pk=quote.design_id).exists():
-                raise DomainError("design_unavailable", "This design is no longer on sale.",
-                                  {"design": quote.design_id})
-            if quote.final_price < 1:  # below Rs 1 no gateway takes it: the size is priced wrong
-                raise DomainError("store_not_configured", "This quote cannot be paid online; please contact us",
-                                  {"final_price": str(quote.final_price)})
+            check_orderable(quote)
             channel = Channel.objects.filter(code=WEBSITE).first()
             if channel is None or not channel.active:
                 raise DomainError("store_not_configured", "The Website channel is missing or inactive",
                                   {"channel": WEBSITE})
-            customer = _website_customer(**details)
+            customer = _website_customer(**details, account=account)
+            accounts.remember_address(account, name=name, phone=phone, address=address)
             gst_pct = get_decimal("store_gst_pct")
             net, _gst = gst_split(quote.final_price, gst_pct)
-            if is_honeycomb:
-                item = {"product": quote.frame.product, "honeycomb_quote": quote}
-            else:
-                item = {"product": quote.design or quote.size.product, "store_quote": quote}
+            item = quote_item(quote)
             order = sales.create_order(
                 actor=None, channel=channel, customer=customer, channel_order_ref=order_ref(quote),
                 shipping_fee=0, items=[{**item, "qty": 1, "unit_price": net, "gst_rate": gst_pct}])
             # how it is to be paid is fixed now: a later switch of store_payment_mode never changes it
             order.payment_mode = store_payment_mode()
             order.save(update_fields=["payment_mode", "updated_at"])
-            quote.status = S.ORDERED  # the same word for both kinds
-            quote.consent_at = quote.consent_at or timezone.now()
-            quote.save(update_fields=["status", "consent_at", "updated_at"])
-            if is_honeycomb:
-                honeycomb.seal_client_preview(quote)
+            mark_ordered(quote)
             created = True
             if order.payment_mode == SalesOrder.Mode.OFFLINE:
                 transaction.on_commit(lambda pk=order.pk: _queue_order_received(pk))
@@ -1135,15 +1175,18 @@ def order_email(order, kind) -> dict | None:
         logging.getLogger("apps.core.alerts").error(
             "Owner alert: STORE_PUBLIC_URL is not set, so the %s of order %s was not sent", label, order.order_no)
         return None
-    items = []
-    for item in order.items.select_related("store_quote__size", "product"):
+    items, photo = [], False
+    for item in order.items.select_related("store_quote__size", "product", "honeycomb_quote"):
         size = item.store_quote.size if item.store_quote_id else None
         design = item.store_quote_id and item.store_quote.design_id
         name = (f"{item.product.name}, {size.name}" if design else f"Lithophane {size.name}") if size else item.product.name
-        items.append({"name": name,
+        items.append({"name": name, "qty": item.qty,
                       "addon": size.addon_name if size else ""})
+        # the photo note only when the customer's own photo is in it (a cart may hold only stocked things, #339)
+        photo = photo or bool(item.store_quote_id and not design) or bool(
+            item.honeycomb_quote_id and not item.honeycomb_quote.sold_design_id)
     context = {
-        "name": order.customer.name, "order_no": order.order_no, "items": items, "total": order.total,
+        "name": order.customer.name, "order_no": order.order_no, "items": items, "total": order.total, "photo": photo,
         "turnaround_days": _turnaround_days(),
         "status_url": f"{settings.STORE_PUBLIC_URL}/orders/{order.public_token}",
     }
@@ -1195,7 +1238,7 @@ def run_design_slice(slice_id, request=None) -> str:
     from apps.production.lithophane_geometry import GeometryError
     from apps.production.profiles import lithophane_profiles, version_ids
     from apps.production.slicer import SliceFailed, slice_stl
-    from apps.sales.services import quote_price
+    from apps.sales.services import quote_price, steps_snapshot
 
     def current(row):
         return row is not None and row.status == DesignSlice.Status.SLICING and (
@@ -1217,10 +1260,12 @@ def run_design_slice(slice_id, request=None) -> str:
             hm = geo.heightmap(storage.read_bytes(product.design_image_key), params, geo.DEFAULT_MM_PER_PX)
             profiles = lithophane_profiles(size)
             sliced = slice_stl(geo.to_stl(hm, params, standing=True), profiles=profiles)
-            price = quote_price(grams=sliced.grams, minutes=sliced.minutes, extras=size.addon_price)["suggested_price"]
+            steps = quote_price(grams=sliced.grams, minutes=sliced.minutes, parts=size)
+            price = steps["suggested_price"]
             key = storage.put_bytes(f"catalog/designs/{product.pk}/slices/{size.pk}-{request}.gcode.3mf",
                                     sliced.gcode_3mf, THREE_MF)
             result = {"grams": Decimal(str(sliced.grams)), "minutes": sliced.minutes, "suggested_price": price,
+                      "price_steps": steps_snapshot(steps),
                       "sliced_3mf_key": key, "slice_profiles": version_ids(profiles),
                       "params": {"thickness": {"min_mm": str(size.min_thickness_mm),
                                                "max_mm": str(size.max_thickness_mm),
@@ -1243,6 +1288,13 @@ def run_design_slice(slice_id, request=None) -> str:
             row.save(update_fields=["status", "failure_reason", "updated_at"])
             return "failed"
         old_file = row.sliced_3mf_key
+        try:
+            # priced again under the lock: a bill of materials or component cost changed while it sliced is
+            # counted (re-pricing skips slices that are not ready yet; #320)
+            steps = quote_price(grams=result["grams"], minutes=result["minutes"], parts=size)
+            result["suggested_price"], result["price_steps"] = steps["suggested_price"], steps_snapshot(steps)
+        except DomainError:
+            pass  # the price worked out when it sliced stands
         for field, value in result.items():
             setattr(row, field, value)
         row.status, row.failure_reason = DesignSlice.Status.READY, ""
@@ -1358,6 +1410,7 @@ def create_design_quote(*, design_id, size_id):
                 params={"design": design.pk, "thickness": (row.params or {}).get("thickness")},
                 est_grams=row.grams, est_minutes=row.minutes, est_price=row.price,
                 final_grams=row.grams, final_minutes=row.minutes, final_price=row.price,
+                price_steps=dict(row.price_steps or {}),
                 status=LithophaneQuote.Status.READY, price_accepted_at=now,
                 photo_key=written[0], sliced_3mf_key=written[1], slice_profiles=dict(row.slice_profiles or {}),
                 expires_at=now + datetime.timedelta(days=QUOTE_DAYS))
@@ -1509,7 +1562,7 @@ def store_home() -> dict:
                              "image_url": storage.download_url(design.design_image_key, HOME_LINK_SECONDS),
                              "from_price": str(min(prices)), "_sort": design.store_sort})
     for design in honeycomb.store_designs(featured_only=True):
-        featured.append({"kind": "honeycomb", "id": design["id"], "name": design["name"],
+        featured.append({"kind": "honeycomb", "id": design["id"], "name": design["name"], "style": design["style"],
                          "description": design["description"], "image_url": design["image_url"],
                          "from_price": min((f["price"] for f in design["frames"]), key=Decimal),
                          "_sort": design["sort"]})

@@ -22,7 +22,7 @@ Live copy: https://claude.ai/artifact/UJbCKpN27NQJTJkHHTA1be
 flowchart TB
   subgraph CP[Catalog and production]
     product; product_part; part_alias; printer; printer_assignment
-    print_batch; print_run; print_run_line; print_run_spool_usage; filament_spool
+    print_batch; print_run; print_run_line; print_run_spool_usage; filament_spool; component; bom_line
   end
   subgraph INV[Inventory]
     stock_lot; stock_movement; stock_reservation
@@ -74,6 +74,17 @@ Every table also has `id`, `created_at` and `updated_at` (see conventions). Only
 | store_description | text (up to 1000) | The line the store shows under the design |
 | store_featured | boolean, default false | Shown in the store home page's "Trending" row; only while on sale |
 | store_sort | integer ≥ 0, default 0 | Position in the store and on the home page: 1, 2, … first, then the designs without one (0), each by name |
+| specs | jsonb, default `[]` | (#335) Shown with the product: at most 20 `{label, value}` (each up to 80 characters), e.g. Size, Colour, Material |
+| process_profile_id, filament_profile_id | FK `slicer_profile`, nullable | (#335) How it is printed: an active profile of that kind when chosen |
+| filament_material, filament_colour | text (40) | (#335) e.g. `PLA Matte`, `Black` |
+| units_per_plate | integer ≥ 1, default 1 | (#335) How many come off one plate of its sliced file |
+| sliced_3mf_key | text | (#335) The sliced Bambu file its grams and minutes per unit were read from (`production.slice_totals.read_totals`, every plate added up, divided by `units_per_plate`, into `weight_g` and `print_minutes`, which are read-only in the API). Never returned |
+| store_price | numeric(12,2), nullable | (#338) The shop's price (MRP, GST included), set by the Owner (`catalog.price_product`); above 0 (`product_store_price_positive`) |
+| shop_published | boolean | (#338) Listed in the store's shop: needs a store price (`product_shop_needs_price`), and in `apps/catalog/shop.py` an active, batch-tracked non-design product with a photo |
+| plate_grams, plate_minutes | numeric(10,2), int, nullable | (#335) The sliced file's totals for one plate (at most 100000 g or minutes, else the file is refused); a change of `units_per_plate` works the per-unit figures out again from them |
+| stl_pending_key, sliced_pending_key | text | (#335) Uploads asked for but not confirmed yet (the two-step upload) |
+
+**product_image** (#335): a product's photos, in `sort_order`; at most 12. `key` (never returned), `alt` (160), `sort_order`, `ready` (false until the file arrived). Removed photos are deleted after commit. Category `accessory` (#335) is for pieces sold with another or on their own, such as a honeycomb's desk stand.
 
 Check constraints: `is_design` only on a `lithophane` product with `unit` tracking; `store_published` only on a design; `store_featured` only while `store_published`. A design created from the admin's Ready-made designs page gets the next free SKU `DSN-0001`, `DSN-0002`, …. Publishing also needs artwork and at least one `ready` design slice of an active size (checked by the API).
 
@@ -90,6 +101,7 @@ Check constraints: `is_design` only on a `lithophane` product with `unit` tracki
 | status | text | `slicing`, `ready`, `failed` (`failure_reason` for staff) |
 | slice_started_at | timestamptz | When the slicer worker began |
 | slice_profiles | jsonb | The `slicer_profile_version` ids it was sliced with: `{"machine", "process", "filament"}` (#237) |
+| price_steps | jsonb | (#334) The price steps (`quote_price`: filament, electricity, printer wear, frame print, components, … rounding, suggested_price) as strings, saved when the slice was priced (and re-priced by a bill-of-materials change) or worked out again; `{}` before #334. The order page shows them to the Owner |
 | slice_request | integer | Counts each request to slice; a worker saves only the latest request's result, an older run drops its file |
 
 The price a design sells at is `price_override`, else `suggested_price`. New artwork slices the design again at every active size (slices of inactive sizes are failed). A slice still `slicing` 30 minutes after it began, or not begun after 6 hours, is `failed` when the slices are read, and the Owner is alerted.
@@ -114,17 +126,20 @@ A product without parts is printed as a whole and counts as one part, qty 1, wit
 | product_id | FK | Copied from the part, so the database can keep an alias unique per product |
 | alias | text | An object name from the sliced file that means this part, saved when a person resolves a run; unique per product, ignoring case |
 
-**frame_size** (P2.10, `honeycomb` app; #244): the honeycomb wall-art frames the store offers ([honeycomb.md](honeycomb.md)). Sizes are data, made inactive, never deleted.
+**frame_size** (P2.10, `honeycomb` app; #244): the honeycomb frames the store offers ([honeycomb.md](honeycomb.md)). Sizes are data, made inactive, never deleted. Since #327 each honeycomb product (Honeycomb (all black), Black & white, Line art) has its own frames.
 
 | Column | Type | Notes |
 |---|---|---|
-| name, shape | text | Name shown to customers (e.g. `Medium`); shape `rect`, `hexagon` or `circle`. Name unique per shape, ignoring case |
+| name, shape | text | Name shown to customers (e.g. `Medium`); shape `rect`, `hexagon` or `circle`. Name unique per product (`style`) and shape, ignoring case |
+| style | varchar(10) | (#327) The honeycomb product: `honeycomb` (all-black), `duo` (black & white) or `line` (line art); default `honeycomb`. The store's studio for that product lists only its frames, and a piece is priced in its frame's style (another is a 400). A migration (`honeycomb/0014`) made the existing frames `honeycomb` and copied each as a `line` frame (same values and bill of materials; a printed part's file is not shared, its numbers stay as typed ones), moving line-art quotes and design prices to the copies |
+| stand_portrait_id, stand_landscape_id | FK `product`, nullable, protect | (#336) The desk stand that fits the frame in that orientation (its slot follows the frame's bottom edge): a batch-tracked `accessory` product, checked when chosen. "Make the stand products" creates and links them. `stand_grams` and `stand_minutes` (#327) were dropped by `honeycomb/0016` |
 | art_width_mm, art_height_mm | numeric(5,1) | The picture area inside the frame, entered as a portrait (landscape swaps them); 60–480 |
 | frame_width_mm | numeric(4,1) | Default 12; 9–30 (9 mm or more leaves room for the keyholes) |
 | allow_portrait, allow_landscape | bool | At least one; an equal-sided size is one piece (portrait only) |
-| addon_name, addon_price | text, numeric(10,2) | Optional extra added to every quote (e.g. a hanging kit). There is no fixed price: each piece is priced from its photo |
+| addon_name | text | Optional: what the store says comes with it (e.g. a hanging kit). There is no fixed price: each piece is priced from its photo, plus the frame's bill of materials (`bom_line`). `addon_price` was dropped in P2.14 (#320; honeycomb/0011), after `catalog/0018` turned it into a `bom_line` |
 | product_id | FK | A unit-tracked `honeycomb` product (checked when chosen) |
 | process_profile_id, filament_profile_id | FK, nullable | `slicer_profile` for this size instead of the honeycomb default; an active profile of that kind |
+| white_filament_profile_id | FK, nullable | (#309) The filament of the white part of black & white and line art; empty = the `honeycomb_white_filament_profile` default (seeded: "Matte white PLA"). A `duo` or `line` frame without a white filament (its own or the default) is not offered |
 | active, sort_order | bool, int | The store lists active sizes by `sort_order` |
 
 A size must fit the A1: printed shorter side at most 254 mm, longer side at most 508 mm (two panels above 254 mm). The check is the engine's `spec_problem`, and the API refuses with its reason. A migration seeds the `HONEYCOMB` product and the old app's six sizes: Small, Medium and Large rectangles; Medium hexagon; Medium circle; Medium oval. All have a 12 mm frame.
@@ -164,6 +179,7 @@ After payment, `sales.confirm_order` sends an item in the `honeycomb` category t
 | est_grams, est_minutes, est_price; final_grams, final_minutes, final_price | numeric, int | The instant estimate and the exact figures from the slice; `priced` needs `final_price` |
 | price_accepted_at | timestamptz | |
 | slice_profiles | jsonb | The slicer profile versions of the exact slice |
+| price_steps | jsonb | (#334) The price steps (`quote_price`: filament, electricity, printer wear, frame print, components, … rounding, suggested_price) as strings, saved by the exact price; a ready-made design's customer quote copies its pricing quote's or worked out again; `{}` before #334. The order page shows them to the Owner |
 | failure_reason | text | For staff and logs only; the customer sees a generic message |
 | prepare_started_at, price_started_at, expires_at | timestamptz | `price_started_at` marks the current price request (a step that finishes after a newer one, or after expiry, drops its files); `expires_at` = created + `HONEYCOMB_QUOTE_KEEP_HOURS` (env, default 48) |
 | is_test | bool | A staff test slice of a frame (reference portrait), or a design's pricing quote; never served on customer endpoints |
@@ -195,6 +211,38 @@ After payment, `sales.confirm_order` sends an item in the `honeycomb` category t
 
 **Rules:** new art, a new orientation or new settings take the design off sale, clear the Owner's prices (they were set for other files) and price it again at every frame that offers its orientation; a frame not offered then loses its old pricing quote, so it never sells older files when offered again. Re-price also takes it off sale until the new prices are in; a frame whose new price cannot start keeps the old one and says why. On sale needs at least one priced frame (400 `design_not_ready`). The customer quote records the design (`honeycomb_quote.sold_design_id`); checkout refuses it with 409 `design_unavailable` once the design is no longer on sale in that frame. A customer's design quote (`POST /store/honeycomb/quotes/` with `design`) is a `honeycomb_quote` made `priced` and accepted at once, with copies of the art (as its photo), the prepared image, the parts zip, the sliced files and the print preview (as its client preview) under its own folder. Checkout, units and retention then treat it as a photo quote.
 
+**component** (P2.14): a bought part that goes into a finished piece, such as the LED strip, USB port and switch of a lithophane frame. Bills of materials on lithophane sizes and honeycomb frames pick from these, so a new cost reaches every price that uses it. Made inactive, never deleted.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| id | PK | |
+| name | varchar(120) | Unique in any case (`lower(name)`); spaces tidied |
+| unit | varchar(4) | `pc` (piece), `m` (metre) or `g` (gram): what `unit_cost` is per |
+| unit_cost | decimal(10,2) | 0 or more. Read only with `core.view_costs`; every change is audited with its old value |
+| notes | varchar(500) | Optional: supplier, rating |
+| active | bool | An inactive component cannot be added to a bill of materials |
+| created_at, updated_at | timestamptz | |
+
+**bom_line** (P2.14): one line of a bill of materials: what a lithophane size or a honeycomb frame needs besides its own print. Either a bought **component** × quantity (the LED strip, USB port and switch of a lithophane frame; a wall hook) or a **printed** part made here (the photo frame itself, a back cover), whose grams and minutes the admin types in or reads from its sliced Bambu `.3mf`. The totals are `components_cost` and `printed_cost`; prices include them from #320. A line is configuration, so removing it deletes it (and a printed part's file; the audit log keeps it).
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| id | PK | |
+| lithophane_size_id | FK, nullable, cascade | Exactly one of this and `frame_size_id` is set (check) |
+| frame_size_id | FK, nullable, cascade | `honeycomb.frame_size` |
+| kind | varchar(12) | `component` (a bought part × quantity) or `printed` (#319) |
+| component_id | FK, nullable, protect | Required for `component` lines, empty for printed parts; active when added; once per size or frame (unique) |
+| qty | decimal(10,3) | Above 0, at most 3 decimal places (0.6 m of LED strip); always 1 for a printed part |
+| name | varchar(80) | Printed parts only, required: e.g. `Front frame`; once per size or frame, ignoring case (unique) |
+| source | varchar(8) | Printed parts only: `typed` (grams and minutes typed in, both required) or `file` (read from the sliced `.3mf`; empty until a file is read) |
+| grams, minutes | decimal(10,2), int, nullable | Printed parts only, 0 or more. From a file: every plate's time and every filament's grams added up (`production.slice_totals.read_totals`) |
+| filament_cost_per_kg | decimal(10,2), nullable | Printed parts only; empty uses the `lithophane_cost_per_kg` setting. A cost: read only with `core.view_costs` |
+| sliced_3mf_key, pending_3mf_key | varchar(255) | The stored sliced file and the upload in progress (`catalog/bom/{line}/…`); never returned by the API. Typing numbers or removing the part deletes the file |
+| sort_order | int | The list order; a new line goes last |
+| created_at, updated_at | timestamptz | |
+
+Component line cost = `component.unit_cost × qty`, rounded to paise; `components_cost` adds them. **Printed part cost** = the print steps of "Price from an estimate" without the price tail (`sales.print_cost`): filament (grams × the line's cost per kg) + electricity by the tariff in force + printer wear for its minutes, on the store pricing printer (`store_pricing_printer`). Worked example: 50 g, 120 min, 900 / kg, a 100 W printer at 6.00 / h of wear, 8 / kWh: 45.00 + 1.60 + 12.00 = **58.60**. `printed_cost` adds the parts; a file part still waiting for its file counts 0. Every store price of the size or frame includes both, as the `frame_print` and `components` steps (#320, "Price from an estimate"). **Re-pricing (#320):** a change to a bill of materials (a line added, changed or removed, a sliced file read) or to a component's `unit_cost` works the suggested prices of the ready-made designs at the sizes and frames concerned out again, from the grams and minutes they were sliced at: a lithophane design's ready `design_slice.suggested_price`, a honeycomb design's priced staff quote's `final_price`. The Owner's own prices (`price_override`) and customers' quotes already priced are left as they are; when the store cannot price (no pricing printer or tariff) the old prices stay. A design slice or design quote still slicing during the change is priced again from the list as it is when its result is saved. A component's `active` flag does not change costs (an inactive component on a list still counts), so only `unit_cost` re-prices. **Migration of the add-on** (`catalog/0018`): each size and frame with `addon_price > 0` got a component named after its `addon_name` (or "Add-on") at that price and a line × 1; an equal name at an equal price shares one component, the same name at another price gets the size's name added.
+
 **lithophane_size** (P2.2): the flat lithophane sizes the store offers. They are data, so a new size needs no code; made inactive, never deleted.
 
 | Column | Type | Notes |
@@ -204,7 +252,7 @@ After payment, `sales.confirm_order` sends an item in the `honeycomb` category t
 | orientation | text | `portrait`, `landscape` or `square`, set from the sizes on save |
 | min_thickness_mm, max_thickness_mm | numeric(4,2) | Default 0.80 and 3.00; 0 < min < max (docs "Lithophane geometry") |
 | border_mm | numeric(4,1) | Default 3.0; twice the border must be less than both sides |
-| addon_name, addon_price | text, numeric(10,2) | Optional extra included with the size, such as a wooden stand; the price is added to the quote as extras. Not negative |
+| addon_name | text | Optional: what the store says comes with the size, such as a wooden stand. Its cost is a line of the size's bill of materials (`bom_line`). `addon_price` was dropped in P2.14 (#320; catalog/0020), after `catalog/0018` turned it into a `bom_line` |
 | product_id | FK | A unit-tracked lithophane product (checked when chosen, in the service and in Django admin), so orders and print plates group by size. A product that sizes use keeps its category and tracking level (400 `product_has_sizes`) |
 | active, sort_order | bool, int | The store lists active sizes by `sort_order` |
 | process_profile_id, filament_profile_id | FK, nullable | (P2.9) `slicer_profile` this size is sliced with instead of the lithophane default; an active profile of that kind |
@@ -353,7 +401,7 @@ Slicing settings are named, versioned presets like Bambu Studio's, so print qual
 | created_by | FK, nullable | |
 | created_at | timestamptz | |
 
-An edit saves the next version (overrides always apply to the base preset, not to the previous version) and moves `current_id`; it is audited as an `update` of the profile. Quotes, design slices and lithophane units record the versions in `slice_profiles`, so an edit never changes a price already quoted or a print file already made. The migration seeds the presets used before (`Bambu Lab A1 0.4 nozzle`, `Lithophane 0.12 mm`, `PLA Basic`) as version 1 with no overrides, so lithophane prices did not change. **Which profiles slice what (#239):** a product type's defaults are system `setting` rows holding a profile id: `slicer_machine_profile` (one machine for now), `lithophane_process_profile`, `lithophane_filament_profile`, `honeycomb_process_profile`, `honeycomb_filament_profile`. They are read and changed through `/slicer-profiles/defaults/`, not the Settings page. A size's own `process_profile_id` / `filament_profile_id` wins over the default. A migration points the machine and lithophane defaults at the seeded profiles; the honeycomb ones stay empty until its profiles exist. A missing or inactive profile fails the slice with `slicer_profile_missing`, and a profile a default, a lithophane size or a honeycomb frame size uses cannot be made inactive (`profile_in_use`). Only the exact slice (the final price, design slices, test slices) follows the profiles. The instant estimate and the "from" prices come from the fitted `lithophane_*` settings ("Lithophane estimate" below), so after a profile change that moves grams or minutes, re-fit them (`calibrate_estimate`, #241). A quote already priced keeps its price and its recorded versions.
+An edit saves the next version (overrides always apply to the base preset, not to the previous version) and moves `current_id`; it is audited as an `update` of the profile. Quotes, design slices and lithophane units record the versions in `slice_profiles`, so an edit never changes a price already quoted or a print file already made. The migration seeds the presets used before (`Bambu Lab A1 0.4 nozzle`, `Lithophane 0.12 mm`, `PLA Basic`) as version 1 with no overrides, so lithophane prices did not change. **Which profiles slice what (#239):** a product type's defaults are system `setting` rows holding a profile id: `slicer_machine_profile` (one machine for now), `lithophane_process_profile`, `lithophane_filament_profile`, `honeycomb_process_profile`, `honeycomb_filament_profile`, `honeycomb_white_filament_profile` (#309: the white part of line art; a migration seeds "Matte white PLA" as it). They are read and changed through `/slicer-profiles/defaults/`, not the Settings page. A size's own `process_profile_id` / `filament_profile_id` (and a honeycomb frame's `white_filament_profile_id`) wins over the default. A migration points the machine and lithophane defaults at the seeded profiles; the honeycomb ones stay empty until its profiles exist. A missing or inactive profile fails the slice with `slicer_profile_missing`, and a profile a default, a lithophane size or a honeycomb frame size uses cannot be made inactive (`profile_in_use`). Only the exact slice (the final price, design slices, test slices) follows the profiles. The instant estimate and the "from" prices come from the fitted `lithophane_*` settings ("Lithophane estimate" below), so after a profile change that moves grams or minutes, re-fit them (`calibrate_estimate`, #241). A quote already priced keeps its price and its recorded versions.
 
 **slicer_profile_import** (#238): a Bambu Studio user preset uploaded to become a profile.
 
@@ -472,8 +520,9 @@ The migrations seed `amazon`, `flipkart` and `whatsapp` at 0 %, and `website` (k
 | phone, email | text | Optional; marketplaces may give neither |
 | address_json | jsonb | Shipping address as received. The admin panel writes `line1`, `line2`, `city`, `state`, `pincode` (only the lines filled in) |
 | source_channel_id | FK | Where we first saw them |
+| store_account_id | FK store_account, null | The store account whose orders these are (#337). One account has a row per ship-to it ordered to (an order keeps the details it was placed with: once a customer has orders, only `active` changes, and new contact details or a new address are a new customer row, #352); website customers from before the account are linked by their verified email at its first sign-in. Staff see only whether a customer has one |
 
-Customers are separate from staff logins. A store account, if added in phase 2, links to this table.
+Customers are separate from staff logins. A store account (#337, "Store customer accounts" below) links to it through `store_account_id`.
 
 **sales_order**
 
@@ -586,6 +635,7 @@ Customer photos are personal data (DPDP Act 2023): they are kept only as long as
 | price_accepted_at | timestamptz | The customer accepted the final price (needed when it is more than 10 % above the estimate) |
 | slice_started_at | timestamptz | When the slicer worker began, so time in the queue is not taken for a stuck slice |
 | slice_profiles | jsonb | The `slicer_profile_version` ids of the exact slice: `{"machine", "process", "filament"}`; a design quote copies its design slice's |
+| price_steps | jsonb | (#334) The price steps (`quote_price`: filament, electricity, printer wear, frame print, components, … rounding, suggested_price) as strings, saved by the final slice; a design quote copies its design slice's or worked out again; `{}` before #334. The order page shows them to the Owner |
 | expires_at | timestamptz | 7 days after the quote; index with `status` for the purge job |
 
 A quote with `is_test` is a **staff test slice** of a size (`POST /lithophane-sizes/{id}/test-slice/`): it uses the bundled sample photo, no customer, and `consent_at` is simply its creation time. Customer endpoints answer 404 for its token; it expires and is purged like any quote.
@@ -628,7 +678,7 @@ Printing is blocked until `approved_at` is set. A rejected unit goes back to `pr
 
 | Column | Type | Notes |
 |---|---|---|
-| key | text, unique | For example `profit_pct`, `packing_cost`, `own_time_per_unit` (the electricity rate moves to `electricity_tariff` in P1.8) |
+| key | text, unique | For example `profit_pct`, `min_profit_per_unit`, `packing_cost`, `own_time_per_unit` (the electricity rate moves to `electricity_tariff` in P1.8) |
 | value | text | Parsed by the app; typed per key |
 | updated_by | FK | Staff user |
 
@@ -712,7 +762,7 @@ Batches printed before P1.8 get one backfilled run each: their start, end, spool
 
 | Full unit cost | cost per good unit + extra flat wear (`wear_per_unit`) + packing + own time |
 | Cost to cover | full unit cost + `shipping_cost_per_unit` |
-| Profit | cost to cover x `profit_pct` / 100 |
+| Profit | the larger of cost to cover x `profit_pct` / 100 and `min_profit_per_unit` (default ₹100; 0 turns the floor off), so a cheap item still earns a set amount |
 | Raw price | (cost to cover + profit) / (1 - c x (1 + g)), with c = `channel.commission_pct` / 100 and g = `gst_on_fees_pct` / 100 |
 | Commission | suggested price x c: the channel takes a share of the price the product sells at (that is why the raw price is grossed up rather than adding a percentage of cost) |
 | GST on commission | commission x g (marketplaces charge GST on their fees) |
@@ -737,12 +787,14 @@ The defaults were fitted on 23 real slices (`slicer/README.md`, "Production fit"
 
 Honeycomb estimate settings (#243; docs/honeycomb.md "Instant estimate inputs"): `honeycomb_grams_lattice`, `honeycomb_grams_frame` and `honeycomb_minutes_a` to `_c` ("precise", 6 places), fitted on 17 sliced builds with the seeded honeycomb print profiles.
 
+Line-art settings (#309): `honeycomb_ams_minutes` (20) and `honeycomb_ams_purge_g` (15) are added per plate of a two-colour piece (a two-panel piece has two), both in the estimate and to the sliced figures, for the AMS colour changes and the purged filament. A line-art quote records the white filament version in `slice_profiles` as `filament_white`.
+
 Other store settings: `lithophane_cost_per_kg` (filament price for quotes), `store_pricing_printer` (below), and `lithophane_turnaround_days` (default 7, 1–90: days from payment to dispatch, shown in the store; it does not change the price).
 
 Store payment settings: `store_payment_mode` (`offline`, the default: website orders are placed without payment and the money is collected outside the app, on WhatsApp or Instagram; `razorpay`: customers pay online at checkout), `store_contact_whatsapp` and `store_contact_instagram` (shown to customers to arrange payment; may be empty), and `store_offline_unpaid_days` (default 7, 0–90; 0 never cancels: how long an offline order may stay unpaid).
 
-A quote is priced with `sales.services.quote_price(grams, minutes, extras)`:
-- **Inputs:** `price_from_estimate` (next section) on the active `store` channel, with the printer in `store_pricing_printer` (its watts and wear) and filament at `lithophane_cost_per_kg`, priced as if printing started now.
+A quote is priced with `sales.services.quote_price(grams, minutes, parts)`:
+- **Inputs:** `price_from_estimate` (next section) on the active `store` channel, with the printer in `store_pricing_printer` (its watts and wear) and filament at `lithophane_cost_per_kg`, priced as if printing started now. `parts` is the lithophane size or honeycomb frame: its bill of materials gives `frame_print` (`printed_cost`) and `components` (`components_cost`), see "bom_line".
 - **Not configured:** a missing or inactive printer, or a missing or inactive `website` channel, gives `409 store_not_configured`. Quotes are priced on that channel's commission, whatever other store channels exist.
 - **Final quote:** the same function prices it from the real slice's grams and minutes.
 
@@ -755,20 +807,23 @@ A made-to-order store item (a lithophane quote) has no batch yet, so its cost co
 | Filament | `grams / 1000 x cost_per_kg` |
 | Electricity | the tariff in force at the start (now, by default) over `minutes`, at the printer's `avg_watts`, split by slot like a run |
 | Printer wear | `minutes / 60 x` the printer's wear rate |
-| Full unit cost | filament + electricity + printer wear + `wear_per_unit` + packing + own time + extras (for example a stand) |
+| Frame print | the printed parts of the size's or frame's bill of materials (`bom_line`, e.g. the photo frame), each costed like a print (#319, #320) |
+| Components | the bought parts of its bill of materials (LED strip, USB port, switch; #318, #320) |
+| Full unit cost | filament + electricity + printer wear + frame print + components + `wear_per_unit` + packing + own time |
 | Cost to cover, profit | as above |
 | Price | (cost to cover + profit) / (1 / (1 + s) - c x (1 + g)), rounded **up** to the price ending, with s = `store_gst_pct` / 100 (default 0, until a GSTIN is registered). The store price **includes** GST, and the payment fee (c, the store channel's commission) is charged on the whole amount paid |
 | Store GST | price - price / (1 + s) |
 | Rounding | price - (full unit cost + shipping + profit + commission + GST on commission + store GST) |
 
-With s = 0 this is the suggested-price formula. If `1 / (1 + s)` is not more than `c x (1 + g)` the answer is `409 fees_too_high`; no tariff in force gives `409 no_tariff`. A quote carries no batch waste: a reject allowance can be added through extras.
+With s = 0 this is the suggested-price formula. If `1 / (1 + s)` is not more than `c x (1 + g)` the answer is `409 fees_too_high`; no tariff in force gives `409 no_tariff`. A quote carries no batch waste.
 
 Worked example (it is a test, `test_price_from_estimate`):
 - Inputs: 50 g of PLA at 900 per kg and 120 minutes on a 100 W printer at 8 per kWh. The printer wears 6.00 per hour, and the store channel takes 2 %.
-- Settings: wear 1, packing 10, shipping 50, profit 30 %, GST on fees 18 %, price ending 9.
+- Settings: wear 1, packing 10, shipping 50, profit 30 %, minimum profit 0 (off), GST on fees 18 %, price ending 9.
 - Costs: filament 45.00, electricity 1.60 and printer wear 12.00, so the full unit cost is 69.60. The cost to cover is 119.60 and the profit 35.88.
 - Price: (119.60 + 35.88) / (1 − 0.0236) = 159.24, rounded up to **169**. The commission is 3.38, GST on it 0.61 and the rounding 9.53.
 - With `store_gst_pct` 18: (119.60 + 35.88) / (1/1.18 − 0.0236) = 188.72, rounded up to **189**, of which store GST is 28.83.
+- With the default minimum profit of 100: 35.88 is less, so the profit is 100.00 and the price (119.60 + 100) / (1 − 0.0236) = 224.91, rounded up to **229**.
 
 `unit_cost` on the stock lot stores the product cost (without waste, which is reported on its own). The suggested price is computed on screen and when a listing is edited; it is not stored, so the number the owner sets in `channel_listing.price` is always the real one.
 
@@ -789,6 +844,7 @@ Example with parts: a run printing 4 Heads of 20 g and 8 Legs of 5 g costs 60.00
 | shipment | awb |
 | lithophane_unit | unit_code |
 | lithophane_size | lower(name) |
+| component | lower(name) |
 | lithophane_quote | token |
 | sync_event | (source, external_id) |
 | product_part | (product_id, lower(name)) |
@@ -842,3 +898,26 @@ Example with parts: a run printing 4 Heads of 20 g and 8 Legs of 5 g costs 60.00
 - **Customer data on marketplaces.** Amazon and Flipkart limit what buyer data may be stored and for how long; check their rules before building the import.
 - **Wear and own time.** Whether these are fixed amounts per unit in settings or calculated from print hours is not decided; fixed amounts are the starting point.
 - **Multiple locations.** One shelf location per lot is enough for now.
+
+## Store customer accounts (#337)
+
+**store_account**: a store customer who signs in. Never a staff user: no role, no panel login.
+
+| Column | Type | Notes |
+|---|---|---|
+| email | text, unique | Lower-case; verified by the first code sign-in, which makes the account |
+| password | text | A Django password hash; blank = none set (signs in by code) |
+| name, phone | text | Optional profile |
+| verified_at, last_login_at | timestamptz | |
+| active | boolean | An inactive account cannot sign in |
+
+**store_address**: an account's address book: name, phone, line1, line2, city, state, pincode, is_default (at most one per account, `store_address_one_default`). At most 10. A ship-to used at checkout is saved here when new.
+
+**store_login_code**: a 6-digit sign-in code: email, `code_hash` (HMAC-SHA256 with the secret key; the code itself is never stored), expires_at (10 minutes), tries (5, then dead), used_at. Asking for a new code ends the email's older ones; at most 5 an hour and 20 a day per email; codes older than two days are deleted.
+
+**store_session**: a signed-in browser: account, `key_hash` (SHA-256 of the cookie's key), method (`code` or `password`), expires_at (30 days). Changing the password ends the account's other sessions; signing out deletes the row.
+
+**store_cart_line** (#339): a line in an account's cart. Either `product_id` (a listed stocked product) × `qty` (1 to 20), or `quote_token` (a priced lithophane or honeycomb quote, a ready-made design's too; qty 1), never both (`store_cart_line_one_kind`); one line per product and per quote; `seen_price` is the unit price when added (a read flags a change once, then remembers it). At most 30 lines. Emptied by the checkout.
+
+**store_wishlist_item** (#339): something an account saved for later: `product_id` (a shop product or a lithophane design) or `honeycomb_design_id`, exactly one (`store_wishlist_one_kind`), each once.
+

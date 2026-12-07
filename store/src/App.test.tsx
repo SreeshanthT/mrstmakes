@@ -11,13 +11,13 @@ const OPTIONS: LithophaneOptions = {
   sizes: [
     {
       id: 2, name: '10 x 15 cm', width_mm: '100.0', height_mm: '150.0', orientation: 'portrait',
-      min_thickness_mm: '0.80', max_thickness_mm: '3.00', border_mm: '3.0', addon_name: '', addon_price: '0.00',
+      min_thickness_mm: '0.80', max_thickness_mm: '3.00', border_mm: '3.0', addon_name: '',
       from_price: '219.00',
     },
     {
       id: 1, name: '15 x 20 cm', width_mm: '150.0', height_mm: '200.0', orientation: 'portrait',
       min_thickness_mm: '0.80', max_thickness_mm: '3.00', border_mm: '3.0', addon_name: 'Wooden stand',
-      addon_price: '150.00', from_price: '1249.00',
+      from_price: '1249.00',
     },
   ],
 }
@@ -36,7 +36,8 @@ describe('store shell', () => {
     expect(within(cards[1]).getByText('from ₹1,249')).toBeInTheDocument()
     expect(within(cards[1]).getByText('With wooden stand')).toBeInTheDocument()
     expect(screen.getByText(/about 7 days/)).toBeInTheDocument()
-    expect(calls).toEqual([{ method: 'GET', path: '/store/lithophane/options/', body: undefined }])
+    // the header's cart count (#339) asks for the cart too
+    expect(calls.filter((c) => c.path !== '/store/cart/')).toEqual([{ method: 'GET', path: '/store/lithophane/options/', body: undefined }])
   })
 
   it('shows a plain message and a retry when the API fails', async () => {

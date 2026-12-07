@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { PRODUCTS } from '../Honeycomb/products'
+import { HONEYCOMB_STYLES, type HoneycombStyle } from '../../navigate'
 import { ApiError, errorMessage } from '../../api/client'
 import { honeycombDesigns, type HoneycombDesign } from '../../api/designs'
 import { honeycomb, type HcQuote } from '../../api/honeycomb'
@@ -8,6 +10,7 @@ import { turnstileToken } from '../../turnstile'
 import { useApi } from '../../useApi'
 import { saveDesignQuote as save, savedDesignQuote, type SavedDesignQuote } from '../../honeycomb/designSession'
 import CheckoutForm from '../Checkout/CheckoutForm'
+import AddToCart, { StandCard, WishButton } from '../Cart/AddToCart'
 
 const SHAPE: Record<string, string> = { rect: 'rectangle', hexagon: 'hexagon', circle: 'circle' }
 
@@ -25,6 +28,10 @@ function Detail({ design }: { design: HoneycombDesign }) {
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => heading.current?.focus(), [])
   const chosen = design.frames.find((f) => f.frame.id === frameId) ?? design.frames[0]
+  // the frame's desk stand, while in stock (#340): with it, the piece and the stand go to the cart together
+  const [standOn, setStandOn] = useState(false)
+  const standOffer = chosen?.stand ?? null
+  const [standSku, setStandSku] = useState<string | null>(null)
 
   // a quote from before a reload: back to its checkout while it can still be ordered
   useEffect(() => {
@@ -34,6 +41,7 @@ function Detail({ design }: { design: HoneycombDesign }) {
       if (!live) return
       if ((q.status === 'priced' || q.status === 'ordered') && q.final_price) {
         setQuote({ token: q.token, price: q.final_price, frame: resuming.frame })
+        setStandSku(resuming.stand ?? null)  // a reload keeps the stand chosen (#340)
       } else {
         save(null)
       }
@@ -57,8 +65,10 @@ function Detail({ design }: { design: HoneycombDesign }) {
       setStep('quoting')
       const made = await honeycombDesigns.quote(design.id, chosen.frame.id, turnstile)
       const frame = `${chosen.frame.name} ${SHAPE[chosen.frame.shape] ?? ''}`.trim()
-      save({ token: made.token, design: design.id, name: design.name, frame })
+      const stand = standOn && standOffer ? standOffer.sku : null  // chosen with the frame (#340)
+      save({ token: made.token, design: design.id, name: design.name, frame, style: design.style, stand })
       setQuote({ token: made.token, price: made.final_price ?? chosen.price, frame })
+      setStandSku(stand)
     } catch (err) {
       setProblem(err instanceof ApiError && err.status === 404
         ? 'This design is no longer on sale in that frame. Please choose another.'
@@ -75,10 +85,13 @@ function Detail({ design }: { design: HoneycombDesign }) {
 
   return (
     <section aria-label={design.name}>
-      <Link href="/designs/honeycomb" className="link-button">← All honeycomb designs</Link>
-      <p className="eyebrow">Honeycomb portrait</p>
+      <Link href={`/designs/honeycomb?style=${design.style ?? 'honeycomb'}`} className="link-button">
+        ← More {PRODUCTS[(design.style ?? 'honeycomb') as HoneycombStyle].name.toLowerCase()} designs
+      </Link>
+      <p className="eyebrow">{PRODUCTS[(design.style ?? 'honeycomb') as HoneycombStyle].name}</p>
       <h1 ref={heading} tabIndex={-1}>{design.name}</h1>
       {design.description && <p className="lead">{design.description}</p>}
+      <WishButton item={{ honeycomb_design: design.id }} />
       <div className="create-grid">
         <div>
           <img className="design-art" src={design.image_url} alt={`${design.name} artwork`} />
@@ -89,9 +102,22 @@ function Detail({ design }: { design: HoneycombDesign }) {
           ) : quote ? (
             <div className="checkout-wrap">
               <p className="estimate-price"><span className="estimate-label">Price</span> {formatPrice(quote.price)}</p>
-              <CheckoutForm quoteToken={quote.token} price={quote.price} productName="Honeycomb wall art"
+              {standSku ? (
+                <>
+                  <AddToCart lines={[{ quote: quote.token }, { product: standSku, qty: 1 }]}
+                    label="Add the piece and the desk stand to the cart"
+                    onAdded={() => save(null)} />
+                  <button type="button" className="link-button" onClick={() => {
+                    setStandSku(null)
+                    const saved = savedDesignQuote(design.id)
+                    if (saved) save({ ...saved, stand: null })
+                  }}>Order it without the stand</button>
+                </>
+              ) : (
+              <CheckoutForm quoteToken={quote.token} price={quote.price} productName={PRODUCTS[(design.style ?? 'honeycomb') as HoneycombStyle].productName}
                 sizeName={quote.frame} design={design.name} onStartAgain={startAgain}
                 clearSession={() => save(null)} />
+              )}
             </div>
           ) : design.frames.length === 0 ? (
             <p>This design is not on sale in any frame right now.</p>
@@ -109,6 +135,7 @@ function Detail({ design }: { design: HoneycombDesign }) {
                 ))}
               </fieldset>
               <p className="estimate-price"><span className="estimate-label">Price</span> {formatPrice(chosen.price)}</p>
+              {standOffer && <StandCard offer={standOffer} checked={standOn} onChange={setStandOn} />}
               <div ref={box} className="turnstile" />
               <button type="button" className="btn btn-primary" disabled={step !== 'idle'} onClick={() => void order()}>
                 Order this design
@@ -144,11 +171,11 @@ function ResumeOrder({ saved, onGone }: { saved: SavedDesignQuote; onGone: () =>
   if (!quote?.final_price) return <p role="status">Opening your order…</p>
   return (
     <section aria-label={saved.name || 'Your order'}>
-      <p className="eyebrow">Honeycomb portrait</p>
+      <p className="eyebrow">{PRODUCTS[(saved.style ?? 'honeycomb') as HoneycombStyle].name}</p>
       <h1>{saved.name || 'Your honeycomb order'}</h1>
       <div className="create-side">
         <p className="estimate-price"><span className="estimate-label">Price</span> {formatPrice(quote.final_price)}</p>
-        <CheckoutForm quoteToken={quote.token} price={quote.final_price} productName="Honeycomb wall art"
+        <CheckoutForm quoteToken={quote.token} price={quote.final_price} productName={PRODUCTS[(saved.style ?? 'honeycomb') as HoneycombStyle].productName}
           sizeName={saved.frame} design={saved.name || 'Honeycomb design'} onStartAgain={onGone}
           clearSession={() => save(null)} />
       </div>
@@ -171,7 +198,19 @@ function NotOnSale({ id }: { id: number }) {
   )
 }
 
-/** Ready-made honeycomb designs (docs/06 "GET /store/designs/?kind=honeycomb"); `id` opens one. */
+/** What each product's design card says it is (#329). */
+const CHIPS: Record<HoneycombStyle, string> = {
+  duo: 'Black & white · two colours', honeycomb: 'All black · with an optional desk stand', line: 'Line art · two colours',
+}
+
+/** The product a `?style=` asks for, or null for every product. */
+function styleAsked(): HoneycombStyle | null {
+  const style = new URLSearchParams(window.location.search).get('style')
+  return style && (HONEYCOMB_STYLES as string[]).includes(style) ? style as HoneycombStyle : null
+}
+
+/** Ready-made honeycomb designs (docs/06 "GET /store/designs/?kind=honeycomb"); `id` opens one. The list shows one
+ * product's with `?style=` (#329), with a chip per product. */
 export default function HoneycombDesigns({ id }: { id: number | null }) {
   const list = useApi((signal) => honeycombDesigns.list(signal))
   if (list.error) {
@@ -192,12 +231,30 @@ export default function HoneycombDesigns({ id }: { id: number | null }) {
   if (designs.length === 0) {
     return <p>No honeycomb designs are on sale right now. You can still <Link href="/photo/honeycomb">make one from your photo</Link>.</p>
   }
+  const only = styleAsked()
+  const shown = only ? designs.filter((d) => (d.style ?? 'honeycomb') === only) : designs
   return (
+    <>
+      <nav className="kind-tabs" aria-label="Honeycomb product">
+        <Link href="/designs/honeycomb" aria-current={only === null ? 'page' : undefined}>All</Link>
+        {HONEYCOMB_STYLES.map((st) => (
+          <Link key={st} href={`/designs/honeycomb?style=${st}`} aria-current={only === st ? 'page' : undefined}>
+            {PRODUCTS[st].name}
+          </Link>
+        ))}
+      </nav>
+      {shown.length === 0 && only ? (
+        <p>No {PRODUCTS[only].name.toLowerCase()} designs are on sale right now. You can still{' '}
+          <Link href={`/photo/honeycomb/${only}`}>make one from your photo</Link>.</p>
+      ) : (
     <ul className="product-grid" aria-label="Honeycomb designs">
-      {designs.map((d) => (
+      {shown.map((d) => (
         <li key={d.id} className="product-card">
           <Link href={`/designs/honeycomb/${d.id}`} className="product-link">
-            <span className="product-media"><img src={d.image_url} alt="" loading="lazy" /></span>
+            <span className="product-media">
+              <img src={d.image_url} alt="" loading="lazy" />
+              <span className="chip">{CHIPS[(d.style ?? 'honeycomb') as HoneycombStyle]}</span>
+            </span>
             <span className="product-body">
               <span className="product-name">{d.name}</span>
               <span className="product-price">from {formatPrice(fromPrice(d))}</span>
@@ -206,5 +263,7 @@ export default function HoneycombDesigns({ id }: { id: number | null }) {
         </li>
       ))}
     </ul>
+      )}
+    </>
   )
 }

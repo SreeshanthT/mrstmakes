@@ -167,6 +167,8 @@ function HoneycombList() {
     },
     { key: 'status', header: 'Status', render: (d) => <StatusBadge status={d.status} /> },
     { key: 'orient', header: 'Orientation', render: (d) => (d.orient === 'portrait' ? 'Portrait' : 'Landscape') },
+    { key: 'style', header: 'Style', render: (d) => (d.settings?.style === 'line' ? 'Line art'
+      : d.settings?.style === 'duo' ? 'Black & white' : 'Honeycomb (all black)') },
     { key: 'sale', header: 'In the store', render: (d) => (d.published ? 'On sale' : 'Hidden') },
     { key: 'home', header: 'Home page', render: (d) => homeLabel(d.featured, d.sort) },
   ]

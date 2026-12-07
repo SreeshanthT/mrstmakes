@@ -7,6 +7,7 @@ from django.core.cache import cache
 from PIL import Image
 from rest_framework.test import APITestCase
 
+from apps.catalog.tests.test_bom import add_kit
 from apps.catalog import services as catalog
 from apps.catalog.models import Product
 from apps.core.models import Setting
@@ -43,7 +44,8 @@ class EstimateTests(APITestCase):
         for key, value in {"store_pricing_printer": str(printer.pk), "lithophane_turnaround_days": "6"}.items():
             Setting.objects.update_or_create(key=key, defaults={"value": value})
         self.size = catalog.create_size(actor=None, name="10 x 15 cm", width_mm=Decimal("100"),
-                                        height_mm=Decimal("150"), product=product, addon_price=Decimal("100"))
+                                        height_mm=Decimal("150"), product=product)
+        add_kit(self.size, "100")
         self.stats = photo_stats(self.size, (30, 200, 90, 250))
 
     def body(self, **over):
@@ -54,7 +56,7 @@ class EstimateTests(APITestCase):
         res = self.client.post(URL, self.body(), format="json")
         self.assertEqual(res.status_code, 200, res.data)
         e = estimate_lithophane(volume_mm3=self.stats["volume_mm3"], height_mm=150, detail_mm=self.stats["detail_mm"])
-        expected = sales.quote_price(grams=e["grams"], minutes=e["minutes"], extras=Decimal("100"))["suggested_price"]
+        expected = sales.quote_price(grams=e["grams"], minutes=e["minutes"], parts=self.size)["suggested_price"]
         self.assertEqual(res.data, {"price": str(expected), "eta_days": 6, "currency": "INR"})
 
     def test_impossible_figures_are_400_bad_estimate(self):

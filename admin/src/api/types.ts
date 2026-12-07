@@ -60,6 +60,17 @@ export interface Spool {
   opened_at: string | null
 }
 
+/** GET /components/: a bought part and its cost per unit (#317). */
+export interface Component {
+  id: number
+  name: string
+  unit: 'pc' | 'm' | 'g'
+  /** only with core.view_costs */
+  unit_cost?: string
+  notes: string
+  active: boolean
+}
+
 export interface LowSpool {
   spool: number
   material: string
@@ -113,6 +124,73 @@ export interface Dashboard {
   reject_rate?: RejectRate[]
   stock_value?: string
   ledger?: LedgerCheck | null
+  /** #354: the period's sales (sales.view_salesorder) */
+  sales?: SalesInsight
+  /** stocked products to act on (inventory.view_stocklot) */
+  stock?: { out_of_stock: InsightList; never_stocked: InsightList; not_selling: InsightList }
+  /** the period's margin and waste (core.view_costs) */
+  margin?: MarginInsight
+  /** orders and made units waiting (sales.view_salesorder; units by their view permissions) */
+  pending?: {
+    /** website orders paid online, not paid yet */
+    unpaid: { count: number; oldest: string | null }
+    /** website orders paid offline: staff collect the money and Record payment */
+    to_collect: { count: number; oldest: string | null }
+    /** paid or staff-entered, to confirm */
+    to_confirm: { count: number; oldest: string | null }
+    lithophane_units?: Record<string, number>
+    honeycomb_units?: Record<string, number>
+  }
+}
+
+export interface SalesTotals {
+  orders: number
+  units: number
+  revenue: string
+}
+
+export interface SalesDay {
+  date: string
+  orders: number
+  revenue: string
+}
+
+/** GET /dashboard/ `sales` (#354): orders that went ahead, by IST day. */
+export interface SalesInsight {
+  days: number
+  from: string
+  to: string
+  today: SalesTotals
+  period: SalesTotals
+  previous: SalesTotals
+  daily: SalesDay[]
+  by_channel: { channel: string; orders: number; revenue: string }[]
+  by_kind: { kind: string; units: number; value: string }[]
+  top_products: { product: number; sku: string; name: string; units: number; value: string }[]
+}
+
+export interface InsightProduct {
+  product: number
+  sku: string
+  name: string
+  available: number
+  in_shop: boolean
+}
+
+export interface InsightList {
+  count: number
+  rows: InsightProduct[]
+}
+
+export interface MarginInsight {
+  value: string
+  costed_value: string
+  cost: string
+  gross_margin: string
+  margin_pct: string | null
+  costed_pct: string | null
+  waste: string
+  waste_share_pct: string | null
 }
 
 /** in_progress and closed: a batch printed in runs on its assigned printers (P1.8) */
@@ -140,12 +218,78 @@ export interface BatchSummaryData {
   complete_with_part_stock: number
 }
 
+/** One audit log row (GET /audit/, #353). */
+export interface AuditEntry {
+  id: number
+  occurred_at: string
+  /** the username, or null for a system job */
+  actor: string | null
+  action: 'create' | 'update' | 'delete' | 'login' | 'adjust_stock'
+  table: string
+  row: string
+  before: Record<string, unknown>
+  after: Record<string, unknown>
+}
+
+/** A product's stock (GET /stock/, #350). */
+export interface StockRow {
+  product: number
+  sku: string
+  name: string
+  tracking_level: 'batch' | 'unit'
+  on_hand: number
+  reserved: number
+  available: number
+  reorder_level: number
+  /** lots with units on hand */
+  lots: number
+  /** available is under the reorder level (the dashboard's rule) */
+  low: boolean
+  /** on hand at each lot's unit cost; only with core.view_costs */
+  value?: string
+}
+
+/** A stock lot as the stock screen reads it (GET /lots/, #350). */
+export interface StockLot {
+  id: number
+  product: number
+  sku: string
+  product_name: string
+  batch: number | null
+  batch_no: string | null
+  on_hand: number
+  reserved: number
+  available: number
+  location: string
+  /** only with core.view_costs */
+  unit_cost?: string
+  created_at: string
+}
+
+/** One row of a lot's ledger (GET /lots/{id}/movements/). */
+export interface Movement {
+  id: number
+  lot: number
+  movement_type: 'batch_in' | 'reserve' | 'release' | 'ship_out' | 'return_in' | 'adjust'
+  /** signed for adjust, positive for the rest */
+  qty: number
+  order_item: number | null
+  order_id: number | null
+  order_no: string | null
+  reason: string
+  actor: number | null
+  actor_name: string | null
+  occurred_at: string
+}
+
 /** Good parts left over from a closed batch (GET /part-stock/). */
 export interface PartLot {
   id: number
   part: number
   part_name: string
   product: number
+  /** the product's SKU (#350) */
+  sku: string
   batch: number | null
   batch_no: string | null
   on_hand: number
@@ -270,6 +414,28 @@ export interface Product {
   /** on the store home page's "Trending" row (only while on sale), and the position there (low first) */
   store_featured?: boolean
   store_sort?: number
+  /** the store details and print configuration (#335) */
+  images?: { id: number; url: string; alt: string; sort_order: number }[]
+  specs?: { label: string; value: string }[]
+  process_profile?: number | null
+  filament_profile?: number | null
+  filament_material?: string
+  filament_colour?: string
+  units_per_plate?: number
+  weight_g?: string
+  print_minutes?: number
+  /** 5-minute links */
+  stl_url?: string | null
+  sliced_3mf_url?: string | null
+  /** what one unit would sell for from its print configuration; only with core.view_costs */
+  estimated_price?: string | null
+  /** the shop (#338): the Owner's price on the store (GST included) and whether it is listed */
+  store_price?: string | null
+  shop_published?: boolean
+  /** the Website's suggested price, GST included; only with core.view_costs */
+  suggested_store_price?: { price: string; from: 'batch' | 'estimate' } | null
+  /** why it cannot be listed yet, or null */
+  shop_problem?: string | null
 }
 
 /** GET /products/designs/: a design for the Ready-made designs list. */
@@ -332,6 +498,8 @@ export interface PreviousTest {
 }
 
 export type ProfileKind = 'machine' | 'process' | 'filament'
+/** a slice record's kinds: the white part of line art has its own filament (#309) */
+export type SlicedKind = ProfileKind | 'filament_white'
 /** A slicer value as the slicer stores it: text, or a list of text for per-extruder settings. */
 export type SlicerValue = string | string[]
 
@@ -377,7 +545,8 @@ export type ProfileDefaults = Record<
   | 'lithophane_process_profile'
   | 'lithophane_filament_profile'
   | 'honeycomb_process_profile'
-  | 'honeycomb_filament_profile',
+  | 'honeycomb_filament_profile'
+  | 'honeycomb_white_filament_profile',
   number | null
 >
 
@@ -403,7 +572,8 @@ export interface LithophaneSize {
   max_thickness_mm: string
   border_mm: string
   addon_name: string
-  addon_price: string
+  /** the bill of materials' bought parts; only with core.view_costs */
+  components_cost?: string | null
   /** a unit-tracked lithophane product */
   product: number
   product_sku: string
@@ -585,6 +755,11 @@ export interface Customer {
   address_json: Address
   source_channel: number | null
   active: boolean
+  /** a store customer account's (#337); never which account */
+  has_account?: boolean
+  /** how many orders and the newest one's time (#352) */
+  orders_count?: number
+  last_order_at?: string | null
 }
 
 /** A row of GET /orders/. */
@@ -596,6 +771,8 @@ export interface Order {
   channel_order_ref: string
   customer: number
   customer_name: string
+  /** the customer ordered from a store account (#337) */
+  customer_has_account?: boolean
   status: OrderStatus
   subtotal: string
   shipping_fee: string
@@ -611,14 +788,33 @@ export interface Order {
   updated_at: string
 }
 
+/** A made-to-order line's print (#334): what was sliced for it; the price steps and the price it sold at only
+ * with core.view_costs. */
+export interface OrderItemPrint {
+  kind: 'lithophane' | 'honeycomb'
+  size: string
+  style: 'honeycomb' | 'duo' | 'line' | null
+  grams: string
+  minutes: number
+  panels: number
+  profiles: { kind: string; profile: number; name: string; number: number }[]
+  price_steps?: Record<string, string> | null
+  sold_at?: string
+}
+
 export interface OrderItem {
   id: number
   product: number
   sku: string
+  /** the product's name, and whether packing picks it from stock (#341) */
+  name: string
+  from_stock: boolean
   qty: number
   unit_price: string
   gst_rate: string
   unit_cost: string | null
+  /** made-to-order lines only (#334) */
+  print?: OrderItemPrint | null
 }
 
 export interface ShipmentSummary {
@@ -628,6 +824,34 @@ export interface ShipmentSummary {
   status: string
   shipped_at: string | null
   delivered_at: string | null
+}
+
+/** A shipment in the list (GET /shipments/, #351). */
+export interface Shipment extends ShipmentSummary {
+  order: number
+  order_no: string
+  created_at: string
+  updated_at: string
+}
+
+/** One order line on a shipment: what shipped from stock and what may still go back (#351). */
+export interface ShipmentItem {
+  order_item: number
+  sku: string
+  name: string
+  qty: number
+  from_stock: boolean
+  shipped: number
+  restockable: number
+}
+
+/** GET /shipments/{id}/ (and the answer to return and restock). */
+export interface ShipmentDetail extends Shipment {
+  /** a short-lived download link, or null when the carrier gave no label */
+  label_url: string | null
+  events: { id: number; status: string; location: string; occurred_at: string }[]
+  order_status: OrderStatus
+  items: ShipmentItem[]
 }
 
 /** GET /orders/{id}/ */
@@ -673,7 +897,7 @@ export interface FrameSizeTest {
   final_price: string | null
   final_minutes: number | null
   final_grams: string | null
-  slice_profiles: { kind: ProfileKind; name: string; number: number }[]
+  slice_profiles: { kind: SlicedKind; name: string; number: number }[]
   /** a 5-minute link to the parts zip */
   zip_url: string | null
   failure_reason: string
@@ -682,10 +906,14 @@ export interface FrameSizeTest {
 
 export type FrameShape = 'rect' | 'hexagon' | 'circle'
 
+/** The honeycomb product a frame belongs to (#327): each is sold on its own store page. */
+export type FrameStyle = 'honeycomb' | 'duo' | 'line'
+
 /** A honeycomb frame size (docs/06 "/honeycomb/frame-sizes/"). */
 export interface FrameSize {
   id: number
   name: string
+  style: FrameStyle
   shape: FrameShape
   art_width_mm: string
   art_height_mm: string
@@ -693,17 +921,26 @@ export interface FrameSize {
   allow_portrait: boolean
   allow_landscape: boolean
   addon_name: string
-  addon_price: string
+  /** the bill of materials' bought parts; only with core.view_costs */
+  components_cost?: string | null
   /** a unit-tracked honeycomb product */
   product: number
   product_sku: string
   process_profile: number | null
   filament_profile: number | null
+  /** line art (#309): the white part's filament; null = the honeycomb white default */
+  white_filament_profile: number | null
+  /** the desk stands that fit it (#336): a stocked accessory product per orientation, or null */
+  stand_portrait: number | null
+  stand_landscape: number | null
+  stands: { orient: 'portrait' | 'landscape'; product: number; sku: string; name: string; has_stl: boolean }[]
   active: boolean
   sort_order: number
   orientations: FrameOrientation[]
   /** why the A1 cannot print it, or null */
   problem: string | null
+  /** why the store does not offer it (the printer, or a two-colour frame without a white filament), or null */
+  offer_problem: string | null
   last_test?: FrameSizeTest | null
 }
 
@@ -738,13 +975,15 @@ export interface HoneycombUnitDetail extends HoneycombUnit {
     cells?: number
     keyholes?: number
     keyhole_spacing_mm?: number | null
+    /** the desk stand's length and depth in mm: an all-black honeycomb stands on a desk (#326) */
+    stand_mm?: [number, number] | null
     parts?: Record<string, HoneycombPartStats>
     error?: string
     /** when the worker last built it, or failed to (ISO time) */
     built_at?: string
     failed_at?: string
   }
-  slice_profiles: { kind: ProfileKind; name: string; number: number }[]
+  slice_profiles: { kind: SlicedKind; name: string; number: number }[]
   /** 5-minute links; null when missing or deleted */
   files: {
     photo: string | null
@@ -762,7 +1001,9 @@ export interface HoneycombDesign {
   name: string
   description: string
   orient: 'portrait' | 'landscape'
-  settings: Record<string, number>
+  /** the engine settings; `style` "line" is two-colour line art (#311) with `lines`, `weight` and `mesh`; "duo" is
+   * black & white (#329) with `dark`; else the all-black honeycomb (#341) */
+  settings: Record<string, number | string>
   status: 'no_art' | 'preparing' | 'ready' | 'failed'
   failure_reason: string
   published: boolean
@@ -802,4 +1043,47 @@ export interface ShowcaseItem {
   image_url: string | null
   created_at: string
   updated_at: string
+}
+
+/** A bought component x qty on a bill of materials (GET {size}/bom/; #318). Costs only with core.view_costs. */
+export interface ComponentBomLine {
+  id: number
+  kind: 'component'
+  component: number
+  component_name: string
+  unit: 'pc' | 'm' | 'g'
+  component_active: boolean
+  qty: string
+  sort_order: number
+  unit_cost?: string
+  line_cost?: string
+}
+
+/** A printed part on a bill of materials (#319): grams and minutes typed in, or read from its sliced .3mf. */
+export interface PrintedBomLine {
+  id: number
+  kind: 'printed'
+  name: string
+  source: 'typed' | 'file'
+  /** null while a file part waits for its sliced file */
+  grams: string | null
+  minutes: number | null
+  has_file: boolean
+  sort_order: number
+  /** only with core.view_costs; null uses the lithophane filament cost setting */
+  filament_cost_per_kg?: string | null
+  /** only with core.view_costs; null while there are no numbers or it cannot be costed */
+  line_cost?: string | null
+}
+
+export type BomLine = ComponentBomLine | PrintedBomLine
+
+/** A size's or frame's bill of materials. The costs only with core.view_costs. */
+export interface Bom {
+  lines: BomLine[]
+  components_cost?: string
+  /** null when a printed part cannot be costed; `cost_problem` says why */
+  printed_cost?: string | null
+  total_cost?: string | null
+  cost_problem?: string | null
 }

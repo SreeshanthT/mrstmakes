@@ -1,4 +1,5 @@
 /** Ready-made designs (docs/06 "GET /store/designs/"): the list, and a quote for one design at one size. */
+import type { StandOffer } from './cart'
 import { api } from './client'
 import type { HcQuote } from './honeycomb'
 import type { Quote } from './quotes'
@@ -37,7 +38,11 @@ export interface HoneycombDesign {
   description: string
   image_url: string
   orient: 'portrait' | 'landscape'
-  frames: { frame: { id: number; name: string; shape: 'rect' | 'hexagon' | 'circle'; addon_name: string }; price: string }[]
+  /** line art (#311): black lines on a white honeycomb, two colours */
+  style?: 'honeycomb' | 'duo' | 'line'
+  frames: { frame: { id: number; name: string; shape: 'rect' | 'hexagon' | 'circle'; addon_name: string }; price: string
+    /** the desk stand for the design's orientation, while in stock (#340) */
+    stand?: StandOffer | null }[]
 }
 
 export const honeycombDesigns = {

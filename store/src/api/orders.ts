@@ -14,7 +14,6 @@ export interface NewOrder {
   quote: string
   name: string
   phone: string
-  email: string
   address: Address
   photo_consent: true
   turnstile_token: string

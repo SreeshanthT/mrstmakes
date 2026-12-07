@@ -154,3 +154,17 @@
 @media (max-width: 700px) { .hc-how { grid-template-columns: minmax(0, 1fr); } }
 .hc-how h3 { font-family: var(--font-serif); font-size: 19px; margin: 0 0 6px; color: var(--hc-ink); }
 .hc-how p { margin: 0; color: var(--hc-grey); font-size: 15px; }
+
+/* the three honeycomb products (#328) */
+.hc-products { list-style: none; margin: 0 0 32px; padding: 0; display: grid; gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.hc-product-link { display: flex; flex-direction: column; gap: 8px; height: 100%; padding: 20px;
+  background: var(--hc-paper); border: 1px solid var(--hc-line); border-radius: var(--radius-20);
+  color: var(--hc-ink); text-decoration: none; }
+.hc-product-link:hover, .hc-product-link:focus-visible { border-color: var(--hc-ink); }
+.hc-product-mark { width: 56px; height: 56px; color: var(--hc-ink); }
+.hc-product-name { font-weight: 700; font-size: 1.15rem; }
+.hc-product-summary { color: var(--hc-grey); flex: 1; }
+.hc-product-price { font-weight: 600; }
+.hc-continue { margin: 0 0 20px; }
+.hc-back { font-size: .95rem; }

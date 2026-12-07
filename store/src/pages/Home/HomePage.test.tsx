@@ -7,8 +7,11 @@ import { apiError, mockApi } from '../../test/api'
 
 const HOME: StoreHome = {
   featured: [
-    { kind: 'honeycomb', id: 4, name: 'Lotus', description: '', image_url: '/media/a.jpg', from_price: '1899.00' },
+    { kind: 'honeycomb', id: 4, name: 'Lotus', description: '', image_url: '/media/a.jpg', from_price: '1899.00',
+      style: 'line' },
     { kind: 'lithophane', id: 9, name: 'Starry night', description: '', image_url: '/media/b.png', from_price: '349.00' },
+    { kind: 'honeycomb', id: 6, name: 'Rose', description: '', image_url: '/media/c.jpg', from_price: '2199.00',
+      style: 'duo' },
   ],
   showcase: [
     { id: 1, title: 'Custom keychains', text: 'Your name, printed.', link: '/photo/lithophane', badge: 'new',
@@ -31,13 +34,18 @@ describe('home page', () => {
       .toHaveAttribute('aria-current', 'page')
     const trending = await screen.findByRole('list', { name: 'Trending designs' })
     const cards = within(trending).getAllByRole('link')
-    expect(cards.map((a) => a.getAttribute('href'))).toEqual(['/designs/honeycomb/4', '/designs/lithophane?d=9'])
-    expect(cards[0]).toHaveTextContent('Honeycomb')
+    expect(cards.map((a) => a.getAttribute('href')))
+      .toEqual(['/designs/honeycomb/4', '/designs/lithophane?d=9', '/designs/honeycomb/6'])
+    expect(cards[0]).toHaveTextContent('Line art') // a honeycomb design in line art (#311)
     expect(cards[0]).toHaveTextContent('from ₹1,899')
     expect(cards[1]).toHaveTextContent('Lithophane')
+    expect(cards[2]).toHaveTextContent('Black & white') // a black & white design (#329)
     const photo = screen.getByRole('list', { name: 'Made from your photo' })
     expect(within(photo).getAllByRole('link').map((a) => a.getAttribute('href')))
       .toEqual(['/photo/lithophane', '/photo/honeycomb'])
+    // the stand is optional (#341)
+    expect(photo).toHaveTextContent('for the wall or with an optional desk stand')
+    expect(photo).not.toHaveTextContent('on a desk stand')
     const workshop = screen.getByRole('list', { name: 'More from the workshop' })
     expect(within(workshop).getByRole('link', { name: /Custom keychains/ })).toHaveAttribute('href', '/photo/lithophane')
     // a card with no link is not a link, and says what is coming
@@ -71,7 +79,7 @@ describe('home page', () => {
     render(<App />)
     expect(await screen.findByRole('list', { name: 'Made from your photo' })).toBeInTheDocument()
     await screen.findByRole('heading', { name: 'How it works' })
-    expect(calls).toHaveLength(1)
+    expect(calls.filter((c) => c.path !== '/store/cart/')).toHaveLength(1)  // the header's cart count aside
     expect(screen.queryByRole('heading', { name: 'Trending' })).not.toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'More from the workshop' })).not.toBeInTheDocument()
   })

@@ -1553,3 +1553,116 @@ section > .link-button:first-child {
 .resume-banner p {
   margin: 0;
 }
+
+/* ---- customer accounts (#337) ---- */
+.account-page {
+  display: grid;
+  gap: 24px;
+  max-width: 640px;
+}
+.account-card,
+.sign-in {
+  display: grid;
+  gap: 12px;
+  padding: 20px;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+}
+.account-card form,
+.sign-in form {
+  display: grid;
+  gap: 12px;
+}
+.plain-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+.saved-addresses {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+/* ---- the shop (#338) ---- */
+.shop-thumbs {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 0;
+}
+.shop-thumbs button {
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 6px;
+  background: none;
+  cursor: pointer;
+}
+.shop-thumbs button[aria-pressed='true'] {
+  border-color: var(--ink-100);
+}
+.shop-thumbs img {
+  display: block;
+  width: 64px;
+  height: 64px;
+  object-fit: cover;
+  border-radius: 4px;
+}
+.shop-specs {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+.shop-specs div {
+  display: flex;
+  gap: 12px;
+  border-bottom: 1px solid var(--line-soft);
+  padding-bottom: 6px;
+}
+.shop-specs dt {
+  min-width: 120px;
+  color: var(--ink-200);
+}
+.shop-specs dd {
+  margin: 0;
+}
+
+/* ---- the cart (#339) ---- */
+.cart-line {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+.cart-line img {
+  width: 72px;
+  height: 72px;
+  object-fit: cover;
+  border-radius: 6px;
+}
+.wish {
+  margin-top: 8px;
+}
+
+/* ---- the desk stand add-on (#340) ---- */
+.stand-card {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 12px;
+  margin: 12px 0;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+}
+.stand-card img {
+  width: 64px;
+  height: 64px;
+  object-fit: cover;
+  border-radius: 6px;
+}
+.stand-card p {
+  margin: 0;
+}

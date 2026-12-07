@@ -3,6 +3,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.core.dates import check_order, parse_day
 from apps.core.exceptions import DomainError
 from apps.core.permissions import VIEW_COSTS, crud_perms
 from apps.inventory.serializers import LotSerializer, PartLotSerializer
@@ -20,7 +21,7 @@ from .serializers import (
 class BatchViewSet(
     mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.CreateModelMixin, viewsets.GenericViewSet
 ):
-    queryset = (PrintBatch.objects.select_related("product")
+    queryset = (PrintBatch.objects.select_related("product", "product__process_profile", "product__filament_profile")
                 .prefetch_related("lithophane_units", "runs__lines__part", "runs__usages", "assignments__printer")
                 .order_by("-id"))
     serializer_class = BatchSerializer
@@ -158,28 +159,15 @@ class WasteReportView(APIView):
     perms_by_action = {"get": VIEW_COSTS}
 
     def get(self, request):
-        import datetime
-
         from django.utils import timezone
 
         from apps.catalog.models import Product
 
         params = request.query_params
         today = timezone.localdate()
-        dates = {}
-        for name, default in (("from", today.replace(day=1)), ("to", today)):
-            try:
-                dates[name] = datetime.date.fromisoformat(params[name]) if params.get(name) else default
-            except ValueError:
-                raise DomainError("validation_error", "Some inputs are not valid", {name: ["Use YYYY-MM-DD."]},
-                                  status_code=400) from None
-            if not datetime.date(2000, 1, 1) <= dates[name] <= datetime.date(2999, 12, 31):
-                raise DomainError("validation_error", "Some inputs are not valid", {name: ["Out of range."]},
-                                  status_code=400)
-        date_from, date_to = dates["from"], dates["to"]
-        if date_from > date_to:
-            raise DomainError("validation_error", "Some inputs are not valid", {"from": ["After 'to'."]},
-                              status_code=400)
+        date_from = parse_day(params, "from", today.replace(day=1))
+        date_to = parse_day(params, "to", today)
+        check_order(date_from, date_to)
         product = None
         if params.get("product"):
             product = Product.objects.filter(pk=params["product"]).first() if params["product"].isdigit() else None

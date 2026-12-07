@@ -46,8 +46,8 @@ class EngineTests(SimpleTestCase):
         super().setUpClass()
         cls.la = prepared()
 
-    def test_prepare_gives_grey_and_a_subject_mask(self):
-        self.assertEqual(self.la.mode, "LA")
+    def test_prepare_gives_grey_ink_and_a_subject_mask(self):
+        self.assertEqual(self.la.mode, "RGBA")  # R tone, G line-art ink, A subject (#308)
         mask = self.la.getchannel("A")
         self.assertGreater(mask.getextrema()[1], 127)  # the person
         self.assertEqual(mask.getextrema()[0], 0)  # and background
@@ -62,12 +62,70 @@ class EngineTests(SimpleTestCase):
                 with self.subTest(label):
                     data, preview, stats = engine.build_package(self.la, {"detail": 4}, spec, "T")
                     self.assertEqual(stats["loose_bits_removed"], 0)
+                    # every piece hangs on its keyholes; the desk stand is a product of its own (#336)
                     self.assertEqual(stats["keyholes"], 2)
+                    self.assertFalse(any(n.endswith("_stand.stl") for n in stats["parts"]))
                     for name, p in stats["parts"].items():
                         self.assertTrue(p["watertight"], name)
                         self.assertLessEqual(max(p["bbox_mm"][:2]), 256, f"{name} must fit the A1 bed")
                     stls = [n for n in zipfile.ZipFile(io.BytesIO(data)).namelist() if n.endswith(".stl")]
                     self.assertEqual(len(stls), 3 if spec["panels"] == 2 else 1)
+                    readme = zipfile.ZipFile(io.BytesIO(data)).read("README.txt").decode()
+                    self.assertIn("Hang on", readme)
+
+    def test_a_piece_marked_wall_is_built_the_same(self):
+        # migration 0012 marked pieces sold before the stand "mount": "wall"; since #336 every piece is one
+        spec = engine.make_spec("rect", 120, 150, 12, "portrait", "T")
+        parts, _, stats = engine.build_parts(self.la, {"detail": 4, "mount": "wall"}, spec, "T")
+        self.assertEqual((list(parts), stats["keyholes"]), (["T.stl"], 2))
+        self.assertIn("Hang on two screws", engine._readme(spec, engine.clean_settings({}), stats))
+
+    def test_stand_slot_fits_every_frame_shape(self):
+        for shape, w, h in (("rect", 180, 225), ("hexagon", 180, 208), ("circle", 200, 200), ("circle", 170, 210)):
+            for orient in ("portrait", "landscape"):
+                with self.subTest(f"{shape} {orient}"):
+                    spec = engine.make_spec(shape, w, h, 12, orient)
+                    m = engine._to_trimesh(engine.make_stand(spec))
+                    L, D = engine.stand_size(spec)
+                    self.assertTrue(m.is_watertight)
+                    self.assertEqual(len(m.split(only_watertight=False)), 1)
+                    # the slot really removed material, and the stand fits the bed
+                    self.assertLess(m.volume, L * D * engine.STAND_H * 0.98)
+                    self.assertLessEqual(max(m.extents[:2]), 254)
+
+    def test_black_and_white_prints_as_two_closed_colours(self):
+        for shape, w, h, orient in (("rect", 120, 150, "portrait"), ("hexagon", 180, 208, "landscape"),
+                                    ("rect", 228, 285, "portrait")):
+            spec = engine.make_spec(shape, w, h, 12, orient, "T")
+            label = f"{shape} {orient}"
+            with self.subTest(label):
+                data, preview, stats = engine.build_package(self.la, {"style": "duo", "dark": 0.4}, spec, "T")
+                self.assertEqual(stats["style"], "duo")
+                self.assertEqual(stats["loose_bits_removed"], 0)
+                self.assertEqual(stats["keyholes"], 2)  # it hangs on the wall
+                names = list(stats["parts"])
+                self.assertTrue(any(n.endswith("_white.stl") for n in names), names)
+                self.assertTrue(any(n.endswith("_black.stl") for n in names), names)
+                self.assertFalse(any(n.endswith("_stand.stl") for n in names), names)
+                for n, p in stats["parts"].items():
+                    self.assertTrue(p["watertight"], n)
+                    self.assertLessEqual(max(p["bbox_mm"][:2]), 256, n)
+                    if n.endswith("_white.stl"):
+                        self.assertLessEqual(p["bbox_mm"][2], engine.CAP_T + 0.01, n)  # white = front cap only
+                self.assertIn("black & white", zipfile.ZipFile(io.BytesIO(data)).read("README.txt").decode())
+        # more "dark areas" never means less black; black only ever falls on the person
+        spec = engine.make_spec("rect", 120, 150, 12)
+        b1, subj = engine.colour_map(self.la, engine.clean_settings({"style": "duo", "dark": 0.2}), spec)
+        b2, _ = engine.colour_map(self.la, engine.clean_settings({"style": "duo", "dark": 0.6}), spec)
+        self.assertGreater(b1.sum(), 0)
+        self.assertLessEqual(b1.sum(), b2.sum())
+        self.assertFalse((b2 & ~subj).any())
+
+    def test_black_and_white_on_an_old_grey_upload(self):
+        # a prepared image from before line art (LA, no ink) gets its ink added, as line art does
+        spec = engine.make_spec("rect", 120, 150, 12, "portrait", "T")
+        parts, _, stats = engine.build_parts(self.la.convert("LA"), {"style": "duo"}, spec, "T")
+        self.assertTrue(any(n.endswith("_white.stl") for n in parts))
 
     def test_parts_and_package_agree(self):
         spec = engine.make_spec("rect", 228, 285, 12, "portrait", "T")  # two panels and the joiner
@@ -95,6 +153,9 @@ class EngineTests(SimpleTestCase):
         self.assertEqual(s["detail"], 5)
         self.assertEqual(s["zoom"], engine.DEFAULTS["zoom"])
         self.assertEqual(s["brightness"], engine.DEFAULTS["brightness"])
+        duo = engine.clean_settings({"style": "duo", "dark": 9})
+        self.assertEqual((duo["style"], duo["dark"]), ("duo", 0.6))
+        self.assertEqual(engine.clean_settings({})["dark"], 0.36)
 
 
 class LightImportTests(SimpleTestCase):

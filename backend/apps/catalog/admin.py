@@ -2,7 +2,8 @@ from django.contrib import admin
 
 from apps.core.admin_base import AuditedAdmin, ReadOnlyAdmin
 
-from .models import DesignSlice, FilamentSpool, LithophaneSize, PartAlias, Printer, Product, ProductPart
+from .models import (BomLine, Component, DesignSlice, FilamentSpool, LithophaneSize, PartAlias, Printer, Product,
+                     ProductImage, ProductPart)
 
 
 @admin.register(Product)
@@ -11,9 +12,13 @@ class ProductAdmin(AuditedAdmin):
     list_filter = ["category", "tracking_level", "active"]
     search_fields = ["sku", "name"]
     # designs are set up in the panel, where the publishing rules (artwork, a ready slice) are checked
-    readonly_fields = ["deleted_at", "is_design", "store_published", "store_featured", "store_sort"]
+    # the print figures come from the sliced file, and specs and profiles are checked in the panel (#335)
+    readonly_fields = ["deleted_at", "is_design", "store_published", "store_featured", "store_sort", "weight_g",
+                       "print_minutes", "plate_grams", "plate_minutes", "specs", "process_profile",
+                       "filament_profile", "units_per_plate"]
     # storage keys are never shown or typed in; files go through core/storage
-    exclude = ["stl_key", "design_image_key", "design_image_pending_key"]
+    exclude = ["stl_key", "design_image_key", "design_image_pending_key", "sliced_3mf_key", "stl_pending_key",
+               "sliced_pending_key"]
 
 
 @admin.register(Printer)
@@ -64,7 +69,7 @@ class PartAliasAdmin(ReadOnlyAdmin):
 @admin.register(LithophaneSize)
 class LithophaneSizeAdmin(AuditedAdmin):
     # the model's clean() refuses a product that is not a unit-tracked lithophane, as the panel does
-    list_display = ["name", "width_mm", "height_mm", "orientation", "addon_name", "addon_price", "product", "active",
+    list_display = ["name", "width_mm", "height_mm", "orientation", "addon_name", "product", "active",
                     "sort_order"]
     list_filter = ["active", "orientation"]
     search_fields = ["name"]
@@ -77,3 +82,28 @@ class DesignSliceAdmin(ReadOnlyAdmin):
     list_filter = ["status"]
     search_fields = ["product__sku", "size__name"]
     exclude = ["sliced_3mf_key"]
+
+
+@admin.register(Component)
+class ComponentAdmin(AuditedAdmin):
+    list_display = ["name", "unit", "unit_cost", "active"]
+    list_filter = ["unit", "active"]
+    search_fields = ["name"]
+
+
+@admin.register(ProductImage)
+class ProductImageAdmin(ReadOnlyAdmin):
+    """Photos are added in the panel (two-step upload), where the file checks and the audit apply."""
+
+    exclude = ["key"]  # storage keys are never shown
+    list_display = ["product", "sort_order", "alt", "ready"]
+    search_fields = ["product__sku", "product__name"]
+
+
+@admin.register(BomLine)
+class BomLineAdmin(ReadOnlyAdmin):
+    """Bills of materials are edited in the panel (sizes and frames), where the rules and the audit apply."""
+
+    list_display = ["lithophane_size", "frame_size", "kind", "component", "name", "qty", "grams", "minutes",
+                    "sort_order"]
+    search_fields = ["component__name", "name", "lithophane_size__name", "frame_size__name"]

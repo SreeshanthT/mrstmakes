@@ -1,3 +1,4 @@
+from django.db.models import Count, Max
 from rest_framework import mixins, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -19,6 +20,10 @@ from .serializers import (
 def _is_id(value: str) -> bool:
     return value.isascii() and value.isdigit()
 
+
+
+# an order's lines with what the order page shows of them (#334): the product, and a quote's size or frame
+ORDER_ITEM_PREFETCH = ("items__product", "items__store_quote__size", "items__honeycomb_quote__frame")
 
 class ChannelViewSet(NoDeleteViewSet):
     queryset = Channel.objects.order_by("code")
@@ -122,10 +127,22 @@ class ListingViewSet(NoDeleteViewSet):
 
 
 class CustomerViewSet(NoDeleteViewSet):
-    queryset = Customer.objects.order_by("name", "id")
+    # how many orders and the newest, for the panel's Customers screen (#352)
+    queryset = (Customer.objects.annotate(orders_count=Count("orders"), last_order_at=Max("orders__placed_at"))
+                .order_by("name", "id"))
     serializer_class = CustomerSerializer
     search_fields = ["name", "phone", "email"]
     perms_by_action = crud_perms("sales", "customer")
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        params = self.request.query_params
+        # other values are ignored, like the order list's status filter
+        if params.get("has_account") in ("true", "false"):
+            qs = qs.filter(store_account__isnull=params["has_account"] == "false")
+        if params.get("active") in ("true", "false"):
+            qs = qs.filter(active=params["active"] == "true")
+        return qs
 
     def perform_create(self, serializer):
         serializer.instance = services.create_customer(actor=self.request.user, **serializer.validated_data)
@@ -154,10 +171,13 @@ class OrderViewSet(
     def get_queryset(self):
         qs = super().get_queryset()
         if self.action == "retrieve":
-            qs = qs.prefetch_related("items__product")
+            qs = qs.prefetch_related(*ORDER_ITEM_PREFETCH)
         params = self.request.query_params
         if params.get("status"):
             qs = qs.filter(status=params["status"])
+        if params.get("customer"):
+            customer = params["customer"]
+            qs = qs.filter(customer_id=customer) if _is_id(customer) else qs.none()
         if params.get("channel"):
             channel = params["channel"]
             qs = qs.filter(channel_id=channel) if _is_id(channel) else qs.filter(channel__code=channel)
@@ -170,7 +190,7 @@ class OrderViewSet(
         return Response(OrderDetailSerializer(order, context=self.get_serializer_context()).data, status=201)
 
     def _detail(self, order):
-        order = SalesOrder.objects.select_related("channel", "customer").prefetch_related("items__product").get(
+        order = SalesOrder.objects.select_related("channel", "customer").prefetch_related(*ORDER_ITEM_PREFETCH).get(
             pk=order.pk
         )
         return Response(OrderDetailSerializer(order, context=self.get_serializer_context()).data)

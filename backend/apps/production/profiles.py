@@ -29,6 +29,7 @@ DEFAULT_KEYS = {
     MACHINE_KEY: "machine",
     "lithophane_process_profile": "process", "lithophane_filament_profile": "filament",
     "honeycomb_process_profile": "process", "honeycomb_filament_profile": "filament",
+    "honeycomb_white_filament_profile": "filament",  # the white part of line art (#309)
 }
 PRODUCTS = ("lithophane", "honeycomb")
 
@@ -114,13 +115,19 @@ def set_defaults(*, actor, changes: dict) -> dict[str, int | None]:
     return after
 
 
-def resolve(product: str, size=None) -> dict[str, SlicerProfileVersion]:
+def resolve(product: str, size=None, colour: str | None = None) -> dict[str, SlicerProfileVersion]:
     """The current versions a `product` ("lithophane", "honeycomb") is sliced with, by kind: the size's own
-    process or filament profile when it has one, otherwise the product type's default."""
+    process or filament profile when it has one, otherwise the product type's default. `colour="white"` is the
+    white part of a two-colour piece (honeycomb line art, #309): the frame's white filament, else its default."""
     chosen_ids = defaults()
+    if colour == "white":
+        filament = (getattr(size, "white_filament_profile_id", None)
+                    or chosen_ids[f"{product}_white_filament_profile"])
+    else:
+        filament = getattr(size, "filament_profile_id", None) or chosen_ids[f"{product}_filament_profile"]
     wanted = {"machine": chosen_ids[MACHINE_KEY],
               "process": getattr(size, "process_profile_id", None) or chosen_ids[f"{product}_process_profile"],
-              "filament": getattr(size, "filament_profile_id", None) or chosen_ids[f"{product}_filament_profile"]}
+              "filament": filament}
     found = SlicerProfile.objects.select_related("current").in_bulk([pk for pk in wanted.values() if pk])
     chosen = {}
     for kind, pk in wanted.items():
@@ -145,7 +152,7 @@ def in_use(profile) -> bool:
 
     chosen = models.Q(process_profile=profile) | models.Q(filament_profile=profile)
     return (profile.pk in defaults().values() or LithophaneSize.objects.filter(chosen).exists()
-            or FrameSize.objects.filter(chosen).exists())
+            or FrameSize.objects.filter(chosen | models.Q(white_filament_profile=profile)).exists())
 
 
 def version_ids(profiles: dict[str, SlicerProfileVersion]) -> dict[str, int]:

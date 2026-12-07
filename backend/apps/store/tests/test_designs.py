@@ -113,10 +113,22 @@ class DesignQuoteTests(DesignFixture):
 
 class DesignOrderTests(DesignFixture):
     def test_ordering_a_design_makes_an_approved_unit_on_the_design_product(self):
+        from apps.catalog.models import DesignSlice
+        from apps.core.tests.factories import make_user
+
+        steps = {"filament": "40.00", "suggested_price": "499.00"}
+        DesignSlice.objects.filter(product=self.design).update(price_steps=steps)
         token = self.design_quote().data["token"]
         placed = self.order(quote=token).data
         item = OrderItem.objects.get(order__order_no=placed["order_no"])
         self.assertEqual((item.product, placed["total"]), (self.design, "499.00"))
+        # the slice's steps go with the quote, and the order page shows the line's print (#334)
+        self.assertEqual(item.store_quote.price_steps, steps)
+        self.client.force_authenticate(make_user("owner-334"))
+        line = self.client.get(f"/api/v1/orders/{item.order_id}/").data["items"][0]["print"]
+        self.assertEqual((line["kind"], line["size"], line["style"], line["panels"], line["price_steps"]),
+                         ("lithophane", item.store_quote.size.name, None, 1, steps))
+        self.client.force_authenticate(None)
         from apps.sales.payments import fake
         body = json.dumps(event("payment.captured", placed["razorpay_order_id"], amount=49900)).encode()
         with self.captureOnCommitCallbacks(execute=True):

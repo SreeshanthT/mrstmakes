@@ -11,14 +11,21 @@ from apps.core.models import TimeStamped
 class FrameSize(TimeStamped):
     """A frame the store offers. Sizes are data (no code for a new one), made inactive, never deleted. The art
     size is entered as a portrait; landscape swaps it (engine.make_spec). There is no fixed price: each piece is
-    priced from its photo (estimate, then slice); `addon_price` is an optional extra such as a hanging kit."""
+    priced from its photo (estimate, then slice); what goes with every piece (a wall hook) is its bill of materials (#318, #320)."""
 
     class Shape(models.TextChoices):
         RECT = "rect", "Rectangle"
         HEXAGON = "hexagon", "Hexagon"
         CIRCLE = "circle", "Circle / oval"
 
+    class Style(models.TextChoices):
+        """The honeycomb product this frame belongs to (#327): each is sold on its own store page."""
+        HONEYCOMB = "honeycomb", "Honeycomb (all black)"  # the desk stand is optional, its own product (#336, #341)
+        DUO = "duo", "Black & white"
+        LINE = "line", "Line art"
+
     name = models.CharField(max_length=60)  # shown to customers, e.g. "Medium"
+    style = models.CharField(max_length=10, choices=Style.choices, default=Style.HONEYCOMB)
     shape = models.CharField(max_length=10, choices=Shape.choices, default=Shape.RECT)
     art_width_mm = models.DecimalField(max_digits=5, decimal_places=1)
     art_height_mm = models.DecimalField(max_digits=5, decimal_places=1)
@@ -26,19 +33,29 @@ class FrameSize(TimeStamped):
     allow_portrait = models.BooleanField(default=True)
     allow_landscape = models.BooleanField(default=True)
     addon_name = models.CharField(max_length=80, blank=True)
-    addon_price = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     product = models.ForeignKey("catalog.Product", on_delete=models.PROTECT, related_name="frame_sizes")
     process_profile = models.ForeignKey("production.SlicerProfile", null=True, blank=True,
                                         on_delete=models.PROTECT, related_name="+")
     filament_profile = models.ForeignKey("production.SlicerProfile", null=True, blank=True,
                                          on_delete=models.PROTECT, related_name="+")
+    # line art (#309): the white part's filament; empty = the honeycomb white default
+    white_filament_profile = models.ForeignKey("production.SlicerProfile", null=True, blank=True,
+                                               on_delete=models.PROTECT, related_name="+")
+    # the desk stand that fits this frame (#336), a stocked product of its own; one per orientation, since its slot
+    # follows the frame's bottom edge
+    stand_portrait = models.ForeignKey("catalog.Product", null=True, blank=True, on_delete=models.PROTECT,
+                                       related_name="+")
+    stand_landscape = models.ForeignKey("catalog.Product", null=True, blank=True, on_delete=models.PROTECT,
+                                        related_name="+")
     active = models.BooleanField(default=True)
     sort_order = models.PositiveIntegerField(default=0)
 
     class Meta:
         ordering = ["sort_order", "id"]
         constraints = [
-            models.UniqueConstraint(Lower("name"), "shape", name="frame_size_name_unique_per_shape"),
+            models.UniqueConstraint(Lower("name"), "shape", "style", name="frame_size_name_unique_per_shape"),
+            models.CheckConstraint(condition=models.Q(style__in=["honeycomb", "duo", "line"]),
+                                   name="frame_size_style_valid"),
             models.CheckConstraint(condition=models.Q(shape__in=["rect", "hexagon", "circle"]),
                                    name="frame_size_shape_valid"),
             models.CheckConstraint(condition=models.Q(art_width_mm__gte=60, art_width_mm__lte=480,
@@ -46,7 +63,6 @@ class FrameSize(TimeStamped):
                                    name="frame_size_art_range"),
             models.CheckConstraint(condition=models.Q(frame_width_mm__gte=9, frame_width_mm__lte=30),
                                    name="frame_size_frame_range"),
-            models.CheckConstraint(condition=models.Q(addon_price__gte=0), name="frame_size_addon_not_negative"),
         ]
 
     @property
@@ -105,6 +121,8 @@ class HoneycombQuote(TimeStamped):
     final_price = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
     price_accepted_at = models.DateTimeField(null=True, blank=True)
     slice_profiles = models.JSONField(default=dict, blank=True)
+    # the price steps as they were when the price was set (#334): the order page shows the Owner what it was sold at
+    price_steps = models.JSONField(default=dict, blank=True)
     failure_reason = models.CharField(max_length=500, blank=True)  # for staff and logs only
     prepare_started_at = models.DateTimeField(null=True, blank=True)  # the worker began (not just queued)
     price_started_at = models.DateTimeField(null=True, blank=True)  # a final price was asked for (#247)

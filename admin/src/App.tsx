@@ -30,6 +30,14 @@ import ProductsPage from './pages/products/ProductsPage'
 import WastePage from './pages/reports/WastePage'
 import SettingsPage from './pages/settings/SettingsPage'
 import SpoolsPage from './pages/spools/SpoolsPage'
+import AuditPage from './pages/audit/AuditPage'
+import CustomerPage from './pages/customers/CustomerPage'
+import CustomersPage from './pages/customers/CustomersPage'
+import ShipmentPage from './pages/shipments/ShipmentPage'
+import ShipmentsPage from './pages/shipments/ShipmentsPage'
+import ProductStockPage from './pages/stock/ProductStockPage'
+import StockPage from './pages/stock/StockPage'
+import ComponentsPage from './pages/components/ComponentsPage'
 import UsersPage from './pages/users/UsersPage'
 
 /** The production dashboard, or the orders for a role that works with orders only (Support, Packing). */
@@ -215,6 +223,70 @@ export default function App() {
             element={
               <RequirePerm perm={PERM.viewProfiles}>
                 <PrintProfilesPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="components"
+            element={
+              <RequirePerm perm={PERM.viewComponents}>
+                <ComponentsPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="audit"
+            element={
+              <RequirePerm perm={PERM.viewAudit}>
+                <AuditPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="customers"
+            element={
+              <RequirePerm perm={PERM.viewCustomers}>
+                <CustomersPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="customers/:id"
+            element={
+              <RequirePerm perm={PERM.viewCustomers}>
+                <CustomerPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="shipments"
+            element={
+              <RequirePerm perm={PERM.viewShipments}>
+                <ShipmentsPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="shipments/:id"
+            element={
+              <RequirePerm perm={PERM.viewShipments}>
+                <ShipmentPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="stock"
+            element={
+              <RequirePerm perm={PERM.viewStock} or={PERM.viewPartStock}>
+                <StockPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="stock/:productId"
+            element={
+              <RequirePerm perm={PERM.viewStock}>
+                <ProductStockPage />
               </RequirePerm>
             }
           />

@@ -14,7 +14,7 @@ const OPTIONS: LithophaneOptions = {
   sizes: [
     {
       id: 2, name: '10 x 15 cm', width_mm: '100.0', height_mm: '150.0', orientation: 'portrait',
-      min_thickness_mm: '0.80', max_thickness_mm: '3.00', border_mm: '3.0', addon_name: '', addon_price: '0.00',
+      min_thickness_mm: '0.80', max_thickness_mm: '3.00', border_mm: '3.0', addon_name: '',
       from_price: '219.00',
     },
   ],

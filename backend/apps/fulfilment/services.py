@@ -81,11 +81,19 @@ def ship_order(*, actor, order_id, weight_g, dimensions_cm) -> Shipment:
     log.warning("booked AWB %s (%s) for order %s", booked.awb, booked.carrier, order.order_no)
     try:
         shipment = _record_shipment(actor, order, booked, weight_g, dimensions_cm)
-    except Exception:
+    except Exception as exc:
         log.error(
             "Shipment booked but not recorded: cancel AWB %s (%s) for order %s by hand",
             booked.awb, booked.carrier, order.order_no,
         )
+        if isinstance(exc, DomainError) and exc.code == "carrier_unavailable":
+            # booked, then the label failed: a blind retry would book a second AWB (#351)
+            raise DomainError(
+                "label_unavailable",
+                f"AWB {booked.awb} ({booked.carrier}) was booked but its label could not be saved. Cancel it in "
+                "the courier's panel, then ship again.",
+                {"awb": booked.awb, "carrier": booked.carrier}, status_code=502,
+            ) from exc
         raise
     transaction.on_commit(
         lambda: log.info("recorded AWB %s for order %s as shipment %s", booked.awb, order.order_no, shipment.pk)
@@ -201,6 +209,22 @@ def restockable(order_item) -> dict:
     shipped, returned = _per_lot(order_item, "ship_out"), _per_lot(order_item, "return_in")
     return {lot_id: qty - returned.get(lot_id, 0) for lot_id, qty in sorted(shipped.items())
             if qty - returned.get(lot_id, 0) > 0}
+
+
+def line_counts(order) -> dict:
+    """Per order line: units shipped out of stock and units that may still be restocked (shipped minus returned,
+    per lot), read in one query for the whole order (#351). Order-level: an order ships once."""
+    from django.db.models import Sum
+
+    rows = (StockMovement.objects.filter(order_item__order=order, movement_type__in=["ship_out", "return_in"])
+            .values("order_item_id", "lot_id", "movement_type").annotate(total=Sum("qty")))
+    per: dict = {}
+    for r in rows:
+        lot = per.setdefault(r["order_item_id"], {}).setdefault(r["lot_id"], {"ship_out": 0, "return_in": 0})
+        lot[r["movement_type"]] += r["total"]
+    return {item_id: (sum(v["ship_out"] for v in lots.values()),
+                      sum(max(v["ship_out"] - v["return_in"], 0) for v in lots.values()))
+            for item_id, lots in per.items()}
 
 
 @transaction.atomic

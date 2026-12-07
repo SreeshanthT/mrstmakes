@@ -6,13 +6,20 @@ import CreatePage from './pages/Create/CreatePage'
 import QuoteStatus from './pages/Create/QuoteStatus'
 import { readSavedQuote, saveQuote } from './pages/Create/quoteSession'
 import Link from './Link'
-import { placeOf, replacePath, useLocation, type PhotoKind } from './navigate'
+import { placeOf, replacePath, useLocation, type HoneycombStyle, type PhotoKind } from './navigate'
 import DesignsPage from './pages/Designs/DesignsPage'
 import HoneycombDesigns from './pages/Designs/HoneycombDesigns'
 import HomePage from './pages/Home/HomePage'
 import HoneycombPage from './pages/Honeycomb/HoneycombPage'
+import HoneycombProducts from './pages/Honeycomb/HoneycombProducts'
 import OrderStatusPage from './pages/OrderStatus/OrderStatusPage'
 import Privacy from './pages/Privacy'
+import AccountPage from './pages/Account/AccountPage'
+import ShopPage from './pages/Shop/ShopPage'
+import CartPage from './pages/Cart/CartPage'
+import { useCartCount } from './api/cart'
+import ShopProductPage from './pages/Shop/ShopProductPage'
+import { useAccount } from './api/account'
 import { useApi } from './useApi'
 import logoBlack from '../../branding/mr-st-makes-logo-black.svg'
 import logoWhite from '../../branding/mr-st-makes-logo-white.svg'
@@ -30,10 +37,12 @@ function KindTabs({ label, base, kind }: { label: string; base: string; kind: Ph
   )
 }
 
-/** Your photo: a lithophane or a honeycomb portrait made from the customer's own picture. */
-function YourPhoto({ kind }: { kind: PhotoKind }) {
+/** Your photo: a lithophane or a honeycomb portrait made from the customer's own picture. The honeycomb is three
+ * products (#328): their cards, then each one's studio. */
+function YourPhoto({ kind, style }: { kind: PhotoKind; style?: HoneycombStyle }) {
   const tabs = <KindTabs label="Made from your photo" base="/photo" kind={kind} />
-  return kind === 'honeycomb' ? <HoneycombPage tabs={tabs} /> : <Shop tabs={tabs} />
+  if (kind === 'lithophane') return <Shop tabs={tabs} />
+  return style ? <HoneycombPage key={style} tabs={tabs} style={style} /> : <HoneycombProducts tabs={tabs} />
 }
 
 /** Shop designs: the ready-made designs of each product line. */
@@ -44,7 +53,7 @@ function ShopDesigns({ kind, id }: { kind: PhotoKind; id: number | null }) {
   return (
     <section aria-label="Shop designs">
       <h1>Ready-made designs</h1>
-      <p className="lead">Our own artwork as a honeycomb portrait for the wall: pick a frame and order, no photo needed.</p>
+      <p className="lead">Our own artwork as a honeycomb portrait: pick a product and a frame and order, no photo needed.</p>
       {tabs}
       <HoneycombDesigns id={null} />
     </section>
@@ -54,6 +63,8 @@ function ShopDesigns({ kind, id }: { kind: PhotoKind; id: number | null }) {
 /** The store shell: brand header, the page for the path, footer (docs/04 "Store pages"). */
 export default function App() {
   const { path, visit } = useLocation()
+  const me = useAccount()
+  const inCart = useCartCount()
   const place = placeOf(path)
   const main = useRef<HTMLElement>(null)
   useEffect(() => {
@@ -69,7 +80,10 @@ export default function App() {
   let page = <HomePage />
   if (place.page === 'order') page = <OrderStatusPage token={place.token} />
   else if (place.page === 'privacy') page = <Privacy />
-  else if (place.page === 'photo') page = <YourPhoto kind={place.kind} />
+  else if (place.page === 'account') page = <AccountPage />
+  else if (place.page === 'cart') page = <CartPage />
+  else if (place.page === 'shop') page = place.sku ? <ShopProductPage key={place.sku} sku={place.sku} /> : <ShopPage />
+  else if (place.page === 'photo') page = <YourPhoto kind={place.kind} style={place.style} />
   else if (place.page === 'moved') page = <YourPhoto kind="honeycomb" />
   else if (place.page === 'designs') page = <ShopDesigns kind={place.kind} id={place.id} />
   const section = place.page === 'photo' || place.page === 'moved' ? 'photo' : place.page
@@ -88,6 +102,9 @@ export default function App() {
           {link('/', 'Home', section === 'home')}
           {link('/photo/lithophane', 'Your photo', section === 'photo')}
           {link('/designs', 'Shop designs', section === 'designs')}
+          {link('/shop', 'Shop', section === 'shop')}
+          {link('/cart', inCart ? `Cart (${inCart})` : 'Cart', section === 'cart')}
+          {link('/account', me ? 'Account' : 'Sign in', section === 'account')}
         </nav>
       </header>
       <main className="shell-main" ref={main} tabIndex={-1}>
@@ -101,8 +118,9 @@ export default function App() {
           </div>
           <nav className="footer-links" aria-label="Footer">
             <Link href="/photo/lithophane">Lithophane photo gifts</Link>
-            <Link href="/photo/honeycomb">Honeycomb wall art</Link>
+            <Link href="/photo/honeycomb">Honeycomb portraits</Link>
             <Link href="/designs">Ready-made designs</Link>
+            <Link href="/shop">The shop</Link>
             <Link href="/privacy">Privacy and terms</Link>
           </nav>
         </div>

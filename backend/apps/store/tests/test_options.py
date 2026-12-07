@@ -6,6 +6,7 @@ from django.core.cache import cache
 from PIL import Image
 from rest_framework.test import APITestCase
 
+from apps.catalog.tests.test_bom import add_kit
 from apps.catalog import services as catalog
 from apps.catalog.models import LithophaneSize, Product
 from apps.core.models import Setting
@@ -35,7 +36,8 @@ class OptionsTests(APITestCase):
         set_settings({"store_pricing_printer": str(self.printer.pk), "lithophane_turnaround_days": "5"})
         self.a5 = catalog.create_size(actor=None, name="15 x 20 cm", width_mm=Decimal("150"),
                                       height_mm=Decimal("200"), product=self.product, addon_name="Wooden stand",
-                                      addon_price=Decimal("150"), sort_order=2)
+                                      sort_order=2)
+        add_kit(self.a5, "150", name="Wooden stand")
         self.small = catalog.create_size(actor=None, name="10 x 10 cm", width_mm=Decimal("100"),
                                          height_mm=Decimal("100"), product=self.product, sort_order=1)
         self.old = catalog.create_size(actor=None, name="Old size", width_mm=Decimal("90"), height_mm=Decimal("90"),
@@ -48,10 +50,10 @@ class OptionsTests(APITestCase):
         self.assertEqual((res.data["turnaround_days"], res.data["currency"]), (5, "INR"))
         a5 = res.data["sizes"][1]
         self.assertEqual({k: a5[k] for k in ("id", "width_mm", "height_mm", "orientation", "min_thickness_mm",
-                                             "max_thickness_mm", "border_mm", "addon_name", "addon_price")},
+                                             "max_thickness_mm", "border_mm", "addon_name")},
                          {"id": self.a5.pk, "width_mm": "150.0", "height_mm": "200.0", "orientation": "portrait",
                           "min_thickness_mm": "0.80", "max_thickness_mm": "3.00", "border_mm": "3.0",
-                          "addon_name": "Wooden stand", "addon_price": "150.00"})
+                          "addon_name": "Wooden stand"})
 
     def test_from_price_is_the_quote_of_an_all_white_panel(self):
         a5 = self.client.get(URL).data["sizes"][1]
@@ -61,7 +63,7 @@ class OptionsTests(APITestCase):
         Image.new("L", (10, 10), services.WHITE).save(buf, "PNG")
         stats = geo.stats(geo.heightmap(buf.getvalue(), params), params)
         e = estimate_lithophane(volume_mm3=stats["volume_mm3"], height_mm=200, detail_mm=stats["detail_mm"])
-        expected = sales.quote_price(grams=e["grams"], minutes=e["minutes"], extras=Decimal("150"))["suggested_price"]
+        expected = sales.quote_price(grams=e["grams"], minutes=e["minutes"], parts=self.a5)["suggested_price"]
         self.assertEqual(a5["from_price"], str(expected))
         small = self.client.get(URL).data["sizes"][0]
         self.assertLess(Decimal(small["from_price"]), Decimal(a5["from_price"]))
@@ -71,7 +73,7 @@ class OptionsTests(APITestCase):
         self.assertEqual(len({frozenset(s) for s in sizes}), 1)  # every size has the same fields
         fields = set(sizes[0])
         self.assertEqual(fields, {"id", "name", "width_mm", "height_mm", "orientation", "min_thickness_mm",
-                                  "max_thickness_mm", "border_mm", "addon_name", "addon_price", "from_price"})
+                                  "max_thickness_mm", "border_mm", "addon_name", "from_price"})
 
     def test_changes_show_at_once_despite_the_cache(self):
         first = self.client.get(URL).data
@@ -80,6 +82,12 @@ class OptionsTests(APITestCase):
         set_settings({"profit_pct": "80"})
         again = self.client.get(URL).data["sizes"][0]
         self.assertGreater(Decimal(again["from_price"]), Decimal(first["sizes"][1]["from_price"]))
+        # a change to a bill of materials or to a component's cost too (#320)
+        led = add_kit(self.a5, "300", name="LED strip")
+        dearer = self.client.get(URL).data["sizes"][0]
+        self.assertGreater(Decimal(dearer["from_price"]), Decimal(again["from_price"]))
+        catalog.update_component(actor=None, component_id=led.pk, unit_cost=Decimal("0"))
+        self.assertEqual(self.client.get(URL).data["sizes"][0]["from_price"], again["from_price"])
 
     def test_no_photo_costs_less_than_from_price(self):
         a5 = Decimal(self.client.get(URL).data["sizes"][1]["from_price"])
@@ -89,7 +97,7 @@ class OptionsTests(APITestCase):
             Image.new("L", (10, 10), luma).save(buf, "PNG")
             stats = geo.stats(geo.heightmap(buf.getvalue(), params), params)
             e = estimate_lithophane(volume_mm3=stats["volume_mm3"], height_mm=200, detail_mm=stats["detail_mm"])
-            price = sales.quote_price(grams=e["grams"], minutes=e["minutes"], extras=Decimal("150"))
+            price = sales.quote_price(grams=e["grams"], minutes=e["minutes"], parts=self.a5)
             self.assertGreaterEqual(price["suggested_price"], a5, luma)
 
     def test_store_channel_change_shows_at_once(self):

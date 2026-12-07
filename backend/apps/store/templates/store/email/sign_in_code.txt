@@ -1,0 +1,7 @@
+{% autoescape off %}Your Mr. ST Makes sign-in code is:
+
+{{ code }}
+
+It works for {{ minutes }} minutes, once. If you did not ask for it, ignore this email: nobody can sign in without the code.
+
+Mr. ST Makes{% endautoescape %}

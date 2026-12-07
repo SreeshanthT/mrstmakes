@@ -5,7 +5,7 @@ from rest_framework.response import Response
 from apps.store import services as store
 from apps.store.views import PublicStoreView, client_ip
 
-from . import services
+from . import engine, services
 
 
 class QuoteCreateSerializer(serializers.Serializer):
@@ -25,11 +25,34 @@ class DesignQuoteSerializer(serializers.Serializer):
     turnstile_token = serializers.CharField(max_length=2048, allow_blank=True)
 
 
-class EstimateRequestSerializer(serializers.Serializer):
+class StyleFiguresMixin(serializers.Serializer):
+    """Honeycomb and black & white send their cell stats (lattice_mm2, wall_mm); line art (#309) the strokes' area
+    (black_mm2). Without a style the frame's product decides (#327), and the service says what is missing."""
+
+    lattice_mm2 = serializers.DecimalField(max_digits=12, decimal_places=3, min_value=0, required=False)
+    wall_mm = serializers.DecimalField(max_digits=12, decimal_places=3, min_value=0, required=False)
+    black_mm2 = serializers.DecimalField(max_digits=12, decimal_places=3, min_value=0, required=False)
+
+    def style_of(self, attrs) -> str | None:
+        return attrs.get("style")
+
+    def validate(self, attrs):
+        style = self.style_of(attrs)
+        if style is None:
+            return attrs
+        needed = ("black_mm2",) if style == "line" else ("lattice_mm2", "wall_mm")
+        missing = {k: ["This field is required."] for k in needed if attrs.get(k) is None}
+        if missing:
+            raise serializers.ValidationError(missing)
+        return attrs
+
+
+class EstimateRequestSerializer(StyleFiguresMixin):
     frame = serializers.IntegerField(min_value=1)
     orient = serializers.ChoiceField(choices=["portrait", "landscape"])
-    lattice_mm2 = serializers.DecimalField(max_digits=12, decimal_places=3, min_value=0)
-    wall_mm = serializers.DecimalField(max_digits=12, decimal_places=3, min_value=0)
+    # the frame's product (#327); sent, it must match
+    style = serializers.ChoiceField(choices=["honeycomb", "duo", "line"], required=False)
+    mesh = serializers.FloatField(required=False)  # line art: the mesh size (cleaned like the settings)
 
 
 class EstimateView(PublicStoreView):
@@ -41,17 +64,20 @@ class EstimateView(PublicStoreView):
         data = EstimateRequestSerializer(data=request.data)
         data.is_valid(raise_exception=True)
         v = data.validated_data
-        answer = services.estimate_price(frame_id=v["frame"], orient=v["orient"], lattice_mm2=v["lattice_mm2"],
-                                         wall_mm=v["wall_mm"])
+        answer = services.estimate_price(frame_id=v["frame"], orient=v["orient"], lattice_mm2=v.get("lattice_mm2"),
+                                         wall_mm=v.get("wall_mm"), style=v.get("style"), black_mm2=v.get("black_mm2"),
+                                         mesh=v.get("mesh"))
         return Response({"price": str(answer["price"]), "eta_days": answer["eta_days"],
                          "currency": answer["currency"]})
 
 
-class PriceRequestSerializer(serializers.Serializer):
+class PriceRequestSerializer(StyleFiguresMixin):
     frame = serializers.IntegerField(min_value=1)
     settings = serializers.DictField(required=False, default=dict)
-    lattice_mm2 = serializers.DecimalField(max_digits=12, decimal_places=3, min_value=0)
-    wall_mm = serializers.DecimalField(max_digits=12, decimal_places=3, min_value=0)
+
+    def style_of(self, attrs) -> str | None:
+        style = (attrs.get("settings") or {}).get("style")
+        return style if style in engine.STYLES else None
 
 
 class QuotePriceView(PublicStoreView):
@@ -64,7 +90,8 @@ class QuotePriceView(PublicStoreView):
         data.is_valid(raise_exception=True)
         v = data.validated_data
         quote, preview_url = services.request_price(token, frame_id=v["frame"], settings=v["settings"],
-                                                    lattice_mm2=v["lattice_mm2"], wall_mm=v["wall_mm"])
+                                                    lattice_mm2=v.get("lattice_mm2"), wall_mm=v.get("wall_mm"),
+                                                    black_mm2=v.get("black_mm2"))
         return Response({**services.read_quote(quote.token), "preview_upload_url": preview_url}, status=202)
 
 
@@ -78,10 +105,11 @@ class QuoteAcceptView(PublicStoreView):
 
 
 class OptionsView(PublicStoreView):
-    """GET /store/honeycomb/options/: the frames on offer and the engine numbers for the live preview."""
+    """GET /store/honeycomb/options/?style=: one honeycomb product's frames (#327; default the desk-stand
+    honeycomb) and the engine numbers for the live preview."""
 
     def get(self, request):
-        return Response(services.store_options())
+        return Response(services.store_options(request.query_params.get("style") or "honeycomb"))
 
 
 class QuoteCreateView(PublicStoreView):

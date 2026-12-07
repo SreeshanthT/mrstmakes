@@ -150,14 +150,14 @@ class ImportTests(OwnStorage):
         self.assertEqual((large.art_width_mm, large.art_height_mm), (Decimal("228.0"), Decimal("290.0")))
         self.assertIn("Frame not created: Huge (rect): art_width_mm:", out)
         self.assertFalse(FrameSize.objects.filter(name__startswith="Huge").exists())
-        self.assertEqual(FrameSize.objects.filter(name="Medium", shape="rect").count(), 1)
+        self.assertEqual(FrameSize.objects.filter(name="Medium", shape="rect", style="honeycomb").count(), 1)
         # the Mini frame had no price: the order is at 0 and listed to check
         order = HoneycombUnit.objects.get().order_item.order
         self.assertEqual(order.total, Decimal("0.00"))
         self.assertIn("Rs 0 (the frame had no price)", out)
         out = self.run_import()
         self.assertEqual(FrameSize.objects.filter(name__startswith="Mini").count(), 1)  # matched the second time
-        self.assertEqual(FrameSize.objects.filter(name__startswith="Large").count(), 2)
+        self.assertEqual(FrameSize.objects.filter(name__startswith="Large", style="honeycomb").count(), 2)
         self.assertIn("Large (rect)", out.split("Frames matched:")[1].split("\n")[0])
         self.assertNotIn("Frame not created: Large", out)
 
@@ -216,7 +216,7 @@ class ImportTests(OwnStorage):
 
         number = self.old.order(1, "paid")
         customer = Customer.objects.create(name="Someone", phone="1")
-        product = FrameSize.objects.get(name="Medium", shape="rect").product
+        product = FrameSize.objects.get(name="Medium", shape="rect", style="honeycomb").product
         sales.create_order(actor=None, channel=Channel.objects.get(code="whatsapp"), customer=customer,
                            channel_order_ref=number, items=[{"product": product, "qty": 1}])
         summary = importer.run(self.old.dir, dry_run=True)

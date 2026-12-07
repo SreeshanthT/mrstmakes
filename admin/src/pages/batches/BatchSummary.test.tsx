@@ -65,7 +65,7 @@ describe('batch summary and close', () => {
   })
 
   it('closes the batch after a confirmation and reports what went to stock', async () => {
-    const leftover: PartLot = { id: 7, part: 22, part_name: 'Leg', product: 10, batch: 9, batch_no: 'MSM-20261129-01', on_hand: 0, created_at: '' }
+    const leftover: PartLot = { id: 7, part: 22, part_name: 'Leg', product: 10, sku: 'DINO-01', batch: 9, batch_no: 'MSM-20261129-01', on_hand: 0, created_at: '' }
     const { calls } = server(PRODUCTION, {
       'POST /batches/9/close/': {
         body: {

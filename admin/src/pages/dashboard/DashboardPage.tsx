@@ -1,5 +1,6 @@
-import { useCallback, useMemo, type ReactNode } from 'react'
-import { Link } from 'react-router'
+import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Link, useSearchParams } from 'react-router'
+import Insights from './Insights'
 import { api, formErrorMessage } from '../../api/client'
 import type { Dashboard, LowSpool, LowStock, Printer, PrintingNow, Product, RejectRate, Run } from '../../api/types'
 import { useUser } from '../../auth/AuthContext'
@@ -32,7 +33,14 @@ const ORDER_LABELS: Record<string, string> = {
 /** The production home page: what is printing, what to print next, what is running low. */
 export default function DashboardPage() {
   const canPlan = can(useUser(), PERM.planBatch)
-  const dash = useApiData((signal) => api.get<Dashboard>('/dashboard/', { signal }))
+  const [params, setParams] = useSearchParams()
+  const days = [7, 30, 90].includes(Number(params.get('days'))) ? Number(params.get('days')) : 30
+  const full = useApiData((signal) => api.get<Dashboard>('/dashboard/', { query: { days }, signal }), [days])
+  // the 10-second poll asks only for what changes by the second (?live=1) and lays it over the full answer
+  const [liveData, setLiveData] = useState<{ base: Dashboard; data: Dashboard } | null>(null)
+  const [liveBusy, setLiveBusy] = useState(false)
+  const busyRef = useRef(false)
+  const dash = { ...full, data: full.data && liveData?.base === full.data ? { ...full.data, ...liveData.data } : full.data }
   // only for the low-stock plan links: the dashboard names products by SKU
   const products = useApiData((signal) => api.getAll<Product>('/products/', { signal }))
   const d = dash.data
@@ -53,14 +61,25 @@ export default function DashboardPage() {
         : Promise.resolve([] as Run[]),
     [canSeeRuns],
   )
+  const base = full.data
   const liveReload = useCallback(() => {
-    dash.reload()
+    if (base && !busyRef.current) {
+      busyRef.current = true
+      setLiveBusy(true)
+      api.get<Dashboard>('/dashboard/', { query: { live: 1 } })
+        .then((data) => setLiveData({ base, data }))
+        .catch(() => undefined) // the next poll tries again; Refresh shows an error
+        .finally(() => {
+          busyRef.current = false
+          setLiveBusy(false)
+        })
+    }
     printerList.reload()
     waiting.reload()
-  }, [dash, printerList, waiting])
+  }, [base, printerList, waiting])
   // only the production sections change by the second; other roles' dashboards are not polled
   const live = !!(dash.data?.printers || dash.data?.printing_now)
-  usePolling(liveReload, { enabled: live, busy: dash.loading || printerList.loading || waiting.loading })
+  usePolling(liveReload, { enabled: live, busy: full.loading || liveBusy || printerList.loading || waiting.loading })
 
   function refresh() {
     dash.reload()
@@ -79,6 +98,8 @@ export default function DashboardPage() {
       {dash.loading && !d ? (
         <Loading label="Loading the dashboard" />
       ) : !d ? null : (
+        <>
+        <Insights d={d} days={days} canPlan={canPlan} onDays={(n) => setParams(n === 30 ? {} : { days: String(n) })} />
         <div className="cards">
           {d.printing_now && (
             <Card title="Printing now" wide>
@@ -238,7 +259,7 @@ export default function DashboardPage() {
             <Card title="Orders">
               {d.ready_to_pack !== undefined && (
                 <p>
-                  <span className="big-number">{d.ready_to_pack}</span> ready to pack
+                  <span className="big-number">{d.ready_to_pack}</span> <Link to="/orders?status=ready">ready to pack</Link>
                 </p>
               )}
               <dl className="facts facts-compact">
@@ -259,6 +280,7 @@ export default function DashboardPage() {
             </Card>
           )}
         </div>
+        </>
       )}
     </section>
   )

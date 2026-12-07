@@ -12,7 +12,9 @@ from apps.sales import services
 from apps.sales.models import Channel
 
 SETTINGS = {"wear_per_unit": "1.00", "packing_cost": "10.00", "own_time_per_unit": "0",
-            "shipping_cost_per_unit": "50.00", "profit_pct": "30", "gst_on_fees_pct": "18", "price_ending": "9"}
+            "shipping_cost_per_unit": "50.00", "profit_pct": "30", "gst_on_fees_pct": "18", "price_ending": "9",
+            # these worked examples test the percentage; MinimumProfitTests test the floor
+            "min_profit_per_unit": "0"}
 PARTS = ("full_unit_cost", "shipping", "profit", "commission", "gst_on_commission", "rounding")
 
 
@@ -38,8 +40,8 @@ class PriceFromEstimateTests(TestCase):
         self.assertEqual(p["filament"], Decimal("45.00"))  # 50 g x 900 / kg
         self.assertEqual(p["electricity"], Decimal("1.60"))  # 2 h x 100 W x 8 / kWh
         self.assertEqual(p["printer_wear"], Decimal("12.00"))  # 2 h x 6.00
-        self.assertEqual((p["wear"], p["packing"], p["own_time"], p["extras"]),
-                         (Decimal("1.00"), Decimal("10.00"), Decimal("0.00"), Decimal("0.00")))
+        self.assertEqual((p["frame_print"], p["components"], p["wear"], p["packing"], p["own_time"]),
+                         (Decimal("0.00"), Decimal("0.00"), Decimal("1.00"), Decimal("10.00"), Decimal("0.00")))
         self.assertEqual(p["full_unit_cost"], Decimal("69.60"))
         self.assertEqual(p["profit"], Decimal("35.88"))  # 30 % of 69.60 + 50 shipping
         # (119.60 + 35.88) / (1 - 0.02 x 1.18) = 159.24 -> 169; the 2 % fee is charged on 169
@@ -49,11 +51,12 @@ class PriceFromEstimateTests(TestCase):
         self.assertEqual(p["rounding"], Decimal("9.53"))
         self.assertEqual(sum(p[k] for k in PARTS + ("store_gst",)), p["suggested_price"])
 
-    def test_steps_add_up_and_extras_count(self):
-        p = self.price(grams="123.45", minutes=377, extras="25")
-        self.assertEqual(p["extras"], Decimal("25.00"))
-        self.assertEqual(p["full_unit_cost"], sum(p[k] for k in ("filament", "electricity", "printer_wear", "wear",
-                                                                  "packing", "own_time", "extras")))
+    def test_steps_add_up_and_the_bill_of_materials_counts(self):
+        p = self.price(grams="123.45", minutes=377, frame_print="58.6", components="25")
+        self.assertEqual((p["frame_print"], p["components"]), (Decimal("58.60"), Decimal("25.00")))
+        self.assertEqual(p["full_unit_cost"], sum(p[k] for k in ("filament", "electricity", "printer_wear",
+                                                                  "frame_print", "components", "wear", "packing",
+                                                                  "own_time")))
         self.assertEqual(sum(p[k] for k in PARTS + ("store_gst",)), p["suggested_price"])
         self.assertEqual(p["suggested_price"] % 10, 9)
 
@@ -110,7 +113,7 @@ class PriceFromEstimateTests(TestCase):
         self.assertEqual(ctx.exception.code, "fees_too_high")
 
     def test_negative_inputs_are_refused(self):
-        for kw in ({"grams": -1}, {"minutes": -5}, {"extras": "-2"}, {"grams": "abc"}, {"grams": "NaN"},
+        for kw in ({"grams": -1}, {"minutes": -5}, {"frame_print": "-2"}, {"components": "-1"}, {"grams": "abc"}, {"grams": "NaN"},
                    {"minutes": "Infinity"}, {"cost_per_kg": "-900"}, {"cost_per_kg": None}, {"grams": True},
                    {"minutes": "1e20"}):
             with self.subTest(kw), self.assertRaises(DomainError) as ctx:
@@ -124,3 +127,37 @@ class PriceFromEstimateTests(TestCase):
         p = services.price_from_estimate(grams=50, minutes=120, printer=self.printer, cost_per_kg=Decimal("900"),
                                          channel=self.website)
         self.assertEqual(p["electricity"], Decimal("1.60"))
+
+
+class MinimumProfitTests(TestCase):
+    """Profit is the larger of profit_pct of the cost to cover and min_profit_per_unit (#316)."""
+
+    setUp = PriceFromEstimateTests.setUp
+    price = PriceFromEstimateTests.price
+
+    def test_the_floor_lifts_a_small_profit(self):
+        Setting.objects.update_or_create(key="min_profit_per_unit", defaults={"value": "100.00"})
+        p = self.price()  # 30 % of 119.60 is 35.88
+        self.assertEqual(p["profit"], Decimal("100.00"))
+        # (119.60 + 100) / (1 - 0.02 x 1.18) = 224.91 -> 229
+        self.assertEqual(p["suggested_price"], Decimal("229.00"))
+        self.assertEqual(sum(p[k] for k in PARTS + ("store_gst",)), p["suggested_price"])
+
+    def test_a_larger_percentage_wins(self):
+        Setting.objects.update_or_create(key="min_profit_per_unit", defaults={"value": "100.00"})
+        p = self.price(grams=1000, minutes=600)  # 1 kg over 10 h: 30 % of the cost to cover is far above 100
+        self.assertGreater(p["profit"], Decimal("100.00"))
+        self.assertEqual(p["profit"], services.money((p["full_unit_cost"] + p["shipping"]) * Decimal("0.30")))
+
+    def test_zero_turns_it_off(self):
+        self.assertEqual(self.price()["profit"], Decimal("35.88"))
+
+    def test_the_default_is_100(self):
+        Setting.objects.filter(key="min_profit_per_unit").delete()
+        self.assertEqual(self.price()["profit"], Decimal("100.00"))
+
+    def test_a_bad_value_is_refused(self):
+        Setting.objects.update_or_create(key="min_profit_per_unit", defaults={"value": "-5"})
+        with self.assertRaises(DomainError) as ctx:
+            self.price()
+        self.assertEqual((ctx.exception.code, ctx.exception.fields["key"]), ("invalid_setting", "min_profit_per_unit"))

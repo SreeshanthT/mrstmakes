@@ -14,6 +14,7 @@ const ROWS: { key: Key; label: string; kind: ProfileKind; optional?: boolean }[]
   { key: 'lithophane_filament_profile', label: 'Lithophane filament', kind: 'filament' },
   { key: 'honeycomb_process_profile', label: 'Honeycomb process', kind: 'process', optional: true },
   { key: 'honeycomb_filament_profile', label: 'Honeycomb filament', kind: 'filament', optional: true },
+  { key: 'honeycomb_white_filament_profile', label: 'Honeycomb white filament (line art)', kind: 'filament', optional: true },
 ]
 
 /** The profiles each product type is sliced with, unless a size chooses its own. */

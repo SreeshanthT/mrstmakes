@@ -1,4 +1,5 @@
 from django.db import transaction
+from django.db.models.functions import Lower
 from rest_framework import mixins, viewsets
 from rest_framework.decorators import action
 from rest_framework.generics import get_object_or_404
@@ -8,9 +9,10 @@ from apps.core.permissions import crud_perms
 from apps.core.viewsets import NoDeleteViewSet
 
 from . import services
-from .models import DesignSlice, FilamentSpool, LithophaneSize, PartAlias, Printer, Product, ProductPart
+from .bom_views import BomActionsMixin, bom_perms
+from .models import Component, DesignSlice, FilamentSpool, LithophaneSize, PartAlias, Printer, Product, ProductPart
 from .serializers import (
-    DesignCreateSerializer, DesignPriceSerializer, DesignRowSerializer, DesignSliceSerializer, FilamentSpoolSerializer, LithophaneSizeSerializer,
+    ComponentSerializer, DesignCreateSerializer, DesignPriceSerializer, DesignRowSerializer, DesignSliceSerializer, FilamentSpoolSerializer, LithophaneSizeSerializer,
     PartAliasSerializer, PrinterSerializer, ProductPartSerializer, ProductSerializer,
 )
 
@@ -26,7 +28,90 @@ class ProductViewSet(NoDeleteViewSet):
                        "design_image": "catalog.change_product", "confirm_design_image": "catalog.change_product",
                        "slice_design": "catalog.change_product", "design_slices": "catalog.view_product",
                        "set_design_price": "catalog.change_product", "designs": "catalog.view_product",
-                       "create_design": "catalog.add_product"}
+                       "create_design": "catalog.add_product", "images": "catalog.change_product",
+                       "image": "catalog.change_product", "confirm_image": "catalog.change_product",
+                       "upload_file": "catalog.change_product", "confirm_file": "catalog.change_product",
+                       "shop": "catalog.price_product"}
+
+    # DELETE is for a photo only (#335): the product itself is never deleted (405, as before)
+    http_method_names = ["get", "post", "patch", "delete", "head", "options"]
+
+    def destroy(self, request, *args, **kwargs):
+        from rest_framework.exceptions import MethodNotAllowed
+
+        raise MethodNotAllowed(request.method)
+
+    def get_queryset(self):
+        return super().get_queryset().prefetch_related("images")
+
+    def _answer(self, product_id):
+        return Response(ProductSerializer(Product.objects.prefetch_related("images").get(pk=product_id),
+                                          context=self.get_serializer_context()).data)
+
+    @action(detail=True, methods=["post"])
+    def shop(self, request, pk=None):
+        """The shop (#338, the Owner): {"store_price"?: "499.00" | null, "shop_published"?: bool}."""
+        from . import shop
+        from .serializers import ShopSerializer
+
+        data = ShopSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        shop.set_shop(actor=request.user, product_id=self.get_object().pk, **data.validated_data)
+        return self._answer(pk)
+
+    @action(detail=True, methods=["post"])
+    def images(self, request, pk=None):
+        """A new photo, step 1 (#335): {content_type, alt?} -> the photo's id and a link to PUT the file to."""
+        from . import media
+
+        image, upload_url = media.start_image(actor=request.user, product_id=self.get_object().pk,
+                                              content_type=str(request.data.get("content_type", "")),
+                                              alt=request.data.get("alt", ""))
+        return Response({"id": image.id, "upload_url": upload_url})
+
+    @action(detail=True, methods=["post"], url_path=r"images/(?P<image_id>\d+)/confirm")
+    def confirm_image(self, request, pk=None, image_id=None):
+        from . import media
+
+        product = self.get_object()
+        media.confirm_image(actor=request.user, product_id=product.pk, image_id=int(image_id))
+        return self._answer(product.pk)
+
+    @action(detail=True, methods=["patch", "delete"], url_path=r"images/(?P<image_id>\d+)")
+    def image(self, request, pk=None, image_id=None):
+        """Change a photo's alt text or position, or remove it."""
+        from . import media
+
+        product = self.get_object()
+        if request.method == "DELETE":
+            media.remove_image(actor=request.user, product_id=product.pk, image_id=int(image_id))
+        else:
+            order = request.data.get("sort_order")
+            if order is not None and (not isinstance(order, int) or isinstance(order, bool) or not 0 <= order <= 100000):
+                from apps.core.exceptions import DomainError
+                raise DomainError("validation_error", "Some inputs are not valid",
+                                  {"sort_order": ["A whole number, 0 to 100000."]}, status_code=400)
+            media.update_image(actor=request.user, product_id=product.pk, image_id=int(image_id),
+                               alt=request.data.get("alt"), sort_order=order)
+        return self._answer(product.pk)
+
+    @action(detail=True, methods=["post"], url_path=r"(?P<kind>stl|sliced)")
+    def upload_file(self, request, pk=None, kind=None):
+        """A new STL or sliced .3mf, step 1: a link to PUT the file to; the current one stays until step 2."""
+        from . import media
+
+        upload_url = media.start_file(actor=request.user, product_id=self.get_object().pk, kind=kind,
+                                      content_type=str(request.data.get("content_type", "")))
+        return Response({"upload_url": upload_url})
+
+    @action(detail=True, methods=["post"], url_path=r"(?P<kind>stl|sliced)/confirm")
+    def confirm_file(self, request, pk=None, kind=None):
+        """Step 2: the STL replaces the old one; a sliced file's grams and minutes per unit fill the product's."""
+        from . import media
+
+        product = self.get_object()
+        (media.confirm_stl if kind == "stl" else media.confirm_sliced)(actor=request.user, product_id=product.pk)
+        return self._answer(product.pk)
 
     def perform_create(self, serializer):
         product = serializer.save()
@@ -36,7 +121,15 @@ class ProductViewSet(NoDeleteViewSet):
     def perform_update(self, serializer):
         before = services.product_snapshot(serializer.instance)
         product = serializer.save()
+        if "units_per_plate" in serializer.validated_data:  # the per-unit figures follow (#335)
+            from . import media
+
+            media.per_unit(product)
+            product.save(update_fields=["weight_g", "print_minutes", "updated_at"])
         services.audit_product_change(actor=self.request.user, product=product, before=before)
+        from .shop import unlist_if_unlistable
+
+        unlist_if_unlistable(actor=self.request.user, product=product)  # e.g. made inactive: off the shop (#338)
         if not product.is_design:
             services.drop_design_image(actor=self.request.user, product=product)
 
@@ -190,12 +283,14 @@ class PartAliasViewSet(viewsets.GenericViewSet):
         return Response(status=204)
 
 
-class LithophaneSizeViewSet(NoDeleteViewSet):
+class LithophaneSizeViewSet(BomActionsMixin, NoDeleteViewSet):
     """/lithophane-sizes/: the flat sizes the store offers (docs/06). Made inactive, never deleted."""
 
-    queryset = LithophaneSize.objects.select_related("product").order_by("sort_order", "id")
+    queryset = LithophaneSize.objects.select_related("product").prefetch_related("bom_lines__component") \
+        .order_by("sort_order", "id")
     serializer_class = LithophaneSizeSerializer
-    perms_by_action = {**crud_perms("catalog", "lithophanesize"), "test_slice": "catalog.change_lithophanesize"}
+    perms_by_action = {**crud_perms("catalog", "lithophanesize"), "test_slice": "catalog.change_lithophanesize",
+                       **bom_perms("catalog", "lithophanesize")}
 
     @action(detail=True, methods=["post"], url_path="test-slice")
     def test_slice(self, request, pk=None):
@@ -217,3 +312,30 @@ class LithophaneSizeViewSet(NoDeleteViewSet):
         data.is_valid(raise_exception=True)
         size = services.update_size(actor=request.user, size_id=size.pk, **data.validated_data)
         return Response(self.get_serializer(self.get_queryset().get(pk=size.pk)).data)
+
+
+class ComponentViewSet(NoDeleteViewSet):
+    """/components/: bought parts and their cost per unit (docs/06; #317). Made inactive, never deleted."""
+
+    serializer_class = ComponentSerializer
+    perms_by_action = crud_perms("catalog", "component")
+
+    def get_queryset(self):
+        rows = Component.objects.order_by(Lower("name"), "id")
+        active = self.request.query_params.get("active")
+        if active in ("true", "false"):
+            rows = rows.filter(active=active == "true")
+        return rows
+
+    def create(self, request, *args, **kwargs):
+        data = self.get_serializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        row = services.create_component(actor=request.user, **data.validated_data)
+        return Response(self.get_serializer(row).data, status=201)
+
+    def update(self, request, *args, **kwargs):
+        row = self.get_object()
+        data = self.get_serializer(row, data=request.data, partial=True)
+        data.is_valid(raise_exception=True)
+        row = services.update_component(actor=request.user, component_id=row.pk, **data.validated_data)
+        return Response(self.get_serializer(row).data)

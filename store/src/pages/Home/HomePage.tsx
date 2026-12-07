@@ -31,6 +31,11 @@ function Showcase({ card }: { card: ShowcaseCard }) {
   )
 }
 
+/** A featured honeycomb design's chip: which of the three products it is (#329). */
+const HONEYCOMB_CHIP: Record<'honeycomb' | 'duo' | 'line', string> = {
+  honeycomb: 'Honeycomb · all black', duo: 'Black & white', line: 'Line art',
+}
+
 /** An order under way in this tab (a reload, or Home from another page): where to go back to it. */
 function underWay(): { href: string; what: string } | null {
   const design = savedDesignQuote()
@@ -68,6 +73,7 @@ export default function HomePage() {
         <div className="hero-actions">
           <Link href="/photo/lithophane" className="btn btn-primary">Make it from your photo</Link>
           <Link href="/designs" className="btn btn-secondary">Shop ready-made designs</Link>
+          <Link href="/shop" className="btn btn-secondary">Ready to ship</Link>
         </div>
       </section>
 
@@ -90,7 +96,9 @@ export default function HomePage() {
                 <Link href={designHref(d)} className="product-link">
                   <span className="product-media">
                     <img src={d.image_url} alt="" loading="lazy" />
-                    <span className="chip">{d.kind === 'honeycomb' ? 'Honeycomb' : 'Lithophane'}</span>
+                    <span className="chip">
+                      {d.kind === 'lithophane' ? 'Lithophane' : HONEYCOMB_CHIP[d.style ?? 'honeycomb']}
+                    </span>
                   </span>
                   <span className="product-body">
                     <span className="product-name">{d.name}</span>
@@ -119,8 +127,8 @@ export default function HomePage() {
           <li className="feature-card feature-honey">
             <Link href="/photo/honeycomb" className="feature-link">
               <span className="eyebrow">Honeycomb portrait</span>
-              <span className="feature-name">Wall art in hexagons</span>
-              <span className="feature-text">Your portrait drawn in honeycomb cells, framed and ready to hang.</span>
+              <span className="feature-name">Your portrait in hexagons</span>
+              <span className="feature-text">Three ways: black &amp; white, line art or all black, for the wall or with an optional desk stand.</span>
               <span className="feature-cta">Make a honeycomb portrait →</span>
             </Link>
           </li>

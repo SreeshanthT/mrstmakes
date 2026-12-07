@@ -12,6 +12,8 @@ import { Loading } from '../../ui/Loading'
 import { PageHeader, Panel } from '../../ui/Panel'
 import { Table, type Column } from '../../ui/Table'
 import { DesignPanel } from './DesignPanel'
+import ProductDetails from './ProductDetails'
+import ShopCard from './ShopCard'
 import { PartStock } from './PartStock'
 
 interface PartValues {
@@ -178,6 +180,11 @@ export default function ProductPage() {
       <PageHeader title={`${p.sku} ${p.name}`}>
         {!editing && !perUnit && can(user, PERM.addPart) && <Button onClick={() => setEditing({ mode: 'add' })}>Add part</Button>}
       </PageHeader>
+      {!perUnit && can(user, PERM.viewStock) && (
+        <p>
+          <Link to={`/stock/${p.id}`}>Stock and ledger</Link>
+        </p>
+      )}
       {perUnit ? (
         <p className="muted">Made to order and tracked per unit: it has no parts.</p>
       ) : (
@@ -206,6 +213,14 @@ export default function ProductPage() {
         <Table caption="Parts" columns={columns} rows={parts.data ?? []} rowKey={(row) => row.id} empty="No parts: printed as a whole." />
       )}
       {!perUnit && can(user, PERM.viewPartStock) && (parts.data ?? []).length > 0 && <PartStock productId={p.id} />}
+      {!perUnit && (
+        <ProductDetails key={p.id} product={p} canChange={can(user, PERM.changeProduct)}
+          showCost={can(user, PERM.viewCosts)} canSeeProfiles={can(user, PERM.viewProfiles)}
+          onChanged={() => product.reload()} />
+      )}
+      {!perUnit && !p.is_design && (
+        <ShopCard key={`shop-${p.id}-${p.store_price ?? ''}-${p.shop_published}`} product={p} canPrice={can(user, PERM.priceProduct)} onChanged={() => product.reload()} />
+      )}
       {perUnit && p.category === 'lithophane' && (
         <DesignPanel product={p} canChange={can(user, PERM.changeProduct)} onChanged={product.reload} />
       )}

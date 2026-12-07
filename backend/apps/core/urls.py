@@ -12,6 +12,7 @@ urlpatterns = [
     path("settings/tariffs/", views.TariffListView.as_view()),
     path("settings/tariffs/<int:pk>/", views.TariffDetailView.as_view()),
     path("audit/", views.AuditLogView.as_view()),
+    path("audit/tables/", views.AuditTablesView.as_view()),
     path("dashboard/", views.DashboardView.as_view()),
     path("roles/", views.RolesView.as_view()),
 ]

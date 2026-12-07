@@ -37,8 +37,8 @@ class PriceFixture(QuoteFixture):
         Channel.objects.update_or_create(code="website", defaults={"kind": Channel.Kind.STORE,
                                                                    "commission_pct": Decimal("2")})
         Setting.objects.update_or_create(key="store_pricing_printer", defaults={"value": str(printer.pk)})
-        self.small = FrameSize.objects.get(name="Small", shape="rect")
-        self.large = FrameSize.objects.get(name="Large", shape="rect")
+        self.small = FrameSize.objects.get(name="Small", shape="rect", style="honeycomb")
+        self.large = FrameSize.objects.get(name="Large", shape="rect", style="honeycomb")
 
     def ready_quote(self):
         quote = self.uploaded()
@@ -70,12 +70,13 @@ class PriceTests(PriceFixture):
         quote.refresh_from_db()
         self.assertEqual(quote.status, "priced")
         self.assertEqual(sliced.call_count, 1)
-        want = sales.quote_price(grams=Decimal("40.00"), minutes=100, extras=self.small.addon_price)
+        want = sales.quote_price(grams=Decimal("40.00"), minutes=100, parts=self.small)
         self.assertEqual((quote.final_minutes, quote.final_grams, quote.final_price),
                          (100, Decimal("40.00"), want["suggested_price"]))
+        self.assertEqual(quote.price_steps, {k: str(v) for k, v in want.items()})  # kept for the order page (#334)
         self.assertEqual((quote.frame, quote.settings["detail"], quote.frame_spec["shape"]), (self.small, 2, "rect"))
         with zipfile.ZipFile(io.BytesIO(storage.read_bytes(quote.stl_zip_key))) as z:
-            self.assertEqual(len([n for n in z.namelist() if n.endswith(".stl")]), 1)
+            self.assertEqual(len([n for n in z.namelist() if n.endswith(".stl")]), 1)  # no stand in it (#336)
         self.assertEqual(len(quote.sliced_keys), 1)
         self.assertTrue(all(storage.exists(k) for k in quote.sliced_keys.values()))
         hc = {"Honeycomb 0.20 mm", "Matte black PLA"}
@@ -132,6 +133,7 @@ class PriceTests(PriceFixture):
         self.price(quote, size=self.large)  # one panel to two: other parts, another run folder
         quote.refresh_from_db()
         self.assertEqual((quote.status, quote.frame, len(quote.sliced_keys)), ("priced", self.large, 3))
+        self.assertEqual(quote.price_steps["suggested_price"], str(quote.final_price))  # the new price's steps (#334)
         self.assertFalse(any(storage.exists(k) for k in old))
         self.assertTrue(all(storage.exists(k) for k in quote.sliced_keys.values()))
         self.assertGreater(quote.expires_at, timezone.now() + datetime.timedelta(hours=47))  # a fresh price: 48 h
@@ -145,7 +147,7 @@ class PriceTests(PriceFixture):
 
     def test_an_orientation_the_frame_does_not_offer_is_404(self):
         quote = self.ready_quote()
-        circle = FrameSize.objects.get(name="Medium", shape="circle")
+        circle = FrameSize.objects.get(name="Medium", shape="circle", style="honeycomb")
         res, _ = self.price(quote, size=circle, orient="landscape")
         self.assertEqual(res.status_code, 404)
 

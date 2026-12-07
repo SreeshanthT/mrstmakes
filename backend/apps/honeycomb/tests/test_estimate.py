@@ -5,6 +5,7 @@ from unittest import mock
 from django.core.cache import cache
 from rest_framework.test import APITestCase
 
+from apps.catalog.tests.test_bom import add_kit
 from apps.core.models import Setting
 from apps.core.tests.factories import make_printer
 from apps.honeycomb import engine, services
@@ -23,7 +24,7 @@ class EstimateFixture(APITestCase):
         Channel.objects.update_or_create(code="website", defaults={"kind": Channel.Kind.STORE,
                                                                    "commission_pct": Decimal("2")})
         Setting.objects.update_or_create(key="store_pricing_printer", defaults={"value": str(printer.pk)})
-        self.medium = FrameSize.objects.get(name="Medium", shape="rect")
+        self.medium = FrameSize.objects.get(name="Medium", shape="rect", style="honeycomb")
         spec = self.medium.spec("portrait")
         self.art = engine._area(spec["art_poly"])
         self.frame_mm2 = engine._area(spec["outer_poly"]) - self.art
@@ -37,17 +38,23 @@ class EstimateFixture(APITestCase):
 
 
 class EstimateTests(EstimateFixture):
-    def test_the_price_is_quote_price_of_the_fitted_formula_with_the_add_on(self):
-        FrameSize.objects.filter(pk=self.medium.pk).update(addon_price=Decimal("150"))
-        self.medium.refresh_from_db()
+    def test_the_price_is_quote_price_of_the_fitted_formula_with_the_bill_of_materials(self):
+        add_kit(self.medium, "150", name="Wall hook")
         res = self.post()
         self.assertEqual(res.status_code, 200, res.data)
         lattice_cm3 = Decimal("16000") * Decimal("2.5") / 1000
         frame_cm3 = Decimal(str(self.frame_mm2)) * Decimal("3.5") / 1000
         grams = (Decimal("1.270459") * lattice_cm3 + Decimal("0.971115") * frame_cm3).quantize(Decimal("0.01"))
         minutes = round(Decimal("6.047845") + Decimal("1.035711") * grams + Decimal("0.013887") * 20000)
-        want = sales.quote_price(grams=grams, minutes=minutes, extras=Decimal("150"))["suggested_price"]
+        want = sales.quote_price(grams=grams, minutes=minutes, parts=self.medium)
+        self.assertEqual(want["components"], Decimal("150.00"))
+        want = want["suggested_price"]
         self.assertEqual(res.data, {"price": str(want), "eta_days": 7, "currency": "INR"})
+
+    def test_black_and_white_is_not_sold_yet(self):
+        # the engine builds it (#326); the store prices and offers it from #327
+        res = self.post(style="duo")
+        self.assertEqual((res.status_code, list(res.data["error"]["fields"])), (400, ["style"]))
 
     def test_the_settings_drive_the_price(self):
         before = Decimal(self.post().data["price"])
@@ -65,7 +72,7 @@ class EstimateTests(EstimateFixture):
                     self.assertEqual(set(res.data["error"]["fields"]), {field})
 
     def test_an_inactive_frame_or_an_orientation_it_does_not_offer_is_404(self):
-        circle = FrameSize.objects.get(name="Medium", shape="circle")  # equal sides: portrait only
+        circle = FrameSize.objects.get(name="Medium", shape="circle", style="honeycomb")  # equal sides: portrait only
         self.assertEqual(self.post(frame=circle.pk, orient="landscape").status_code, 404)
         FrameSize.objects.filter(pk=self.medium.pk).update(active=False)
         self.assertEqual(self.post().status_code, 404)
@@ -138,7 +145,8 @@ class FromPriceTests(EstimateFixture):
             fingerprint["value"] = "fixed-2"  # a setting changed: so does the real fingerprint
             second = self.options()["Medium", "rect"]["from_price"]
             self.assertGreater(Decimal(second), Decimal(first))
-            hc.update_size(actor=None, size_id=self.medium.pk, addon_price=Decimal("500"))
+            add_kit(self.medium, "500", name="Wall hook")
+            fingerprint["value"] = "fixed-3"  # a bill of materials changed: so does the real fingerprint (#320)
             self.assertGreater(Decimal(self.options()["Medium", "rect"]["from_price"]), Decimal(second))
 
     def test_no_pricing_printer_means_no_from_price_but_the_list_still_shows(self):

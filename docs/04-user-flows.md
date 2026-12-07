@@ -42,14 +42,19 @@ Made to order: no stock lot is involved, and each lithophane is tracked per unit
 
 ## Store pages (#301)
 
-The store's top bar is **Home · Your photo · Shop designs**:
+The store's top bar is **Home · Your photo · Shop designs · Shop · Cart · Sign in** (**Account** once signed in):
 
 | Path | Page |
 |---|---|
 | `/` | Home: what the workshop makes, **Trending** (the designs the Owner put on the home page, both kinds, `GET /store/home/`), the two made-from-your-photo products, **More from the workshop** (the Owner's cards: custom printables, lines coming soon), and how it works |
 | `/photo/lithophane`, `/photo/honeycomb` | **Your photo**, one tab per product, each tab its own link (`/photo` opens lithophane; the old `/honeycomb` moves to `/photo/honeycomb`) |
-| `/designs/lithophane`, `/designs/honeycomb` | **Shop designs**, the same tabs (`/designs` opens lithophane). `/designs/lithophane?d=<id>` opens one lithophane design; `/designs/honeycomb/<id>` one honeycomb design: pick a frame, Order (priced at once, no upload), then checkout |
+| `/photo/honeycomb/duo`, `/photo/honeycomb/honeycomb`, `/photo/honeycomb/line` | (#328) The studio of each honeycomb product: Black & white, Honeycomb (all black; an optional desk stand, #340, #341), Line art. `/photo/honeycomb` lists the three |
+| `/designs/lithophane`, `/designs/honeycomb` | **Shop designs**, the same tabs (`/designs` opens lithophane). `/designs/lithophane?d=<id>` opens one lithophane design; `/designs/honeycomb/<id>` one honeycomb design: pick a frame, Order (priced at once, no upload), then checkout. `/designs/honeycomb?style=duo|honeycomb|line` lists one honeycomb product's designs, with a chip per product (#329); each product's studio links there |
 | `/orders/<token>`, `/privacy` | Order status, privacy and terms |
+| `/shop`, `/shop/<sku>` | (#338) **The shop**: our stocked products, ready to ship, with category chips; a product's page has its photos, description, specs, price (GST included) and whether it is in stock. **Add to cart** when in stock, **Save to wishlist** when signed in (#339) |
+| (studio, design page) | (#340) While the frame's desk stand is in stock, **Goes well with: desk stand** under the price; ticked, the preview shows it and **Add the piece and the desk stand to the cart** replaces the single checkout |
+| `/cart` | (#339) The cart: every line priced and checked again (a changed price, "only N left", a quote expired), quantities, remove, the total, then one checkout for everything (sign in first; saved addresses). Signed out, the browser keeps the lines and they move into the account at sign-in. A priced quote's page also has **Add to cart instead** next to its own checkout |
+| `/account` | (#337) Signed out: sign in by an emailed code (which makes the account) or a password. Signed in: the orders (status, items, tracking), the wishlist (#339), the address book, name and phone, set or change the password, sign out |
 
 Pages change without a reload, so Back works and every page can be shared as a link; a link to the page already open starts it afresh. When an order is under way in the tab (a lithophane, a honeycomb portrait or a ready-made honeycomb design), the home page offers **Continue**. A ready-made honeycomb design ordered and then taken off sale can still be paid from its page.
 
@@ -79,19 +84,30 @@ flowchart LR
 - **Setting up ready-made designs (admin panel, Store → Ready-made designs):** one tab per product line. Lithophane: New design (name, description), then artwork, Slice at every size, own prices, On sale. Honeycomb (#299): New design (name, description, orientation), then artwork; it is prepared and priced in every frame by itself (the page follows it), then own prices per frame, Re-price, On sale. On either, a design on sale can be shown on the store home page (Trending) with a position. Staff who see lithophane products and may change them, or who see honeycomb designs, get the menu item; each tab needs its own permission.
 - A quote that never becomes a paid order is deleted with its photo and sliced file when it expires (7 days). Photos of paid orders follow the lithophane retention rule (deleted after the return window, docs/05).
 
+## Customer accounts (#337)
+
+Designing and pricing a piece stay open to everyone; **placing an order needs a store account**. At checkout a signed-out customer signs in first, right there:
+
+1. **By code:** they type their email; the store emails a 6-digit code (10 minutes, 5 tries); typing it signs them in. The first time, this makes the account, and earlier website orders placed with that email show in it.
+2. **By password:** once they set one in their account page. A forgotten password: sign in by code, then set a new one (no old password needed then).
+
+Signed in, the checkout offers their saved addresses (the default one filled in) or a new one, which is saved for next time; the email is the account's. Their orders, with status and tracking, are on `/account`.
+
 ## Web honeycomb order (P2.10)
 
 Customers reach it from the website's "Honeycomb wall art" card (category 06), which links to the store.
 
-The store page `/photo/honeycomb` (the old `/honeycomb` still works and moves there):
+The store page `/photo/honeycomb` (the old `/honeycomb` still works and moves there) shows the three honeycomb products (#328) as cards, each with its mark, a line about it and its lowest "from" price (`options?style=`; "Coming soon" when it has no frame on offer). A visitor with a priced piece in progress gets a link back to its product. Each card opens that product's studio, `/photo/honeycomb/{duo|honeycomb|line}`, which lists only that product's frames and draws only its style:
 1. The customer ticks consent and chooses a portrait. Turnstile runs, then the photo is sent straight to storage and submitted.
 2. The honeycomb worker (the `honeycomb` service) cuts the person out. The page polls until the prepared photo is there.
-3. The customer picks a shape, size and orientation and adjusts detail, brightness, contrast and zoom. Dragging the picture moves the face. The live preview draws the same cells the print will have (`store/src/honeycomb/cells.ts`, kept equal to the engine by a parity test).
+3. The customer picks a shape, size and orientation and adjusts the picture: detail, brightness and contrast (and, for black & white, the dark areas; for line art, the lines, their weight and the mesh), zoom and position. Dragging the picture moves the face. The live preview draws the same cells the print will have (`store/src/honeycomb/cells.ts`, kept equal to the engine by parity tests: cells, line art, and black & white's colour map); every piece is shown on a white wall; with the desk stand ticked, the preview draws it under the piece (#340). A piece priced as another product opens on that product's page. A photo prepared before line art (no ink) cannot be drawn in two colours: the page asks for it again (`manage.py upgrade_honeycomb_prepared`, run once on the honeycomb worker, gives the open quotes' old photos their ink).
 4. An instant price follows each change (debounced).
 5. "Get the final price" builds and slices the real parts (a minute or two). A price more than 10 % above the estimate needs the customer's yes. Any change afterwards asks for a new final price.
 6. Order: the shop's checkout (the same form and payment mode as lithophanes) places the order `H<quote id>`. Once paid, on Razorpay or recorded by staff, the order is confirmed and a honeycomb unit is made with its print files ready.
 
 A photo that cannot be prepared, or a price that cannot be worked out, shows a plain message, and the customer can try again.
+
+- **Line art (#310):** in card 2 the customer can pick **Style: Line art**: black ink lines and frame over a white honeycomb, printed in two colours. It has its own sliders and its own "from" price; the order and checkout are the same.
 
 ## Staff: batch to shipment
 
@@ -161,6 +177,30 @@ When an assigned printer is connected through the printer bridge (docs/02), its 
 6. **No assignment, no run.** A printer that is not assigned to a batch prints without being recorded.
 
 Printers without a connection use the manual start and finish forms.
+
+### Dashboard: sales and stock (#354)
+
+The dashboard opens with **Sales and stock** for the last 7, 30 or 90 days (a picker; kept in the link). Tiles give today's sales, the period's revenue and orders with the change against the period before, how many stocked products are out, and for the Owner the gross margin. A column chart shows revenue per day (hover a day for its orders; "Show as a table" lists every day), bars show sales by channel and by kind, and lists name the top products, what is out of stock or was never stocked (each with **Plan a batch**), what is in stock but not selling, and what waits: online payments, offline payments to collect, orders to confirm and made-to-order units. Only orders that went ahead count as sales: not new, cancelled or returned. Each role sees the parts its permissions allow.
+
+### Audit log (#353)
+
+**Admin → Audit log** is the Owner's record of who changed what and when: newest first, filtered by table, row, action, user and dates (IST days). Each entry shows the changed fields before and after; long values fold and open formatted. A lot's ledger, an order and a customer link to their own history. System jobs show as "system". Nothing here can be edited.
+
+### Customers (#352)
+
+**Sales → Customers** lists everyone who ordered or was added by staff: phone, email, whether they have a store account (never which one, nor its codes or password), how many orders and the last one, with a search and tabs (all, with a store account, inactive). A customer opens their contact details, address and orders. Support and the Owner can edit a customer with no orders yet; a customer with orders keeps its details, since its orders were placed with them, so only **Active** changes (inactive: no new order can be placed for them), and new contact details or a new address are a new customer. The order page links to its customer.
+
+### Ship, track and take back (#351)
+
+A `ready` order shows **Ship** in the panel: the packed parcel's weight (g) and length, width and height (cm). Shipping books the label with the courier, takes the stocked lines out of stock and opens the shipment. A courier that does not answer leaves the order `ready`; try again. **Sales → Shipments** lists every parcel by status (label booked, picked up, in transit, delivered, RTO, lost) with a search by AWB or order number. A shipment shows its label download, tracking and lines. When a parcel comes back (refused delivery or a customer return), **Mark returned** makes the order `returned`; after inspection, **Restock** puts the good units back into the lots they shipped from (up to what shipped and is not back yet), with what the inspection found. Damaged units are left out and stay off the shelf.
+
+### Stock and its ledger (#350)
+
+The panel's **Inventory → Stock** lists every stocked product: on hand, reserved, available against its reorder level (low ones marked), and for the Owner the value at cost. A product opens its lots (batch, location, counts, cost each for the Owner), and a lot opens its **ledger**: every movement in order (from batch, reserved, released, shipped, returned, adjusted) with on hand after it, the order, the reason and who did it. A count that does not match the shelf is corrected with **Adjust count** (a signed number and a reason; never below what is reserved), which is kept in the ledger and the audit log. The **Parts** tab lists the leftover parts of every product, with Scrap and Adjust.
+
+### Packing a mixed order (#341)
+
+A website order may mix lines made for it (a lithophane, a honeycomb piece) with lines sold from stock (a shop product, the desk stand). The order page lists every line with **Packing**: *From stock* (reserved at checkout, picked from its lot) or *Made to order* (its unit). The order is **ready** once every stocked line is reserved and every made unit is done; shipping it takes the stocked lines out of stock (`ship_out`) and costs the made ones, as for any order.
 
 ## Marketplace order
 

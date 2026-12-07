@@ -17,6 +17,7 @@ from apps.honeycomb import engine, services
 from apps.honeycomb.models import FrameSize, HoneycombDesign, HoneycombDesignPrice, HoneycombQuote
 from apps.honeycomb.tests.test_exact_price import SLICER, PriceFixture, answer
 from apps.honeycomb.tests.test_quotes import jpeg
+from apps.store.tests.helpers import sign_in
 
 DESIGNS = "/api/v1/honeycomb/designs/"
 STORE = "/api/v1/store/"
@@ -127,6 +128,40 @@ class DesignPipelineTests(DesignFixture):
         self.assertFalse(storage.exists(old_zip))
         self.assertEqual(row.quote.status, "priced")
 
+    def test_a_bill_of_materials_change_prices_the_design_again(self):
+        from apps.catalog import services as catalog
+        from apps.catalog.tests.test_bom import add_kit
+        from apps.sales.services import quote_price
+
+        design = self.upload_art(self.make())
+        res = self.client.patch(f"{DESIGNS}{design.pk}/prices/", {"frame": self.large.pk, "price_override": "1999"},
+                                format="json")
+        self.assertEqual(res.status_code, 200, res.data)
+        small = HoneycombDesignPrice.objects.get(design=design, frame=self.small).quote
+        large = HoneycombDesignPrice.objects.get(design=design, frame=self.large).quote
+        large_before = large.final_price
+        # a customer's quote priced before keeps its price
+        customer = HoneycombQuote.objects.create(status="priced", frame=self.small, final_grams=small.final_grams,
+                                                 final_minutes=small.final_minutes, final_price=small.final_price,
+                                                 expires_at=timezone.now() + datetime.timedelta(days=1))
+        hook = add_kit(self.small, "250", name="Wall hook")
+        small.refresh_from_db()
+        large.refresh_from_db()
+        want = quote_price(grams=small.final_grams, minutes=small.final_minutes, parts=self.small)["suggested_price"]
+        self.assertEqual(small.final_price, want)
+        self.assertGreater(want, customer.final_price)
+        self.assertEqual(large.final_price, large_before)  # its frame does not use the hook
+        customer.refresh_from_db()
+        self.assertLess(customer.final_price, want)
+        prices = {p["frame"]["name"]: p for p in self.client.get(f"{DESIGNS}{design.pk}/prices/").data}
+        self.assertEqual(prices["Small"]["suggested_price"], str(want))
+        self.assertEqual(prices["Large"]["price"], "1999.00")  # the Owner's own price stays
+        catalog.update_component(actor=None, component_id=hook.pk, unit_cost=Decimal("0"))
+        small.refresh_from_db()
+        self.assertEqual(small.final_price, quote_price(grams=small.final_grams, minutes=small.final_minutes,
+                                                        parts=self.small)["suggested_price"])
+        self.assertLess(small.final_price, want)
+
     def test_a_frame_that_cannot_be_priced_says_why_and_the_rest_go_on(self):
         from apps.core.models import Setting
 
@@ -224,10 +259,44 @@ class DesignRuleTests(DesignFixture):
         self.assertEqual(small["status"], "priced")
         self.assertIn("Could not price again", small["failure_reason"])
 
+    def test_line_art_style_prices_again_and_shows_in_the_store(self):
+        design = self.on_sale()
+        # line art is its own product (#327): the design moves to the line-art frames
+        line_small = FrameSize.objects.get(name="Small", shape="rect", style="line")
+        FrameSize.objects.filter(pk=line_small.pk).update(active=True)
+        HoneycombDesignPrice.objects.filter(design=design).update(price_override=Decimal("1999"))
+        with mock.patch(SLICER, return_value=answer()), self.captureOnCommitCallbacks(execute=True):
+            res = self.client.patch(f"{DESIGNS}{design.pk}/", {"settings": {"style": "line", "mesh": 5}},
+                                    format="json")
+        self.assertEqual((res.status_code, res.data["published"], res.data["settings"]["style"]), (200, False, "line"))
+        self.assertFalse(HoneycombDesignPrice.objects.filter(design=design, price_override__isnull=False).exists())
+        self.assertIsNone(HoneycombDesignPrice.objects.get(design=design, frame=self.small).quote)
+        quote = HoneycombDesignPrice.objects.get(design=design, frame=line_small).quote
+        self.assertEqual((quote.settings["style"], quote.settings["mesh"]), ("line", 5.0))
+        self.client.patch(f"{DESIGNS}{design.pk}/", {"published": True}, format="json")
+        self.client.force_authenticate(None)
+        data = self.client.get(f"{STORE}designs/?kind=honeycomb").data
+        self.assertEqual(data[0]["style"], "line")
+
     def test_new_art_takes_it_off_sale_until_priced_again(self):
         design = self.on_sale()
         design = self.upload_art(design)
         self.assertEqual((design.status, design.published), ("ready", False))
+
+    def test_a_black_and_white_design_is_sold_at_its_own_frames(self):
+        duo_small, _ = services.copy_size(actor=None, size_id=self.small.pk, style="duo")
+        design = self.on_sale(settings={"style": "duo", "dark": 0.5})
+        self.assertEqual((design.settings["style"], design.settings["dark"]), ("duo", 0.5))
+        rows = {row.frame_id: row for row in HoneycombDesignPrice.objects.filter(design=design)}
+        self.assertEqual(set(rows), {duo_small.pk})  # not the desk-stand frames
+        self.assertEqual(rows[duo_small.pk].quote.settings["style"], "duo")
+        self.client.force_authenticate(None)
+        for style, names in (("duo", ["Lotus"]), ("line", []), ("honeycomb", []), (None, ["Lotus"])):
+            with self.subTest(style):
+                data = self.client.get(f"{STORE}designs/?kind=honeycomb" + (f"&style={style}" if style else "")).data
+                self.assertEqual([d["name"] for d in data], names)
+        res = self.client.get(f"{STORE}designs/?kind=honeycomb&style=neon")
+        self.assertEqual((res.status_code, list(res.data["error"]["fields"])), (400, ["style"]))
 
     def test_roles(self):
         design = self.make()
@@ -283,6 +352,9 @@ class DesignStoreTests(DesignFixture):
         self.assertFalse(quote.is_test)
         self.assertEqual((quote.frame, quote.settings, quote.frame_spec), (self.large, source.settings,
                                                                             source.frame_spec))
+        # the steps it was priced with go with it, beside the Owner's own price it sells at (#334)
+        self.assertTrue(source.price_steps)
+        self.assertEqual(quote.price_steps, source.price_steps)
         folder = f"store/honeycomb/{quote.token}/"
         for key in (quote.photo_key, quote.prepared_key, quote.stl_zip_key, quote.client_preview_key,
                     *quote.sliced_keys.values()):
@@ -297,6 +369,8 @@ class DesignStoreTests(DesignFixture):
         body = {"quote": str(quote.token), "name": "Anu Thomas", "phone": "9847012345", "email": "anu@example.com",
                 "photo_consent": True, "turnstile_token": "test-pass",
                 "address": {"line1": "12 MG Road", "line2": "", "city": "Kochi", "state": "Kerala", "pin": "682011"}}
+        self.client.force_authenticate(None)
+        sign_in(self.client)  # ordering needs a signed-in account (#337)
         with mock.patch("apps.store.tasks.send_order_received.delay"), self.captureOnCommitCallbacks(execute=True):
             order = self.client.post(f"{STORE}orders/", body, format="json")
         self.assertEqual(order.status_code, 201, order.data)
@@ -317,6 +391,8 @@ class DesignStoreTests(DesignFixture):
         body = {"quote": str(quote.token), "name": "Anu Thomas", "phone": "9847012345", "email": "anu@example.com",
                 "photo_consent": True, "turnstile_token": "test-pass",
                 "address": {"line1": "12 MG Road", "line2": "", "city": "Kochi", "state": "Kerala", "pin": "682011"}}
+        self.client.force_authenticate(None)
+        sign_in(self.client)  # ordering needs a signed-in account (#337)
         res = self.client.post(f"{STORE}orders/", body, format="json")
         self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "design_unavailable"))
 

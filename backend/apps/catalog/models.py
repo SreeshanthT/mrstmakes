@@ -16,6 +16,7 @@ class Product(TimeStamped):
         TOY = "toy"
         LITHOPHANE = "lithophane"
         HONEYCOMB = "honeycomb"  # honeycomb wall art (apps.honeycomb), one unit per piece
+        ACCESSORY = "accessory"  # sold with another piece or on its own, e.g. a honeycomb's desk stand (#335)
 
     class Tracking(models.TextChoices):
         BATCH = "batch"
@@ -44,9 +45,36 @@ class Product(TimeStamped):
     # shown after the numbered ones)
     store_featured = models.BooleanField(default=False, db_default=False)
     store_sort = models.PositiveIntegerField(default=0, db_default=0)
+    # shown with the product (#335): a short list of {"label", "value"}, e.g. Size, Colour, Material
+    specs = models.JSONField(default=list, blank=True)
+    # how it is printed (#335), kept with the product so every reprint starts from it
+    process_profile = models.ForeignKey("production.SlicerProfile", null=True, blank=True, on_delete=models.PROTECT,
+                                        related_name="+")
+    filament_profile = models.ForeignKey("production.SlicerProfile", null=True, blank=True,
+                                         on_delete=models.PROTECT, related_name="+")
+    filament_material = models.CharField(max_length=40, blank=True, default="")
+    filament_colour = models.CharField(max_length=40, blank=True, default="")
+    units_per_plate = models.PositiveIntegerField(default=1)
+    # the sliced Bambu file its grams and minutes per unit were read from; never returned, links only
+    sliced_3mf_key = models.CharField(max_length=300, blank=True, default="")
+    # that file's totals for one plate, so the figures per unit follow a change of units_per_plate
+    plate_grams = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    plate_minutes = models.PositiveIntegerField(null=True, blank=True)
+    # uploads asked for but not confirmed yet (the two-step upload)
+    stl_pending_key = models.CharField(max_length=300, blank=True, default="")
+    sliced_pending_key = models.CharField(max_length=300, blank=True, default="")
+    # the shop (#338): the price on the store (MRP, GST included) the Owner sets, and whether it is listed there.
+    # Listed needs a price, a photo and batch tracking (apps/catalog/shop.py)
+    store_price = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    shop_published = models.BooleanField(default=False)
 
     class Meta:
+        permissions = [("price_product", "Can set the store price and list a product in the shop")]
         constraints = [
+            models.CheckConstraint(condition=models.Q(shop_published=False) | models.Q(store_price__gt=0),
+                                   name="product_shop_needs_price"),
+            models.CheckConstraint(condition=models.Q(store_price__isnull=True) | models.Q(store_price__gt=0),
+                                   name="product_store_price_positive"),
             models.CheckConstraint(
                 condition=models.Q(is_design=False) | models.Q(category="lithophane", tracking_level="unit"),
                 name="product_design_is_lithophane",
@@ -60,17 +88,36 @@ class Product(TimeStamped):
                 name="product_featured_is_published",
             ),
             models.CheckConstraint(
-                condition=models.Q(category__in=["brain-toy", "decor", "gadget", "toy", "lithophane", "honeycomb"]),
+                condition=models.Q(category__in=["brain-toy", "decor", "gadget", "toy", "lithophane", "honeycomb",
+                                                  "accessory"]),
                 name="product_category_valid",
             ),
             models.CheckConstraint(
                 condition=models.Q(tracking_level__in=["batch", "unit"]), name="product_tracking_valid"
             ),
+            models.CheckConstraint(condition=models.Q(units_per_plate__gte=1), name="product_units_per_plate_valid"),
         ]
 
     def __str__(self):
         return f"{self.sku} {self.name}"
 
+
+
+class ProductImage(TimeStamped):
+    """A product's photo (#335), shown in the store in `sort_order`. Uploaded in two steps: the row is made with the
+    key when the link is asked for, and is `ready` once the file has arrived. The key is never returned."""
+
+    product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="images")
+    key = models.CharField(max_length=300)
+    alt = models.CharField(max_length=160, blank=True, default="")
+    sort_order = models.PositiveIntegerField(default=0)
+    ready = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ["sort_order", "id"]
+
+    def __str__(self):
+        return f"{self.product} photo {self.sort_order}"
 
 class ProductPart(TimeStamped):
     """One part of a product made of several printed pieces, e.g. Dino: Leg x 4 (docs/05). A product
@@ -218,8 +265,8 @@ class LithophaneSize(TimeStamped):
     min_thickness_mm = models.DecimalField(max_digits=4, decimal_places=2, default=Decimal("0.80"))
     max_thickness_mm = models.DecimalField(max_digits=4, decimal_places=2, default=Decimal("3.00"))
     border_mm = models.DecimalField(max_digits=4, decimal_places=1, default=Decimal("3.0"))
-    addon_name = models.CharField(max_length=80, blank=True)  # e.g. "Wooden stand"; price included in the size
-    addon_price = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    # e.g. "Wooden stand": what the store says comes with it; its cost is a bill-of-materials line (#318, #320)
+    addon_name = models.CharField(max_length=80, blank=True)
     product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="lithophane_sizes")
     active = models.BooleanField(default=True)
     sort_order = models.PositiveIntegerField(default=0)
@@ -239,7 +286,7 @@ class LithophaneSize(TimeStamped):
             models.CheckConstraint(condition=models.Q(min_thickness_mm__gt=0,
                                                       max_thickness_mm__gt=models.F("min_thickness_mm")),
                                    name="lithophane_size_thickness_valid"),
-            models.CheckConstraint(condition=models.Q(border_mm__gte=0, addon_price__gte=0),
+            models.CheckConstraint(condition=models.Q(border_mm__gte=0),
                                    name="lithophane_size_not_negative"),
             models.CheckConstraint(
                 condition=models.Q(width_mm__gt=models.F("border_mm") * 2, height_mm__gt=models.F("border_mm") * 2),
@@ -296,6 +343,8 @@ class DesignSlice(TimeStamped):
     slice_started_at = models.DateTimeField(null=True, blank=True)
     # the slicer profile versions it was sliced with: {"machine": id, "process": id, "filament": id}
     slice_profiles = models.JSONField(default=dict, blank=True)
+    # the price steps as they were when the price was set (#334): the order page shows the Owner what it was sold at
+    price_steps = models.JSONField(default=dict, blank=True)
     # each request to slice counts up; a worker saves only the result of the latest one (an older run is dropped)
     slice_request = models.PositiveIntegerField(default=0)
 
@@ -321,3 +370,116 @@ class DesignSlice(TimeStamped):
 
     def __str__(self):
         return f"{self.product.sku} at {self.size.name}"
+
+
+class Component(TimeStamped):
+    """A bought part that goes into a finished piece, at its cost per unit (docs/05 "component"): an LED strip
+    per metre, a USB port or a switch per piece. Bills of materials pick them; made inactive, never deleted."""
+
+    class Unit(models.TextChoices):
+        PIECE = "pc"
+        METRE = "m"
+        GRAM = "g"
+
+    name = models.CharField(max_length=120)
+    unit = models.CharField(max_length=4, choices=Unit.choices, default=Unit.PIECE)
+    unit_cost = models.DecimalField(max_digits=10, decimal_places=2, validators=[MinValueValidator(0)])
+    notes = models.CharField(max_length=500, blank=True)
+    active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["name", "id"]
+        constraints = [
+            models.UniqueConstraint(Lower("name"), name="component_name_unique"),
+            models.CheckConstraint(condition=models.Q(unit__in=["pc", "m", "g"]), name="component_unit_valid"),
+            models.CheckConstraint(condition=models.Q(unit_cost__gte=0), name="component_cost_not_negative"),
+        ]
+
+    def __str__(self):
+        return f"{self.name} ({self.unit_cost}/{self.unit})"
+
+    def clean(self):
+        """Django admin: tidy the name as the services do, so "LED  strip" cannot sit beside "LED strip"."""
+        import unicodedata
+
+        super().clean()
+        self.name = " ".join(unicodedata.normalize("NFC", self.name or "").split())
+        self.notes = " ".join((self.notes or "").split())
+        if self.name and Component.objects.filter(name__iexact=self.name).exclude(pk=self.pk).exists():
+            raise ValidationError({"name": "A component with this name already exists (any case)."})
+
+
+class BomLine(TimeStamped):
+    """One line of a bill of materials (docs/05 "bom_line"; #318, #319): what a lithophane size or a honeycomb frame
+    needs besides its own print, priced into every piece. A bought component x qty, or a printed part (such as
+    the photo frame) with the grams and minutes typed in or read from its sliced .3mf. Belongs to exactly one
+    size or frame; it is configuration, so a removed line is deleted (the audit log keeps it)."""
+
+    class Kind(models.TextChoices):
+        COMPONENT = "component"  # a bought part x qty
+        PRINTED = "printed"  # a part printed here, costed like a print
+
+    class Source(models.TextChoices):
+        TYPED = "typed", "Typed in"
+        FILE = "file", "Sliced .3mf"
+
+    lithophane_size = models.ForeignKey(LithophaneSize, null=True, blank=True, on_delete=models.CASCADE,
+                                        related_name="bom_lines")
+    frame_size = models.ForeignKey("honeycomb.FrameSize", null=True, blank=True, on_delete=models.CASCADE,
+                                   related_name="bom_lines")
+    kind = models.CharField(max_length=12, choices=Kind.choices, default=Kind.COMPONENT)
+    component = models.ForeignKey(Component, null=True, blank=True, on_delete=models.PROTECT,
+                                  related_name="bom_lines")
+    qty = models.DecimalField(max_digits=10, decimal_places=3, default=1)
+    # printed parts only
+    name = models.CharField(max_length=80, blank=True, default="")
+    source = models.CharField(max_length=8, choices=Source.choices, blank=True, default="")
+    grams = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    minutes = models.PositiveIntegerField(null=True, blank=True)
+    filament_cost_per_kg = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True,
+                                               help_text="Empty uses the lithophane_cost_per_kg setting.")
+    sliced_3mf_key = models.CharField(max_length=255, blank=True, default="")  # never returned by the API
+    pending_3mf_key = models.CharField(max_length=255, blank=True, default="")
+    sort_order = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ["sort_order", "id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=(models.Q(lithophane_size__isnull=False, frame_size__isnull=True)
+                           | models.Q(lithophane_size__isnull=True, frame_size__isnull=False)),
+                name="bom_line_one_owner"),
+            models.CheckConstraint(condition=models.Q(kind__in=["component", "printed"]), name="bom_line_kind_valid"),
+            models.CheckConstraint(condition=~models.Q(kind="component") | models.Q(component__isnull=False),
+                                   name="bom_line_component_needs_component"),
+            models.CheckConstraint(
+                condition=~models.Q(kind="component") | models.Q(
+                    name="", source="", grams__isnull=True, minutes__isnull=True, filament_cost_per_kg__isnull=True,
+                    sliced_3mf_key="", pending_3mf_key=""),
+                name="bom_line_component_has_no_print"),
+            models.CheckConstraint(
+                condition=~models.Q(kind="printed") | (models.Q(component__isnull=True, source__in=["typed", "file"],
+                                                                qty=1) & ~models.Q(name="")),
+                name="bom_line_printed_valid"),
+            models.CheckConstraint(
+                condition=~models.Q(source="typed") | models.Q(grams__isnull=False, minutes__isnull=False),
+                name="bom_line_typed_has_numbers"),
+            models.CheckConstraint(
+                condition=(models.Q(grams__isnull=True) | models.Q(grams__gte=0))
+                & (models.Q(filament_cost_per_kg__isnull=True) | models.Q(filament_cost_per_kg__gte=0)),
+                name="bom_line_print_numbers_not_negative"),
+            models.CheckConstraint(condition=models.Q(qty__gt=0), name="bom_line_qty_positive"),
+            models.UniqueConstraint("lithophane_size", "component", condition=models.Q(lithophane_size__isnull=False),
+                                    name="bom_line_component_once_per_size"),
+            models.UniqueConstraint("frame_size", "component", condition=models.Q(frame_size__isnull=False),
+                                    name="bom_line_component_once_per_frame"),
+            models.UniqueConstraint(Lower("name"), "lithophane_size",
+                                    condition=models.Q(kind="printed", lithophane_size__isnull=False),
+                                    name="bom_line_printed_name_once_per_size"),
+            models.UniqueConstraint(Lower("name"), "frame_size",
+                                    condition=models.Q(kind="printed", frame_size__isnull=False),
+                                    name="bom_line_printed_name_once_per_frame"),
+        ]
+
+    def __str__(self):
+        return self.name if self.kind == self.Kind.PRINTED else f"{self.component} x {self.qty}"

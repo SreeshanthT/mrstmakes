@@ -91,7 +91,7 @@ class StatusTests(UnitFixture):
 
 class RebuildTests(UnitFixture):
     def test_rebuild_makes_a_zip_a_preview_and_stats_and_drops_the_old_slices(self, *_):
-        small = FrameSize.objects.get(name="Small", shape="rect")
+        small = FrameSize.objects.get(name="Small", shape="rect", style="honeycomb")
         old_sliced = [*self.unit.sliced_keys.values(), self.unit.stl_zip_key]
         HoneycombUnit.objects.filter(pk=self.unit.pk).update(status="awaiting_build")
         storage.put_bytes(self.unit.prepared_key, services.REFERENCE.read_bytes(), "image/png")
@@ -120,7 +120,7 @@ class RebuildTests(UnitFixture):
 
     def test_a_build_that_finds_the_unit_printing_changes_nothing_and_leaves_no_files(self, *_):
         storage.put_bytes(self.unit.prepared_key, services.REFERENCE.read_bytes(), "image/png")
-        small = FrameSize.objects.get(name="Small", shape="rect")
+        small = FrameSize.objects.get(name="Small", shape="rect", style="honeycomb")
         HoneycombUnit.objects.filter(pk=self.unit.pk).update(frame_spec=small.spec(), status="printing")
         with mock.patch.object(storage, "put_bytes", wraps=storage.put_bytes) as put,                 self.captureOnCommitCallbacks(execute=True):
             self.assertEqual(services.run_build_unit(self.unit.pk), "skipped")

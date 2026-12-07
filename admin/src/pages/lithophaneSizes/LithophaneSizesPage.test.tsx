@@ -7,11 +7,11 @@ import { OWNER, PRODUCTION, renderApp, SUPPORT } from '../../test/render'
 const A5: LithophaneSize = {
   id: 1, name: '15 x 20 cm', width_mm: '150.0', height_mm: '200.0', orientation: 'portrait',
   min_thickness_mm: '0.80', max_thickness_mm: '3.00', border_mm: '3.0', addon_name: 'Wooden stand',
-  addon_price: '150.00', product: 7, product_sku: 'LITHO-A5', active: true, sort_order: 2,
+  product: 7, product_sku: 'LITHO-A5', active: true, sort_order: 2, components_cost: '150.00',
 }
 const SMALL: LithophaneSize = {
   ...A5, id: 2, name: '10 x 10 cm', width_mm: '100.0', height_mm: '100.0', orientation: 'square', addon_name: '',
-  addon_price: '0.00', active: false, sort_order: 1,
+  active: false, sort_order: 1,
 }
 const LITHO: Product = {
   id: 7, sku: 'LITHO-A5', name: 'Lithophane', category: 'lithophane', tracking_level: 'unit', base_price: '0.00',
@@ -37,7 +37,8 @@ describe('lithophane sizes page', () => {
     expect(within(small).getByText('Inactive')).toBeInTheDocument()
     const a5 = screen.getByText('15 x 20 cm').closest('tr')!
     expect(within(a5).getByText('150 × 200 mm')).toBeInTheDocument()
-    expect(within(a5).getByText('Wooden stand (₹150.00)')).toBeInTheDocument()
+    expect(within(a5).getByText('Wooden stand')).toBeInTheDocument()
+    expect(within(a5).getByText('₹150.00')).toBeInTheDocument() // the parts cost (#318)
     expect(within(a5).queryByText('Inactive')).not.toBeInTheDocument()
     const rows = screen.getAllByRole('row').slice(1)
     expect(rows.map((r) => within(r).getAllByRole('cell')[0].textContent)).toEqual(['10 x 10 cmInactive', '15 x 20 cm'])
@@ -69,7 +70,7 @@ describe('lithophane sizes page', () => {
     expect(await screen.findByText('20 x 25 cm')).toBeInTheDocument()
     expect(calls.find((c) => c.method === 'POST')!.body).toEqual({
       name: '20 x 25 cm', width_mm: '200', height_mm: '250', min_thickness_mm: '0.80', max_thickness_mm: '3.00',
-      border_mm: '3.0', addon_name: '', addon_price: '0.00', product: 7, sort_order: '0', active: true,
+      border_mm: '3.0', addon_name: '', product: 7, sort_order: '0', active: true,
     })
   })
 
@@ -127,12 +128,13 @@ describe('lithophane sizes page', () => {
     expect(within(picker).getAllByRole('option').map((o) => o.textContent)).toEqual([
       'Choose…', 'LITHO-A5 Lithophane', 'LITHO-OLD Lithophane (inactive)',
     ])
-    const price = within(form).getByLabelText('Add-on price (₹)')
-    await user.clear(price)
-    await user.type(price, '175')
+    expect(within(form).queryByLabelText('Add-on price (₹)')).not.toBeInTheDocument() // a bill-of-materials line now
+    const addon = within(form).getByLabelText('Add-on')
+    await user.clear(addon)
+    await user.type(addon, 'Oak stand')
     await user.click(within(form).getByRole('button', { name: 'Save size' }))
     await screen.findByRole('button', { name: 'Add size' })
-    expect(calls.find((c) => c.method === 'PATCH')!.body).toEqual({ addon_price: '175' }) // the product is left alone
+    expect(calls.find((c) => c.method === 'PATCH')!.body).toEqual({ addon_name: 'Oak stand' }) // the product is left alone
   })
 
   it('checks the 256 mm limit before sending', async () => {
@@ -198,7 +200,7 @@ describe('lithophane sizes page', () => {
               token: 't-1', status: 'ready', est_price: '899.00', final_grams: '41.20', final_minutes: 275,
               final_price: '949.00', sliced_3mf_url: '/media/store/quotes/t-1/checked/sliced.gcode.3mf?token=x',
               failure_reason: '', created_at: '2026-12-01T10:00:00Z',
-              price_steps: { filament: '37.08', electricity: '3.67', suggested_price: '949.00' },
+              price_steps: { filament: '37.08', electricity: '3.67', profit: '100.00', suggested_price: '949.00' },
             },
           }
           return { status: 202, body: { token: 't-1', status: 'slicing' } }
@@ -217,6 +219,7 @@ describe('lithophane sizes page', () => {
     expect(within(panel).getByRole('link', { name: 'Download .3mf' })).toHaveAttribute('href', expect.stringContaining('sliced'))
     expect(within(panel).getByText('Filament')).toBeInTheDocument()
     expect(within(panel).getByText('₹37.08')).toBeInTheDocument()
+    expect(within(panel).getByText('Profit (%, at least the minimum)')).toBeInTheDocument()
     expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1)
   }, 10000)
 

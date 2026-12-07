@@ -2,7 +2,7 @@
 
 Thank you! We have your order {{ order_no }}.
 
-{% for item in items %}- {{ item.name }}{% if item.addon %} with {{ item.addon }}{% endif %}
+{% for item in items %}- {{ item.name }}{% if item.qty > 1 %} × {{ item.qty }}{% endif %}{% if item.addon %} with {{ item.addon }}{% endif %}
 {% endfor %}
 Amount to pay: Rs {{ total }}
 

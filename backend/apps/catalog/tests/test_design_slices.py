@@ -220,13 +220,68 @@ class RaceAndRecoveryTests(DesignSliceFixture):
                 self.client.post(URL.format(self.design.pk) + "slice-design/")
         self.assertEqual(set(DesignSlice.objects.values_list("status", flat=True)), {"ready"})
 
-    def test_the_price_is_the_quote_price_with_the_add_on(self):
+    def test_the_price_is_the_quote_price_with_the_bill_of_materials(self):
+        from apps.catalog import bom
         from apps.sales.services import quote_price
-        catalog.update_size(actor=None, size_id=self.small.pk, addon_name="Wooden stand", addon_price=Decimal("150"))
+        stand = catalog.create_component(actor=None, name="Wooden stand", unit_cost=Decimal("150"))
+        bom.add_line(actor=None, owner=self.small, component_id=stand.pk, qty=1)
         self.slice_all()
         row = DesignSlice.objects.get(size=self.small)
         self.assertEqual(row.suggested_price,
-                         quote_price(grams=40.0, minutes=150, extras=Decimal("150"))["suggested_price"])
+                         quote_price(grams=40.0, minutes=150, parts=self.small)["suggested_price"])
+        self.assertEqual(quote_price(grams=40.0, minutes=150, parts=self.small)["components"], Decimal("150.00"))
+        # a new cost re-prices the ready slices at once (#320); the Owner's own price stays
+        DesignSlice.objects.filter(pk=row.pk).update(price_override=Decimal("999"))
+        other = DesignSlice.objects.get(size=self.large)
+        before = other.suggested_price
+        catalog.update_component(actor=None, component_id=stand.pk, unit_cost=Decimal("400"))
+        row.refresh_from_db()
+        other.refresh_from_db()
+        self.assertEqual(row.suggested_price,
+                         quote_price(grams=40.0, minutes=150, parts=self.small)["suggested_price"])
+        self.assertGreater(row.suggested_price, quote_price(grams=40.0, minutes=150)["suggested_price"] + 300)
+        self.assertEqual(row.price_override, Decimal("999"))
+        self.assertEqual(row.price_steps["components"], "400.00")  # the steps follow the new price (#334)
+        self.assertEqual(row.price_steps["suggested_price"], str(row.suggested_price))
+        self.assertEqual(other.suggested_price, before)  # its size does not use the stand
+        # a change to the list re-prices too
+        bom.remove_line(actor=None, owner=self.small, line_id=bom.lines(self.small).get().pk)
+        row.refresh_from_db()
+        self.assertEqual(row.suggested_price, quote_price(grams=40.0, minutes=150)["suggested_price"])
+
+    def test_a_list_change_through_the_api_prices_the_design_again(self):
+        # the size API loads the list prefetched: the re-price must read it as changed, not that copy (#320)
+        from apps.sales.services import quote_price
+        self.slice_all()
+        stand = catalog.create_component(actor=None, name="Wooden stand", unit_cost=Decimal("150"))
+        url = f"/api/v1/lithophane-sizes/{self.small.pk}/bom/"
+        res = self.client.post(url, {"component": stand.pk, "qty": "1"}, format="json")
+        self.assertEqual(res.status_code, 201, res.data)
+        row = DesignSlice.objects.get(size=self.small)
+        self.assertEqual(row.suggested_price,
+                         quote_price(grams=40.0, minutes=150, parts=self.small)["suggested_price"])
+        self.assertGreater(row.suggested_price, quote_price(grams=40.0, minutes=150)["suggested_price"] + 100)
+        res = self.client.delete(f"{url}{res.data['lines'][0]['id']}/")
+        self.assertEqual(res.status_code, 200)
+        row.refresh_from_db()
+        self.assertEqual(row.suggested_price, quote_price(grams=40.0, minutes=150)["suggested_price"])
+
+    def test_a_cost_change_while_slicing_is_counted(self):
+        # each slice prices twice: when it slices (here a stale price, as if the cost changed meanwhile) and again
+        # under its lock as it is saved, which is the price kept (#320)
+        from apps.sales import services as sales
+        real, calls = sales.quote_price, []
+
+        def stale_then_real(**kw):
+            calls.append(kw)
+            return {"suggested_price": Decimal("1.00")} if len(calls) % 2 else real(**kw)
+
+        with mock.patch("apps.sales.services.quote_price", side_effect=stale_then_real):
+            self.slice_all()
+        for size in (self.small, self.large):
+            row = DesignSlice.objects.get(size=size)
+            self.assertEqual(row.suggested_price,
+                             real(grams=40.0, minutes=150, parts=size)["suggested_price"])
 
     def test_no_active_size(self):
         for size in (self.small, self.large):

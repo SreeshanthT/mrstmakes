@@ -17,6 +17,7 @@
   {
    "name": "rect portrait detail 1",
    "settings": {
+    "style": "honeycomb",
     "orient": "portrait",
     "detail": 1,
     "brightness": 0.12,
@@ -24,6 +25,10 @@
     "zoom": 1.0,
     "panx": 0.0,
     "pany": -0.2,
+    "lines": 0.7,
+    "weight": 0.1,
+    "mesh": 4.5,
+    "dark": 0.36,
     "frame": null
    },
    "spec": {
@@ -584,6 +589,7 @@
   {
    "name": "rect portrait detail 5",
    "settings": {
+    "style": "honeycomb",
     "orient": "portrait",
     "detail": 5,
     "brightness": 0.12,
@@ -591,6 +597,10 @@
     "zoom": 1.0,
     "panx": 0.0,
     "pany": -0.2,
+    "lines": 0.7,
+    "weight": 0.1,
+    "mesh": 4.5,
+    "dark": 0.36,
     "frame": null
    },
    "spec": {
@@ -1151,6 +1161,7 @@
   {
    "name": "rect landscape zoom and pan",
    "settings": {
+    "style": "honeycomb",
     "orient": "landscape",
     "detail": 4,
     "brightness": 0.12,
@@ -1158,6 +1169,10 @@
     "zoom": 1.6,
     "panx": 0.4,
     "pany": -0.7,
+    "lines": 0.7,
+    "weight": 0.1,
+    "mesh": 4.5,
+    "dark": 0.36,
     "frame": null
    },
    "spec": {
@@ -1718,6 +1733,7 @@
   {
    "name": "hexagon",
    "settings": {
+    "style": "honeycomb",
     "orient": "portrait",
     "detail": 3,
     "brightness": 0.12,
@@ -1725,6 +1741,10 @@
     "zoom": 1.0,
     "panx": 0.0,
     "pany": -0.2,
+    "lines": 0.7,
+    "weight": 0.1,
+    "mesh": 4.5,
+    "dark": 0.36,
     "frame": null
    },
    "spec": {
@@ -2301,6 +2321,7 @@
   {
    "name": "circle",
    "settings": {
+    "style": "honeycomb",
     "orient": "portrait",
     "detail": 4,
     "brightness": 0.12,
@@ -2308,6 +2329,10 @@
     "zoom": 1.0,
     "panx": 0.0,
     "pany": -0.2,
+    "lines": 0.7,
+    "weight": 0.1,
+    "mesh": 4.5,
+    "dark": 0.36,
     "frame": null
    },
    "spec": {
@@ -3988,6 +4013,7 @@
   {
    "name": "two-panel large",
    "settings": {
+    "style": "honeycomb",
     "orient": "portrait",
     "detail": 2,
     "brightness": 0.12,
@@ -3995,6 +4021,10 @@
     "zoom": 1.0,
     "panx": 0.0,
     "pany": -0.2,
+    "lines": 0.7,
+    "weight": 0.1,
+    "mesh": 4.5,
+    "dark": 0.36,
     "frame": null
    },
    "spec": {
@@ -4555,6 +4585,7 @@
   {
    "name": "bright and contrasty",
    "settings": {
+    "style": "honeycomb",
     "orient": "portrait",
     "detail": 4,
     "brightness": 0.4,
@@ -4562,6 +4593,10 @@
     "zoom": 1.0,
     "panx": 0.0,
     "pany": -0.2,
+    "lines": 0.7,
+    "weight": 0.1,
+    "mesh": 4.5,
+    "dark": 0.36,
     "frame": null
    },
    "spec": {
@@ -5122,6 +5157,7 @@
   {
    "name": "dark and flat",
    "settings": {
+    "style": "honeycomb",
     "orient": "portrait",
     "detail": 5,
     "brightness": -0.4,
@@ -5129,6 +5165,10 @@
     "zoom": 1.0,
     "panx": 0.0,
     "pany": -0.2,
+    "lines": 0.7,
+    "weight": 0.1,
+    "mesh": 4.5,
+    "dark": 0.36,
     "frame": null
    },
    "spec": {

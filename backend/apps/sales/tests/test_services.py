@@ -284,7 +284,7 @@ class SuggestPriceTests(TestCase):
         self.batch, _ = finished_batch_lot(self.owner, self.dino, self.printer, self.spool, qty=9, good=9)
         for key, value in {"wear_per_unit": "1.00", "packing_cost": "10.00", "own_time_per_unit": "0",
                            "shipping_cost_per_unit": "50.00", "profit_pct": "30", "gst_on_fees_pct": "18",
-                           "price_ending": "9"}.items():
+                           "price_ending": "9", "min_profit_per_unit": "0"}.items():  # the floor: #316 tests
             Setting.objects.create(key=key, value=value)
         self.amazon = Channel.objects.get(code="amazon")
         self.amazon.commission_pct = Decimal("10")

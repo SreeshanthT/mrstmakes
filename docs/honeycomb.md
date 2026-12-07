@@ -8,7 +8,7 @@ A portrait turned into a black honeycomb lattice that hangs on a white wall. It 
 
 ## Customer flow (store)
 
-1. `GET /store/honeycomb/options/`: the frames on offer and the engine numbers.
+1. `GET /store/honeycomb/options/?style=`: one product's frames on offer and the engine numbers (#327). The store's `/photo/honeycomb` lists the three products; each opens its own studio (#328).
 2. `POST /store/honeycomb/quotes/` (consent, Turnstile), then PUT the photo to the link and `POST .../submit/`.
 3. The honeycomb worker cuts the person out (`prepare_photo`, rembg). The store polls `GET .../quotes/{token}/` until `ready`, then downloads the prepared image and draws the live preview.
 4. While the customer adjusts the picture, the store asks for the instant estimate (#246).
@@ -37,6 +37,8 @@ Quotes never ordered lose their files and are set `expired` after `HONEYCOMB_QUO
 A unit's photo and every file made from it are deleted by the lithophane photo rule: once the order's return window after delivery has passed, or at once for a cancelled order (`purge_honeycomb_photos`, nightly 04:25 IST). docs/05 "honeycomb_unit" has the details.
 
 ## Ready-made designs (#298)
+
+**Per product (#329):** a design has the style of one product (`settings.style`: `honeycomb`, `duo` with its `dark`, or `line` with its line settings) and is priced and sold only at that product's frames. The admin's design page offers all three styles; the store lists a product's designs with `?style=`, and each product's studio links to them.
 
 The shop's own artworks, sold in any frame with no upload. In the admin panel (Store → Ready-made designs → Honeycomb) the Owner or Production Manager:
 
@@ -179,12 +181,12 @@ Placement works for any shape. It starts 42% of the art width either side of cen
 
 ### STL parts and package: `build_parts` / `package` / `build_package`
 
-1. Make the cells and geometry, render the preview PNG, and place the keyholes.
+1. Make the cells and geometry, render the preview PNG, and place the keyholes (every style; the desk stand is a product of its own, see "Desk stand").
 2. Extrude: geometry 0 → 2.5 mm, frame ring 2.5 → 6.0 mm. Union and subtract the keyholes with manifold3d. The result is always closed (watertight).
-3. **Panels:** for one-panel sizes, a single STL. For two panels, cut the geometry at the art centre (left/right or top/bottom), add the keyholes to the panel(s) holding the top of the frame, move the second panel near the origin, and add `joiner_x2.stl` (9 × 60 × 2 mm, print two).
+3. **Panels:** for one-panel sizes, a single STL (two, `_black` and `_white`, for line art and black & white). For two panels, cut the geometry at the art centre (left/right or top/bottom), add the keyholes to the panel(s) holding the top of the frame, move the second panel near the origin, and add `joiner_x2.stl` (9 × 60 × 2 mm, print two).
 4. `build_parts` returns the STL bytes per part, the preview and the stats: the slicer slices each part on its own plate. `package` zips the STL(s), `preview.png` and `README.txt` with print settings, hanging instructions and per-part grams and size. `build_package` is both together (the staff download).
 
-`stats` (to be saved on the honeycomb unit as `build_stats`, P2.10 "Checkout and units") has the cell count, `loose_bits_removed`, outer size, shape, orientation, keyhole count and spacing, and for each part whether it's watertight, its volume, grams of PLA (at 1.24 g/cm³) and bounding box.
+`stats` (to be saved on the honeycomb unit as `build_stats`, P2.10 "Checkout and units") has the style, cell count, `loose_bits_removed`, outer size, shape, orientation, keyhole count and spacing (units built before #336 may still have `stand_mm`, the desk stand's length and depth), and for each part whether it's watertight, its volume, grams of PLA (at 1.24 g/cm³) and bounding box.
 
 ### Tuning guide
 
@@ -197,6 +199,57 @@ Placement works for any shape. It starts 42% of the art width either side of cen
 | Bigger gap from the wall | `FRAME_T` 7–8 | Update the keyhole depths if you change it a lot |
 
 Constants passed to the browser: `detail_cell`, `defaults`, `limits`, `min_wall`, `bg_wall`, `gamma`, `dark_exp` (to be served by the store's honeycomb options endpoint, P2.10 "Quotes"). Any new rule must be coded in both `engine.py` and the browser port, and the parity test (P2.10 "Store page") keeps them together.
+
+## Line art (two colours; #308)
+
+A second style, `style = "line"`, from the honeycomb app (commit `4136eff`): a black ink-style drawing and frame over an even **white** honeycomb mesh. It prints in black and white PLA on the AMS as **one object with two parts**.
+
+- **Preparing:** `prepare` returns an RGBA image: R the tone (as before), **G the ink**, A the subject mask. `ink_map` finds the ink: a bilateral filter flattens skin; the difference of two Gaussian blurs marks the dark side of every edge; very dark areas count too; and the silhouette gets an outline. Prepared images from before line art (LA) get their ink on the fly (`upgrade_prepared`) when they are built in this style.
+- **Strokes:** `line_mask` samples the ink on a 0.25 mm grid (`LINE_STEP`) with the same zoom and pan as the cells. A square is ink when it reaches `line_threshold` (more `lines`, lower threshold). Specks under 1 mm² go, and every stroke grows by `LINE_GROW 0.4 + weight` mm, so it is at least 0.8 mm wide.
+- **Mesh:** `mesh_cells` lays an even honeycomb of `mesh` mm (across flats) with 0.9 mm walls over the art box.
+- **Parts** (`line_geometry`, `_line_bodies`); the front face is on the bed:
+
+  | Part | Contents | Thickness (mm) |
+  |---|---|---|
+  | **Black** | strokes and frame | front 0–1.6 (`LINE_T`) |
+  | **Black** | the frame ring, with the keyholes | 1.6–6 |
+  | **White** | the mesh around the strokes | 0–1.6 |
+  | **White** | mesh plus a backing under every stroke, which holds the drawing together | 1.6–2.5 (`LATTICE_T`) |
+
+  Files: `<label>_black.stl` and `<label>_white.stl`, per panel for two panels (`..._panel_top_black.stl` and so on), plus the black joiner.
+- **Settings:** `lines` 0.7 (0–1), `weight` 0.1 (0–0.6 mm), `mesh` 4.5 (3.5–6 mm). `zoom` and `pan` are shared; `detail`, `brightness` and `contrast` do nothing in this style.
+- **Estimate inputs:** `line_stats(mask, cells, spec)`: `black_mm2` (the stroke squares inside the art, on the same grid the browser uses), `mesh_mm2` (the mesh walls of the cells inside the art, the `cell_stats` rule), `art_mm2` and `frame_mm2`.
+- **Price (#309):** the instant estimate takes the strokes' area from the browser; the mesh is the server's own (from `mesh`). The printed area is the mesh plus the strokes less their overlap, through `LATTICE_T`, so the honeycomb's fitted formula applies. The **AMS allowance** is added per plate (each panel of a two-panel piece is a plate): `honeycomb_ams_minutes` and `honeycomb_ams_purge_g` in Settings. While no white filament can be found (no frame profile and no default), the store gets no line-art price (`line_from_price` null). Note: each part is sliced on its own plate, so a panel's start sequence may be counted twice; compare with the first real prints and adjust the allowance if needed. The exact price slices the white parts with the frame's **white filament** (Frame sizes, or the default "Matte white PLA" under Print profiles) and the rest with the black, then adds the same allowance. Ready-made designs in line art are estimated from the reference stroke share; their price is the sliced one.
+- **In the store (#310; since #328 line art is its own product page, `/photo/honeycomb/line`, with no style picker):** the page Line art shows its own sliders (Lines, Line weight, Mesh; zoom and pan are shared) and draws the white mesh, the black strokes and the frame live (`store/src/honeycomb/cells.ts`: `meshCells`, `lineMask`, `lineStats`, `buildArt`, `draw`). The estimate sends the strokes' area. A photo prepared before line art asks to be uploaded again. `fixtures/lines.json`, written from `reference/prepared_rgba.png` by `export_honeycomb_fixtures`, keeps the browser's strokes identical to the engine's (row and column counts, `black_mm2`, the mesh stats).
+- **Ready-made designs (#311, #329):** a design's Details form has **Style**: Honeycomb (all black), Black & white (with Dark areas, 0.15 to 0.6) or Line art (with Lines, Line weight and Mesh). A change prices the design again at that product's frames (off sale, own prices cleared); the store names the product on its card ("All black · with an optional desk stand", "Black & white · two colours", "Line art · two colours"), its page and the Home Trending chip.
+- **Printing:** import both STLs of a piece together and answer Yes to "Load as a single object with multiple parts". Black part: black PLA; white part: white PLA. Colour changes happen only in the first ~13 layers; keep the prime tower on. The README in the zip says the same.
+
+## Black & white (two colours; #326)
+
+`style = "duo"`, wall-mounted. The first real all-black print hung on a wall showed a dark, unclear subject, so this style keeps the honeycomb white and turns it black only where the face needs it. Ported from the old app (`honeycomb_app` `f3569a9`).
+
+- **Cells:** `make_cells` with even walls: `DUO_WALL` 0.5 mm per side in the subject and `DUO_BG_WALL` 0.5 mm in the background (1.0 mm shared). A cell turns solid only below `DUO_SOLID_T` (0.08) tone, in the deepest shadows. The tone is carried by colour, not by wall width.
+- **Colour map:** `colour_map(prepared, settings, spec)` works at `COLOUR_PPM` 6 px/mm over the art box. A pixel is black when it is on the person **and** either darker than the `dark` setting (0.36, range 0.15 to 0.6, "Dark areas") or on an edge (ink ≥ `DUO_INK` 150: the outline, eyes, glasses, mouth). The background is never black. It needs the ink channel, so an old LA image is upgraded with `upgrade_prepared`, as for line art.
+- **Bodies:** `duo_geometry` builds the lattice and frame as one connected part, plus the white **cap**: the lattice inside the art minus the black areas, opened by 0.15 mm so no white sliver is under 0.3 mm. `_duo_bodies` makes `_black` (lattice and frame, minus the cap) and `_white` (the cap, the front `CAP_T` 0.8 mm only, 4 layers). Colour changes happen in the first 4 layers only.
+- **Parts:** `<label>_black.stl` and `<label>_white.stl` per panel, printed as one object on the AMS, with keyholes like line art. The preview `render_duo_preview` shows white walls, black where the map is black, and holes that show the wall (darker in the subject, where the wall behind is in shade).
+- **Price (#327):** the estimate takes the cell stats like the honeycomb (the fitted formula holds: the cap swaps colour, not volume), with the duo floor, plus the AMS allowance per panel (`honeycomb_ams_minutes`, `honeycomb_ams_purge_g`). The exact price slices `_black` on the frame's black filament and `_white` on its white one.
+- **Store:** Black & white frames are its own product's (#327); its studio is `/photo/honeycomb/duo` (#328). The browser draws it like the print: `makeCells` with the duo walls and `colourMap` (engine.colour_map, worked in float32 steps as numpy does, so the parity fixture `duo.json` matches pixel for pixel), painted per pixel over the art from that same colour map, read at its pixels per mm as the server's preview reads it (white walls, black where the map is black, holes showing the wall). The map is worked out once per picture; a drag only repaints.
+- **Old photos:** a photo prepared before line art is an LA image without ink. `python manage.py upgrade_honeycomb_prepared` (on the honeycomb worker, which has OpenCV; `--dry-run` counts) rewrites the ones of quotes still being designed (ready or priced; a quote being priced is left alone) as RGBA with ink, counting missing and unreadable files. Ready-made designs need nothing: the server adds the ink whenever it builds one. Until then the black & white and line-art pages ask for the photo again.
+
+## Three products (#327)
+
+The honeycomb is sold as three products, each on its own store page with its own frames (`frame_size.style`): **Honeycomb** (all-black; a desk stand can be added, #336), **Black & white** (`duo`) and **Line art** (`line`). The panel's Frame sizes page shows a Product column and filter, and **Copy** makes a frame for another product with the same values and bill of materials. A frame is offered only when the store can price it (`offer_problem`): a two-colour one needs a white filament. Ready-made designs are offered at the frames of their own style.
+
+## Desk stand (a product of its own; #326, #336)
+
+A printed desk stand holds a piece upright on a desk, where light from behind brings the face out. Since #336 it is a **stocked product of its own**, not part of the piece: every piece (all three styles) keeps its keyholes and its parts file has no stand, and the customer may add the stand that fits the frame (#340).
+
+- **Products:** each frame links a stand per orientation it offers (`frame_size.stand_portrait`, `stand_landscape`: batch-tracked accessory products), because the slot follows the frame's bottom edge. In the panel's Frame sizes, **Make the stand products** creates "Desk stand – <frame> <shape>, <orientation>" (`STAND-<frame>-P|L`, size in its specs, black PLA, one per plate) and links it; the honeycomb worker makes its STL from the frame (`build_stand`). A copy of a frame keeps its stands. A stand fits only the geometry it was made for, so changing a frame's shape, art size or frame width unlinks both stands, and no longer offering an orientation unlinks its stand (the products and their stock stay); Make the stand products then makes ones that fit. A linked stand still without an STL (its build failed) shows the button too, which builds it again. The stands are printed in batches, QC'd into stock and priced like any stocked product (#335, #338).
+- **Names (#341):** the all-black style is **Honeycomb (all black)** (`frame_size.style` `honeycomb`); the store says "with an optional desk stand".
+- **In the store (#340):** the studio (every style) and a design's page show **Goes well with: desk stand** with its price while the frame's stand for that orientation is listed and in stock (`stand_offers`), hidden otherwise. Ticked, the preview draws the stand under the piece and the order goes through the cart: the piece and the stand are two lines and two order items (the stand reserved from stock at checkout). The piece's own preview PNG never includes the stand.
+- **Shape:** `make_stand(spec)` is a low tapered plinth (`STAND_H` 16 mm, `STAND_TAPER` 2 mm smaller on every side at the top, 6 mm rounded corners). Its slot follows the frame's own bottom edge (straight for rectangles, a V for pointy hexagons, curved for circles) with `STAND_CLEAR` 0.25 mm each side, sinks `STAND_SINK` 8 mm and leans back `STAND_TILT` 12°. Size: `stand_size(spec)` = length `clamp(outer width × 0.72, 100, 240)`, depth `clamp(outer height × 0.28, 60, 90)`.
+- **Print:** flat side down, black PLA, 3 walls, 25 % infill (heavier is steadier).
+- **History:** from #326 to #336 the all-black honeycomb was printed with its stand and no keyholes, the stand's grams and minutes typed on the frame. A parts file built then may still hold `_stand.stl`; the exact price skips it. Migration `honeycomb 0017` takes every ready-made design priced at an all-black frame off sale, because its prices still hold the stand: **Price again** on each, then publish it again.
 
 ## Print profiles (#243)
 
@@ -225,13 +278,13 @@ grams   = honeycomb_grams_lattice · lattice_mm2 · 2.5 / 1000 + honeycomb_grams
 minutes = honeycomb_minutes_a + honeycomb_minutes_b · grams + honeycomb_minutes_c · wall_mm
 ```
 
-These were fitted on 17 sliced builds: grams within 1.0 % on average (2.8 % at most), minutes within 5.8 % (13.4 % at most). `honeycomb_grams_frame` is a fitted factor for the whole 6 mm frame ring, not a density: `frame_mm2 · 3.5 mm` is only its scale. See `slicer/README.md` "Honeycomb". **The estimate (#246):** `POST /store/honeycomb/estimate/` takes the browser's `lattice_mm2` and `wall_mm` for a frame and orientation. It adds the frame area from the frame's own spec and prices the grams and minutes with `quote_price`, add-on included, on the same channel, printer and rounding as lithophanes. Stats that cannot come from that frame are refused (`bad_estimate`). Like lithophanes, the price never goes below the frame's floor: the grams and minutes of its cheapest possible lattice, which is the background grid only at the coarsest detail. The store options are cached whole under the frames' versions and the store price fingerprint.
+These were fitted on 17 sliced builds: grams within 1.0 % on average (2.8 % at most), minutes within 5.8 % (13.4 % at most). `honeycomb_grams_frame` is a fitted factor for the whole 6 mm frame ring, not a density: `frame_mm2 · 3.5 mm` is only its scale. See `slicer/README.md` "Honeycomb". **The estimate (#246):** `POST /store/honeycomb/estimate/` takes the browser's `lattice_mm2` and `wall_mm` for a frame and orientation. It adds the frame area from the frame's own spec and prices the grams and minutes with `quote_price`, the frame's bill of materials included (printed parts and components, #320), on the same channel, printer and rounding as lithophanes. Stats that cannot come from that frame are refused (`bad_estimate`). Like lithophanes, the price never goes below the frame's floor: the grams and minutes of its cheapest possible lattice, which is the background grid only at the coarsest detail. The store options are cached whole under the frames' versions and the store price fingerprint.
 
 **"From" price:** each frame in the store options carries the estimate for a reference portrait (`apps/honeycomb/reference/prepared.png`, the store's sample photo prepared once with rembg) at the default settings, the lowest over its orientations. It is cached per version of the frame and of the store's price inputs.
 
 ## Frame sizes
 
-Sizes are managed through `/honeycomb/frame-sizes/` (docs/06) by the Owner and the Production Manager, and in the admin panel with #251. There is no fixed price: each piece is priced from its photo, and the optional add-on price is added to every quote. Sizes are never deleted, only made inactive. The views described further down ("list page", "edit page") are the old Django admin's. The panel page will offer the same: the printed size and a drawing of each orientation, from the API's `orientations`.
+Sizes are managed through `/honeycomb/frame-sizes/` (docs/06) by the Owner and the Production Manager, and in the admin panel with #251. There is no fixed price: each piece is priced from its photo, plus the frame's bill of materials ("What goes with it": printed parts and bought components such as a wall hook; #318–#320), which goes into every quote. Sizes are never deleted, only made inactive. The views described further down ("list page", "edit page") are the old Django admin's. The panel page will offer the same: the printed size and a drawing of each orientation, from the API's `orientations`.
 
 ### Fields
 
@@ -241,7 +294,7 @@ Sizes are managed through `/honeycomb/frame-sizes/` (docs/06) by the Owner and t
 | Shape | Rectangle, Hexagon, or Circle / oval | See shapes below |
 | Active | Untick to stop offering the size | It vanishes from the client page at once; past orders are not affected |
 | Sort order | Lower numbers show first | The first active size is preselected on the client page |
-| Add-on price (INR) | Added to every quote for this size, e.g. a hanging kit | The print itself is priced from the photo (estimate, then slice) |
+| What goes with it | The frame's bill of materials: bought components and printed parts, added to every quote (the old add-on price became a line of it, #318–#320) | The print itself is priced from the photo (estimate, then slice) |
 | Art width / height (mm) | The picture area inside the frame, **as a portrait** | Landscape swaps them. Allowed 60–480 mm |
 | Frame width (mm) | Width of the black border | 9–30 mm; 12 mm is the default and leaves comfortable room for keyholes |
 | Allow portrait / Allow landscape | Which orientations clients can pick | At least one is required (ignored for perfect circles) |

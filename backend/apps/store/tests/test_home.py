@@ -107,7 +107,7 @@ class HomeTests(Fixture):
         design = HoneycombDesign.objects.create(name=name, art_key=f"catalog/honeycomb-designs/{name}.jpg",
                                                 prepared_key="p.png", status="ready", published=True,
                                                 featured=featured, sort=sort)
-        frame = FrameSize.objects.get(name="Small", shape="rect")
+        frame = FrameSize.objects.get(name="Small", shape="rect", style="honeycomb")
         quote = HoneycombQuote.objects.create(is_test=True, design=design, status="priced", final_price=price,
                                               frame=frame, expires_at="2126-01-01T00:00:00Z")
         HoneycombDesignPrice.objects.create(design=design, frame=frame, quote=quote)
@@ -127,6 +127,7 @@ class HomeTests(Fixture):
         self.assertEqual(moon["from_price"], "349.00")
         self.assertTrue(moon["image_url"])
         self.assertEqual(data["featured"][0]["from_price"], "1899.00")
+        self.assertEqual(data["featured"][0]["style"], "honeycomb")
         self.assertNotIn("key", str(data))
         self.assertNotIn("sort", data["featured"][0])
 

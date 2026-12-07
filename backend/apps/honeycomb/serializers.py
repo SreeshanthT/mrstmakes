@@ -17,9 +17,22 @@ class FrameSizeSerializer(serializers.ModelSerializer):
                                                          required=False)
     filament_profile = serializers.PrimaryKeyRelatedField(queryset=SlicerProfile.objects.all(), allow_null=True,
                                                           required=False)
+    # line art (#309): the white part's filament; null = the honeycomb white default
+    white_filament_profile = serializers.PrimaryKeyRelatedField(queryset=SlicerProfile.objects.all(),
+                                                                allow_null=True, required=False)
     orientations = serializers.SerializerMethodField()
     problem = serializers.SerializerMethodField()
+    offer_problem = serializers.SerializerMethodField()
+    # the desk stands that fit it (#336): one product per offered orientation
+    stands = serializers.SerializerMethodField()
     last_test = serializers.SerializerMethodField()
+    # the bill of materials' bought parts (#318), only with core.view_costs
+    components_cost = serializers.SerializerMethodField()
+
+    def get_components_cost(self, size):
+        from apps.catalog.bom_views import components_cost_field
+
+        return components_cost_field(size, self.context)
 
     def get_last_test(self, size):
         # one frame's answer only: on the list it would cost queries (and a state write) per row
@@ -28,10 +41,12 @@ class FrameSizeSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = FrameSize
-        fields = ["id", "name", "shape", "art_width_mm", "art_height_mm", "frame_width_mm", "allow_portrait",
-                  "allow_landscape", "addon_name", "addon_price", "product", "product_sku", "process_profile",
-                  "filament_profile", "active", "sort_order", "orientations", "problem", "last_test", "created_at",
-                  "updated_at"]
+        fields = ["id", "name", "style", "shape", "art_width_mm", "art_height_mm", "frame_width_mm", "allow_portrait",
+                  "allow_landscape", "addon_name", "product", "product_sku", "process_profile",
+                  "filament_profile", "white_filament_profile", "stand_portrait", "stand_landscape", "stands", "active",
+                  "sort_order",
+                  "orientations", "problem", "offer_problem", "last_test", "components_cost",
+                  "created_at", "updated_at"]
         read_only_fields = ["created_at", "updated_at"]
         validators = []  # the name check (any case, per shape) and the rules are in services
 
@@ -45,6 +60,19 @@ class FrameSizeSerializer(serializers.ModelSerializer):
 
     def get_problem(self, size):
         return self._problem(size)
+
+    def get_stands(self, size):
+        out = []
+        for orient in size.orientations():
+            stand = size.stand_portrait if orient == "portrait" else size.stand_landscape
+            if stand is not None:
+                out.append({"orient": orient, "product": stand.pk, "sku": stand.sku, "name": stand.name,
+                            "has_stl": bool(stand.stl_key)})
+        return out
+
+    def get_offer_problem(self, size):
+        """Why the store does not offer it (#327): the printer or a missing white filament; or null."""
+        return services.offer_problem(size)
 
 
 class HoneycombDesignSerializer(serializers.ModelSerializer):

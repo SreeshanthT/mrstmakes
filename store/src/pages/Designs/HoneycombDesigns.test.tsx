@@ -33,8 +33,36 @@ describe('honeycomb designs', () => {
     const card = within(list).getByRole('link', { name: /Lotus/ })
     expect(card).toHaveAttribute('href', '/designs/honeycomb/4')
     expect(card).toHaveTextContent('from ₹1,899')
+    expect(card).toHaveTextContent('All black · with an optional desk stand')  // its chip (#341)
     const tabs = screen.getByRole('navigation', { name: 'Product line' })
     expect(within(tabs).getByRole('link', { name: 'Honeycomb portrait' })).toHaveAttribute('aria-current', 'page')
+  })
+
+  it('says when a design is line art, on its card and its page', async () => {
+    window.history.pushState(null, '', '/designs/honeycomb')
+    mockApi({ [LIST]: { body: [{ ...LOTUS, style: 'line' }] } })
+    const user = userEvent.setup()
+    render(<App />)
+    const card = await screen.findByRole('link', { name: /Lotus/ })
+    expect(card).toHaveTextContent('Line art · two colours')
+    await user.click(card)
+    expect(await screen.findByText('Line art on honeycomb', { selector: '.eyebrow' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /More line art on honeycomb designs/ }))
+      .toHaveAttribute('href', '/designs/honeycomb?style=line')
+  })
+
+  it('lists one product with ?style=, with a chip per product', async () => {
+    window.history.pushState(null, '', '/designs/honeycomb?style=duo')
+    mockApi({ [LIST]: { body: [{ ...LOTUS, style: 'duo' }, { ...LOTUS, id: 5, name: 'Rose', style: 'line' }] } })
+    const user = userEvent.setup()
+    render(<App />)
+    const card = await screen.findByRole('link', { name: /Lotus/ })
+    expect(card).toHaveTextContent('Black & white · two colours')
+    expect(screen.queryByRole('link', { name: /Rose/ })).not.toBeInTheDocument()
+    const chips = screen.getByRole('navigation', { name: 'Honeycomb product' })
+    expect(within(chips).getByRole('link', { name: 'Black & white' })).toHaveAttribute('aria-current', 'page')
+    await user.click(within(chips).getByRole('link', { name: 'All' }))
+    expect(await screen.findByRole('link', { name: /Rose/ })).toBeInTheDocument()
   })
 
   it('opens a design, picks a frame and orders it straight into checkout, no upload', async () => {
@@ -56,6 +84,39 @@ describe('honeycomb designs', () => {
     expect(within(form).queryByText(/use my photo/)).not.toBeInTheDocument()
     expect(calls.find((c) => c.method === 'POST')!.body).toEqual({ design: 4, frame: 3, turnstile_token: 'test-pass' })
     expect(calls.find((c) => c.path === '/store/designs/')!.query).toBe('kind=honeycomb')
+  })
+
+  it('adds the desk stand to the order through the cart when ticked (#340)', async () => {
+    window.history.pushState(null, '', '/designs/honeycomb/4')
+    const stand = { sku: 'STAND-3-P', name: 'Desk stand – Large', price: '249.00', image_url: null }
+    const { calls } = mockApi({
+      [LIST]: { body: [{ ...LOTUS, frames: LOTUS.frames.map((f) => ({ ...f, stand })) }] },
+      'POST /store/honeycomb/quotes/': { status: 201, body: PRICED },
+      'POST /store/cart/': { status: 201, body: { lines: [], total: '0', can_checkout: false } },
+    })
+    const user = userEvent.setup()
+    render(<App />)
+    const card = await screen.findByRole('group', { name: 'Goes well with' })
+    await user.click(within(card).getByRole('checkbox'))
+    await user.click(screen.getByRole('button', { name: 'Order this design' }))
+    await user.click(await screen.findByRole('button', { name: 'Add the piece and the desk stand to the cart' }))
+    await screen.findByText(/Added to your cart/)
+    expect(screen.queryByRole('form', { name: 'Checkout' })).not.toBeInTheDocument()
+    expect(calls.filter((c) => c.path === '/store/cart/' && c.method === 'POST').map((c) => c.body))
+      .toEqual([{ quote: TOKEN }, { product: 'STAND-3-P', qty: 1 }])
+  })
+
+  it('a reload keeps the desk stand chosen, and it can be dropped (#340)', async () => {
+    window.sessionStorage.setItem('msm.store.honeycombDesign',
+      JSON.stringify({ token: TOKEN, design: 4, name: 'Lotus', frame: 'Large hexagon', stand: 'STAND-3-P' }))
+    window.history.pushState(null, '', '/designs/honeycomb/4')
+    mockApi({ [LIST]: { body: [LOTUS] }, [`GET /store/honeycomb/quotes/${TOKEN}/`]: { body: PRICED } })
+    const user = userEvent.setup()
+    render(<App />)
+    expect(await screen.findByRole('button', { name: 'Add the piece and the desk stand to the cart' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Order it without the stand' }))
+    expect(await screen.findByRole('form', { name: 'Checkout' })).toBeInTheDocument()
+    expect(JSON.parse(window.sessionStorage.getItem('msm.store.honeycombDesign')!).stand).toBeNull()
   })
 
   it('a reload goes back to the checkout of the design being ordered', async () => {

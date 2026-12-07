@@ -6,17 +6,82 @@ from rest_framework import serializers
 from apps.core.exceptions import DomainError
 from apps.core.permissions import can_see_costs
 
-from .models import DesignSlice, FilamentSpool, LithophaneSize, PartAlias, Printer, Product, ProductPart
+from .models import Component, DesignSlice, FilamentSpool, LithophaneSize, PartAlias, Printer, Product, ProductPart
 from .secrets import encrypt_code
 
 
 class ProductSerializer(serializers.ModelSerializer):
     design_image_url = serializers.SerializerMethodField()
+    # photos, print file and sliced file as 5-minute links; the keys are never returned (#335)
+    images = serializers.SerializerMethodField()
+    stl_url = serializers.SerializerMethodField()
+    sliced_3mf_url = serializers.SerializerMethodField()
+    # what one unit would sell for from its print configuration, before a batch has a real cost; costs only
+    estimated_price = serializers.SerializerMethodField()
+    # the shop (#338): the Website's suggested price beside the Owner's store price (costs only), and why it
+    # cannot be listed yet
+    suggested_store_price = serializers.SerializerMethodField()
+    shop_problem = serializers.SerializerMethodField()
 
     class Meta:
         model = Product
-        exclude = ["deleted_at", "design_image_key", "design_image_pending_key"]  # keys are never returned
-        read_only_fields = ["created_at", "updated_at"]
+        exclude = ["deleted_at", "design_image_key", "design_image_pending_key", "stl_key", "sliced_3mf_key",
+                   "stl_pending_key", "sliced_pending_key"]  # keys are never returned
+        read_only_fields = ["created_at", "updated_at", "weight_g", "print_minutes", "plate_grams", "plate_minutes",
+                            "store_price", "shop_published"]  # set by POST /products/{id}/shop/ (the Owner)
+
+    def get_suggested_store_price(self, product):
+        from . import shop
+
+        if not can_see_costs(self.context) or not self._one_product() or product.is_design                 or product.tracking_level != Product.Tracking.BATCH:
+            return None  # one stocked product's answer only: pricing costs several queries
+        found = shop.suggested_store_price(product, self.context.setdefault("_shop_cache", {}))
+        return None if found is None else {"price": str(found["price"]), "from": found["from"]}
+
+    def _one_product(self) -> bool:
+        view = self.context.get("view")
+        return view is not None and getattr(view, "action", None) != "list"
+
+    def get_shop_problem(self, product):
+        from . import shop
+
+        if not self._one_product():
+            return None  # one product's answer only: it costs a query
+        return shop.listable_problem(product)
+
+    def get_images(self, product):
+        from apps.core import storage
+
+        return [{"id": img.id, "url": storage.download_url(img.key), "alt": img.alt, "sort_order": img.sort_order}
+                for img in product.images.all() if img.ready]
+
+    def get_stl_url(self, product):
+        from apps.core import storage
+
+        return storage.download_url(product.stl_key) if product.stl_key else None
+
+    def get_sliced_3mf_url(self, product):
+        from apps.core import storage
+
+        return storage.download_url(product.sliced_3mf_key) if product.sliced_3mf_key else None
+
+    def get_estimated_price(self, product):
+        from . import media
+
+        if not can_see_costs(self.context):
+            return None
+        price = media.estimated_price(product, self.context.setdefault("_estimate_cache", {}))
+        return None if price is None else str(price)
+
+    def validate_specs(self, value):
+        from . import media
+
+        return media.clean_specs(value)
+
+    def validate_units_per_plate(self, value):
+        if value < 1:
+            raise serializers.ValidationError("At least 1.")
+        return value
 
     def get_design_image_url(self, product):
         from apps.core import storage
@@ -57,6 +122,14 @@ class ProductSerializer(serializers.ModelSerializer):
             raise DomainError("parts_not_allowed", "A product with parts cannot be unit-tracked.",
                               {"tracking_level": ["Remove the parts first, or keep it batch-tracked."]},
                               status_code=400)
+        from . import media
+
+        # checked when chosen: a profile made inactive later does not block other edits that resend it unchanged
+        def chosen(field):
+            new = attrs.get(field)
+            return None if self.instance is not None and new is not None and \
+                getattr(self.instance, f"{field}_id") == new.pk else new
+        media.check_profiles(process_profile=chosen("process_profile"), filament_profile=chosen("filament_profile"))
         # a product that lithophane sizes point at stays a unit-tracked lithophane (docs/05 lithophane_size)
         if self.instance is not None and self.instance.lithophane_sizes.exists():
             moved = {f: attrs[f] for f in ("category", "tracking_level")
@@ -162,6 +235,13 @@ class LithophaneSizeSerializer(serializers.ModelSerializer):
     product = serializers.PrimaryKeyRelatedField(queryset=Product.objects.filter(deleted_at__isnull=True))
     product_sku = serializers.CharField(source="product.sku", read_only=True)
     last_test = serializers.SerializerMethodField()
+    # the bill of materials' bought parts (#318), only with core.view_costs
+    components_cost = serializers.SerializerMethodField()
+
+    def get_components_cost(self, size):
+        from .bom_views import components_cost_field
+
+        return components_cost_field(size, self.context)
 
     def get_last_test(self, size):
         from apps.store.services import last_test
@@ -171,8 +251,8 @@ class LithophaneSizeSerializer(serializers.ModelSerializer):
     class Meta:
         model = LithophaneSize
         fields = ["id", "name", "width_mm", "height_mm", "orientation", "min_thickness_mm", "max_thickness_mm",
-                  "border_mm", "addon_name", "addon_price", "product", "product_sku", "active", "sort_order",
-                  "process_profile", "filament_profile", "last_test", "created_at", "updated_at"]
+                  "border_mm", "addon_name", "product", "product_sku", "active", "sort_order",
+                  "process_profile", "filament_profile", "last_test", "components_cost", "created_at", "updated_at"]
         read_only_fields = ["orientation", "created_at", "updated_at"]
         validators = []  # the name check (any case) and the rules are in services.create_size / update_size
 
@@ -229,3 +309,26 @@ class DesignPriceSerializer(serializers.Serializer):
     slice = serializers.IntegerField(min_value=1)
     price_override = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("1"),
                                               allow_null=True)
+
+
+class ComponentSerializer(serializers.ModelSerializer):
+    """A bought part and its cost per unit (#317). Rules and the name check are in services."""
+
+    class Meta:
+        model = Component
+        fields = ["id", "name", "unit", "unit_cost", "notes", "active", "created_at", "updated_at"]
+        read_only_fields = ["created_at", "updated_at"]
+        validators = []
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if not can_see_costs(self.context):  # costs are read only with core.view_costs, as a spool's are
+            data.pop("unit_cost", None)
+        return data
+
+
+class ShopSerializer(serializers.Serializer):
+    """POST /products/{id}/shop/ (#338)."""
+
+    store_price = serializers.DecimalField(max_digits=12, decimal_places=2, allow_null=True, required=False)
+    shop_published = serializers.BooleanField(required=False)
