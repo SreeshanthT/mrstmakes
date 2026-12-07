@@ -178,6 +178,10 @@ When an assigned printer is connected through the printer bridge (docs/02), its 
 
 Printers without a connection use the manual start and finish forms.
 
+### Dashboard: sales and stock (#354)
+
+The dashboard opens with **Sales and stock** for the last 7, 30 or 90 days (a picker; kept in the link). Tiles give today's sales, the period's revenue and orders with the change against the period before, how many stocked products are out, and for the Owner the gross margin. A column chart shows revenue per day (hover a day for its orders; "Show as a table" lists every day), bars show sales by channel and by kind, and lists name the top products, what is out of stock or was never stocked (each with **Plan a batch**), what is in stock but not selling, and what waits: online payments, offline payments to collect, orders to confirm and made-to-order units. Only orders that went ahead count as sales: not new, cancelled or returned. Each role sees the parts its permissions allow.
+
 ### Audit log (#353)
 
 **Admin → Audit log** is the Owner's record of who changed what and when: newest first, filtered by table, row, action, user and dates (IST days). Each entry shows the changed fields before and after; long values fold and open formatted. A lot's ledger, an order and a customer link to their own history. System jobs show as "system". Nothing here can be edited.

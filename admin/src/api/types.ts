@@ -124,6 +124,73 @@ export interface Dashboard {
   reject_rate?: RejectRate[]
   stock_value?: string
   ledger?: LedgerCheck | null
+  /** #354: the period's sales (sales.view_salesorder) */
+  sales?: SalesInsight
+  /** stocked products to act on (inventory.view_stocklot) */
+  stock?: { out_of_stock: InsightList; never_stocked: InsightList; not_selling: InsightList }
+  /** the period's margin and waste (core.view_costs) */
+  margin?: MarginInsight
+  /** orders and made units waiting (sales.view_salesorder; units by their view permissions) */
+  pending?: {
+    /** website orders paid online, not paid yet */
+    unpaid: { count: number; oldest: string | null }
+    /** website orders paid offline: staff collect the money and Record payment */
+    to_collect: { count: number; oldest: string | null }
+    /** paid or staff-entered, to confirm */
+    to_confirm: { count: number; oldest: string | null }
+    lithophane_units?: Record<string, number>
+    honeycomb_units?: Record<string, number>
+  }
+}
+
+export interface SalesTotals {
+  orders: number
+  units: number
+  revenue: string
+}
+
+export interface SalesDay {
+  date: string
+  orders: number
+  revenue: string
+}
+
+/** GET /dashboard/ `sales` (#354): orders that went ahead, by IST day. */
+export interface SalesInsight {
+  days: number
+  from: string
+  to: string
+  today: SalesTotals
+  period: SalesTotals
+  previous: SalesTotals
+  daily: SalesDay[]
+  by_channel: { channel: string; orders: number; revenue: string }[]
+  by_kind: { kind: string; units: number; value: string }[]
+  top_products: { product: number; sku: string; name: string; units: number; value: string }[]
+}
+
+export interface InsightProduct {
+  product: number
+  sku: string
+  name: string
+  available: number
+  in_shop: boolean
+}
+
+export interface InsightList {
+  count: number
+  rows: InsightProduct[]
+}
+
+export interface MarginInsight {
+  value: string
+  costed_value: string
+  cost: string
+  gross_margin: string
+  margin_pct: string | null
+  costed_pct: string | null
+  waste: string
+  waste_share_pct: string | null
 }
 
 /** in_progress and closed: a batch printed in runs on its assigned printers (P1.8) */
