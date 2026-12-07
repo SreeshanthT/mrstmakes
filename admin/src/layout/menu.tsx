@@ -9,6 +9,7 @@ export const ICONS: Record<string, ReactNode> = {
   products: <><path d="M8 2l5.5 3v6L8 14l-5.5-3V5z" /><path d="M2.5 5L8 8l5.5-3M8 8v6" /></>,
   profiles: <><path d="M3 4h10M3 8h10M3 12h10" /><circle cx="6" cy="4" r="1.3" /><circle cx="10" cy="8" r="1.3" /><circle cx="5" cy="12" r="1.3" /></>,
   components: <><rect x="3" y="5" width="10" height="6" rx="1" /><path d="M5 5V3M8 5V3M11 5V3M5 11v2M8 11v2M11 11v2" /></>,
+  stock: <><rect x="2" y="9" width="5" height="5" rx=".5" /><rect x="9" y="9" width="5" height="5" rx=".5" /><rect x="5.5" y="3" width="5" height="5" rx=".5" /></>,
   spools: <><circle cx="8" cy="8" r="5.5" /><circle cx="8" cy="8" r="2" /></>,
   printers: <><rect x="2" y="2" width="12" height="12" rx="1.5" /><path d="M2 5.5h12M6 9.5h4M8 5.5v4" /></>,
   units: <><rect x="3" y="2" width="10" height="12" rx="1" /><path d="M5 11l2-3 1.5 2 1-1.2L11 11" /></>,
@@ -50,7 +51,13 @@ export const GROUPS: { title: string; items: Item[] }[] = [
       { to: '/components', label: 'Components', icon: 'components', perm: PERM.viewComponents },
     ],
   },
-  { title: 'Inventory', items: [{ to: '/spools', label: 'Spools', icon: 'spools', perm: PERM.viewSpools }] },
+  {
+    title: 'Inventory',
+    items: [
+      { to: '/stock', label: 'Stock', icon: 'stock', perm: PERM.viewStock, or: PERM.viewPartStock },
+      { to: '/spools', label: 'Spools', icon: 'spools', perm: PERM.viewSpools },
+    ],
+  },
   { title: 'Printers', items: [{ to: '/printers', label: 'Printers', icon: 'printers', perm: PERM.viewPrinters }] },
   {
     title: 'Lithophane',

@@ -47,7 +47,7 @@ describe('waste report', () => {
 
 describe('parts stock on the product page', () => {
   const PARTS: ProductPart[] = [{ id: 22, product: 10, name: 'Leg', qty_per_product: 4, weight_g: '5', active: true, aliases: [] }]
-  const LOT: PartLot = { id: 7, part: 22, part_name: 'Leg', product: 10, batch: 9, batch_no: 'MSM-20261129-01', on_hand: 5, unit_cost: '2.00', created_at: '' }
+  const LOT: PartLot = { id: 7, part: 22, part_name: 'Leg', product: 10, sku: 'DINO-01', batch: 9, batch_no: 'MSM-20261129-01', on_hand: 5, unit_cost: '2.00', created_at: '' }
 
   it('lists leftover parts and scraps some for the Owner', async () => {
     let lots = [LOT]

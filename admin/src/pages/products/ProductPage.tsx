@@ -180,6 +180,11 @@ export default function ProductPage() {
       <PageHeader title={`${p.sku} ${p.name}`}>
         {!editing && !perUnit && can(user, PERM.addPart) && <Button onClick={() => setEditing({ mode: 'add' })}>Add part</Button>}
       </PageHeader>
+      {!perUnit && can(user, PERM.viewStock) && (
+        <p>
+          <Link to={`/stock/${p.id}`}>Stock and ledger</Link>
+        </p>
+      )}
       {perUnit ? (
         <p className="muted">Made to order and tracked per unit: it has no parts.</p>
       ) : (
