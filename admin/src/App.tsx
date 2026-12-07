@@ -30,6 +30,7 @@ import ProductsPage from './pages/products/ProductsPage'
 import WastePage from './pages/reports/WastePage'
 import SettingsPage from './pages/settings/SettingsPage'
 import SpoolsPage from './pages/spools/SpoolsPage'
+import AuditPage from './pages/audit/AuditPage'
 import CustomerPage from './pages/customers/CustomerPage'
 import CustomersPage from './pages/customers/CustomersPage'
 import ShipmentPage from './pages/shipments/ShipmentPage'
@@ -230,6 +231,14 @@ export default function App() {
             element={
               <RequirePerm perm={PERM.viewComponents}>
                 <ComponentsPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="audit"
+            element={
+              <RequirePerm perm={PERM.viewAudit}>
+                <AuditPage />
               </RequirePerm>
             }
           />

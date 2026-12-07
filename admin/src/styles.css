@@ -1787,3 +1787,8 @@ input[type='search']:focus {
 .product-photos { list-style: none; margin: 0 0 var(--space-2); padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .product-photos li { display: flex; flex-direction: column; gap: 4px; }
 .product-photos img { width: 120px; height: 120px; object-fit: cover; border-radius: 8px; border: 1px solid var(--surface-200); }
+
+/* audit log (#353): long values fold, formatted JSON wraps */
+.audit-changes li { overflow-wrap: anywhere; }
+.audit-long summary { cursor: pointer; }
+.audit-long pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 20rem; overflow: auto; }

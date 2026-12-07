@@ -48,6 +48,7 @@ export const PERM = {
   addComponent: 'catalog.add_component',
   changeComponent: 'catalog.change_component',
   viewSettings: 'core.view_setting',
+  viewAudit: 'core.view_auditlog',
   changeSettings: 'core.change_setting',
   viewOrders: 'sales.view_salesorder',
   addOrder: 'sales.add_salesorder',

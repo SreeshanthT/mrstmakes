@@ -57,11 +57,14 @@ function Ledger({ lot, onChanged }: { lot: StockLot; onChanged: () => void }) {
 
   return (
     <Panel title={`Ledger of lot ${lot.id}`}>
-      {can(user, PERM.adjustStock) && !adjusting && (
-        <p>
-          <Button variant="secondary" onClick={() => setAdjusting(true)}>Adjust count</Button>
+      {(can(user, PERM.adjustStock) && !adjusting) || can(user, PERM.viewAudit) ? (
+        <p className="action-row">
+          {can(user, PERM.adjustStock) && !adjusting && (
+            <Button variant="secondary" onClick={() => setAdjusting(true)}>Adjust count</Button>
+          )}
+          {can(user, PERM.viewAudit) && <Link to={`/audit?table=inventory_stocklot&row=${lot.id}`}>Adjustment history</Link>}
         </p>
-      )}
+      ) : null}
       {adjusting && (
         <CountForm
           label={`Adjust lot ${lot.id}`}
