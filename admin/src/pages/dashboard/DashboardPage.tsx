@@ -1,5 +1,6 @@
 import { useCallback, useMemo, type ReactNode } from 'react'
-import { Link } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
+import Insights from './Insights'
 import { api, formErrorMessage } from '../../api/client'
 import type { Dashboard, LowSpool, LowStock, Printer, PrintingNow, Product, RejectRate, Run } from '../../api/types'
 import { useUser } from '../../auth/AuthContext'
@@ -32,7 +33,9 @@ const ORDER_LABELS: Record<string, string> = {
 /** The production home page: what is printing, what to print next, what is running low. */
 export default function DashboardPage() {
   const canPlan = can(useUser(), PERM.planBatch)
-  const dash = useApiData((signal) => api.get<Dashboard>('/dashboard/', { signal }))
+  const [params, setParams] = useSearchParams()
+  const days = [7, 30, 90].includes(Number(params.get('days'))) ? Number(params.get('days')) : 30
+  const dash = useApiData((signal) => api.get<Dashboard>('/dashboard/', { query: { days }, signal }), [days])
   // only for the low-stock plan links: the dashboard names products by SKU
   const products = useApiData((signal) => api.getAll<Product>('/products/', { signal }))
   const d = dash.data
@@ -79,6 +82,8 @@ export default function DashboardPage() {
       {dash.loading && !d ? (
         <Loading label="Loading the dashboard" />
       ) : !d ? null : (
+        <>
+        <Insights d={d} days={days} onDays={(n) => setParams(n === 30 ? {} : { days: String(n) })} />
         <div className="cards">
           {d.printing_now && (
             <Card title="Printing now" wide>
@@ -259,6 +264,7 @@ export default function DashboardPage() {
             </Card>
           )}
         </div>
+        </>
       )}
     </section>
   )

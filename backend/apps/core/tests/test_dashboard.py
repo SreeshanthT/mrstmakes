@@ -82,8 +82,8 @@ class DashboardTests(APITestCase):
         self.assertEqual(Decimal(data["stock_value"]), expected_value.quantize(Decimal("0.01")))
 
     def test_sections_and_no_costs_for_other_roles(self):
-        production = {"printing_now", "printers", "low_stock", "low_spools", "reject_rate", "ledger"}
-        sales = {"orders_by_status"}
+        production = {"printing_now", "printers", "low_stock", "low_spools", "reject_rate", "ledger", "stock"}
+        sales = {"orders_by_status", "sales", "pending", "stock"}
         for role, sections in (("Production", production), ("Packing", sales | {"ready_to_pack"}),
                                ("Support", sales)):
             data = self.get(role)

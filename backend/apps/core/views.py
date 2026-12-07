@@ -190,7 +190,9 @@ class DashboardView(APIView):
         user = request.user
         if not user.is_superuser and not user.get_all_permissions():
             raise DomainError("no_role", "This account has no staff role", status_code=403)
-        return Response({"role": role_of(user), **dashboard.dashboard_for(user)})
+        from .insights import period_days
+
+        return Response({"role": role_of(user), **dashboard.dashboard_for(user, period_days(request.query_params))})
 
 
 class UserViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):

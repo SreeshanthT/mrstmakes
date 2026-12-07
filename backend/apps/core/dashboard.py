@@ -25,6 +25,11 @@ SECTION_PERMS = {
     "stock_value": VIEW_COSTS,
     "waste": VIEW_COSTS,
     "ledger": "production.view_printbatch",
+    # #354: the period's sales, stock to act on, margin and pending work
+    "sales": "sales.view_salesorder",
+    "stock": "inventory.view_stocklot",
+    "margin": VIEW_COSTS,
+    "pending": "sales.view_salesorder",
 }
 
 
@@ -152,11 +157,15 @@ def waste():
             "share_pct": report["share_pct"]}
 
 
-def dashboard_for(user) -> dict:
+def dashboard_for(user, days: int = 30) -> dict:
+    from . import insights
+
     with_cost = user.has_perm(VIEW_COSTS)
     builders = {
         "printing_now": printing_now, "printers": printers, "orders_by_status": orders_by_status,
         "ready_to_pack": ready_to_pack, "low_stock": lambda: low_stock(with_cost=with_cost),
         "low_spools": low_spools, "reject_rate": reject_rate, "stock_value": stock_value, "ledger": ledger, "waste": waste,
+        "sales": lambda: insights.sales(days), "stock": lambda: insights.stock(days),
+        "margin": lambda: insights.margin(days), "pending": lambda: insights.pending(user),
     }
     return {name: builders[name]() for name, perm in SECTION_PERMS.items() if user.has_perm(perm)}
