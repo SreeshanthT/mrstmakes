@@ -84,6 +84,15 @@ class SliceStockTests(DesignFixture):
         item = OrderItem.objects.get(order=SalesOrder.objects.get(order_no=res.data["order_no"]))
         self.assertEqual((item.product, item.store_quote), (product, None))
         self.assertEqual(StockLot.objects.get(product=product).reserved, 1)
+        # the order email says it ships from stock (#363)
+        from django.test import override_settings
+
+        from apps.store import services as store
+
+        with override_settings(STORE_PUBLIC_URL="https://store.example.com"):
+            email = store.order_email(item.order, "received")
+        self.assertIn("(in stock)", email["text"])
+        self.assertIn("It ships soon, from stock.", email["text"])
 
     @mock.patch("apps.store.tasks.send_order_received.delay")
     def test_off_sale_or_new_artwork_and_a_new_size_shape_stop_it(self, _received):
@@ -179,3 +188,66 @@ class SliceStockEdgeTests(DesignFixture):
         res = self.client.post(f"/api/v1/products/{self.design.pk}/design-slices/stock/", {"slice": self.slice.pk},
                                format="json")
         self.assertEqual(res.status_code, 403)
+
+
+class ShippingTimeEmailTests(DesignFixture):
+    """#363: each line says what it is; the order, one parcel, says when it ships (the longest wait)."""
+
+    def email(self, *lines):
+        import datetime
+
+        from django.test import override_settings
+        from django.utils import timezone
+
+        from apps.honeycomb.models import FrameSize, HoneycombDesign, HoneycombQuote
+        from apps.sales.models import Channel, Customer
+        from apps.store import services as store
+        from apps.store.models import LithophaneQuote
+
+        channel, _ = Channel.objects.get_or_create(code="website", defaults={"kind": "website"})
+        order = SalesOrder.objects.create(order_no=f"MST-4{SalesOrder.objects.count():04d}", channel=channel,
+                                          channel_order_ref=f"C{SalesOrder.objects.count()}", placed_at=timezone.now(),
+                                          customer=Customer.objects.create(name="Anu", email="anu@example.com"))
+        later = timezone.now() + datetime.timedelta(days=1)
+        for kind in lines:
+            if kind == "stock":
+                product = Product.objects.create(sku=f"S-{order.pk}", name="Desk stand", category="accessory")
+                OrderItem.objects.create(order=order, product=product, qty=1, unit_price=1)
+            elif kind == "lithophane design":
+                quote = LithophaneQuote.objects.create(size=self.size, design=self.design, expires_at=later)
+                OrderItem.objects.create(order=order, product=self.design, qty=1, unit_price=1, store_quote=quote)
+            elif kind == "honeycomb design":
+                frame = FrameSize.objects.filter(style="honeycomb").first()
+                quote = HoneycombQuote.objects.create(frame=frame, sold_design=HoneycombDesign.objects.create(
+                    name="Lotus"), expires_at=later)
+                OrderItem.objects.create(order=order, product=frame.product, qty=1, unit_price=1, honeycomb_quote=quote)
+            else:  # a honeycomb piece from the customer's own photo
+                frame = FrameSize.objects.filter(style="honeycomb").first()
+                quote = HoneycombQuote.objects.create(frame=frame, expires_at=later)
+                OrderItem.objects.create(order=order, product=frame.product, qty=1, unit_price=1, honeycomb_quote=quote)
+        with override_settings(STORE_PUBLIC_URL="https://store.example.com"):
+            return store.order_email(order, "confirmation")
+
+    def test_each_kind_and_the_mixes(self):
+        Setting.objects.update_or_create(key="design_print_days", defaults={"value": "12"})
+        Setting.objects.update_or_create(key="lithophane_turnaround_days", defaults={"value": "9"})
+        text = self.email("honeycomb design")["text"]
+        self.assertIn("(printed to order)", text)
+        self.assertIn("Your order ships together, within 12 days.", text)
+        text = self.email("photo")["text"]  # unchanged: the turnaround sentence, no line note
+        self.assertIn("We will dispatch it in about 9 working days.", text)
+        self.assertNotIn("(printed to order)", text)
+        self.assertNotIn("(in stock)", text)
+        # a stand with a design waits for the design: one parcel
+        text = self.email("stock", "lithophane design")["text"]
+        self.assertIn("Desk stand (in stock)", text)
+        self.assertIn("Your order ships together, within 12 days.", text)
+        self.assertNotIn("ships soon", text)
+        # a photo piece and a design: the longer wait, in working days
+        self.assertIn("in about 12 working days.", self.email("photo", "honeycomb design")["text"])
+        html = self.email("stock")["html"]
+        self.assertIn("It ships soon, from stock.", html)
+
+    def test_one_day_is_singular(self):
+        Setting.objects.update_or_create(key="design_print_days", defaults={"value": "1"})
+        self.assertIn("within 1 day.", self.email("lithophane design")["text"])
