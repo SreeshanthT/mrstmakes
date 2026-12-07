@@ -9,6 +9,7 @@ export const ICONS: Record<string, ReactNode> = {
   products: <><path d="M8 2l5.5 3v6L8 14l-5.5-3V5z" /><path d="M2.5 5L8 8l5.5-3M8 8v6" /></>,
   profiles: <><path d="M3 4h10M3 8h10M3 12h10" /><circle cx="6" cy="4" r="1.3" /><circle cx="10" cy="8" r="1.3" /><circle cx="5" cy="12" r="1.3" /></>,
   components: <><rect x="3" y="5" width="10" height="6" rx="1" /><path d="M5 5V3M8 5V3M11 5V3M5 11v2M8 11v2M11 11v2" /></>,
+  shipments: <><path d="M1.5 4.5h8v6h-8z" /><path d="M9.5 6.5h3l2 2.5v1.5h-5" /><circle cx="4" cy="12" r="1.3" /><circle cx="12" cy="12" r="1.3" /></>,
   stock: <><rect x="2" y="9" width="5" height="5" rx=".5" /><rect x="9" y="9" width="5" height="5" rx=".5" /><rect x="5.5" y="3" width="5" height="5" rx=".5" /></>,
   spools: <><circle cx="8" cy="8" r="5.5" /><circle cx="8" cy="8" r="2" /></>,
   printers: <><rect x="2" y="2" width="12" height="12" rx="1.5" /><path d="M2 5.5h12M6 9.5h4M8 5.5v4" /></>,
@@ -41,7 +42,13 @@ export interface Item {
 /** The menu, grouped by the tool each page belongs to. Each item needs a permission; a group with none to show is left out. */
 export const GROUPS: { title: string; items: Item[] }[] = [
   { title: 'Overview', items: [{ to: '/', label: 'Dashboard', icon: 'dashboard', perm: PERM.viewBatches, end: true, production: true }] },
-  { title: 'Sales', items: [{ to: '/orders', label: 'Orders', icon: 'orders', perm: PERM.viewOrders }] },
+  {
+    title: 'Sales',
+    items: [
+      { to: '/orders', label: 'Orders', icon: 'orders', perm: PERM.viewOrders },
+      { to: '/shipments', label: 'Shipments', icon: 'shipments', perm: PERM.viewShipments },
+    ],
+  },
   {
     title: 'Production',
     items: [

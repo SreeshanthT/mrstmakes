@@ -32,8 +32,8 @@ describe('the menu, grouped by tool', () => {
     await screen.findByRole('navigation', { name: 'Main' })
     expect(groupTitles()).toEqual(['Sales', 'Honeycomb portrait'])
     const nav = screen.getByRole('navigation', { name: 'Main' })
-    expect(within(nav).getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual(['/orders', '/honeycomb',
-      '/frame-sizes'])
+    expect(within(nav).getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual(['/orders', '/shipments',
+      '/honeycomb', '/frame-sizes'])
   })
 
   it('opens as a drawer from the menu button, and closes on Escape or a page', async () => {

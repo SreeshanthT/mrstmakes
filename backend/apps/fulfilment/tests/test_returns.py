@@ -53,6 +53,20 @@ class ReturnRestockTests(ShipFixture, APITestCase):
         self.assertEqual(self.post("Owner", "restock", self.restock_body(1)).status_code, 200)
         self.assertEqual(find_mismatches(), [])
 
+    def test_detail_lists_the_lines_with_what_may_still_be_restocked(self):
+        self.client.force_authenticate(self.users["Packing"])
+        url = f"/api/v1/shipments/{self.shipment.pk}/"
+        detail = self.client.get(url).json()
+        self.assertEqual(detail["order_status"], "shipped")
+        line = {"order_item": self.item.pk, "sku": self.dino.sku, "name": self.dino.name, "qty": 3,
+                "from_stock": True, "shipped": 3, "restockable": 3}
+        self.assertEqual(detail["items"], [line])
+        self.post("Owner", "return")
+        self.post("Owner", "restock", self.restock_body(2))
+        self.client.force_authenticate(self.users["Support"])
+        detail = self.client.get(url).json()
+        self.assertEqual((detail["order_status"], detail["items"][0]["restockable"]), ("returned", 1))
+
     def test_restock_needs_a_returned_order(self):
         res = self.post("Owner", "restock", self.restock_body(1))
         self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "wrong_status"))

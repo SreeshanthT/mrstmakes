@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import PrintDetails from './PrintDetails'
-import { Link, useParams } from 'react-router'
+import { Link, useNavigate, useParams } from 'react-router'
 import { ApiError, api, formErrorMessage } from '../../api/client'
 import { newIdempotencyKey } from '../../api/idempotency'
 import type { LithophaneUnit, OrderDetail, Shortfall } from '../../api/types'
@@ -16,6 +16,7 @@ import { StatusBadge } from '../../ui/StatusBadge'
 import { Table, type Column } from '../../ui/Table'
 import { CANCELLABLE, METHOD_LABELS, PAYMENT_LABELS, canRecordPayment } from './orderStatus'
 import RecordPaymentPanel from './RecordPaymentPanel'
+import { ShipCard } from './ShipCard'
 
 function shortfalls(error: unknown): Shortfall[] {
   if (!(error instanceof ApiError) || error.code !== 'insufficient_stock') return []
@@ -67,6 +68,7 @@ const SHORTFALL_COLUMNS: Column<Shortfall>[] = [
 export default function OrderPage() {
   const { id = '' } = useParams()
   const user = useUser()
+  const navigate = useNavigate()
   const canViewUnits = can(user, PERM.viewLithophane)
   const order = useApiData((signal) => api.get<OrderDetail>(`/orders/${id}/`, { signal }), [id])
   const [current, setCurrent] = useState<OrderDetail | null>(null)
@@ -257,6 +259,13 @@ export default function OrderPage() {
         </section>
       ) : null}
 
+      {o.status === 'ready' && can(user, PERM.shipOrder) && (
+        <ShipCard orderId={o.id} onStale={stale} onShipped={(shipment) => {
+          if (can(user, PERM.viewShipments)) navigate(`/shipments/${shipment.id}`)
+          else stale()
+        }} />
+      )}
+
       <section className="panel" aria-label="Items">
         <h2>Items</h2>
         <Table caption="Items" columns={itemColumns} rows={o.items} rowKey={(i) => i.id} />
@@ -282,7 +291,9 @@ export default function OrderPage() {
           <ul className="plain-list">
             {o.shipments.map((s) => (
               <li key={s.id}>
-                {s.carrier || 'Carrier'} {s.awb} · <StatusBadge status={s.status} />
+                {can(user, PERM.viewShipments)
+                  ? <Link to={`/shipments/${s.id}`}>{s.carrier || 'Carrier'} {s.awb}</Link>
+                  : <>{s.carrier || 'Carrier'} {s.awb}</>} · <StatusBadge status={s.status} />
               </li>
             ))}
           </ul>

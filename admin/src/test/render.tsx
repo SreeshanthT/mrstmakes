@@ -49,7 +49,7 @@ const SUPPORT_PERMS = [
 const OWNER_PERMS = [
   ...PRODUCTION_PERMS, 'catalog.add_component', 'catalog.change_component', 'catalog.add_lithophanesize', 'catalog.add_printer', 'catalog.change_lithophanesize',
   'catalog.change_printer', 'catalog.price_product', 'core.change_setting', 'core.view_costs',
-  'inventory.adjust_partstocklot', 'inventory.adjust_stocklot',
+  'inventory.adjust_partstocklot', 'inventory.adjust_stocklot', 'sales.ship_salesorder', 'fulfilment.restock_shipment',
   'core.view_setting', 'auth.view_user', 'auth.add_user', 'auth.change_user',
   'store.view_storeshowcase', 'store.add_storeshowcase', 'store.change_storeshowcase',
   ...SUPPORT_PERMS.filter((p) => !PRODUCTION_PERMS.includes(p)),
@@ -57,4 +57,12 @@ const OWNER_PERMS = [
 
 export const OWNER = { id: 1, username: 'owner', role: 'Owner', is_superuser: true, permissions: OWNER_PERMS }
 export const PRODUCTION = { id: 2, username: 'maker', role: 'Production Manager', permissions: PRODUCTION_PERMS }
+/** Packing (roles.py): ship orders, returns and restock, read stock. */
+export const PACKING = {
+  id: 4, username: 'packer', role: 'Packing', permissions: [
+    'catalog.view_product', 'sales.view_salesorder', 'sales.ship_salesorder', 'fulfilment.view_shipment',
+    'fulfilment.mark_return_shipment', 'fulfilment.restock_shipment', 'inventory.view_stocklot',
+    'honeycomb.view_framesize', 'honeycomb.view_honeycombunit',
+  ],
+}
 export const SUPPORT = { id: 3, username: 'support', role: 'Support', permissions: SUPPORT_PERMS }

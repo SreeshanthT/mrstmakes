@@ -743,6 +743,34 @@ export interface ShipmentSummary {
   delivered_at: string | null
 }
 
+/** A shipment in the list (GET /shipments/, #351). */
+export interface Shipment extends ShipmentSummary {
+  order: number
+  order_no: string
+  created_at: string
+  updated_at: string
+}
+
+/** One order line on a shipment: what shipped from stock and what may still go back (#351). */
+export interface ShipmentItem {
+  order_item: number
+  sku: string
+  name: string
+  qty: number
+  from_stock: boolean
+  shipped: number
+  restockable: number
+}
+
+/** GET /shipments/{id}/ (and the answer to return and restock). */
+export interface ShipmentDetail extends Shipment {
+  /** a short-lived download link, or null when the carrier gave no label */
+  label_url: string | null
+  events: { id: number; status: string; location: string; occurred_at: string }[]
+  order_status: OrderStatus
+  items: ShipmentItem[]
+}
+
 /** GET /orders/{id}/ */
 export interface OrderDetail extends Order {
   /** online payment (website): Razorpay's order id and payment id, and when it was paid */

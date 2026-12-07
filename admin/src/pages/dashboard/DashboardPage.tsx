@@ -238,7 +238,7 @@ export default function DashboardPage() {
             <Card title="Orders">
               {d.ready_to_pack !== undefined && (
                 <p>
-                  <span className="big-number">{d.ready_to_pack}</span> ready to pack
+                  <span className="big-number">{d.ready_to_pack}</span> <Link to="/orders?status=ready">ready to pack</Link>
                 </p>
               )}
               <dl className="facts facts-compact">
