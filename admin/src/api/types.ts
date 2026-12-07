@@ -1027,6 +1027,16 @@ export interface HoneycombDesignPrice {
   price: string | null
   zip_url: string | null
   failure_reason: string
+  /** the design printed ahead in this frame (#361), or null until made */
+  stock: DesignStockRef | null
+  /** the frame's desk stand for the design's orientation (all-black frames), or null */
+  stand: DesignStockRef | null
+}
+
+export interface DesignStockRef {
+  product: number
+  sku: string
+  available: number
 }
 
 /** GET /store-showcase/: a card in the store home page's "More from the workshop" row (#300). */

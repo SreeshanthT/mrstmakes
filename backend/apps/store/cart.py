@@ -1,6 +1,7 @@
 """A signed-in customer's cart and wishlist (docs/04 "Cart", docs/06 "/store/cart/"; #339).
 
-A cart line is a listed stocked product × qty, or a priced quote (a lithophane, a honeycomb, a ready-made design's).
+A cart line is a listed stocked product × qty (or a ready-made design's stock product at the design's price, #361),
+or a priced quote (a lithophane, a honeycomb, a ready-made design's).
 Every read prices and checks each line again: a product off sale or short of stock, a quote expired or ordered, a
 price changed since it was added. Checkout makes one order with an item per line, in one transaction: the quotes
 are locked and checked with the single-quote order's rules, the stocked lines reserved (all or nothing), the quotes
@@ -112,22 +113,26 @@ def read_cart(account: StoreAccount) -> dict:
         from apps.catalog.shop import listed_products
 
         listed = set(listed_products().filter(pk__in=list(stock)).values_list("pk", flat=True))
+    from . import design_stock
+
     out, total, ok, photo = [], Decimal("0"), bool(lines), False
     for line in lines:
         if line.product_id:
             p = line.product
-            price = p.store_price
+            design = design_stock.offer(p) if p.pk not in listed else None
+            price = design["price"] if design else p.store_price
             available = stock.get(p.pk, 0)
             problem = None
-            if p.pk not in listed:
+            if p.pk not in listed and design is None:
                 problem = "No longer on sale."
             elif available <= 0:
                 problem = "Out of stock."
             elif available < line.qty:
                 problem = f"Only {available} left."
             photos = photos_of(p) if p.pk in listed else []
+            image = design["image_key"] if design else (photos[0].key if photos else None)
             row = {"id": line.pk, "kind": "product", "sku": p.sku, "name": p.name, "detail": "",
-                   "image_url": storage.download_url(photos[0].key) if photos else None, "qty": line.qty,
+                   "image_url": storage.download_url(image) if image else None, "qty": line.qty,
                    "available": max(available, 0)}
         else:
             quote = _find_quote(line.quote_token)
@@ -161,13 +166,20 @@ def add_line(account: StoreAccount, *, product=None, qty=1, quote=None) -> None:
     if StoreCartLine.objects.filter(account=account).count() >= MAX_LINES:
         raise _invalid({"cart": [f"At most {MAX_LINES} lines in a cart."]})
     if product is not None:
-        found = _listed_product(product)
+        from . import design_stock
+
+        found, price = _listed_product(product), None
+        if found is not None:
+            price = found.store_price
+        else:
+            found, design = design_stock.find(product)
+            price = design["price"] if design else None
         if found is None:
             raise NotFound("Product not found.")
         line = StoreCartLine.objects.filter(account=account, product=found).first()
         if line is None:
             StoreCartLine.objects.create(account=account, product=found, qty=min(qty, MAX_QTY),
-                                         seen_price=found.store_price)
+                                         seen_price=price)
         else:
             line.qty = min(line.qty + qty, MAX_QTY)
             line.save(update_fields=["qty", "updated_at"])
@@ -297,13 +309,20 @@ def checkout(*, account: StoreAccount, name, phone, address: dict, expected_tota
         product_lines = sorted((ln for ln in lines if ln.product_id), key=lambda ln: ln.product_id)
         quote_lines = sorted((ln for ln in lines if not ln.product_id), key=lambda ln: str(ln.quote_token))
         items, quotes, total = [], [], Decimal("0")
+        from . import design_stock
+
         for line in product_lines:
             product = Product.objects.select_for_update().get(pk=line.product_id)
-            if not product.shop_published or listable_problem(product):
-                raise refuse("not_on_sale", f"{product.name} is no longer on sale.", line.pk)
-            net, _gst = gst_split(product.store_price, gst_pct)
+            if product.shop_published and not listable_problem(product):
+                price = product.store_price
+            else:  # a ready-made design's stock product sells at the design's price while it is on sale (#361)
+                design = design_stock.offer(product)
+                if design is None:
+                    raise refuse("not_on_sale", f"{product.name} is no longer on sale.", line.pk)
+                price = design["price"]
+            net, _gst = gst_split(price, gst_pct)
             items.append((line, {"product": product, "qty": line.qty, "unit_price": net, "gst_rate": gst_pct}))
-            total += charged(product.store_price, line.qty, gst_pct)
+            total += charged(price, line.qty, gst_pct)
         for line in quote_lines:
             quote = _find_quote(line.quote_token, lock=True)
             if quote is None:

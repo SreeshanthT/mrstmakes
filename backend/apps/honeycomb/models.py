@@ -208,6 +208,10 @@ class HoneycombDesignPrice(TimeStamped):
     quote = models.ForeignKey(HoneycombQuote, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
     price_override = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
     failure_reason = models.CharField(max_length=500, blank=True)  # pricing could not start (staff only)
+    # the design printed ahead in this frame and kept in stock (#361): sold from stock while it has some, at the
+    # design's price; unlinked (keeping its stock) when the art, orientation or settings change
+    stock_product = models.OneToOneField("catalog.Product", null=True, blank=True, on_delete=models.PROTECT,
+                                         related_name="honeycomb_design_stock")
 
     class Meta:
         constraints = [

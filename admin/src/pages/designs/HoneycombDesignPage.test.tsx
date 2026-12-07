@@ -13,10 +13,12 @@ const LOTUS: HoneycombDesign = {
 const SMALL: HoneycombDesignPrice = {
   frame: { id: 1, name: 'Small', shape: 'rect', offered: true }, status: 'priced', suggested_price: '1899.00',
   price_override: null, price: '1899.00', zip_url: 'https://files.test/parts.zip', failure_reason: '',
+  stock: null, stand: null,
 }
 const LARGE: HoneycombDesignPrice = {
   frame: { id: 3, name: 'Large', shape: 'rect', offered: true }, status: 'failed', suggested_price: null,
   price_override: null, price: null, zip_url: null, failure_reason: 'slice: no profile',
+  stock: null, stand: null,
 }
 
 /** Orders and the honeycomb designs, no lithophane products: a custom role the Owner made for the store's art. */
@@ -303,5 +305,38 @@ describe('ready-made honeycomb designs', () => {
     expect(screen.queryByRole('button', { name: 'Re-price' })).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Own price in Small')).not.toBeInTheDocument()
     expect(screen.getByRole('checkbox', { name: 'On sale in the store' })).toBeDisabled()
+  })
+})
+
+describe('ready-made designs in stock (#361)', () => {
+  it('makes a stock product for a priced frame, then shows its stock and Plan a batch', async () => {
+    const made = { ...SMALL, stock: { product: 40, sku: 'HCD-4-1', available: 0 },
+      stand: { product: 41, sku: 'STAND-1-P', available: 3 } }
+    let rows = [SMALL, LARGE]
+    const { calls } = mockApi(routes(LOTUS, [], {
+      'GET /honeycomb/designs/4/prices/': () => ({ body: rows }),
+      'POST /honeycomb/designs/4/stock/': () => {
+        rows = [made, LARGE]
+        return { status: 201, body: rows }
+      },
+    }))
+    const { user } = renderApp('/designs/honeycomb/4', { token: 't' })
+    const table = await screen.findByRole('table', { name: 'Design prices' })
+    const small = within(table).getByText('Small').closest('tr')!
+    const large = within(table).getByText('Large').closest('tr')!
+    expect(within(large).getByText('Printed to order')).toBeInTheDocument() // not priced: nothing to stock
+    await user.click(within(small).getByRole('button', { name: /Make stock product/ }))
+    expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ frame: 1 })
+    expect(await within(small).findByRole('link', { name: /Plan a batch/ })).toHaveAttribute('href', '/batches/new?product=40')
+    expect(within(small).getByRole('link', { name: /of HCD-4-1 in stock/ })).toHaveAttribute('href', '/stock/40')
+    expect(within(small).getByRole('link', { name: /desk stands in stock/ })).toHaveTextContent('3')
+  })
+
+  it('offers no Make stock product without add_product', async () => {
+    mockApi({ ...routes(LOTUS, [SMALL]), 'GET /me/': { body: HONEY_ONLY } })
+    renderApp('/designs/honeycomb/4', { token: 't' })
+    const table = await screen.findByRole('table', { name: 'Design prices' })
+    expect(within(table).queryByRole('button', { name: /Make stock product/ })).not.toBeInTheDocument()
+    expect(within(table).getByText('Printed to order')).toBeInTheDocument()
   })
 })

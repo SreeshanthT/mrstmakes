@@ -42,7 +42,11 @@ export interface HoneycombDesign {
   style?: 'honeycomb' | 'duo' | 'line'
   frames: { frame: { id: number; name: string; shape: 'rect' | 'hexagon' | 'circle'; addon_name: string }; price: string
     /** the desk stand for the design's orientation, while in stock (#340) */
-    stand?: StandOffer | null }[]
+    stand?: StandOffer | null
+    /** printed ahead and in stock in this frame (#361): ordered through the cart, shipped from stock */
+    stock?: { sku: string; available: number } | null }[]
+  /** out of stock, a frame is printed to order and ships within this many days (#361) */
+  print_days?: number
 }
 
 export const honeycombDesigns = {

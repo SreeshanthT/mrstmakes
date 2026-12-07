@@ -196,6 +196,8 @@ export default function HoneycombDesignPage() {
   const { id } = useParams()
   const user = useUser()
   const canChange = can(user, PERM.changeHoneycombDesign)
+  const canMakeStock = canChange && can(user, PERM.addProduct)
+  const canPlan = can(user, PERM.planBatch)
   const [design, setDesign] = useState<HoneycombDesign | null>(null)
   const [prices, setPrices] = useState<HoneycombDesignPrice[]>([])
   const [loadError, setLoadError] = useState<unknown>(null)
@@ -298,6 +300,30 @@ export default function HoneycombDesignPage() {
     {
       key: 'zip', header: 'Parts',
       render: (r) => (r.zip_url ? <a href={r.zip_url}>.zip<span className="visually-hidden"> for {r.frame.name}</span></a> : '—'),
+    },
+    {
+      // printed ahead (#361): sold from stock while there is some, else printed to order
+      key: 'stock', header: 'In stock',
+      render: (r) => (
+        <span className="stock-cell">
+          {r.stock ? (
+            <>
+              <Link to={`/stock/${r.stock.product}`}>{r.stock.available}<span className="visually-hidden"> of {r.stock.sku} in stock</span></Link>
+              {canPlan && <> · <Link to={`/batches/new?product=${r.stock.product}`}>Plan a batch<span className="visually-hidden"> of {r.frame.name}</span></Link></>}
+            </>
+          ) : r.status === 'priced' && r.frame.offered && canMakeStock ? (
+            <button type="button" className="link-button" disabled={busy !== null}
+              onClick={() => void run('stock', async () => {
+                setPrices(await api.post<HoneycombDesignPrice[]>(`/honeycomb/designs/${design.id}/stock/`, { frame: r.frame.id }))
+              }, `A stock product for ${r.frame.name} is made: plan a batch to print it ahead.`)}>
+              Make stock product<span className="visually-hidden"> for {r.frame.name}</span>
+            </button>
+          ) : <span className="muted">Printed to order</span>}
+          {r.stand && (
+            <span className="muted"> · stand: <Link to={`/stock/${r.stand.product}`}>{r.stand.available}<span className="visually-hidden"> desk stands in stock</span></Link></span>
+          )}
+        </span>
+      ),
     },
   ]
 
