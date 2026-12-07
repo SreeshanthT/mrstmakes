@@ -1182,19 +1182,19 @@ def order_email(order, kind) -> dict | None:
         return None
     from apps.catalog.models import Product
 
-    items, photo, custom = [], False, False
+    items, photo, custom, printed = [], False, False, False
     print_days = design_print_days()
     for item in order.items.select_related("store_quote__size", "product", "honeycomb_quote"):
         size = item.store_quote.size if item.store_quote_id else None
         design = item.store_quote_id and item.store_quote.design_id
         name = (f"{item.product.name}, {size.name}" if design else f"Lithophane {size.name}") if size else item.product.name
-        # when it ships (#363): from stock soon; a ready-made design printed to order within the design print days;
-        # a piece from the customer's own photo by the turnaround below
+        # what each line is (#363): in stock, or a ready-made design printed to order; a piece from the customer's
+        # own photo says nothing. The order ships as one parcel, so `ships` below says when, for the whole order.
         ready_made = design or (item.honeycomb_quote_id and item.honeycomb_quote.sold_design_id)
         if item.product.tracking_level == Product.Tracking.BATCH:
-            when = "in stock, ships soon"
+            when = "in stock"
         elif ready_made:
-            when = f"printed to order, ships within {print_days} days"
+            when, printed = "printed to order", True
         else:
             when, custom = "", True
         items.append({"name": name, "qty": item.qty, "addon": size.addon_name if size else "", "when": when})
@@ -1204,6 +1204,7 @@ def order_email(order, kind) -> dict | None:
     context = {
         "name": order.customer.name, "order_no": order.order_no, "items": items, "total": order.total, "photo": photo,
         "turnaround_days": _turnaround_days(), "custom": custom,
+        "ships": _ships_when(custom=custom, printed=printed, print_days=print_days),
         "status_url": f"{settings.STORE_PUBLIC_URL}/orders/{order.public_token}",
     }
     if kind == "received":  # how to pay: only the offline order's email needs it
@@ -1211,6 +1212,23 @@ def order_email(order, kind) -> dict | None:
     return {"to": email, "subject": subject.format(order.order_no),
             "text": render_to_string(f"store/email/{template}.txt", context),
             "html": render_to_string(f"store/email/{template}.html", context)}
+
+
+def _days(n: int, unit="days") -> str:
+    return f"{n} {unit[:-1] if n == 1 else unit}"
+
+
+def _ships_when(*, custom: bool, printed: bool, print_days: int) -> str:
+    """When the order ships, as one parcel (#363). Only pieces from the customer's own photo: the turnaround sentence
+    in the template (empty here). All in stock: soon. Otherwise the longest wait of its lines."""
+    if custom and not printed:
+        return ""
+    if not custom and not printed:
+        return "It ships soon, from stock."
+    if custom:  # a photo piece and a design printed to order: the longer of the two waits
+        return (f"Your order ships together, in about "
+                f"{_days(max(_turnaround_days(), print_days), 'working days')}.")
+    return f"Your order ships together, within {_days(print_days)}."
 
 
 def send_order_confirmation(order_id) -> str:

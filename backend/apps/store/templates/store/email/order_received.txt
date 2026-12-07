@@ -9,7 +9,7 @@ Amount to pay: Rs {{ total }}
 How to pay: we will message you on WhatsApp shortly with the payment details (UPI or bank transfer).{% if whatsapp %}
 You can also message us first: https://wa.me/{{ whatsapp }}{% endif %}{% if instagram %}
 Instagram: https://instagram.com/{{ instagram }}{% endif %}
-{% if custom %}We start making it once the payment is in, and dispatch it in about {{ turnaround_days }} working days after that.{% else %}Once the payment is in, each piece ships as said beside it.{% endif %}{% if unpaid_days %}
+{% if ships %}Once the payment is in: {{ ships }}{% else %}We start making it once the payment is in, and dispatch it in about {{ turnaround_days }} working days after that.{% endif %}{% if unpaid_days %}
 An order not paid within {{ unpaid_days }} days is cancelled.{% endif %}
 
 Follow your order here:
