@@ -1791,4 +1791,7 @@ input[type='search']:focus {
 /* audit log (#353): long values fold, formatted JSON wraps */
 .audit-changes li { overflow-wrap: anywhere; }
 .audit-long summary { cursor: pointer; }
+.audit-long[open] > summary code { display: none; }
+.audit-long[open] .audit-more { font-size: 0; }
+.audit-long[open] .audit-more::after { content: 'Hide'; font-size: 1rem; }
 .audit-long pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 20rem; overflow: auto; }

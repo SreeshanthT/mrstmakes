@@ -52,7 +52,9 @@ class AuditApiTests(APITestCase):
         self.assertEqual(rows(**{"from": "2026-12-01", "to": "2026-12-02"}), ["0", "1"])
         self.assertEqual(rows(**{"from": "2026-12-03"}), ["2"])
         self.assertEqual(rows(to="2026-11-30"), [])
-        for params, field in (({"from": "1-12-2026"}, "from"), ({"from": "2026-12-03", "to": "2026-12-01"}, "from")):
+        for params, field in (({"from": "1-12-2026"}, "from"), ({"from": "2026-12-03", "to": "2026-12-01"}, "from"),
+                              ({"to": "x"}, "to"), ({"to": "9999-12-31"}, "to"), ({"from": "0001-01-01"}, "from"),
+                              ({"from": "20261201"}, "from"), ({"to": "2026-W49-1"}, "to")):
             res = self.client.get(URL, params)
             self.assertEqual((res.status_code, list(res.data["error"]["fields"])), (400, [field]))
 

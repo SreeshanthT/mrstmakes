@@ -12,6 +12,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from . import audit
+from .dates import check_order, parse_day
 from .exceptions import DomainError
 from .models import AuditLog
 from . import dashboard, services
@@ -156,21 +157,12 @@ class AuditLogView(ListAPIView):
         if params.get("actor"):
             qs = qs.filter(actor__username=params["actor"])
         # IST days, both ends included (#353)
-        days = {}
-        for name in ("from", "to"):
-            if params.get(name):
-                try:
-                    days[name] = datetime.date.fromisoformat(params[name])
-                except ValueError:
-                    raise DomainError("validation_error", "Some inputs are not valid", {name: ["Use YYYY-MM-DD."]},
-                                      status_code=400) from None
-        if "from" in days and "to" in days and days["from"] > days["to"]:
-            raise DomainError("validation_error", "Some inputs are not valid", {"from": ["After 'to'."]},
-                              status_code=400)
-        if "from" in days:
-            qs = qs.filter(occurred_at__gte=_ist_midnight(days["from"]))
-        if "to" in days:
-            qs = qs.filter(occurred_at__lt=_ist_midnight(days["to"] + datetime.timedelta(days=1)))
+        day_from, day_to = parse_day(params, "from"), parse_day(params, "to")
+        check_order(day_from, day_to)
+        if day_from:
+            qs = qs.filter(occurred_at__gte=_ist_midnight(day_from))
+        if day_to:
+            qs = qs.filter(occurred_at__lt=_ist_midnight(day_to + datetime.timedelta(days=1)))
         return qs
 
 

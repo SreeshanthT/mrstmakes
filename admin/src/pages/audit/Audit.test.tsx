@@ -2,7 +2,7 @@ import { screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { AuditEntry, OrderDetail } from '../../api/types'
 import { mockApi, page } from '../../test/api'
-import { OWNER, SUPPORT, renderApp } from '../../test/render'
+import { OWNER, PRODUCTION, SUPPORT, renderApp } from '../../test/render'
 
 const ADJUST: AuditEntry = {
   id: 3, occurred_at: '2026-12-03T05:00:00Z', actor: 'owner', action: 'adjust_stock', table: 'inventory_stocklot', row: '4',
@@ -44,11 +44,55 @@ describe('audit log', () => {
     expect([...calls.filter((c) => c.path === '/audit/').at(-1)!.query.keys()]).toEqual([])
   })
 
+  it('keeps the form in step with the URL', async () => {
+    mockApi({ 'GET /me/': { body: OWNER }, 'GET /audit/tables/': { body: ['inventory_stocklot'] }, 'GET /audit/': { body: page([ADJUST]) } })
+    const { user } = renderApp('/audit?table=inventory_stocklot&row=4', { token: 't' })
+    await screen.findByText('#4')
+    expect(screen.getByLabelText('Row id')).toHaveValue('4')
+    const nav = screen.getByRole('navigation', { name: 'Main' })
+    await user.click(within(nav).getByRole('link', { name: /Audit log/ }))
+    expect(screen.getByLabelText('Row id')).toHaveValue('')
+    expect(screen.getByLabelText('Table')).toHaveValue('')
+  })
+
+  it('shows a cleared value as blank', async () => {
+    const cleared: AuditEntry = { ...ADJUST, id: 9, row: '5', action: 'update', table: 'sales_customer', before: { phone: '98' }, after: { phone: '' } }
+    mockApi({ 'GET /me/': { body: OWNER }, 'GET /audit/tables/': { body: [] }, 'GET /audit/': { body: page([cleared]) } })
+    renderApp('/audit', { token: 't' })
+    expect((await screen.findByText('phone')).closest('li')).toHaveTextContent('phone: 98 → (blank)')
+  })
+
   it('is for the Owner only', async () => {
     mockApi({ 'GET /me/': { body: SUPPORT }, 'GET /orders/': { body: page([]) } })
     renderApp('/audit', { token: 't' })
     expect(await screen.findByRole('heading', { name: 'No access' })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /Audit log/ })).not.toBeInTheDocument()
+  })
+
+  it('links a customer and a lot to their history for the Owner only', async () => {
+    const customer = { id: 5, name: 'Anu', phone: '', email: '', address_json: {}, source_channel: null, active: true, orders_count: 0 }
+    const lot = { id: 4, product: 7, sku: 'DINO-01', product_name: 'Dino', batch: null, batch_no: null, on_hand: 1, reserved: 0,
+      available: 1, location: '', created_at: '2026-12-01T05:00:00Z' }
+    mockApi({
+      'GET /me/': { body: OWNER }, 'GET /customers/5/': { body: customer }, 'GET /orders/': { body: page([]) },
+      'GET /lots/': { body: page([lot]) }, 'GET /lots/4/movements/': { body: [] },
+    })
+    const first = renderApp('/customers/5', { token: 't' })
+    expect(await screen.findByRole('link', { name: 'History' })).toHaveAttribute('href', '/audit?table=sales_customer&row=5')
+    first.unmount()
+    renderApp('/stock/7?lot=4', { token: 't' })
+    expect(await screen.findByRole('link', { name: 'Adjustment history' })).toHaveAttribute('href', '/audit?table=inventory_stocklot&row=4')
+    expect(screen.getByRole('button', { name: 'Adjust count' })).toBeInTheDocument()
+  })
+
+  it('shows Production Adjust on a lot but no history', async () => {
+    const lot = { id: 4, product: 7, sku: 'DINO-01', product_name: 'Dino', batch: null, batch_no: null, on_hand: 1, reserved: 0,
+      available: 1, location: '', created_at: '2026-12-01T05:00:00Z' }
+    const MAKER = { ...PRODUCTION, permissions: [...PRODUCTION.permissions, 'inventory.adjust_stocklot'] }
+    mockApi({ 'GET /me/': { body: MAKER }, 'GET /lots/': { body: page([lot]) }, 'GET /lots/4/movements/': { body: [] } })
+    renderApp('/stock/7?lot=4', { token: 't' })
+    expect(await screen.findByRole('button', { name: 'Adjust count' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Adjustment history' })).not.toBeInTheDocument()
   })
 
   it('links an order to its history for the Owner', async () => {

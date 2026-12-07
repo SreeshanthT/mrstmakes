@@ -18,6 +18,7 @@ type Filters = Record<(typeof FILTERS)[number], string>
 function show(value: unknown): string {
   if (value === undefined) return '—'
   if (value === null) return 'empty'
+  if (value === '') return '(blank)'
   return typeof value === 'object' ? JSON.stringify(value) : String(value)
 }
 
@@ -28,7 +29,7 @@ function Value({ value }: { value: unknown }) {
   if (text.length <= LONG) return <code>{text}</code>
   return (
     <details className="audit-long">
-      <summary><code>{text.slice(0, LONG)}…</code> <span className="link-button">Show all</span></summary>
+      <summary><code>{text.slice(0, LONG)}…</code> <span className="link-button audit-more">Show all</span></summary>
       <pre>{typeof value === 'object' ? JSON.stringify(value, null, 2) : text}</pre>
     </details>
   )
@@ -51,43 +52,24 @@ function Changes({ entry }: { entry: AuditEntry }) {
   )
 }
 
-/** Admin → Audit log: who changed what and when, newest first (#353). Owner only. */
-export default function AuditPage() {
-  const [params, setParams] = useSearchParams()
-  const applied = Object.fromEntries(FILTERS.map((f) => [f, (params.get(f) ?? '').trim()])) as Filters
-  const asked = Number.parseInt(params.get('page') ?? '', 10)
-  const page = Number.isInteger(asked) && asked > 1 ? asked : 1
-  const [typed, setTyped] = useState<Filters>(applied)
-  const tables = useApiData((signal) => api.get<string[]>('/audit/tables/', { signal }))
-  const key = FILTERS.map((f) => applied[f]).join('|')
-  const log = useApiData(
-    (signal) => api.get<Page<AuditEntry>>('/audit/', { query: { ...applied, page: page > 1 ? page : undefined }, signal }),
-    [key, page],
-  )
+const NONE = Object.fromEntries(FILTERS.map((f) => [f, ''])) as Filters
 
-  function go(filters: Filters, to: number) {
-    const next = new URLSearchParams()
-    for (const f of FILTERS) if (filters[f].trim()) next.set(f, filters[f].trim())
-    if (to > 1) next.set('page', String(to))
-    setParams(next)
-  }
+/** The filter form, started from the URL's filters (remounted whenever they change, so it never shows stale ones). */
+function FilterForm({ applied, tables, onApply }: { applied: Filters; tables: string[]; onApply: (f: Filters) => void }) {
+  const [typed, setTyped] = useState<Filters>(applied)
   function submit(event: FormEvent) {
     event.preventDefault()
-    go(typed, 1)
+    onApply(typed)
   }
   const set = (f: keyof Filters) => (e: { target: { value: string } }) => setTyped({ ...typed, [f]: e.target.value })
-  const data = log.data
-
   return (
-    <section>
-      <PageHeader title="Audit log" eyebrow="Admin" />
       <form className="filters" role="search" aria-label="Filter the audit log" onSubmit={submit}>
         <label>
           Table
           <select value={typed.table} onChange={set('table')}>
             <option value="">Any</option>
-            {(tables.data ?? []).map((t) => <option key={t} value={t}>{t}</option>)}
-            {typed.table && !(tables.data ?? []).includes(typed.table) && <option value={typed.table}>{typed.table}</option>}
+            {tables.map((t) => <option key={t} value={t}>{t}</option>)}
+            {typed.table && !tables.includes(typed.table) && <option value={typed.table}>{typed.table}</option>}
           </select>
         </label>
         <label>
@@ -114,12 +96,36 @@ export default function AuditPage() {
           <input type="date" value={typed.to} onChange={set('to')} />
         </label>
         <Button type="submit" variant="secondary">Filter</Button>
-        <Button variant="secondary" onClick={() => {
-          const none = Object.fromEntries(FILTERS.map((f) => [f, ''])) as Filters
-          setTyped(none)
-          go(none, 1)
-        }}>Clear</Button>
+        <Button variant="secondary" onClick={() => onApply(NONE)}>Clear</Button>
       </form>
+  )
+}
+
+/** Admin → Audit log: who changed what and when, newest first (#353). Owner only. */
+export default function AuditPage() {
+  const [params, setParams] = useSearchParams()
+  const applied = Object.fromEntries(FILTERS.map((f) => [f, (params.get(f) ?? '').trim()])) as Filters
+  const asked = Number.parseInt(params.get('page') ?? '', 10)
+  const page = Number.isInteger(asked) && asked > 1 ? asked : 1
+  const tables = useApiData((signal) => api.get<string[]>('/audit/tables/', { signal }))
+  const key = FILTERS.map((f) => applied[f]).join('|')
+  const log = useApiData(
+    (signal) => api.get<Page<AuditEntry>>('/audit/', { query: { ...applied, page: page > 1 ? page : undefined }, signal }),
+    [key, page],
+  )
+
+  function go(filters: Filters, to: number) {
+    const next = new URLSearchParams()
+    for (const f of FILTERS) if (filters[f].trim()) next.set(f, filters[f].trim())
+    if (to > 1) next.set('page', String(to))
+    setParams(next)
+  }
+  const data = log.data
+
+  return (
+    <section>
+      <PageHeader title="Audit log" eyebrow="Admin" />
+      <FilterForm key={key} applied={applied} tables={tables.data ?? []} onApply={(f) => go(f, 1)} />
       <ErrorBanner message={log.error ? formErrorMessage(log.error, []) : null} onRetry={log.reload} />
       {log.loading && !data ? (
         <Loading label="Loading the audit log" />
