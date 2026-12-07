@@ -178,6 +178,10 @@ When an assigned printer is connected through the printer bridge (docs/02), its 
 
 Printers without a connection use the manual start and finish forms.
 
+### Customers (#352)
+
+**Sales → Customers** lists everyone who ordered or was added by staff: phone, email, whether they have a store account (never which one, nor its codes or password), how many orders and the last one, with a search and tabs (active, with a store account, inactive). A customer opens their contact details, address and orders; Support and the Owner can edit them, or mark them inactive so no new order can be placed for them. The order page links to its customer.
+
 ### Ship, track and take back (#351)
 
 A `ready` order shows **Ship** in the panel: the packed parcel's weight (g) and length, width and height (cm). Shipping books the label with the courier, takes the stocked lines out of stock and opens the shipment. A courier that does not answer leaves the order `ready`; try again. **Sales → Shipments** lists every parcel by status (label booked, picked up, in transit, delivered, RTO, lost) with a search by AWB or order number. A shipment shows its label download, tracking and lines. When a parcel comes back (refused delivery or a customer return), **Mark returned** makes the order `returned`; after inspection, **Restock** puts the good units back into the lots they shipped from (up to what shipped and is not back yet), with what the inspection found. Damaged units are left out and stay off the shelf.

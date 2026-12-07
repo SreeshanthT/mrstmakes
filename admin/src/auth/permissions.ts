@@ -60,6 +60,7 @@ export const PERM = {
   restock: 'fulfilment.restock_shipment',
   viewCustomers: 'sales.view_customer',
   addCustomer: 'sales.add_customer',
+  changeCustomer: 'sales.change_customer',
   viewChannels: 'sales.view_channel',
   viewProfiles: 'production.view_slicerprofile',
   addProfile: 'production.add_slicerprofile',

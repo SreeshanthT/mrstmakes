@@ -1,3 +1,4 @@
+from django.db.models import Count, Max
 from rest_framework import mixins, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -126,10 +127,22 @@ class ListingViewSet(NoDeleteViewSet):
 
 
 class CustomerViewSet(NoDeleteViewSet):
-    queryset = Customer.objects.order_by("name", "id")
+    # how many orders and the newest, for the panel's Customers screen (#352)
+    queryset = (Customer.objects.annotate(orders_count=Count("orders"), last_order_at=Max("orders__placed_at"))
+                .order_by("name", "id"))
     serializer_class = CustomerSerializer
     search_fields = ["name", "phone", "email"]
     perms_by_action = crud_perms("sales", "customer")
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        params = self.request.query_params
+        for name, field in (("has_account", "store_account__isnull"), ("active", "active")):
+            value = params.get(name)
+            if value in ("true", "false"):
+                truth = value == "true"
+                qs = qs.filter(**{field: not truth if name == "has_account" else truth})
+        return qs
 
     def perform_create(self, serializer):
         serializer.instance = services.create_customer(actor=self.request.user, **serializer.validated_data)
@@ -162,6 +175,9 @@ class OrderViewSet(
         params = self.request.query_params
         if params.get("status"):
             qs = qs.filter(status=params["status"])
+        if params.get("customer"):
+            customer = params["customer"]
+            qs = qs.filter(customer_id=customer) if _is_id(customer) else qs.none()
         if params.get("channel"):
             channel = params["channel"]
             qs = qs.filter(channel_id=channel) if _is_id(channel) else qs.filter(channel__code=channel)

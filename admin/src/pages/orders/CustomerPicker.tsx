@@ -7,15 +7,7 @@ import { useApiData } from '../../hooks/useApiData'
 import { Button } from '../../ui/Button'
 import { ErrorBanner } from '../../ui/ErrorBanner'
 import { Field } from '../../ui/Field'
-
-const CUSTOMER_FIELDS = ['name', 'phone', 'email', 'address_json']
-const ADDRESS: { key: keyof Address; label: string }[] = [
-  { key: 'line1', label: 'Address line 1' },
-  { key: 'line2', label: 'Address line 2' },
-  { key: 'city', label: 'City' },
-  { key: 'state', label: 'State' },
-  { key: 'pincode', label: 'PIN code' },
-]
+import { ADDRESS, CUSTOMER_FIELDS, cleanAddress } from '../customers/customerFields'
 
 /** Add a customer and hand it back (POST /customers/). */
 function NewCustomer({
@@ -37,12 +29,7 @@ function NewCustomer({
   async function save() {
     setBusy(true)
     setError(null)
-    // only the lines filled in are kept
-    const address_json = Object.fromEntries(
-      Object.entries(address)
-        .map(([k, v]) => [k, (v ?? '').trim()])
-        .filter(([, v]) => v),
-    )
+    const address_json = cleanAddress(address)
     try {
       onCreated(
         await api.post<Customer>('/customers/', {

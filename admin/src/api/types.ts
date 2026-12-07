@@ -677,6 +677,9 @@ export interface Customer {
   active: boolean
   /** a store customer account's (#337); never which account */
   has_account?: boolean
+  /** how many orders and the newest one's time (#352) */
+  orders_count?: number
+  last_order_at?: string | null
 }
 
 /** A row of GET /orders/. */

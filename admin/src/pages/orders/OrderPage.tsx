@@ -148,7 +148,7 @@ export default function OrderPage() {
             {o.channel_order_ref && o.channel_order_ref !== o.order_no && ` · ${o.channel_order_ref}`}
           </dd>
           <dt>Customer</dt>
-          <dd>{o.customer_name}{o.customer_has_account && <span className="muted"> · Store account</span>}</dd>
+          <dd>{can(user, PERM.viewCustomers) ? <Link to={`/customers/${o.customer}`}>{o.customer_name}</Link> : o.customer_name}{o.customer_has_account && <span className="muted"> · Store account</span>}</dd>
           <dt>Placed</dt>
           <dd>{formatDateTime(o.placed_at)}</dd>
           <dt>Payment</dt>
