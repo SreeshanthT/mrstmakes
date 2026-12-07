@@ -157,7 +157,11 @@ def waste():
             "share_pct": report["share_pct"]}
 
 
-def dashboard_for(user, days: int = 30) -> dict:
+# what the 10-second poll leaves out: figures that do not change by the second (#354)
+SLOW_SECTIONS = {"sales", "stock", "margin", "pending", "waste"}
+
+
+def dashboard_for(user, days: int = 30, live: bool = False) -> dict:
     from . import insights
 
     with_cost = user.has_perm(VIEW_COSTS)
@@ -168,4 +172,5 @@ def dashboard_for(user, days: int = 30) -> dict:
         "sales": lambda: insights.sales(days), "stock": lambda: insights.stock(days),
         "margin": lambda: insights.margin(days), "pending": lambda: insights.pending(user),
     }
-    return {name: builders[name]() for name, perm in SECTION_PERMS.items() if user.has_perm(perm)}
+    return {name: builders[name]() for name, perm in SECTION_PERMS.items()
+            if user.has_perm(perm) and not (live and name in SLOW_SECTIONS)}

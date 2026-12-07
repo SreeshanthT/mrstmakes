@@ -61,9 +61,20 @@ class InsightsTests(APITestCase):
         self.assertEqual(data["daily"][0], {"date": "2026-12-01", "orders": 0, "revenue": "0.00"})
         self.assertEqual(data["by_channel"], [{"channel": "whatsapp", "orders": 1, "revenue": "590.00"},
                                               {"channel": "website", "orders": 1, "revenue": "236.00"}])
-        self.assertEqual(data["by_kind"], [{"kind": "made_to_order", "units": 1, "value": "500.00"},
+        self.assertEqual(data["by_kind"], [{"kind": "lithophane", "units": 1, "value": "500.00"},
                                            {"kind": "stocked", "units": 2, "value": "200.00"}])
         self.assertEqual([(t["sku"], t["units"]) for t in data["top_products"]], [("DINO-01", 2), ("LIT", 1)])
+
+    def test_kinds_follow_the_product_and_the_period_edges(self):
+        honeycomb = make_product("HC-M", name="Honeycomb", tracking_level="unit")
+        honeycomb.category = "honeycomb"
+        honeycomb.save(update_fields=["category"])
+        first = TODAY - datetime.timedelta(days=6)
+        self.order(at(first, 0, 0), lines=[(honeycomb, 1, "900")], total="1062.00", channel=self.wa)  # WhatsApp
+        self.order(at(first - datetime.timedelta(days=1), 23, 59), total="50.00")  # the last minute before
+        data = insights.sales(7, today=TODAY)
+        self.assertEqual(data["by_kind"], [{"kind": "honeycomb", "units": 1, "value": "900.00"}])
+        self.assertEqual((data["period"]["revenue"], data["previous"]["revenue"]), ("1062.00", "50.00"))
 
     def test_stock_lists(self):
         self.order(at(TODAY), lines=[(self.dino, 1, "100")])
@@ -75,6 +86,13 @@ class InsightsTests(APITestCase):
         self.assertEqual(insights.stock(7, today=TODAY + datetime.timedelta(days=10))["not_selling"]["rows"][0]["sku"],
                          "DINO-01")
 
+    def test_stock_lists_cut_at_twenty_with_shop_products_first(self):
+        for n in range(25):
+            make_product(f"P-{n:02d}", name=f"Product {n}", shop_published=(n == 24), store_price=Decimal("99") if n == 24 else None)
+        rows = insights.stock(30, today=TODAY)["never_stocked"]
+        self.assertEqual((rows["count"], len(rows["rows"])), (26, 20))
+        self.assertEqual(rows["rows"][0]["sku"], "P-24")
+
     def test_margin_counts_only_costed_items(self):
         self.order(at(TODAY), lines=[(self.dino, 2, "100", "40"), (self.litho, 1, "500")])
         data = insights.margin(30, today=TODAY)
@@ -84,15 +102,30 @@ class InsightsTests(APITestCase):
         empty = insights.margin(7, today=TODAY - datetime.timedelta(days=60))
         self.assertEqual((empty["margin_pct"], empty["costed_pct"]), (None, None))
 
-    def test_pending_splits_unpaid_from_to_confirm(self):
+    def test_pending_splits_what_each_new_order_waits_for(self):
+        from apps.fulfilment.models import LithophaneUnit
+        from apps.honeycomb.models import HoneycombUnit
+
         old = self.order(at(TODAY - datetime.timedelta(days=3)), status="new", payment_mode="razorpay")
         self.order(at(TODAY), status="new", payment_mode="razorpay")
-        self.order(at(TODAY), status="new", payment_mode="offline")
-        data = insights.pending(self.owner)
-        self.assertEqual(data["unpaid"]["count"], 2)
-        self.assertEqual(data["unpaid"]["oldest"], old.placed_at)
-        self.assertEqual(data["to_confirm"]["count"], 1)
-        self.assertEqual((data["lithophane_units"], data["honeycomb_units"]), ({}, {}))
+        self.order(at(TODAY), status="new", payment_mode="offline")  # staff collect the money
+        self.order(at(TODAY), status="new", payment_mode="offline", payment_status="paid")
+        self.order(at(TODAY), status="new")  # entered by staff
+        made = self.order(at(TODAY), status="in_production", lines=[(self.litho, 3, "500")])
+        done = self.order(at(TODAY), status="shipped", lines=[(self.litho, 1, "500")])
+        item, shipped_item = made.items.get(), done.items.get()
+        now = timezone.now()
+        for code, status in (("LP-1", "approved"), ("LP-2", "approved"), ("LP-3", "qc_done")):
+            LithophaneUnit.objects.create(order_item=item, unit_code=code, status=status, approved_at=now)
+        LithophaneUnit.objects.create(order_item=shipped_item, unit_code="LP-4", status="approved",
+                                      approved_at=now)  # its order has shipped
+        HoneycombUnit.objects.create(order_item=item, unit_code="HC-1", status="built")
+        self.owner.has_perm("fulfilment.view_lithophaneunit")  # the user's permissions load once, before counting
+        with self.assertNumQueries(3):
+            data = insights.pending(self.owner)
+        self.assertEqual((data["unpaid"]["count"], data["unpaid"]["oldest"]), (2, old.placed_at))
+        self.assertEqual((data["to_collect"]["count"], data["to_confirm"]["count"]), (1, 2))
+        self.assertEqual((data["lithophane_units"], data["honeycomb_units"]), ({"approved": 2}, {"built": 1}))
 
     def test_dashboard_takes_a_period_and_counts_its_queries(self):
         for n in range(5):
@@ -108,6 +141,12 @@ class InsightsTests(APITestCase):
             insights.sales(30)
         with self.assertNumQueries(4):
             insights.stock(30)
+        with self.assertNumQueries(4):  # the items aggregate and the waste report's three reads
+            insights.margin(30)
+        # the 10-second poll asks only for what changes by the second
+        live = self.client.get("/api/v1/dashboard/", {"live": "1"}).data
+        self.assertFalse({"sales", "stock", "margin", "pending", "waste"} & set(live))
+        self.assertIn("printers", live)
         support = make_user("support", "Support")
         self.client.force_authenticate(support)
         data = self.client.get("/api/v1/dashboard/").data

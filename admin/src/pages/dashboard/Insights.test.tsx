@@ -2,7 +2,7 @@ import { screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { Dashboard, SalesInsight } from '../../api/types'
 import { mockApi, page } from '../../test/api'
-import { OWNER, PRODUCTION, renderApp } from '../../test/render'
+import { OWNER, PRODUCTION, SUPPORT, renderApp } from '../../test/render'
 
 const day = (n: number, revenue: string, orders: number) => ({ date: `2026-12-0${n}`, orders, revenue })
 const SALES: SalesInsight = {
@@ -25,7 +25,7 @@ const FULL: Dashboard = {
   },
   margin: { value: '1300.00', costed_value: '800.00', cost: '320.00', gross_margin: '480.00', margin_pct: '60.0',
     costed_pct: '61.5', waste: '40.00', waste_share_pct: '5.0' },
-  pending: { unpaid: { count: 2, oldest: '2026-12-04T05:00:00Z' }, to_confirm: { count: 0, oldest: null }, lithophane_units: { approved: 1 } },
+  pending: { unpaid: { count: 2, oldest: '2026-12-04T05:00:00Z' }, to_collect: { count: 3, oldest: null }, to_confirm: { count: 0, oldest: null }, lithophane_units: { approved: 1 } },
 }
 
 function routes(me: object, dashboard: Dashboard) {
@@ -59,6 +59,8 @@ describe('dashboard insights', () => {
     expect(within(out).getByRole('link', { name: 'CUBE-01' })).toHaveAttribute('href', '/stock/8')
     expect(within(out).getByText('In shop')).toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'Waiting' })).toHaveTextContent('2 waiting for online payment')
+    expect(screen.getByRole('region', { name: 'Waiting' })).toHaveTextContent('3 to collect payment (offline)')
+    expect(within(out).getByRole('link', { name: 'Plan a batch' })).toHaveAttribute('href', '/batches/new?product=8')
   })
 
   it('asks for another period and keeps it in the URL', async () => {
@@ -77,5 +79,29 @@ describe('dashboard insights', () => {
     expect(await screen.findByRole('region', { name: 'Out of stock' })).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Revenue per day' })).not.toBeInTheDocument()
     expect(screen.queryByText('Gross margin')).not.toBeInTheDocument()
+  })
+})
+
+describe('dashboard insights edge cases', () => {
+  it('shows a fall, no change without a previous period, and an empty chart', async () => {
+    const quiet: SalesInsight = {
+      ...SALES, period: { orders: 1, units: 1, revenue: '500.00' }, previous: { orders: 0, units: 0, revenue: '1000.00' },
+      daily: SALES.daily.map((d) => ({ ...d, orders: 0, revenue: '0.00' })),
+    }
+    mockApi(routes(OWNER, { role: 'Owner', sales: quiet }))
+    renderApp('/', { token: 't' })
+    const tiles = await screen.findByRole('region', { name: 'Sales and stock' })
+    expect(within(tiles).getByText(/50%/)).toHaveTextContent('▼ 50% vs previous period')
+    expect(within(tiles).getAllByText(/vs previous period/)).toHaveLength(1) // orders had no previous period
+    expect(within(screen.getByRole('region', { name: 'Revenue per day' })).getByText('No sales in this period.')).toBeInTheDocument()
+  })
+
+  it('offers no Plan a batch to a role that cannot plan', async () => {
+    const SUPPORT_HOME = { ...SUPPORT, permissions: [...SUPPORT.permissions, 'production.view_printbatch', 'catalog.view_printer'] }
+    mockApi(routes(SUPPORT_HOME, { role: 'Support', stock: FULL.stock }))
+    renderApp('/', { token: 't' })
+    const out = await screen.findByRole('region', { name: 'Out of stock' })
+    expect(within(out).getByRole('link', { name: 'CUBE-01' })).toBeInTheDocument()
+    expect(within(out).queryByRole('link', { name: 'Plan a batch' })).not.toBeInTheDocument()
   })
 })

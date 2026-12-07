@@ -5,9 +5,8 @@ import { formatDateTime, formatMoney } from '../../format'
 
 const PERIODS = [7, 30, 90] as const
 
-const KINDS: Record<string, string> = {
-  stocked: 'From stock', lithophane: 'Lithophane', honeycomb: 'Honeycomb', made_to_order: 'Other made to order',
-}
+const KINDS: Record<string, string> = { stocked: 'From stock', lithophane: 'Lithophane', honeycomb: 'Honeycomb' }
+const CHANNELS: Record<string, string> = { website: 'Website', whatsapp: 'WhatsApp', amazon: 'Amazon', flipkart: 'Flipkart' }
 
 /** ₹ without paise for tiles and axes: 1,284 / 12.9K / 4.2L. */
 function compactMoney(value: number): string {
@@ -28,7 +27,7 @@ function Tile({ label, value, delta, note }: { label: string; value: string; del
       <p className="stat-value">{value}</p>
       {delta !== undefined && delta !== null && (
         <p className={`stat-delta ${delta >= 0 ? 'up' : 'down'}`}>
-          <span aria-hidden="true">{delta >= 0 ? '▲' : '▼'}</span> {Math.abs(delta).toFixed(0)}%{' '}
+          <span aria-hidden="true">{delta >= 0 ? '▲' : '▼'}</span> {Math.abs(delta).toFixed(Math.abs(delta) < 10 ? 1 : 0)}%{' '}
           <span className="muted">vs previous period</span>
         </p>
       )}
@@ -77,6 +76,7 @@ export function DailyRevenue({ days }: { days: SalesDay[] }) {
   // a date label every few days, as many as fit
   const labelEvery = Math.max(1, Math.ceil(days.length / Math.max(2, Math.floor((W - left) / 64))))
   const shown = hover === null ? null : days[hover]
+  if (values.every((v) => v === 0)) return <p className="muted">No sales in this period.</p>
 
   return (
     <div className="viz">
@@ -112,7 +112,7 @@ export function DailyRevenue({ days }: { days: SalesDay[] }) {
           })}
         </svg>
         {shown && hover !== null && (
-          <div className="viz-tip" role="status" style={{ left: `${((left + hover * band + band / 2) / W) * 100}%` }}>
+          <div className="viz-tip" role="status" style={{ left: `${Math.min(88, Math.max(12, ((left + hover * band + band / 2) / W) * 100))}%` }}>
             <strong>{shown.date}</strong>
             <span>{formatMoney(shown.revenue)}</span>
             <span className="muted">{shown.orders} {shown.orders === 1 ? 'order' : 'orders'}</span>
@@ -154,7 +154,8 @@ export function BarList({ label, rows }: { label: string; rows: { name: string; 
   )
 }
 
-function ProductRows({ rows, empty, count }: { rows: InsightProduct[]; empty: string; count: number }) {
+/** Products to act on; "Plan a batch" only where printing more is the answer and the role may plan. */
+function ProductRows({ rows, empty, count, plan }: { rows: InsightProduct[]; empty: string; count: number; plan: boolean }) {
   if (rows.length === 0) return <p className="muted">{empty}</p>
   return (
     <>
@@ -163,7 +164,7 @@ function ProductRows({ rows, empty, count }: { rows: InsightProduct[]; empty: st
           <li key={r.product}>
             <Link to={`/stock/${r.product}`}>{r.sku}</Link> {r.name}
             {r.in_shop && <span className="badge">In shop</span>}{' '}
-            <Link className="muted" to={`/batches/new?product=${r.product}`}>Plan a batch</Link>
+            {plan && <Link className="muted" to={`/batches/new?product=${r.product}`}>Plan a batch</Link>}
           </li>
         ))}
       </ul>
@@ -173,7 +174,12 @@ function ProductRows({ rows, empty, count }: { rows: InsightProduct[]; empty: st
 }
 
 /** The period's sales, stock to act on, margin and pending work (#354), by what the API answered for this role. */
-export default function Insights({ d, days, onDays }: { d: Dashboard; days: number; onDays: (n: number) => void }) {
+export default function Insights({ d, days, onDays, canPlan }: {
+  d: Dashboard
+  days: number
+  onDays: (n: number) => void
+  canPlan: boolean
+}) {
   const { sales, stock, margin, pending } = d
   if (!sales && !stock && !margin && !pending) return null
   const revenue = Number(sales?.period.revenue ?? 0)
@@ -220,7 +226,7 @@ export default function Insights({ d, days, onDays }: { d: Dashboard; days: numb
           <section className="card" aria-label="By channel">
             <h2>By channel</h2>
             <BarList label="Revenue by channel" rows={sales.by_channel.map((c) => ({
-              name: c.channel, value: Number(c.revenue), text: compactMoney(Number(c.revenue)),
+              name: CHANNELS[c.channel] ?? c.channel, value: Number(c.revenue), text: compactMoney(Number(c.revenue)),
               hint: `${c.orders} orders, ${formatMoney(c.revenue)}`,
             }))} />
           </section>
@@ -250,20 +256,23 @@ export default function Insights({ d, days, onDays }: { d: Dashboard; days: numb
         {stock && (
           <section className="card" aria-label="Out of stock">
             <h2>Out of stock</h2>
-            <ProductRows rows={stock.out_of_stock.rows} count={stock.out_of_stock.count} empty="Nothing is out of stock." />
+            <ProductRows rows={stock.out_of_stock.rows} count={stock.out_of_stock.count} empty="Nothing is out of stock."
+              plan={canPlan} />
           </section>
         )}
         {stock && (
           <section className="card" aria-label="Never stocked">
             <h2>Never stocked</h2>
-            <ProductRows rows={stock.never_stocked.rows} count={stock.never_stocked.count} empty="Every product has had stock." />
+            <ProductRows rows={stock.never_stocked.rows} count={stock.never_stocked.count} empty="Every product has had stock."
+              plan={canPlan} />
           </section>
         )}
         {stock && (
           <section className="card" aria-label="Not selling">
             <h2>In stock, not selling</h2>
             <p className="muted">No sale in the last {days} days.</p>
-            <ProductRows rows={stock.not_selling.rows} count={stock.not_selling.count} empty="Everything in stock sold." />
+            <ProductRows rows={stock.not_selling.rows} count={stock.not_selling.count} empty="Everything in stock sold."
+              plan={false} />
           </section>
         )}
         {margin && (
@@ -286,6 +295,10 @@ export default function Insights({ d, days, onDays }: { d: Dashboard; days: numb
               <li>
                 <Link to="/orders?status=new"><strong>{pending.unpaid.count}</strong> waiting for online payment</Link>
                 {pending.unpaid.oldest && <span className="muted"> · oldest {formatDateTime(pending.unpaid.oldest)}</span>}
+              </li>
+              <li>
+                <Link to="/orders?status=new"><strong>{pending.to_collect.count}</strong> to collect payment (offline)</Link>
+                {pending.to_collect.oldest && <span className="muted"> · oldest {formatDateTime(pending.to_collect.oldest)}</span>}
               </li>
               <li>
                 <Link to="/orders?status=new"><strong>{pending.to_confirm.count}</strong> to confirm</Link>

@@ -132,7 +132,11 @@ export interface Dashboard {
   margin?: MarginInsight
   /** orders and made units waiting (sales.view_salesorder; units by their view permissions) */
   pending?: {
+    /** website orders paid online, not paid yet */
     unpaid: { count: number; oldest: string | null }
+    /** website orders paid offline: staff collect the money and Record payment */
+    to_collect: { count: number; oldest: string | null }
+    /** paid or staff-entered, to confirm */
     to_confirm: { count: number; oldest: string | null }
     lithophane_units?: Record<string, number>
     honeycomb_units?: Record<string, number>

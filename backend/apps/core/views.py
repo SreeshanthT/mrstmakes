@@ -192,7 +192,9 @@ class DashboardView(APIView):
             raise DomainError("no_role", "This account has no staff role", status_code=403)
         from .insights import period_days
 
-        return Response({"role": role_of(user), **dashboard.dashboard_for(user, period_days(request.query_params))})
+        live = request.query_params.get("live") in ("1", "true")
+        return Response({"role": role_of(user),
+                         **dashboard.dashboard_for(user, period_days(request.query_params), live=live)})
 
 
 class UserViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):

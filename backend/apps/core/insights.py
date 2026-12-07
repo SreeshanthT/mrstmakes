@@ -88,11 +88,11 @@ def sales(days: int, today=None) -> dict:
                   .annotate(orders=Count("id"), revenue=Sum("total")).order_by("-revenue", "channel__code")]
 
     in_period = items.filter(item_spans["period"])
+    # by the product, as confirm_order makes its units: a WhatsApp lithophane has no web quote
     kind = Case(
-        When(store_quote__isnull=False, then=Value("lithophane")),
-        When(honeycomb_quote__isnull=False, then=Value("honeycomb")),
         When(product__tracking_level=Product.Tracking.BATCH, then=Value("stocked")),
-        default=Value("made_to_order"),
+        When(product__category=Product.Category.HONEYCOMB, then=Value("honeycomb")),
+        default=Value("lithophane"),
     )
     by_kind = [{"kind": r["kind"], "units": r["units"], "value": _money(r["value"])}
                for r in in_period.annotate(kind=kind).values("kind")
@@ -163,15 +163,21 @@ def margin(days: int, today=None) -> dict:
 
 
 def pending(user) -> dict:
-    """Orders waiting for payment or confirmation, and made-to-order units still to make (by the user's permissions)."""
+    """New orders by what they wait for, and made-to-order units still to make (by the user's permissions).
+
+    `unpaid`: a website order paid online, not paid yet (the customer's step). `to_collect`: a website order to be paid
+    offline, not paid yet (staff collect the money and Record payment, which confirms it). `to_confirm`: the rest, paid
+    or entered by staff, for staff to confirm."""
     from apps.sales.models import SalesOrder
 
     new = SalesOrder.objects.filter(status=SalesOrder.Status.NEW)
-    unpaid = Q(payment_status=SalesOrder.Payment.PENDING, payment_mode=SalesOrder.Mode.RAZORPAY)
-    sums = new.aggregate(unpaid=Count("id", filter=unpaid), unpaid_oldest=Min("placed_at", filter=unpaid),
-                         to_confirm=Count("id", filter=~unpaid), to_confirm_oldest=Min("placed_at", filter=~unpaid))
-    out = {"unpaid": {"count": sums["unpaid"], "oldest": sums["unpaid_oldest"]},
-           "to_confirm": {"count": sums["to_confirm"], "oldest": sums["to_confirm_oldest"]}}
+    pending = Q(payment_status=SalesOrder.Payment.PENDING)
+    buckets = {"unpaid": pending & Q(payment_mode=SalesOrder.Mode.RAZORPAY),
+               "to_collect": pending & Q(payment_mode=SalesOrder.Mode.OFFLINE)}
+    buckets["to_confirm"] = ~(buckets["unpaid"] | buckets["to_collect"])
+    sums = new.aggregate(**{f"{k}_count": Count("id", filter=q) for k, q in buckets.items()},
+                         **{f"{k}_oldest": Min("placed_at", filter=q) for k, q in buckets.items()})
+    out = {k: {"count": sums[f"{k}_count"], "oldest": sums[f"{k}_oldest"]} for k in buckets}
     active = ("confirmed", "in_production")
     if user.has_perm("fulfilment.view_lithophaneunit"):
         from apps.fulfilment.models import LithophaneUnit
