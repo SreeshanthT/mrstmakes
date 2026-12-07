@@ -2086,7 +2086,8 @@ def make_design_stock(*, actor, design_id, frame_id):
     from .models import HoneycombDesignPrice
 
     design = _locked_design(design_id)
-    row = (HoneycombDesignPrice.objects.select_for_update().select_related("frame", "quote")
+    # only the row is locked: the quote is a nullable join, which PostgreSQL cannot lock
+    row = (HoneycombDesignPrice.objects.select_for_update(of=("self",)).select_related("frame", "quote")
            .filter(design=design, frame_id=frame_id).first())
     if row is None:
         raise NotFound("This design has no price at that frame.")
