@@ -2121,8 +2121,9 @@ def make_design_stock(*, actor, design_id, frame_id):
 def design_stock_offer(product, *, lock=False):
     """A design's stock product as the cart sells it: {price, name, image_key, design} while the product is active
     and the design is on sale at its frame (the design's own price, so in stock or not the customer pays the same),
-    else None (#361). Only its own row is checked. `lock` (checkout): the design, then the row, are locked, in the
-    order the design's editors lock them, so an unpublish or a new price waits for the order or the order sees it."""
+    else None (#361). Only its own row is checked. `lock` (checkout): only the row is locked, after its product
+    (checkout locks products in id order and each has one row), never the design: its editors lock the design
+    first, so locking it here could deadlock two checkouts of two frames of one design."""
     from .models import HoneycombDesignPrice
 
     if not product.active or product.deleted_at is not None:
@@ -2131,12 +2132,10 @@ def design_stock_offer(product, *, lock=False):
     if row is None:
         return None
     if lock:
-        design = _locked_design(row.design_id)
         row = HoneycombDesignPrice.objects.select_for_update().filter(pk=row.pk, stock_product=product).first()
         if row is None:  # unlinked meanwhile
             return None
-    else:
-        design = row.design
+    design = row.design
     row = HoneycombDesignPrice.objects.select_related("frame", "quote").get(pk=row.pk)
     if not (design.published and design.active and design.status == design.Status.READY and design.art_key):
         return None
@@ -2185,7 +2184,8 @@ def store_designs(featured_only=False, style: str | None = None) -> list[dict]:
     offers = stand_offers(FrameSize.objects.filter(
         pk__in={row.frame_id for rows in sellable.values() for row, _ in rows}))
     # printed ahead (#361): read live, like the stands; a frame with none in stock is printed to order
-    stocked = {row.pk: row.stock_product for rows in sellable.values() for row, _ in rows if row.stock_product_id}
+    stocked = {row.pk: row.stock_product for rows in sellable.values() for row, _ in rows
+               if row.stock_product_id and row.stock_product.active and row.stock_product.deleted_at is None}
     on_hand = available_by_product({p.pk for p in stocked.values()})
     print_days = design_print_days()
 

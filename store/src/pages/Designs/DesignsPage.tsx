@@ -79,7 +79,10 @@ function DesignDetail({ design, options, onBack }: {
                 {design.sizes.map(({ size, price }) => (
                   <label key={size.id}>
                     <input type="radio" name="design-size" value={size.id} checked={size.id === chosen.size.id}
-                      onChange={() => setSizeId(size.id)} />
+                      onChange={() => {
+                        setSizeId(size.id)
+                        setProblem(null)
+                      }} />
                     {size.name}{size.addon_name && `, with ${size.addon_name.toLowerCase()}`}
                     {' '}<strong>{formatPrice(price)}</strong>
                   </label>

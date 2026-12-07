@@ -2,6 +2,7 @@ from django.db import transaction
 from django.db.models.functions import Lower
 from rest_framework import mixins, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.generics import get_object_or_404
 from rest_framework.response import Response
 
@@ -199,6 +200,8 @@ class ProductViewSet(NoDeleteViewSet):
         """Make the design's stock product at one size ({"slice"}), to print ahead and sell from stock (#362).
         201 with the slices; a size that has one answers 200."""
         product = self.get_object()
+        if not request.user.has_perm("catalog.change_product"):  # editing the design too, as for honeycomb (#361)
+            raise PermissionDenied()
         data = DesignStockSerializer(data=request.data)
         data.is_valid(raise_exception=True)
         had = DesignSlice.objects.filter(pk=data.validated_data["slice"], product=product,

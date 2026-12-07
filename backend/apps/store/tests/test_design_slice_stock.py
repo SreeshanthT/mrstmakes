@@ -113,3 +113,69 @@ class SliceStockTests(DesignFixture):
             catalog.confirm_design_image(actor=self.owner, product_id=self.design.pk)
         self.slice.refresh_from_db()
         self.assertIsNone(self.slice.stock_product)
+
+
+class SliceStockEdgeTests(DesignFixture):
+    """The reviewer's cases (#362): status codes, refusals, what keeps or breaks the link."""
+
+    def setUp(self):
+        super().setUp()
+        self.owner = make_user("owner-362")
+
+    make_stock = SliceStockTests.make_stock
+    stock_up = SliceStockTests.stock_up
+    store_size = SliceStockTests.store_size
+
+    def test_status_codes_and_another_designs_slice(self):
+        self.client.force_authenticate(self.owner)
+        url = f"/api/v1/products/{self.design.pk}/design-slices/stock/"
+        self.assertEqual(self.client.post(url, {"slice": self.slice.pk}, format="json").status_code, 201)
+        self.assertEqual(self.client.post(url, {"slice": self.slice.pk}, format="json").status_code, 200)
+        other = self.make_design("LITHO-MOON", "Moon")
+        other_slice = self.make_slice(other)
+        self.assertEqual(self.client.post(url, {"slice": other_slice.pk}, format="json").status_code, 404)
+
+    def test_a_rename_keeps_the_link_a_new_thickness_breaks_it(self):
+        from apps.catalog import services as catalog
+
+        self.make_stock()
+        catalog.update_size(actor=self.owner, size_id=self.size.pk, name="Small 10 x 15")
+        self.slice.refresh_from_db()
+        self.assertIsNotNone(self.slice.stock_product)
+        catalog.update_size(actor=self.owner, size_id=self.size.pk, max_thickness_mm=self.size.max_thickness_mm - 1)
+        self.slice.refresh_from_db()
+        self.assertIsNone(self.slice.stock_product)
+
+    def test_an_inactive_stock_product_is_not_shown_as_in_stock(self):
+        product = self.make_stock()
+        self.stock_up(product)
+        Product.objects.filter(pk=product.pk).update(active=False)
+        self.assertIsNone(self.store_size()[1]["stock"])  # the size is ordered printed to order instead
+
+    @mock.patch("apps.store.tasks.send_order_received.delay")
+    def test_a_slice_being_sliced_again_and_checkout_after_unpublish_refuse(self, _received):
+        product = self.make_stock()
+        self.stock_up(product)
+        sign_in(self.client)
+        cart = self.client.post(CART, {"product": product.sku}, format="json").data
+        DesignSlice.objects.filter(pk=self.slice.pk).update(status="slicing")
+        self.assertEqual(self.client.get(CART).data["lines"][0]["problem"], "No longer on sale.")
+        DesignSlice.objects.filter(pk=self.slice.pk).update(status="ready")
+        Product.objects.filter(pk=self.design.pk).update(store_published=False)
+        body = {"name": "Anu Thomas", "phone": "9847012345", "photo_consent": True, "turnstile_token": "test-pass",
+                "total": cart["total"], "address": ADDRESS}
+        res = self.client.post(f"{CART}checkout/", body, format="json")
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "not_on_sale"))
+        self.assertEqual(StockLot.objects.get(product=product).reserved, 0)
+
+    def test_a_long_design_sku_still_fits(self):
+        Product.objects.filter(pk=self.design.pk).update(sku="L" * 40)
+        self.design.refresh_from_db()
+        product = self.make_stock()
+        self.assertLessEqual(len(product.sku), 40)
+
+    def test_the_action_needs_change_product_too(self):
+        self.client.force_authenticate(make_user("adder-362", perms=["catalog.view_product", "catalog.add_product"]))
+        res = self.client.post(f"/api/v1/products/{self.design.pk}/design-slices/stock/", {"slice": self.slice.pk},
+                               format="json")
+        self.assertEqual(res.status_code, 403)

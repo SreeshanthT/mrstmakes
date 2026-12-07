@@ -1365,12 +1365,13 @@ def store_designs() -> list:
     for row in _sellable_slices([d.pk for d in designs]):
         by_design.setdefault(row.product_id, []).append(row)
     # printed ahead (#362): read live; a size with none in stock is printed to order
-    on_hand = available_by_product({r.stock_product_id for rows in by_design.values() for r in rows
-                                    if r.stock_product_id})
+    sellable_stock = {r.stock_product_id for rows in by_design.values() for r in rows
+                      if r.stock_product_id and r.stock_product.active and r.stock_product.deleted_at is None}
+    on_hand = available_by_product(sellable_stock)
     print_days = design_print_days()
 
     def stock(row):
-        left = on_hand.get(row.stock_product_id, 0) if row.stock_product_id else 0
+        left = on_hand.get(row.stock_product_id, 0) if row.stock_product_id in sellable_stock else 0
         return {"sku": row.stock_product.sku, "available": left} if left > 0 else None
 
     out = []

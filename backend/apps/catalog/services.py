@@ -257,8 +257,9 @@ def update_size(*, actor, size_id, **changes) -> LithophaneSize:
     _check_size(size, check_product=size.product_id != product_before)
     _save_size(size)
     after = _size_snapshot(size)
-    if any(after[f] != before[f] for f in ("width_mm", "height_mm", "border_mm")):
-        _unlink_slice_stock(actor, size=size, why="new size")  # pieces printed at the old size do not fit it
+    if any(after[f] != before[f] for f in ("width_mm", "height_mm", "border_mm", "min_thickness_mm",
+                                           "max_thickness_mm")):
+        _unlink_slice_stock(actor, size=size, why="new size")  # pieces printed before are not what it makes now
     changed = [k for k in after if after[k] != before[k]]
     if changed:
         audit.log(actor, "update", "catalog_lithophanesize", size.pk,
@@ -490,7 +491,7 @@ def make_slice_stock(*, actor, product_id, slice_id):
     if not design.is_design or row.status != DesignSlice.Status.READY or not row.size.active:
         raise DomainError("validation_error", "Some inputs are not valid",
                           {"slice": ["Slice the design at this size first."]}, status_code=400)
-    base = sku = f"{design.sku}-{row.size_id}"
+    base = sku = f"{design.sku[:28]}-{row.size_id}"  # room for the size and a -n within the 40 characters
     n = 1
     while Product.objects.filter(sku=sku).exists():  # made before and unlinked since: a fresh one
         n += 1
@@ -512,7 +513,8 @@ def make_slice_stock(*, actor, product_id, slice_id):
 def slice_stock_offer(product, *, lock=False):
     """A lithophane design's stock product as the cart sells it: {price, name, image_key, link} while the product
     is active and the design is on sale and ready at that size (the design's own price), else None (#362). `lock`
-    (checkout): the design, then the slice, as the design's editors lock them."""
+    (checkout): only the slice is locked, after its product (checkout locks products in id order and each has one
+    slice), never the design: the design's editors lock the design first, so locking it here could deadlock."""
     from .models import DesignSlice
 
     if not product.active or product.deleted_at is not None:
@@ -521,12 +523,10 @@ def slice_stock_offer(product, *, lock=False):
     if row is None:
         return None
     if lock:
-        design = Product.objects.select_for_update().filter(pk=row.product_id).first()
         row = DesignSlice.objects.select_for_update().filter(pk=row.pk, stock_product=product).first()
-        if design is None or row is None:
+        if row is None:  # unlinked meanwhile
             return None
-    else:
-        design = Product.objects.filter(pk=row.product_id).first()
+    design = Product.objects.filter(pk=row.product_id).first()
     row = DesignSlice.objects.select_related("size").get(pk=row.pk)
     on_sale = (design.is_design and design.store_published and design.active and design.deleted_at is None
                and design.design_image_key)
