@@ -284,6 +284,7 @@ class DesignRuleTests(DesignFixture):
         self.assertEqual((design.status, design.published), ("ready", False))
 
     def test_a_black_and_white_design_is_sold_at_its_own_frames(self):
+        FrameSize.objects.filter(style="duo").delete()  # the seeded ones (honeycomb/0020) have no profiles here
         duo_small, _ = services.copy_size(actor=None, size_id=self.small.pk, style="duo")
         design = self.on_sale(settings={"style": "duo", "dark": 0.5})
         self.assertEqual((design.settings["style"], design.settings["dark"]), ("duo", 0.5))
