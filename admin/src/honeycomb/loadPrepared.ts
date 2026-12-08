@@ -8,11 +8,12 @@ export function decodePrepared(bytes: Uint8Array | ArrayBuffer): Prepared {
 }
 
 /** Download a design's prepared image (a short signed link) and decode it. */
-export async function loadPrepared(url: string): Promise<Prepared> {
+export async function loadPrepared(url: string, signal?: AbortSignal): Promise<Prepared> {
   let res: Response
   try {
-    res = await fetch(url)
-  } catch {
+    res = await fetch(url, { signal })
+  } catch (err) {
+    if (signal?.aborted) throw err
     throw new Error('The prepared artwork could not be loaded. Check the connection and try again.')
   }
   if (!res.ok) throw new Error('The prepared artwork could not be loaded. Please try again.')

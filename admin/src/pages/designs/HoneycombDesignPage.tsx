@@ -60,9 +60,11 @@ function OwnPrice({ row, designId, canChange, onSaved }: {
 
 /** Name, description and orientation, saved together. A new orientation prices the design again; the picture's
  * own settings (product, tone, lines) are tuned in the Tune panel (#368). */
-function DetailsForm({ design, hasOwnPrices, onSaved }: {
+function DetailsForm({ design, hasOwnPrices, hasStock, onSaved }: {
   design: HoneycombDesign
   hasOwnPrices: boolean
+  /** a new orientation unlinks its stock products (#361) */
+  hasStock: boolean
   onSaved: (d: HoneycombDesign) => void
 }) {
   const [values, setValues] = useState({ name: design.name, description: design.description, orient: design.orient })
@@ -73,9 +75,9 @@ function DetailsForm({ design, hasOwnPrices, onSaved }: {
 
   async function submit(event: FormEvent) {
     event.preventDefault()
-    if (orientChanged && (design.published || hasOwnPrices)
+    if (orientChanged && (design.published || hasOwnPrices || hasStock)
       && !window.confirm('A new orientation prices the design again in every frame: it goes off sale until then, '
-        + 'and your own prices are cleared. Go on?')) return
+        + 'your own prices are cleared, and any stock products are unlinked (their stock stays). Go on?')) return
     setBusy(true)
     setError(null)
     try {
@@ -272,7 +274,7 @@ export default function HoneycombDesignPage() {
       {canChange && (
         <DetailsForm key={`${design.id}|${design.name}|${design.description}|${design.orient}`}
           design={design}
-          hasOwnPrices={hasOwnPrices} onSaved={(saved) => {
+          hasOwnPrices={hasOwnPrices} hasStock={prices.some((r) => r.stock !== null)} onSaved={(saved) => {
             setDesign(saved)
             reload() // a new orientation is priced again: follow it
           }} />

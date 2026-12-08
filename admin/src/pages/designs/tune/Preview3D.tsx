@@ -21,6 +21,12 @@ export default function Preview3D({ art, spec, engine }: { art: Art; spec: Spec;
     piece: THREE.Group
   } | null>(null)
   const [failed, setFailed] = useState(false)
+  const fitted = useRef<string>('')
+  const [shown, setShown] = useState({ art, spec })
+  useEffect(() => {
+    const t = setTimeout(() => setShown({ art, spec }), 200)
+    return () => clearTimeout(t)
+  }, [art, spec])
 
   // the scene, the light and the camera: once
   useEffect(() => {
@@ -68,15 +74,21 @@ export default function Preview3D({ art, spec, engine }: { art: Art; spec: Spec;
       cancelAnimationFrame(frame)
       watch?.disconnect()
       controls.dispose()
-      piece.children.forEach((m) => (m as THREE.Mesh).geometry.dispose())
+      piece.children.forEach((m) => {
+        const mesh = m as THREE.Mesh
+        mesh.geometry.dispose()
+        ;(mesh.material as THREE.Material).dispose()
+      })
       renderer.dispose()
+      renderer.forceContextLoss() // free the WebGL context now: toggling 2D and 3D must not pile them up
       renderer.domElement.remove()
       view.current = null
+      fitted.current = '' // a new scene (StrictMode, a remount) places its camera again
     }
   }, [])
 
-  // the piece: again whenever it changes; the camera is placed to fit only when the frame changes
-  const fitted = useRef<string>('')
+  // the piece: again when it changes (after a short pause, so a slider drag does not rebuild it every step); the
+  // camera is placed to fit only when the frame changes
   useEffect(() => {
     const v = view.current
     if (!v) return
@@ -86,23 +98,24 @@ export default function Preview3D({ art, spec, engine }: { art: Art; spec: Spec;
       ;(mesh.material as THREE.Material).dispose()
       v.piece.remove(mesh)
     }
-    for (const part of buildPiece(art, spec, engine)) {
+    const { art: piece, spec: frame } = shown
+    for (const part of buildPiece(piece, frame, engine)) {
       const material = new THREE.MeshStandardMaterial({
         color: part.color ?? '#ffffff', vertexColors: part.color === null, roughness: 0.8, metalness: 0,
         side: THREE.DoubleSide,
       })
       v.piece.add(new THREE.Mesh(part.geometry, material))
     }
-    const key = `${spec.outer[0]}x${spec.outer[1]}`
+    const key = `${frame.outer[0]}x${frame.outer[1]}`
     if (fitted.current !== key) {
       fitted.current = key
-      const size = Math.max(spec.outer[0], spec.outer[1])
+      const size = Math.max(frame.outer[0], frame.outer[1])
       // a little from below and to the side, so the relief shows at once
       v.camera.position.set(size * 0.35, -size * 0.25, size * 1.9)
       v.controls.target.set(0, 0, 0)
       v.controls.update()
     }
-  }, [art, spec, engine])
+  }, [shown, engine])
 
   if (failed) return <p className="muted">This browser cannot draw 3D (WebGL). The 2D preview shows the piece.</p>
   return <div ref={box} className="tune-3d" aria-label="3D preview: drag to turn, scroll to zoom" role="img" />

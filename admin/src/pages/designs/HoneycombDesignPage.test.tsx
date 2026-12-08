@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { HoneycombDesign, HoneycombDesignPrice } from '../../api/types'
 import { apiError, mockApi, page, type Call } from '../../test/api'
 import { OWNER, renderApp } from '../../test/render'
+import { loadPrepared } from '../../honeycomb/loadPrepared'
 
 // the prepared artwork: a small grey picture with ink, standing in for the PNG the server prepared (#368)
 vi.mock('../../honeycomb/loadPrepared', () => ({
@@ -306,6 +307,43 @@ describe('ready-made honeycomb designs', () => {
     await user.click(within(tune).getByRole('button', { name: '3D' }))
     expect(within(tune).getByText(/cannot draw 3D/)).toBeInTheDocument()  // jsdom has no WebGL
     expect(within(tune).getByRole('button', { name: 'Save settings' })).toBeDisabled() // nothing changed
+  })
+
+  it('says when no frame of the product offers the orientation, and offers no save', async () => {
+    mockApi(routes(LOTUS, [SMALL], {
+      'GET /store/honeycomb/options/?style=line': { body: { ...OPTIONS, frames: [OPTIONS.frames[1]] } }, // landscape only
+    }))
+    const { user } = renderApp('/designs/honeycomb/4', { token: 't' })
+    const tune = await screen.findByRole('region', { name: 'Tune' })
+    await within(tune).findByRole('img', { name: '2D preview of the piece' })
+    await user.selectOptions(within(tune).getByLabelText('Product'), 'line')
+    expect(await within(tune).findByText(/No frame of this product offers the design/)).toBeInTheDocument()
+    expect(within(tune).queryByRole('status')).not.toBeInTheDocument() // not an endless "Loading"
+    expect(within(tune).getByRole('button', { name: 'Save settings' })).toBeDisabled()
+  })
+
+  it('says when the prepared artwork cannot be loaded', async () => {
+    vi.mocked(loadPrepared).mockRejectedValueOnce(new Error('The prepared artwork could not be loaded. Please try again.'))
+    mockApi(routes(LOTUS, [SMALL]))
+    renderApp('/designs/honeycomb/4', { token: 't' })
+    const tune = await screen.findByRole('region', { name: 'Tune' })
+    expect(await within(tune).findByRole('alert')).toHaveTextContent('could not be loaded')
+  })
+
+  it('a new orientation asks first when the design has stock products', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const stocked = { ...SMALL, stock: { product: 40, sku: 'HCD-4-1', available: 2 } }
+    const { calls } = mockApi(routes(LOTUS, [stocked]))
+    try {
+      const { user } = renderApp('/designs/honeycomb/4', { token: 't' })
+      const details = await screen.findByRole('form', { name: 'Details' })
+      await user.selectOptions(within(details).getByLabelText('Orientation'), 'landscape')
+      await user.click(within(details).getByRole('button', { name: 'Save details' }))
+      expect(confirm).toHaveBeenCalledWith(expect.stringContaining('stock products are unlinked'))
+      expect(calls.some((c) => c.method === 'PATCH')).toBe(false) // said no
+    } finally {
+      confirm.mockRestore()
+    }
   })
 
   it('a name-only save sends no settings', async () => {

@@ -11,7 +11,7 @@ const spec: Spec = {
   panels: 1,
   split: 'v',
 }
-const E = { lattice_t: 2.5, frame_t: 6, line_t: 1.6 } as EngineNumbers
+const E = { lattice_t: 2.5, frame_t: 6, line_t: 1.6, cap_t: 0.8 } as EngineNumbers
 
 const part = (parts: ReturnType<typeof buildPiece>, name: string) => parts.find((p) => p.name === name)!
 
@@ -30,6 +30,11 @@ describe('the 3D piece (#368)', () => {
     box.computeBoundingBox()
     expect(box.boundingBox!.min.x).toBeCloseTo(-42, 5) // centred: the 84 mm frame from -42 to 42
     expect(box.boundingBox!.max.z).toBeCloseTo(6, 5) // frame_t
+  })
+
+  it('keeps a cell that only touches the art, so the edge has no gap', () => {
+    const art: Art = { style: 'honeycomb', cells: [{ x: -1, y: 40, ro: 2, ri: 0 }] } // centre just outside the art
+    expect(triangles(part(buildPiece(art, spec, E), 'lattice'))).toBe(18)
   })
 
   it('puts line art strokes in front of the white mesh, one box per run of squares', () => {
@@ -53,10 +58,9 @@ describe('the 3D piece (#368)', () => {
     expect(lattice.color).toBeNull()
     const colours = lattice.geometry.getAttribute('color')
     const first = [colours.getX(0), colours.getY(0), colours.getZ(0)]
-    const last = [colours.getX(colours.count - 1), colours.getY(colours.count - 1), colours.getZ(colours.count - 1)]
     expect(first[0]).toBeLessThan(0.1) // the top cell's front: black
-    expect(last[0]).toBeLessThan(0.1) // walls are black too
     const fronts = Array.from({ length: colours.count }, (_, i) => colours.getX(i)).filter((v) => v > 0.5)
-    expect(fronts.length).toBe(6 * 3) // only the lower cell's 6 front triangles are white
+    // only the lower cell is white: its 6 front triangles and its 0.8 mm cap's 6 wall quads (12 triangles)
+    expect(fronts.length).toBe((6 + 12) * 3)
   })
 })

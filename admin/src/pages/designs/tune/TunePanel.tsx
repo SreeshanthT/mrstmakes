@@ -117,6 +117,12 @@ function Preview2D({ art, spec, prepared, settings, onPan, canPan }: {
       onPointerMove={canPan ? move : undefined}
       onPointerUp={() => {
         drag.current = null
+      }}
+      onPointerCancel={() => {
+        drag.current = null
+      }}
+      onLostPointerCapture={() => {
+        drag.current = null
       }} />
   )
 }
@@ -138,6 +144,7 @@ export default function TunePanel({ design, canChange, hasOwnPrices, hasStock, o
   const [options, setOptions] = useState<Options | null>(null)
   const [prepared, setPrepared] = useState<Prepared | null>(null)
   const [problem, setProblem] = useState<unknown>(null)
+  const [artProblem, setArtProblem] = useState<unknown>(null)
   const [frameId, setFrameId] = useState<number | null>(null)
   const [settings, setSettings] = useState<Settings | null>(null)
   const [mode, setMode] = useState<'2d' | '3d'>('2d')
@@ -151,6 +158,7 @@ export default function TunePanel({ design, canChange, hasOwnPrices, hasStock, o
   useEffect(() => {
     let live = true
     setOptions(null)
+    setProblem(null)
     api.get<Options>('/store/honeycomb/options/', { query: { style } })
       .then((o) => {
         if (!live) return
@@ -163,14 +171,22 @@ export default function TunePanel({ design, canChange, hasOwnPrices, hasStock, o
     }
   }, [style, design.orient])
 
+  // the prepared image, once: its link is signed again on every read of the design (the page polls while it is
+  // priced), so the panel keeps the first and never downloads the same picture again
+  const preparedUrl = useRef(design.prepared_url)
+  const hasPrepared = Boolean(design.prepared_url)
   useEffect(() => {
-    if (!design.prepared_url) return
-    let live = true
-    loadPrepared(design.prepared_url).then((p) => live && setPrepared(p)).catch((err) => live && setProblem(err))
-    return () => {
-      live = false
-    }
-  }, [design.prepared_url])
+    const url = preparedUrl.current ?? design.prepared_url
+    if (!hasPrepared || !url) return
+    preparedUrl.current = url
+    const controller = new AbortController()
+    loadPrepared(url, controller.signal).then(setPrepared).catch((err) => {
+      if (!controller.signal.aborted) setArtProblem(err)
+    })
+    return () => controller.abort()
+    // the link changes on every read; only whether there is one matters here
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasPrepared])
 
   const frames = useMemo(() => (options?.frames ?? []).filter((f) => f.orientations.some((o) => o.orient === design.orient)),
     [options, design.orient])
@@ -219,6 +235,13 @@ export default function TunePanel({ design, canChange, hasOwnPrices, hasStock, o
           </div>
           {!design.prepared_url ? (
             <p className="muted">The preview appears once the artwork is prepared.</p>
+          ) : artProblem ? (
+            <p className="field-error" role="alert">{formErrorMessage(artProblem)}</p>
+          ) : options && !spec ? (
+            <p className="muted">No frame of this product offers the design&apos;s orientation: there is nothing to preview
+              or price in it. Choose another product, or add a frame on the Frame sizes page.</p>
+          ) : problem ? (
+            <p className="muted">The frames could not be loaded.</p>
           ) : !art || !spec || !options || !prepared || !settings ? (
             <p role="status">Loading the preview…</p>
           ) : mode === '3d' ? (
@@ -274,7 +297,7 @@ export default function TunePanel({ design, canChange, hasOwnPrices, hasStock, o
             <>
               <ErrorBanner message={saveError ? formErrorMessage(saveError, []) : null} />
               <div className="form-actions">
-                <Button busy={busy} disabled={!changed} onClick={() => void save()}>Save settings</Button>
+                <Button busy={busy} disabled={!changed || !spec} onClick={() => void save()}>Save settings</Button>
                 <Button variant="secondary" disabled={busy}
                   onClick={() => setSettings({ ...options.engine.defaults, orient: design.orient, style })}>
                   Reset

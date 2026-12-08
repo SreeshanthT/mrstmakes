@@ -74,14 +74,17 @@ function capColour(map: ColourMap, x: number, y: number): THREE.Color {
   return on ? INK_RGB : WHITE_RGB
 }
 
-/** Cells whose centre is in the art; one at the edge runs into the frame's solid, as the print's is cut by it. */
-function addCells(mesh: Mesh, cells: Cell[], spec: Spec, t: number, cap?: { map: ColourMap }) {
+/** Cells that touch the art; the part of one at the edge that overhangs runs into the frame's solid (6 mm deep, so
+ * hidden), as the print's is cut by it. Black & white's `cap` is its coloured front layer, `cap.t` thick: the fronts
+ * take the colour map's colour, the walls are black below the cap and coloured within it. */
+function addCells(mesh: Mesh, cells: Cell[], spec: Spec, t: number, cap?: { map: ColourMap; t: number }) {
   for (const c of cells) {
-    if (!inside(spec.art_poly, c.x, c.y)) continue
     const outer = HEX.map(([dx, dy]) => [c.x + c.ro * dx, c.y + c.ro * dy] as Point)
+    if (!inside(spec.art_poly, c.x, c.y) && !outer.some(([x, y]) => inside(spec.art_poly, x, y))) continue
     const inner = c.ri > 0 ? HEX.map(([dx, dy]) => [c.x + c.ri * dx, c.y + c.ri * dy] as Point) : null
     const top = cap ? capColour(cap.map, c.x, c.y) : undefined
     const side = cap ? INK_RGB : undefined
+    const below = cap ? Math.max(0, t - cap.t) : t // walls: black up to the cap, its colour within it
     for (let i = 0; i < 6; i++) {
       const a = outer[i]
       const b = outer[(i + 1) % 6]
@@ -91,11 +94,13 @@ function addCells(mesh: Mesh, cells: Cell[], spec: Spec, t: number, cap?: { map:
         // the front of the ring between this side's outer and inner edges (its own colour where the map changes)
         const ring = cap ? capColour(cap.map, (a[0] + b[0] + ia[0] + ib[0]) / 4, (a[1] + b[1] + ia[1] + ib[1]) / 4) : top
         mesh.quad([a[0], a[1], t], [b[0], b[1], t], [ib[0], ib[1], t], [ia[0], ia[1], t], ring)
-        mesh.wall(ib, ia, 0, t, side)
+        mesh.wall(ib, ia, 0, below, side)
+        if (cap) mesh.wall(ib, ia, below, t, ring)
       } else {
         mesh.tri([c.x, c.y, t], [a[0], a[1], t], [b[0], b[1], t], top)
       }
-      mesh.wall(a, b, 0, t, side)
+      mesh.wall(a, b, 0, below, side)
+      if (cap) mesh.wall(a, b, below, t, top)
     }
   }
 }
@@ -141,7 +146,7 @@ export function buildPiece(art: Art, spec: Spec, E: EngineNumbers): PiecePart[] 
   const parts: PiecePart[] = [{ name: 'frame', geometry: frameGeometry(spec, E.frame_t), color: INK }]
   const cells = new Mesh()
   if (art.style === 'duo') {
-    addCells(cells, art.cells, spec, lattice, { map: art.map })
+    addCells(cells, art.cells, spec, lattice, { map: art.map, t: E.cap_t ?? 0.8 })
     parts.push({ name: 'lattice', geometry: cells.geometry(), color: null })
   } else if (art.style === 'line') {
     addCells(cells, art.cells, spec, lattice)
@@ -161,7 +166,7 @@ export function buildPiece(art: Art, spec: Spec, E: EngineNumbers): PiecePart[] 
   return parts
 }
 
-/** How many triangles a part has (tests, and the panel's note on a heavy piece). */
+/** How many triangles a part has. */
 export function triangles(part: PiecePart): number {
   const pos = part.geometry.getAttribute('position')
   return part.geometry.index ? part.geometry.index.count / 3 : pos.count / 3
