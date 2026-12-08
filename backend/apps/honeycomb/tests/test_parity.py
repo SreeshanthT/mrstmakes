@@ -18,7 +18,7 @@ class ParityFixtureTests(SimpleTestCase):
                 self.assertEqual((g["count"], g["stats"], g["sums"]["solid"]), (w["count"], w["stats"],
                                                                                  w["sums"]["solid"]),
                                  "the cell rules changed: run `manage.py export_honeycomb_fixtures` and port the "
-                                 "change to store/src/honeycomb/cells.ts")
+                                 "change to web-shared/honeycomb/cells.ts")
                 for key in ("x", "y", "ri"):
                     self.assertTrue(math.isclose(g["sums"][key], w["sums"][key], rel_tol=1e-9, abs_tol=1e-6))
                 # what the browser reads from the file: the spec and settings, and the listed cells exactly
@@ -35,7 +35,7 @@ class LineParityFixtureTests(SimpleTestCase):
         for g, w in zip(got["cases"], want["cases"]):
             with self.subTest(w["name"]):
                 self.assertEqual(g, w, "the line rules changed: run `manage.py export_honeycomb_fixtures` and port "
-                                       "the change to store/src/honeycomb/cells.ts")
+                                       "the change to web-shared/honeycomb/cells.ts")
 
 
 class DuoParityFixtureTests(SimpleTestCase):
@@ -47,4 +47,4 @@ class DuoParityFixtureTests(SimpleTestCase):
         for g, w in zip(got["cases"], want["cases"]):
             with self.subTest(w["name"]):
                 self.assertEqual(g, w, "the black & white rules changed: run `manage.py export_honeycomb_fixtures` "
-                                       "and port the change to store/src/honeycomb/cells.ts")
+                                       "and port the change to web-shared/honeycomb/cells.ts")

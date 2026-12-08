@@ -41,7 +41,7 @@ def snapshot(size: FrameSize) -> dict:
 
 def orientations(size: FrameSize) -> list[dict]:
     """Each offered orientation with what the panel needs to draw it and the printed size, and the spec fields the
-    store's live preview builds its cells from (store/src/honeycomb/cells.ts `Spec`: art, outer and the rest)."""
+    store's live preview builds its cells from (web-shared/honeycomb/cells.ts `Spec`: art, outer and the rest)."""
     out = []
     for orient in size.orientations():
         spec = size.spec(orient)

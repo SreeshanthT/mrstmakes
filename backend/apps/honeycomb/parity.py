@@ -1,4 +1,4 @@
-"""Parity fixtures shared with the store's TypeScript cells (store/src/honeycomb/cells.ts; docs/honeycomb.md).
+"""Parity fixtures shared with the store's TypeScript cells (web-shared/honeycomb/cells.ts; docs/honeycomb.md).
 
 `python manage.py export_honeycomb_fixtures` rewrites apps/honeycomb/tests/fixtures/cells.json from the engine;
 a backend test checks the engine still gives the file, and the store's parity test checks the browser does."""
