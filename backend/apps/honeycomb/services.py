@@ -431,7 +431,9 @@ def _build_options(fingerprint: str, style: str) -> dict:
                    # black & white and the desk stand (#326, drawn in the browser by #328)
                    "duo_wall": engine.DUO_WALL, "duo_bg_wall": engine.DUO_BG_WALL,
                    "duo_solid_t": engine.DUO_SOLID_T, "duo_ink": engine.DUO_INK, "stand_h": engine.STAND_H,
-                   "stand_sink": engine.STAND_SINK, "stand_taper": engine.STAND_TAPER},
+                   "stand_sink": engine.STAND_SINK, "stand_taper": engine.STAND_TAPER,
+                   # the black & white colour cap, for the panel's 3D preview (#368)
+                   "cap_t": engine.CAP_T},
         "eta_days": _turnaround_days(), "currency": "INR",
     }
 

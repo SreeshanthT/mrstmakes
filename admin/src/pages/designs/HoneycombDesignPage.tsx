@@ -6,6 +6,7 @@ import { useUser } from '../../auth/AuthContext'
 import { can, PERM } from '../../auth/permissions'
 import { formatMoney } from '../../format'
 import { Button } from '../../ui/Button'
+import TunePanel from './tune/TunePanel'
 import { ErrorBanner } from '../../ui/ErrorBanner'
 import { Field } from '../../ui/Field'
 import { Loading } from '../../ui/Loading'
@@ -57,69 +58,31 @@ function OwnPrice({ row, designId, canChange, onSaved }: {
   )
 }
 
-type DesignStyle = 'honeycomb' | 'duo' | 'line'
-
-/** A design's style and its own settings as the form edits them (strings while typed): line art's lines, weight
- * and mesh; black & white's dark areas (#329). */
-function lineValues(design: HoneycombDesign) {
-  const st = design.settings ?? {}
-  return {
-    style: (st.style === 'line' || st.style === 'duo' ? st.style : 'honeycomb') as DesignStyle,
-    lines: String(st.lines ?? 0.7),
-    weight: String(st.weight ?? 0.1),
-    mesh: String(st.mesh ?? 4.5),
-    dark: String(st.dark ?? 0.36),
-  }
-}
-
-/** Each style's own settings and their ranges (engine.LIMITS): a value outside, or none, is refused here, not
- * clamped there. */
-const STYLE_LIMITS: Record<DesignStyle, Partial<Record<'lines' | 'weight' | 'mesh' | 'dark', readonly [number, number]>>> = {
-  honeycomb: {},
-  duo: { dark: [0.15, 0.6] },
-  line: { lines: [0, 1], weight: [0, 0.6], mesh: [3.5, 6] },
-}
-
-/** Name, description, orientation, style and line settings, saved together. A new orientation, style or line
- * setting prices the design again. */
-function DetailsForm({ design, hasOwnPrices, onSaved }: {
+/** Name, description and orientation, saved together. A new orientation prices the design again; the picture's
+ * own settings (product, tone, lines) are tuned in the Tune panel (#368). */
+function DetailsForm({ design, hasOwnPrices, hasStock, onSaved }: {
   design: HoneycombDesign
   hasOwnPrices: boolean
+  /** a new orientation unlinks its stock products (#361) */
+  hasStock: boolean
   onSaved: (d: HoneycombDesign) => void
 }) {
-  const saved = lineValues(design)
-  const [values, setValues] = useState({ name: design.name, description: design.description, orient: design.orient,
-    ...saved })
+  const [values, setValues] = useState({ name: design.name, description: design.description, orient: design.orient })
   const [error, setError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
-  // the picture itself: orientation, style and the line settings price the design again
-  const own = Object.keys(STYLE_LIMITS[values.style]) as ('lines' | 'weight' | 'mesh' | 'dark')[]
-  const pictureChanged = values.orient !== design.orient || values.style !== saved.style
-    || own.some((k) => Number(values[k]) !== Number(saved[k]))
-  const changed = values.name.trim() !== design.name || values.description.trim() !== design.description || pictureChanged
-  const lineErrors: Partial<Record<'lines' | 'weight' | 'mesh' | 'dark', string>> = {}
-  for (const k of own) {
-    const [low, high] = STYLE_LIMITS[values.style][k]!
-    const v = Number(values[k])
-    if (values[k].trim() === '' || !Number.isFinite(v) || v < low || v > high) lineErrors[k] = `From ${low} to ${high}.`
-  }
-  const lineOk = Object.keys(lineErrors).length === 0
+  const orientChanged = values.orient !== design.orient
+  const changed = values.name.trim() !== design.name || values.description.trim() !== design.description || orientChanged
 
   async function submit(event: FormEvent) {
     event.preventDefault()
-    if (pictureChanged && (design.published || hasOwnPrices)
-      && !window.confirm('A new orientation, style, Dark areas or line setting prices the design again in every frame: it goes '
-        + 'off sale until then, and your own prices are cleared. Go on?')) return
+    if (orientChanged && (design.published || hasOwnPrices || hasStock)
+      && !window.confirm('A new orientation prices the design again in every frame: it goes off sale until then, '
+        + 'your own prices are cleared, and any stock products are unlinked (their stock stays). Go on?')) return
     setBusy(true)
     setError(null)
-    const body: Record<string, unknown> = { name: values.name.trim(), description: values.description.trim(),
-      orient: values.orient }
-    if (pictureChanged && (values.style !== saved.style || own.length > 0)) {
-      body.settings = { ...design.settings, style: values.style,
-        ...Object.fromEntries(own.map((k) => [k, Number(values[k])])) }
-    }
     try {
-      onSaved(await api.patch<HoneycombDesign>(`/honeycomb/designs/${design.id}/`, body))
+      onSaved(await api.patch<HoneycombDesign>(`/honeycomb/designs/${design.id}/`,
+        { name: values.name.trim(), description: values.description.trim(), orient: values.orient }))
     } catch (err) {
       setError(err)
     } finally {
@@ -130,7 +93,7 @@ function DetailsForm({ design, hasOwnPrices, onSaved }: {
   return (
     <form className="panel" aria-label="Details" onSubmit={(e) => void submit(e)} noValidate>
       <h2>Details</h2>
-      <ErrorBanner message={formErrorMessage(error, ['name', 'description', 'orient', 'settings'])} />
+      <ErrorBanner message={formErrorMessage(error, ['name', 'description', 'orient'])} />
       <div className="form-grid">
         <Field label="Name" errors={fieldErrors(error, 'name')}>
           <input value={values.name} maxLength={120} onChange={(e) => setValues({ ...values, name: e.target.value })} />
@@ -146,43 +109,9 @@ function DetailsForm({ design, hasOwnPrices, onSaved }: {
             <option value="landscape">Landscape</option>
           </select>
         </Field>
-        <Field label="Style" errors={fieldErrors(error, 'settings')}
-          hint="The product it is sold as, at that product's frames. Black & white and line art print in two colours on the AMS.">
-          <select value={values.style}
-            onChange={(e) => setValues({ ...values, style: e.target.value as DesignStyle })}>
-            <option value="honeycomb">Honeycomb (all black)</option>
-            <option value="duo">Black &amp; white</option>
-            <option value="line">Line art</option>
-          </select>
-        </Field>
-        {values.style === 'duo' && (
-          <Field label="Dark areas" hint="0.15 to 0.6: more turns more of the face black."
-            errors={lineErrors.dark ? [lineErrors.dark] : []}>
-            <input type="number" min={0.15} max={0.6} step={0.01} inputMode="decimal" value={values.dark}
-              onChange={(e) => setValues({ ...values, dark: e.target.value })} />
-          </Field>
-        )}
-        {values.style === 'line' && (
-          <>
-            <Field label="Lines" hint="0 to 1: more draws more lines." errors={lineErrors.lines ? [lineErrors.lines] : []}>
-              <input type="number" min={0} max={1} step={0.05} inputMode="decimal" value={values.lines}
-                onChange={(e) => setValues({ ...values, lines: e.target.value })} />
-            </Field>
-            <Field label="Line weight (mm)" hint="0 to 0.6: added to every stroke."
-              errors={lineErrors.weight ? [lineErrors.weight] : []}>
-              <input type="number" min={0} max={0.6} step={0.05} inputMode="decimal" value={values.weight}
-                onChange={(e) => setValues({ ...values, weight: e.target.value })} />
-            </Field>
-            <Field label="Mesh (mm)" hint="3.5 to 6: the white honeycomb's cell size."
-              errors={lineErrors.mesh ? [lineErrors.mesh] : []}>
-              <input type="number" min={3.5} max={6} step={0.25} inputMode="decimal" value={values.mesh}
-                onChange={(e) => setValues({ ...values, mesh: e.target.value })} />
-            </Field>
-          </>
-        )}
       </div>
       <div className="form-actions">
-        <Button type="submit" busy={busy} disabled={!changed || !values.name.trim() || !lineOk}>Save details</Button>
+        <Button type="submit" busy={busy} disabled={!changed || !values.name.trim()}>Save details</Button>
       </div>
     </form>
   )
@@ -343,11 +272,20 @@ export default function HoneycombDesignPage() {
       )}
 
       {canChange && (
-        <DetailsForm key={`${design.id}|${design.name}|${design.description}|${design.orient}|${JSON.stringify(design.settings)}`}
+        <DetailsForm key={`${design.id}|${design.name}|${design.description}|${design.orient}`}
           design={design}
-          hasOwnPrices={hasOwnPrices} onSaved={(saved) => {
+          hasOwnPrices={hasOwnPrices} hasStock={prices.some((r) => r.stock !== null)} onSaved={(saved) => {
             setDesign(saved)
             reload() // a new orientation is priced again: follow it
+          }} />
+      )}
+
+      {design.status === 'ready' && (
+        <TunePanel key={`${design.id}|${design.prepared_url ? 'p' : ''}|${JSON.stringify(design.settings)}|${design.orient}`}
+          design={design} canChange={canChange} hasOwnPrices={hasOwnPrices}
+          hasStock={prices.some((r) => r.stock !== null)} onSaved={(saved) => {
+            setDesign(saved)
+            reload() // new settings are priced again: follow it
           }} />
       )}
 

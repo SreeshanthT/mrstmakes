@@ -1834,3 +1834,16 @@ input[type='search']:focus {
 .viz-bars-fill { display: block; height: 100%; min-width: 2px; background: var(--series-1); border-radius: 0 4px 4px 0; }
 .viz-bars-value { font-variant-numeric: tabular-nums; color: var(--ink-200); }
 @media (forced-colors: active) { .viz-bar, .viz-bars-fill { fill: CanvasText; background: CanvasText; } }
+
+/* the ready-made honeycomb design's Tune panel (#368): the preview beside its controls */
+.tune { display: grid; grid-template-columns: minmax(0, 3fr) minmax(240px, 2fr); gap: var(--space-6); align-items: start; }
+@media (max-width: 860px) { .tune { grid-template-columns: 1fr; } }
+.tune-preview { display: grid; gap: var(--space-2); min-width: 0; }
+.tune-preview .segmented { justify-self: start; }
+.tune-2d { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: var(--radius-md); }
+.tune-3d { width: 100%; border: 1px solid var(--line); border-radius: var(--radius-md); overflow: hidden; }
+.tune-3d canvas { display: block; width: 100% !important; height: auto !important; }
+.tune-controls { display: grid; gap: var(--space-2); }
+.tune-controls > label { display: grid; gap: var(--space-1); }
+.tune-row { display: grid; grid-template-columns: 7rem 1fr 5.5rem; gap: var(--space-2); align-items: center; }
+.tune-row input[type="range"] { width: 100%; }
