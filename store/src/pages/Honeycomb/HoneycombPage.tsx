@@ -6,7 +6,7 @@ import { formatPrice } from '../../format'
 import {
   buildArt, cellStats, draw, drawStand, lineStats, panBy, standDrop, type EngineNumbers, type Prepared, type Settings,
   type Spec,
-} from '../../honeycomb/cells'
+} from '../../../../web-shared/honeycomb/cells'
 import { canvasPng, loadPrepared } from '../../honeycomb/loadPrepared'
 import { rememberHoneycombQuote, savedHoneycombQuote } from '../../honeycomb/session'
 import Link from '../../Link'

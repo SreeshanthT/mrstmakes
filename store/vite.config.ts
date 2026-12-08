@@ -9,8 +9,8 @@ export default defineConfig({
     // the Django dev server; same origin for the browser, so no CORS is needed in development.
     // /media serves the local storage links (photo uploads without S3)
     proxy: { '/api': 'http://127.0.0.1:8000', '/media': 'http://127.0.0.1:8000' },
-    // brand tokens are read from ../branding (one source of truth); nothing else outside store/ is served
-    fs: { allow: ['.', '../branding'] },
+    // brand tokens are read from ../branding and the honeycomb engine from ../web-shared; nothing else outside store/ is served
+    fs: { allow: ['.', '../branding', '../web-shared'] },
   },
   test: {
     environment: 'jsdom',

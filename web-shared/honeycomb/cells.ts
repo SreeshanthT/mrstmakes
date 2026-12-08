@@ -2,8 +2,9 @@
  * Honeycomb lattice cells, line art and black & white: the browser's copy of backend/apps/honeycomb/engine.py
  * (make_cells, cell_stats; mesh_cells, line_threshold, line_mask, line_stats for the two-colour line art, #310;
  * the duo cells and colour_map for black & white, #328), so
- * the live preview and the instant estimate match what gets printed. Keep the rules identical: the parity test
- * (cells.parity.test.ts) runs the engine's fixtures through this file (docs/honeycomb.md).
+ * the live preview and the instant estimate match what gets printed. Keep the rules identical: the parity tests
+ * (store/src/honeycomb/*.parity.test.ts) run the engine's fixtures through this file (docs/honeycomb.md). Shared by
+ * the store and the admin panel (#367): no npm imports here (web-shared/eslint.config.mjs refuses them).
  */
 
 const R3 = Math.sqrt(3)

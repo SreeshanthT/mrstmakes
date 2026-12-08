@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { cellStats, makeCells, type EngineNumbers, type Settings, type Spec } from './cells'
+import { cellStats, makeCells, type EngineNumbers, type Settings, type Spec } from '../../../web-shared/honeycomb/cells'
 import { decodePrepared } from './loadPrepared'
 
 const REPO = resolve(__dirname, '../../..')
