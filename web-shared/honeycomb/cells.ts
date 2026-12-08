@@ -66,6 +66,8 @@ export interface EngineNumbers {
   stand_h?: number
   stand_sink?: number
   stand_taper?: number
+  /** the black & white front colour layer, mm (#368: the panel's 3D preview) */
+  cap_t?: number
 }
 
 export type Point = [number, number]
