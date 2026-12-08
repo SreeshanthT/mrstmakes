@@ -58,6 +58,7 @@ flowchart LR
 | [`admin/`](admin/README.md) | React admin panel for staff (production screens first) |
 | [`website/`](website/README.md) | 3D landing page and category explorer |
 | [`branding/`](branding/brand-guide.md) | Logos, avatars, banners, colour palette, brand guide |
+| `web-shared/` | Code the store and the admin panel share: the honeycomb drawing engine (`honeycomb/cells.ts`, kept in step with the server engine by the store's parity tests; #367). No npm imports: each app decodes PNGs itself |
 | [`scripts/`](scripts) | CI entry point and helper scripts |
 
 ## Documents

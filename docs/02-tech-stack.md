@@ -53,7 +53,7 @@ The phase-2 store is our own build and starts with lithophanes (docs/01, "Store:
 
 Running parts: the Django backend, the React admin panel (`admin/`, dev port 5173), the customer store frontend (`store/`, dev port 5174, see [store/README.md](../store/README.md)) and the 3D landing page. PostgreSQL, Redis and the Celery worker run alongside as services, not as code we write.
 
-- **Recommendation:** one monorepo with a folder each for backend, admin, store and landing page. One change can touch backend and frontend together, with one CI pipeline and one history. It can be split later if the team grows.
+- **Recommendation:** one monorepo with a folder each for backend, admin, store and landing page, plus `web-shared/` for browser code both apps use (the honeycomb drawing engine, #367; plain TypeScript with no npm imports, imported by relative path). One change can touch backend and frontend together, with one CI pipeline and one history. It can be split later if the team grows.
 - **Alternative:** two repositories, one for the backend and one for the frontends.
 
 ## Printer bridge
