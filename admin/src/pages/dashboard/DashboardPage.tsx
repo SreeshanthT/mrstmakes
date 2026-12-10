@@ -150,7 +150,7 @@ export default function DashboardPage() {
                     render: (o) => (
                       <>
                         {canSeeOrders ? <Link to={`/orders/${o.id}`}>{o.order_no}</Link> : o.order_no}{' '}
-                        <span className="muted">{o.customer}</span>
+                        {o.customer && <span className="muted">{o.customer}</span>}
                       </>
                     ),
                   },
@@ -174,10 +174,17 @@ export default function DashboardPage() {
                         ))}
                         {o.not_in_batch > 0 && (
                           <li>
-                            <span className="badge badge-low">{o.not_in_batch} not in a batch</span>
+                            {canSeeOrders ? (
+                              <Link className="badge badge-low" to={`/orders/${o.id}`}>
+                                {o.not_in_batch} not in a batch
+                              </Link>
+                            ) : (
+                              <span className="badge badge-low">{o.not_in_batch} not in a batch</span>
+                            )}
                           </li>
                         )}
-                        {o.batches.length === 0 && o.not_in_batch === 0 && <li className="muted">—</li>}
+                        {o.preparing > 0 && <li className="muted">{o.preparing} being prepared</li>}
+                        {o.batches.length === 0 && o.not_in_batch === 0 && o.preparing === 0 && <li className="muted">—</li>}
                       </ul>
                     ),
                   },
@@ -185,8 +192,7 @@ export default function DashboardPage() {
               />
               {d.orders_in_production.count > d.orders_in_production.orders.length && (
                 <p className="muted">
-                  The {d.orders_in_production.orders.length} oldest of {d.orders_in_production.count}.{' '}
-                  {canSeeOrders && <Link to="/orders?status=in_production">All orders in production</Link>}
+                  The {d.orders_in_production.orders.length} oldest of {d.orders_in_production.count}.
                 </p>
               )}
             </Card>

@@ -204,9 +204,9 @@ Printers without a connection use the manual start and finish forms.
 ### Dashboard: orders in production (#374)
 
 The dashboard's **Orders in production** card (for anyone who sees batches) lists the confirmed and in-production orders with a made-to-order item, oldest first (up to 20, with the total):
-- each order shows its number (a link to the order), its customer and how many days since it was placed;
+- each order shows its number and its customer (a link to the order, for those who see orders; Production sees the number only) and how many days since it was placed;
 - next to it are its print batches, each a link with its product, how many of the order's units are on it and its status. A planned batch with no printer assigned is flagged "no printer", so it is not forgotten;
-- "N not in a batch" counts the units still to be made that are on no open batch: never planned, or rejected and waiting for a reprint. The order page plans them (see "Batches for orders").
+- "N not in a batch" counts the units ready for a plate that are on no open batch: never planned, or rejected and waiting for a reprint; it links to the order page, which plans them (see "Batches for orders"). "N being prepared" counts the units not ready yet: a lithophane waiting for its photo or the customer's OK, a honeycomb piece waiting for its build.
 
 ### Dashboard: sales and stock (#354)
 

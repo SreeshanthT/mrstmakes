@@ -116,14 +116,17 @@ export interface LedgerCheck {
 export interface OrderInProduction {
   id: number
   order_no: string
-  customer: string
+  /** null without the orders permission */
+  customer: string | null
   status: string
   placed_at: string
   /** days since the order was placed */
   days: number
   batches: { id: number; batch_no: string; product: string; units: number; status: BatchStatus; has_printer: boolean }[]
-  /** units still to be made that are on no open batch */
+  /** units ready for a plate that are on no open batch (never planned, or a reprint) */
   not_in_batch: number
+  /** units not ready yet: a lithophane waiting for its photo or approval, a piece waiting for its build */
+  preparing: number
 }
 
 /** GET /dashboard/: each section is present only for the roles that see it. */

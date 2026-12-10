@@ -195,6 +195,45 @@ class OrdersInProductionTests(APITestCase):
         old = dashboard.orders_in_production()["orders"][0]
         self.assertEqual(([b["id"] for b in old["batches"]], old["not_in_batch"]), ([self.a.pk], 2))
 
+    def test_units_waiting_for_the_customer_are_preparing_not_waiting(self):
+        from apps.fulfilment.models import LithophaneUnit
+
+        LithophaneUnit.objects.filter(order_item__order=self.new).update(status="awaiting_photo", approved_at=None)
+        new = dashboard.orders_in_production()["orders"][1]
+        self.assertEqual((new["not_in_batch"], new["preparing"]), (0, 1))
+
+    def test_a_rejected_unit_waits_for_a_reprint_next_to_its_closed_batch(self):
+        from apps.core.tests.factories import make_spool, print_run
+        from apps.fulfilment.models import LithophaneUnit
+
+        production.cancel_batch(actor=self.owner, batch_id=self.b.pk)  # one plate for the first unit only
+        unit = LithophaneUnit.objects.get(batch=self.a)
+        print_run(self.owner, self.a, self.printer, make_spool(), hours=1, grams="10")
+        production.qc_batch(actor=self.owner, batch_id=self.a.pk, rejected_units=[unit.pk])
+        old = dashboard.orders_in_production()["orders"][0]
+        self.assertEqual([(b["id"], b["status"], b["units"]) for b in old["batches"]], [(self.a.pk, "closed", 1)])
+        self.assertEqual(old["not_in_batch"], 3)  # the reject and the two released by the cancel
+
+    def test_honeycomb_pieces_count_too(self):
+        from apps.catalog.models import Product
+        from apps.honeycomb.models import HoneycombUnit
+
+        hc = Product.objects.create(sku="HC-T", name="Honeycomb", category="honeycomb", tracking_level="unit")
+        order = sales.create_order(actor=self.owner, channel=self.whatsapp, customer=self.anu,
+                                   items=[{"product": hc, "qty": 2}])
+        order = sales.confirm_order(actor=self.owner, order_id=order.pk)  # no quote: awaiting their build
+        first = HoneycombUnit.objects.filter(order_item__order=order).order_by("id").first()
+        HoneycombUnit.objects.filter(pk=first.pk).update(status="built")
+        batch = production.plan_batch(actor=self.owner, product=hc, honeycomb_units=[first.pk])
+        row = next(o for o in dashboard.orders_in_production()["orders"] if o["id"] == order.pk)
+        self.assertEqual([(b["id"], b["product"], b["units"]) for b in row["batches"]], [(batch.pk, "HC-T", 1)])
+        self.assertEqual((row["not_in_batch"], row["preparing"]), (0, 1))
+
+    def test_production_sees_no_customer(self):
+        self.client.force_authenticate(make_user("maker", "Production"))
+        orders = self.client.get(URL).data["orders_in_production"]["orders"]
+        self.assertEqual({o["customer"] for o in orders}, {None})
+
     def test_roles(self):
         for role, sees in (("Production", True), ("Packing", False), ("Support", False)):
             self.client.force_authenticate(make_user(role.lower(), role))

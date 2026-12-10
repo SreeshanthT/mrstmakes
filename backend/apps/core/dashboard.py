@@ -160,12 +160,14 @@ def waste():
             "share_pct": report["share_pct"]}
 
 
-def orders_in_production(limit=ORDERS_IN_PRODUCTION_LIMIT):
+def orders_in_production(limit=ORDERS_IN_PRODUCTION_LIMIT, with_customer=False):
     """Confirmed and in-production orders with a made-to-order item, oldest first, each with the print batches
-    of its units (lithophane and honeycomb) and how many units wait for a batch (docs/06). Fixed queries."""
+    of its units (lithophane and honeycomb), how many units wait for a batch and how many are still being
+    prepared (docs/06). The customer's name only for those who see orders. Fixed queries."""
     from apps.fulfilment.models import LithophaneUnit
     from apps.honeycomb.models import HoneycombUnit
     from apps.production.models import PrintBatch
+    from apps.production.services import HONEYCOMB, LITHOPHANE
     from apps.sales.models import SalesOrder
 
     active = (SalesOrder.objects.filter(status__in=("confirmed", "in_production"), items__product__tracking_level="unit")
@@ -173,30 +175,34 @@ def orders_in_production(limit=ORDERS_IN_PRODUCTION_LIMIT):
     orders = list(active.select_related("customer").order_by("placed_at", "id")[:limit])
     ids = [o.pk for o in orders]
     finished = ("qc_done", "done", "cancelled")
-    units = [*LithophaneUnit.objects.filter(order_item__order_id__in=ids)
-             .values_list("order_item__order_id", "batch_id", "status"),
-             *HoneycombUnit.objects.filter(order_item__order_id__in=ids)
-             .values_list("order_item__order_id", "batch_id", "status")]
-    batches = {b.pk: b for b in PrintBatch.objects.filter(pk__in={b for _o, b, _s in units if b})
+    # (order, batch, status, ready for a plate)
+    units = [*((o, b, s, s in LITHOPHANE.plannable) for o, b, s in LithophaneUnit.objects
+               .filter(order_item__order_id__in=ids).values_list("order_item__order_id", "batch_id", "status")),
+             *((o, b, s, s in HONEYCOMB.plannable) for o, b, s in HoneycombUnit.objects
+               .filter(order_item__order_id__in=ids).values_list("order_item__order_id", "batch_id", "status"))]
+    batches = {b.pk: b for b in PrintBatch.objects.filter(pk__in={b for _o, b, _s, _r in units if b})
                .exclude(status=PrintBatch.Status.CANCELLED).select_related("product")
                .annotate(printers=Count("assignments"))}
     today = timezone.localdate()
     rows = []
     for order in orders:
-        mine = [(b, s) for o, b, s in units if o == order.pk]
+        mine = [(b, s, ready) for o, b, s, ready in units if o == order.pk]
         on = {}
-        for batch_id, _status in mine:
+        for batch_id, _status, _ready in mine:
             if batch_id in batches:
                 on[batch_id] = on.get(batch_id, 0) + 1
         rows.append({
-            "id": order.pk, "order_no": order.order_no, "customer": order.customer.name, "status": order.status,
+            "id": order.pk, "order_no": order.order_no, "customer": order.customer.name if with_customer else None,
+            "status": order.status,
             "placed_at": order.placed_at, "days": (today - timezone.localtime(order.placed_at).date()).days,
             "batches": [{"id": b.pk, "batch_no": b.batch_no, "product": b.product.sku, "units": on[b.pk],
                          "status": b.status, "has_printer": b.printers > 0}
                         for b in sorted((batches[i] for i in on), key=lambda b: b.pk)],
-            # still to be made and on no open plate: never planned, or rejected and waiting for a reprint
-            "not_in_batch": sum(1 for b, s in mine if s not in finished
+            # ready for a plate and on no open one: never planned, or rejected and waiting for a reprint
+            "not_in_batch": sum(1 for b, s, ready in mine if ready
                                 and not (b in batches and batches[b].status in ("planned", "in_progress"))),
+            # not ready yet: a lithophane waiting for its photo or the customer's OK, a piece waiting for its build
+            "preparing": sum(1 for b, s, ready in mine if not ready and s not in finished and s != "printing"),
         })
     return {"count": active.count(), "orders": rows}
 
@@ -215,7 +221,7 @@ def dashboard_for(user, days: int = 30, live: bool = False) -> dict:
         "low_spools": low_spools, "reject_rate": reject_rate, "stock_value": stock_value, "ledger": ledger, "waste": waste,
         "sales": lambda: insights.sales(days), "stock": lambda: insights.stock(days),
         "margin": lambda: insights.margin(days), "pending": lambda: insights.pending(user),
-        "orders_in_production": orders_in_production,
+        "orders_in_production": lambda: orders_in_production(with_customer=user.has_perm("sales.view_salesorder")),
     }
     return {name: builders[name]() for name, perm in SECTION_PERMS.items()
             if user.has_perm(perm) and not (live and name in SLOW_SECTIONS)}
