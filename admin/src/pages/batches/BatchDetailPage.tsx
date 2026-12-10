@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { api, formErrorMessage } from '../../api/client'
-import type { Batch, LithophaneUnit, Lot, Printer } from '../../api/types'
+import type { Batch, Lot, Printer } from '../../api/types'
 import { useUser } from '../../auth/AuthContext'
 import { can, PERM } from '../../auth/permissions'
 import { formatDateTime, formatMoney } from '../../format'
@@ -19,6 +19,7 @@ import { UnitQcForm } from './actions/QcForm'
 import { CostPanel } from './CostPanel'
 import { loadLookups, productLabel } from './lookups'
 import { Timeline } from './Timeline'
+import { UNIT_LABEL, UNIT_VIEW_PERM, batchUnitCodes, batchUnitKind, loadUnits } from './units'
 
 /** The route: a new page (and fresh state) for every batch id. */
 export default function BatchDetailRoute() {
@@ -52,16 +53,17 @@ function BatchDetailPage({ id }: { id: string }) {
   const reloadIsNewer = loaded.data && (!latest || loaded.data.version >= latest.version)
   const b = reloadIsNewer ? loaded.data!.batch : (latest?.batch ?? loaded.data?.batch ?? null)
 
-  const canSeeUnits = can(user, PERM.viewLithophane)
+  const unitKind = b ? batchUnitKind(b) : null
+  const canSeeUnits = can(user, unitKind ? UNIT_VIEW_PERM[unitKind] : PERM.viewLithophane)
   const runs = b?.runs ?? []
-  // a lithophane batch closes with its unit QC once a run is printed and nothing prints or waits
-  const unitsQc = !!b && b.status === 'in_progress' && b.lithophane_units.length > 0 &&
+  // a made-to-order batch closes with its unit QC once a run is printed and nothing prints or waits
+  const unitsQc = !!b && b.status === 'in_progress' && unitKind !== null &&
     runs.some((r) => r.status === 'printed') && !runs.some((r) => r.status === 'printing' || r.status === 'needs_review')
   const needsUnits = canQc && canSeeUnits && unitsQc
   const units = useApiData(
     (signal) =>
-      needsUnits ? api.getAll<LithophaneUnit>('/lithophane/', { query: { batch: id }, signal }) : Promise.resolve([]),
-    [id, version, needsUnits],
+      needsUnits && unitKind ? loadUnits(unitKind, { batch: id }, signal) : Promise.resolve([]),
+    [id, version, needsUnits, unitKind],
   )
 
   // while a run prints: its printers' live state, and the batch (runs end by themselves)
@@ -153,10 +155,10 @@ function BatchDetailPage({ id }: { id: string }) {
           <dt>Ended</dt>
           <dd>{formatDateTime(b.ended_at)}</dd>
         </div>
-        {b.lithophane_units.length > 0 && (
+        {unitKind && (
           <div>
-            <dt>Lithophane units</dt>
-            <dd>{b.lithophane_units.join(', ')}</dd>
+            <dt>{UNIT_LABEL[unitKind]}</dt>
+            <dd>{batchUnitCodes(b).join(', ')}</dd>
           </div>
         )}
       </dl>
@@ -186,7 +188,7 @@ function BatchDetailPage({ id }: { id: string }) {
       )}
       {canQc && unitsQc &&
         (!canSeeUnits ? (
-          <p className="muted">QC of lithophane units needs access to the lithophane list. Ask the Owner.</p>
+          <p className="muted">QC of these units needs access to their list. Ask the Owner.</p>
         ) : units.error ? (
           <ErrorBanner message={formErrorMessage(units.error)} onRetry={units.reload} />
         ) : units.loading || !units.data ? (

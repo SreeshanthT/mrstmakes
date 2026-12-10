@@ -3,7 +3,7 @@ import PrintDetails from './PrintDetails'
 import { Link, useNavigate, useParams } from 'react-router'
 import { ApiError, api, formErrorMessage } from '../../api/client'
 import { newIdempotencyKey } from '../../api/idempotency'
-import type { LithophaneUnit, OrderDetail, Shortfall } from '../../api/types'
+import type { Batch, HoneycombUnit, LithophaneUnit, OrderDetail, Shortfall } from '../../api/types'
 import { useUser } from '../../auth/AuthContext'
 import { can, PERM } from '../../auth/permissions'
 import { formatDateTime, formatMoney } from '../../format'
@@ -17,6 +17,8 @@ import { Table, type Column } from '../../ui/Table'
 import { CANCELLABLE, METHOD_LABELS, PAYMENT_LABELS, canRecordPayment } from './orderStatus'
 import RecordPaymentPanel from './RecordPaymentPanel'
 import { ShipCard } from './ShipCard'
+import { UnitBatch } from './UnitBatch'
+import { isWaiting, planLink, type OrderUnit } from './unitBatches'
 
 function shortfalls(error: unknown): Shortfall[] {
   if (!(error instanceof ApiError) || error.code !== 'insufficient_stock') return []
@@ -80,6 +82,73 @@ export default function OrderPage() {
         : Promise.resolve([] as LithophaneUnit[]),
     [canViewUnits, id, o?.status],
   )
+  const canViewHoneycomb = can(user, PERM.viewHoneycomb)
+  const honeycomb = useApiData(
+    (signal) =>
+      canViewHoneycomb && o && o.status !== 'new' && o.items.some((i) => !i.from_stock)
+        ? api.getAll<HoneycombUnit>('/honeycomb/units/', { query: { order: id }, signal })
+        : Promise.resolve([] as HoneycombUnit[]),
+    [canViewHoneycomb, id, o?.status, o?.items.some((i) => !i.from_stock)],
+  )
+  const canViewBatches = can(user, PERM.viewBatches)
+  // staff who plan batches map the order's units onto plates here (#373)
+  const canPlan = can(user, PERM.planBatch) && canViewBatches
+  const litho: OrderUnit[] = (units.data ?? []).map((u) => ({
+    id: u.id,
+    unit_code: u.unit_code,
+    product: u.product,
+    batch: u.batch != null ? { id: u.batch, batch_no: u.batch_no ?? `#${u.batch}`, status: u.batch_status ?? 'closed' } : null,
+    waiting: !!o && isWaiting(u.status, ['approved', 'rejected'], o.status, u.batch_status),
+  }))
+  const pieces: OrderUnit[] = (honeycomb.data ?? []).map((u) => ({
+    id: u.id,
+    unit_code: u.unit_code,
+    product: u.product,
+    batch: u.batch ?? null,
+    waiting: !!o && isWaiting(u.status, ['built'], o.status, u.batch?.status),
+  }))
+  const anyWaiting = [...litho, ...pieces].some((u) => u.waiting)
+  const planned = useApiData(
+    (signal) =>
+      canPlan && anyWaiting
+        ? api.getAll<Batch>('/batches/', { query: { status: 'planned' }, signal })
+        : Promise.resolve([] as Batch[]),
+    [canPlan, anyWaiting],
+  )
+  const reloadUnits = () => {
+    units.reload()
+    honeycomb.reload()
+    planned.reload()
+  }
+  const batchCell = (unit: OrderUnit | undefined) =>
+    unit && (
+      <UnitBatch
+        unit={unit}
+        canPlan={canPlan}
+        canView={canViewBatches}
+        planned={planned.data ?? []}
+        onChange={reloadUnits}
+      />
+    )
+  /** "Plan a batch" per product with units waiting: New batch with them ticked. */
+  const planLinks = (rows: OrderUnit[]) => {
+    if (!canPlan) return null
+    const byProduct = new Map<number, number[]>()
+    for (const u of rows) {
+      if (u.waiting && u.product !== undefined) byProduct.set(u.product, [...(byProduct.get(u.product) ?? []), u.id])
+    }
+    if (!byProduct.size) return null
+    const sku = (product: number) => o?.items.find((i) => i.product === product)?.sku ?? String(product)
+    return (
+      <p className="action-row">
+        {[...byProduct].map(([product, ids]) => (
+          <Link key={product} className="btn btn-secondary" to={planLink(product, ids)}>
+            Plan a batch for {ids.length} waiting{byProduct.size > 1 ? ` (${sku(product)})` : ''}
+          </Link>
+        ))}
+      </p>
+    )
+  }
   const [confirmingCancel, setConfirmingCancel] = useState(false)
   const [notConfirmed, setNotConfirmed] = useState(false)
   const done = (next: OrderDetail) => {
@@ -128,6 +197,21 @@ export default function OrderPage() {
     },
     { key: 'size', header: 'Size', render: (u) => u.size || '—' },
     { key: 'status', header: 'Status', render: (u) => <StatusBadge status={u.status} /> },
+    { key: 'batch', header: 'Batch', render: (u) => batchCell(litho.find((x) => x.id === u.id)) },
+  ]
+  const honeycombColumns: Column<HoneycombUnit>[] = [
+    {
+      key: 'code',
+      header: 'Piece',
+      render: (u) => (
+        <Link to={`/honeycomb/${u.id}`}>
+          <strong>{u.unit_code}</strong>
+        </Link>
+      ),
+    },
+    { key: 'frame', header: 'Frame', render: (u) => u.frame.name || '—' },
+    { key: 'status', header: 'Status', render: (u) => <StatusBadge status={u.status} /> },
+    { key: 'batch', header: 'Batch', render: (u) => batchCell(pieces.find((x) => x.id === u.id)) },
   ]
 
   return (
@@ -285,7 +369,33 @@ export default function OrderPage() {
           {units.loading && !units.data ? (
             <Loading label="Loading lithophane units" />
           ) : units.error ? null : (
-            <Table caption="Lithophane units" columns={unitColumns} rows={units.data ?? []} rowKey={(u) => u.id} />
+            <>
+              {planLinks(litho)}
+              <Table caption="Lithophane units" columns={unitColumns} rows={units.data ?? []} rowKey={(u) => u.id} />
+            </>
+          )}
+        </section>
+      )}
+
+      {canViewHoneycomb && (honeycomb.loading || honeycomb.error || (honeycomb.data ?? []).length > 0) && (
+        <section className="panel" aria-label="Honeycomb pieces">
+          <h2>Honeycomb pieces</h2>
+          <ErrorBanner
+            message={honeycomb.error ? formErrorMessage(honeycomb.error) : null}
+            onRetry={honeycomb.reload}
+          />
+          {honeycomb.loading && !honeycomb.data ? (
+            <Loading label="Loading honeycomb pieces" />
+          ) : honeycomb.error ? null : (
+            <>
+              {planLinks(pieces)}
+              <Table
+                caption="Honeycomb pieces"
+                columns={honeycombColumns}
+                rows={honeycomb.data ?? []}
+                rowKey={(u) => u.id}
+              />
+            </>
           )}
         </section>
       )}

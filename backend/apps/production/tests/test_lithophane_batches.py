@@ -5,7 +5,7 @@ from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from apps.core.exceptions import DomainError
-from apps.core.tests.factories import make_printer, make_product, make_spool, make_user, print_run
+from apps.core.tests.factories import batches_by_hand, make_printer, make_product, make_spool, make_user, print_run
 from apps.fulfilment.models import LithophaneUnit
 from apps.production import services
 from apps.production.models import PrintBatch
@@ -16,6 +16,7 @@ from apps.sales.models import Channel, Customer
 class LithophaneBatchFixture:
     def setUp(self):
         super().setUp()
+        batches_by_hand()  # these tests plan the plates themselves
         self.owner = make_user("owner", "Owner")
         self.printer, self.spool = make_printer(), make_spool()
         self.litho = make_product("LTH-A5", name="Lithophane A5", tracking_level="unit")
@@ -128,6 +129,7 @@ class StartCancelLithophaneBatchTests(LithophaneBatchFixture, TestCase):
     def test_order_on_a_plate_cannot_be_cancelled_and_start_rechecks(self):
         order, units = self.units(1)
         batch = self.plan(units)
+        services.cancel_run(actor=self.owner, run_id=self.start(batch).pk)  # a plate that began printing
         with self.assertRaises(DomainError) as ctx:
             sales.cancel_order(actor=self.owner, order_id=order.pk)
         self.assertEqual(ctx.exception.code, "units_in_production")

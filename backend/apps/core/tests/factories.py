@@ -77,3 +77,11 @@ def finished_batch_lot(actor, product, printer, spool, qty=9, good=9):
     services.qc_run(actor=actor, run_id=run.pk, lines=[{"line": line.pk, "qty_good": good, "qty_rejected": qty - good}])
     batch, lot, _ = services.close_batch(actor=actor, batch_id=batch.pk, location="A2")
     return batch, lot
+
+
+def batches_by_hand():
+    """Made-to-order units wait for staff to plan their batches (the `manual` batch mode): for tests of the
+    planning steps themselves. The default (`auto`) puts them on a plate at confirm, build or approval (#373)."""
+    from apps.core.models import Setting
+
+    Setting.objects.update_or_create(key="production_batch_mode", defaults={"value": "manual"})

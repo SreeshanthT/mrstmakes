@@ -1479,7 +1479,7 @@ def _locked_unit(unit_id):
     if order_id is None:
         raise NotFound("Honeycomb unit not found.")
     order = sales._lock_order(order_id)
-    unit = HoneycombUnit.objects.select_for_update(of=("self",)).select_related("order_item").get(pk=unit_id)
+    unit = HoneycombUnit.objects.select_for_update(of=("self",)).select_related("order_item", "batch").get(pk=unit_id)
     unit.order_item.order = order
     return unit
 
@@ -1491,6 +1491,9 @@ def set_unit_status(*, actor, unit_id, status: str):
     from apps.sales import services as sales
 
     unit = _locked_unit(unit_id)
+    # a piece that went on a plate is printed through batches from then on: a rejected one waits for a new
+    # plate, so its old batch's counts and costs stay true
+    _refuse_batched(unit)
     if status not in UNIT_STEPS.get(unit.status, set()):
         raise DomainError("wrong_status", f"A {unit.status} unit cannot become {status}",
                           {"status": unit.status, "to": status})
@@ -1503,6 +1506,19 @@ def set_unit_status(*, actor, unit_id, status: str):
     return unit
 
 
+def _printing_plate(batch) -> bool:
+    """A plate whose printing has begun: in progress, or planned with a run (one cancelled, say) on it."""
+    return batch is not None and (batch.status == "in_progress" or (batch.status == "planned" and batch.runs.exists()))
+
+
+def _refuse_batched(unit, printing_only=False):
+    batch = unit.batch
+    if batch is None or (printing_only and not _printing_plate(batch)):
+        return
+    raise DomainError("unit_in_batch", f"{unit.unit_code} is printed through batch {batch.batch_no}; it moves "
+                      "with its batch", {"unit": unit.unit_code, "batch": batch.batch_no})
+
+
 def start_rebuild(*, actor, unit_id):
     """Queue a fresh build of the unit's print files from its own prepared image (the honeycomb worker)."""
     from . import tasks
@@ -1511,6 +1527,7 @@ def start_rebuild(*, actor, unit_id):
         unit = _locked_unit(unit_id)
         if unit.status not in ("awaiting_build", "built"):
             raise DomainError("wrong_status", f"A {unit.status} unit is not rebuilt", {"status": unit.status})
+        _refuse_batched(unit, printing_only=True)  # a plate not yet printing takes the new files
         if unit.photo_deleted_at:
             raise DomainError("photo_deleted", "This unit's photo is no longer kept; it cannot be rebuilt",
                               {"unit": unit.unit_code})
@@ -1565,9 +1582,9 @@ def run_build_unit(unit_id) -> str:
         return "failed"
     with transaction.atomic():
         locked = _locked_unit(unit_id)
-        if locked.status not in ("awaiting_build", "built") or locked.photo_deleted_at:
+        if locked.status not in ("awaiting_build", "built") or locked.photo_deleted_at or _printing_plate(locked.batch):
             transaction.on_commit(lambda: _drop(written))
-            return "skipped"  # printing, cancelled or purged meanwhile: leave it be
+            return "skipped"  # printing, cancelled, purged or planned meanwhile: leave it be
         old = [k for k in (locked.stl_zip_key, locked.final_preview_key, *(locked.sliced_keys or {}).values())
                if k and k not in written]
         storage.delete_after_commit(*old)
@@ -1577,6 +1594,9 @@ def run_build_unit(unit_id) -> str:
         locked.sliced_keys, locked.slice_profiles, locked.status = {}, {}, "built"
         locked.save(update_fields=["stl_zip_key", "final_preview_key", "build_stats", "sliced_keys",
                                    "slice_profiles", "status", "updated_at"])
+        from apps.production.services import auto_plan_item
+
+        auto_plan_item(locked.order_item, [locked.pk])  # a built piece is ready for a plate
     return "built"
 
 

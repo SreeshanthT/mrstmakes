@@ -11,7 +11,7 @@ from apps.inventory.serializers import LotSerializer, PartLotSerializer
 from . import profiles, services
 from .models import PrintBatch, PrintRun, SlicerProfile, SlicerProfileImport
 from .serializers import (
-    AssignSerializer, BatchCreateSerializer, BatchSerializer, CloseSerializer, QcSerializer, ResolveSerializer,
+    AssignSerializer, BatchCreateSerializer, BatchSerializer, BatchUnitsSerializer, CloseSerializer, QcSerializer, ResolveSerializer,
     RunFinishSerializer, RunQcSerializer, RunSerializer, RunStartSerializer, SlicerImportCreateSerializer,
     SlicerImportSerializer, SlicerProfileCreateSerializer, SlicerProfileEditSerializer, SlicerProfileSerializer,
     SlicerVersionSerializer,
@@ -22,7 +22,7 @@ class BatchViewSet(
     mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.CreateModelMixin, viewsets.GenericViewSet
 ):
     queryset = (PrintBatch.objects.select_related("product", "product__process_profile", "product__filament_profile")
-                .prefetch_related("lithophane_units", "runs__lines__part", "runs__usages", "assignments__printer")
+                .prefetch_related("lithophane_units", "honeycomb_units", "runs__lines__part", "runs__usages", "assignments__printer")
                 .order_by("-id"))
     serializer_class = BatchSerializer
     search_fields = ["batch_no", "product__sku"]
@@ -32,6 +32,7 @@ class BatchViewSet(
         "cost": ("production.view_printbatch", VIEW_COSTS), "summary": "production.view_printbatch",
         "assign_printer": "production.run_printbatch", "runs": "production.run_printbatch",
         "close": "production.qc_printbatch",
+        "add_units": "production.add_printbatch", "remove_unit": "production.add_printbatch",
     }
 
     def get_queryset(self):
@@ -44,6 +45,18 @@ class BatchViewSet(
         data.is_valid(raise_exception=True)
         batch = services.plan_batch(actor=request.user, **data.validated_data)
         return Response(BatchSerializer(batch, context={"request": request}).data, status=201)
+
+    @action(detail=True, methods=["post"], url_path="units")
+    def add_units(self, request, pk=None):
+        data = BatchUnitsSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        batch = services.add_units_to_batch(actor=request.user, batch_id=pk, unit_ids=data.validated_data["units"])
+        return Response(BatchSerializer(self.get_queryset().get(pk=batch.pk), context={"request": request}).data)
+
+    @action(detail=True, methods=["delete"], url_path=r"units/(?P<unit_id>[0-9]+)")
+    def remove_unit(self, request, pk=None, unit_id=None):
+        batch = services.remove_unit_from_batch(actor=request.user, batch_id=pk, unit_id=int(unit_id))
+        return Response(BatchSerializer(self.get_queryset().get(pk=batch.pk), context={"request": request}).data)
 
     @action(detail=True, methods=["post"], url_path="assign-printer")
     def assign_printer(self, request, pk=None):

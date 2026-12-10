@@ -1,23 +1,24 @@
 import { useState, type FormEvent } from 'react'
 import { api, fieldErrors, formErrorMessage } from '../../../api/client'
-import type { Batch, LithophaneUnit, Lot } from '../../../api/types'
+import type { Batch, Lot } from '../../../api/types'
 import { Button } from '../../../ui/Button'
 import { ErrorBanner } from '../../../ui/ErrorBanner'
 import { Panel } from '../../../ui/Panel'
+import type { PlateUnit } from '../units'
 
 interface QcAnswer {
   batch: Batch
   lot: Lot | null
 }
 
-/** QC for a lithophane plate: tick the units that failed; the rest pass. No stock lot is made. */
+/** QC for a made-to-order plate (lithophanes or honeycomb pieces): tick the units that failed; the rest pass. No stock lot is made. */
 export function UnitQcForm({
   batch,
   units,
   onDone,
 }: {
   batch: Batch
-  units: LithophaneUnit[]
+  units: PlateUnit[]
   onDone: (answer: QcAnswer) => void
 }) {
   const [failed, setFailed] = useState<number[]>([])

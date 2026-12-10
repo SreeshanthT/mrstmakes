@@ -2,10 +2,11 @@
 honeycomb app's tests (commit 4136eff). rembg is never called: `prepare` gets a ready cut-out."""
 import io
 import zipfile
+from pathlib import Path
 
 import numpy as np
 from django.test import SimpleTestCase
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from apps.honeycomb import engine
 from apps.honeycomb.tests.test_engine import synthetic_cutout, synthetic_photo
@@ -64,6 +65,35 @@ class LineSettingsTests(SimpleTestCase):
         self.assertTrue(0.05 < inked < 0.6, inked)  # with colour: separate strands, white between them
         self.assertTrue(np.array_equal(pen, engine.ink_map(gray, alpha, rgb)))  # the same photo, the same drawing
         self.assertGreater((pen[285:295, 235:265] >= 88).mean(), 0.5)  # the eyes still draw
+
+    def test_a_skin_coloured_shirt_is_not_taken_for_the_face(self):
+        # a pink shirt touching the face makes one big skin blob; its strands once covered the face and arms
+        photo = synthetic_photo()
+        ImageDraw.Draw(photo).ellipse((150, 420, 450, 900), fill=(225, 150, 160))
+        rgb = np.array(photo)
+        shirt = Image.new("L", photo.size, 0)
+        ImageDraw.Draw(shirt).ellipse((150, 420, 450, 900), fill=255)
+        alpha = (np.array(synthetic_cutout(photo))[..., 3] > 127) | (np.array(shirt) > 127)
+        gray = np.array(photo.convert("L")).astype(np.float32) / 255
+        self.assertIsNone(engine._head(rgb, alpha, gray))
+        self.assertTrue(np.array_equal(engine.ink_map(gray, alpha, rgb), engine.ink_map(gray, alpha)))  # no strands
+        plain = synthetic_photo()  # the head-and-shoulders without the shirt still finds its face
+        self.assertIsNotNone(engine._head(np.array(plain), alpha, gray))
+
+    def test_a_small_photo_draws_as_fine_as_a_big_one(self):
+        # a small upload once drew with sub-pixel line scales: blobs instead of features
+        with Image.open(Path(__file__).resolve().parents[1] / "reference" / "prepared.png") as image:
+            la = np.array(image.convert("LA"))  # a real portrait, 450 px wide
+        h, w = la.shape[:2]
+        alpha = la[..., 1] > 127
+        small = engine.ink_map(la[..., 0].astype(np.float32) / 255, alpha)
+        self.assertEqual(small.shape, (h, w))
+        self.assertFalse(small[~alpha].any())
+        gray3 = np.array(Image.fromarray(la[..., 0]).resize((w * 3, h * 3), Image.BICUBIC)).astype(np.float32) / 255
+        big = engine.ink_map(gray3, np.array(Image.fromarray(alpha).resize((w * 3, h * 3), Image.NEAREST)))
+        shrunk = np.array(Image.fromarray(big).resize((w, h), Image.BOX)).astype(np.float32)
+        diff = float(np.abs(small.astype(np.float32) - shrunk)[alpha].mean())
+        self.assertLess(diff, 6, diff)  # the same drawing as from a three times bigger photo (15 before the fix)
 
     def test_strokes_are_traced_as_curves_not_grid_steps(self):
         g = engine.LINE_STEP

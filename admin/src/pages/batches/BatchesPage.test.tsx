@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import type { Batch, LithophaneUnit, Printer, Product } from '../../api/types'
+import type { Batch, HoneycombUnit, LithophaneUnit, Printer, Product } from '../../api/types'
 import { apiError, mockApi, page } from '../../test/api'
 import { OWNER, PRODUCTION, renderApp } from '../../test/render'
 
@@ -14,6 +14,7 @@ const DINO: Product = {
   reorder_level: 12, active: true,
 }
 const LITHO: Product = { ...DINO, id: 11, sku: 'LTH-A5', name: 'Lithophane A5', category: 'lithophane', tracking_level: 'unit' }
+const HONEY: Product = { ...DINO, id: 12, sku: 'HONEYCOMB', name: 'Honeycomb art', category: 'honeycomb', tracking_level: 'unit' }
 
 function batch(over: Partial<Batch>): Batch {
   return {
@@ -25,7 +26,7 @@ function batch(over: Partial<Batch>): Batch {
 
 const LOOKUPS = {
   'GET /printers/': { body: page(PRINTERS) },
-  'GET /products/': { body: page([DINO, LITHO]) },
+  'GET /products/': { body: page([DINO, LITHO, HONEY]) },
 }
 
 describe('batches list', () => {
@@ -132,6 +133,40 @@ describe('plan batch', () => {
     expect(await screen.findByRole('heading', { name: 'MSM-20261125-P1-03' })).toBeInTheDocument()
     expect(calls.find((c) => c.path === '/lithophane/')!.query.get('plannable_for')).toBe('11')
     expect(calls.find((c) => c.method === 'POST')!.body).toEqual({ product: 11, lithophane_units: [21, 22] })
+  })
+
+  it('picks built honeycomb pieces for a honeycomb product', async () => {
+    const piece = (id: number, code: string, batch: HoneycombUnit['batch'] = null): HoneycombUnit => ({
+      id, unit_code: code, status: 'built', legacy_number: null, batch, product: 12,
+      order: { id: 7, order_no: 'MST-10007', status: 'confirmed' },
+      frame: { name: 'Large', shape: 'rect', orient: 'portrait', outer_mm: null },
+      thumb_url: null, photo_deleted_at: null, created_at: '2026-12-04T10:00:00Z',
+    })
+    const created = batch({ id: 9, batch_no: 'MSM-20261210-01', product: 12, qty_planned: 2, status: 'planned', honeycomb_units: ['HC-0001', 'HC-0002'] })
+    const { calls } = mockApi({
+      'GET /me/': { body: OWNER },
+      ...LOOKUPS,
+      'GET /honeycomb/units/': {
+        body: page([piece(31, 'HC-0001'), piece(32, 'HC-0002', { id: 4, batch_no: 'MSM-1', status: 'closed' })]),
+      },
+      'POST /batches/': { status: 201, body: created },
+      'GET /batches/9/': { body: created },
+    })
+    const { user } = renderApp('/batches/new', { token: 't' })
+    await screen.findByLabelText('Product')
+    await user.selectOptions(screen.getByLabelText('Product'), '12')
+    const picker = await screen.findByRole('group', { name: 'Honeycomb pieces on this plate' })
+    expect(within(picker).getByText('reprint')).toBeInTheDocument()
+    expect(within(picker).getAllByText('MST-10007', { exact: false })).toHaveLength(2)
+    await user.click(within(picker).getByRole('checkbox', { name: /HC-0001/ }))
+    await user.click(within(picker).getByRole('checkbox', { name: /HC-0002/ }))
+    await user.click(screen.getByRole('button', { name: 'Plan batch of 2' }))
+
+    expect(await screen.findByRole('heading', { name: 'MSM-20261210-01' })).toBeInTheDocument()
+    expect(screen.getByText('HC-0001, HC-0002')).toBeInTheDocument()
+    expect(calls.find((c) => c.path === '/honeycomb/units/')!.query.get('plannable_for')).toBe('12')
+    expect(calls.some((c) => c.path === '/lithophane/')).toBe(false)
+    expect(calls.find((c) => c.method === 'POST')!.body).toEqual({ product: 12, honeycomb_units: [31, 32] })
   })
 
   it('shows API errors on the right input or in the banner', async () => {
@@ -254,6 +289,19 @@ describe('plan batch', () => {
     renderApp('/batches/new?product=13', { token: 't' })
     expect(await screen.findByLabelText('Product')).toHaveValue('')
     expect(screen.queryByLabelText(/Quantity on the plate|Target quantity/)).not.toBeInTheDocument()
+  })
+
+  it('ticks the units from an order link', async () => {
+    const unit = (id: number, code: string): LithophaneUnit => ({
+      id, unit_code: code, order: 5, order_no: 'MST-10003', product: 11, status: 'approved', size: 'A5',
+      approved_at: '2026-11-24T10:00:00Z', batch: null,
+    })
+    mockApi({ 'GET /me/': { body: OWNER }, ...LOOKUPS, 'GET /lithophane/': { body: page([unit(21, 'LP-0001'), unit(22, 'LP-0002')]) } })
+    renderApp('/batches/new?product=11&units=22,999', { token: 't' })
+    const picker = await screen.findByRole('group', { name: 'Lithophane units on this plate' })
+    await waitFor(() => expect(within(picker).getByRole('checkbox', { name: /LP-0002/ })).toBeChecked())
+    expect(within(picker).getByRole('checkbox', { name: /LP-0001/ })).not.toBeChecked()
+    expect(await screen.findByRole('button', { name: 'Plan batch of 1' })).toBeEnabled() // 999 is not listed: dropped
   })
 
   it('preselects the product from the link', async () => {

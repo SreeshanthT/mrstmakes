@@ -78,8 +78,11 @@ class UnitStatusSerializer(serializers.Serializer):
 def _unit_row(unit) -> dict:
     order = unit.order_item.order
     spec = unit.frame_spec or {}
+    batch = unit.batch
     return {"id": unit.pk, "unit_code": unit.unit_code, "status": unit.status, "legacy_number": unit.legacy_number,
             "order": {"id": order.pk, "order_no": order.order_no, "status": order.status},
+            "order_item": unit.order_item_id, "product": unit.order_item.product_id,
+            "batch": {"id": batch.pk, "batch_no": batch.batch_no, "status": batch.status} if batch else None,
             "frame": {"name": spec.get("label") or (unit.quote.frame.name if unit.quote and unit.quote.frame else ""),
                       "shape": spec.get("shape"), "orient": spec.get("orient"), "outer_mm": spec.get("outer")},
             "thumb_url": storage.download_url(unit.client_preview_key, services.UNIT_LINK_SECONDS)
@@ -102,7 +105,7 @@ def _unit_detail(unit) -> dict:
 class UnitViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
     """/honeycomb/units/: the honeycomb pieces to print (docs/06): files, status, rebuild."""
 
-    queryset = (HoneycombUnit.objects.select_related("order_item__order", "quote__frame").order_by("-id"))
+    queryset = (HoneycombUnit.objects.select_related("order_item__order", "quote__frame", "batch").order_by("-id"))
     perms_by_action = {"list": "honeycomb.view_honeycombunit", "retrieve": "honeycomb.view_honeycombunit",
                        "set_status": "honeycomb.change_honeycombunit", "rebuild": "honeycomb.change_honeycombunit"}
 
@@ -114,6 +117,15 @@ class UnitViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gen
             qs = qs.filter(status=status)
         if order and order.isdigit():
             qs = qs.filter(order_item__order_id=int(order))
+        batch = self.request.query_params.get("batch")
+        if batch is not None:
+            qs = qs.filter(batch_id=int(batch)) if batch.isdigit() else qs.none()
+        plannable_for = self.request.query_params.get("plannable_for")
+        if plannable_for is not None:  # the units a new batch of this product can take (docs/06)
+            from apps.production.services import HONEYCOMB, plannable_units
+
+            qs = (qs.filter(pk__in=plannable_units(int(plannable_for), HONEYCOMB).values("pk"))
+                  if plannable_for.isdigit() else qs.none())
         return qs
 
     def list(self, request, *args, **kwargs):

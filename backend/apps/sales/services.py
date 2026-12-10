@@ -353,6 +353,10 @@ def confirm_order(*, actor, order_id) -> SalesOrder:
         else:
             create_lithophane_units(actor=actor, order_item=item)
     _set_status(actor, order, SalesOrder.Status.CONFIRMED)
+    from apps.production.services import auto_plan_item
+
+    for item in order.items.select_related("product"):
+        auto_plan_item(item)  # print batches for the units, unless batches are planned by hand
     return refresh_order_status(order, actor)
 
 
@@ -362,6 +366,9 @@ def cancel_order(*, actor, order_id) -> SalesOrder:
     order = _lock_order(order_id)
     _expect_status(order, *CANCELLABLE)
     from apps.fulfilment.models import LithophaneUnit
+    from apps.production.services import release_order_units
+
+    release_order_units(actor=actor, order=order)  # off the plates that printed nothing yet (#373)
 
     on_plate = Q(batch__status__in=("planned", "in_progress"))  # already on a print plate
     # lock only the unit rows (PostgreSQL refuses FOR UPDATE with COUNT or on the nullable side of a join)
@@ -379,11 +386,13 @@ def cancel_order(*, actor, order_id) -> SalesOrder:
     from apps.honeycomb.models import HoneycombUnit
 
     HU = HoneycombUnit.Status
-    honeycomb = list(HoneycombUnit.objects.select_for_update().filter(order_item__order=order).exclude(
+    honeycomb = list(HoneycombUnit.objects.select_for_update(of=("self",)).filter(order_item__order=order).exclude(
         status=HU.CANCELLED))
-    printing = [u.unit_code for u in honeycomb if u.status in (HU.PRINTING, HU.DONE)]
+    planned = set(HoneycombUnit.objects.filter(order_item__order=order).filter(on_plate).values_list("pk", flat=True))
+    printing = [u.unit_code for u in honeycomb if u.status in (HU.PRINTING, HU.DONE) or u.pk in planned]
     if printing:
-        raise DomainError("units_in_production", "A honeycomb piece of this order is printing or printed",
+        raise DomainError("units_in_production", "A honeycomb piece of this order is on a print plate, printing or printed; "
+                          "cancel that batch first",
                           {"units": len(printing)})
     for unit in honeycomb:
         before = unit.status

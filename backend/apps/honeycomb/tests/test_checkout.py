@@ -13,7 +13,7 @@ from rest_framework.test import APITestCase
 
 from apps.core import storage
 from apps.core.models import Setting
-from apps.core.tests.factories import make_user
+from apps.core.tests.factories import batches_by_hand, make_user
 from apps.honeycomb.models import FrameSize, HoneycombQuote, HoneycombUnit
 from apps.sales.models import OrderItem, SalesOrder
 from apps.store import services as store
@@ -29,6 +29,7 @@ class CheckoutFixture(APITestCase):
     payment_mode = "offline"
 
     def setUp(self):
+        batches_by_hand()  # pieces move by hand here; test_auto_batches covers the automatic plates
         cache.clear()
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

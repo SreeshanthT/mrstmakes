@@ -112,6 +112,23 @@ export interface LedgerCheck {
   mismatch: boolean
 }
 
+/** A made-to-order order being made, with the print batches of its units (#374). */
+export interface OrderInProduction {
+  id: number
+  order_no: string
+  /** null without the orders permission */
+  customer: string | null
+  status: string
+  placed_at: string
+  /** days since the order was placed */
+  days: number
+  batches: { id: number; batch_no: string; product: string; units: number; status: BatchStatus; has_printer: boolean }[]
+  /** units ready for a plate that are on no open batch (never planned, or a reprint) */
+  not_in_batch: number
+  /** units not ready yet: a lithophane waiting for its photo or approval, a piece waiting for its build */
+  preparing: number
+}
+
 /** GET /dashboard/: each section is present only for the roles that see it. */
 export interface Dashboard {
   role: string
@@ -141,6 +158,8 @@ export interface Dashboard {
     lithophane_units?: Record<string, number>
     honeycomb_units?: Record<string, number>
   }
+  /** #374: made-to-order orders being made, oldest first (production.view_printbatch) */
+  orders_in_production?: { count: number; orders: OrderInProduction[] }
 }
 
 export interface SalesTotals {
@@ -380,6 +399,8 @@ export interface Batch {
   ended_at: string | null
   /** unit codes of the lithophanes on this plate */
   lithophane_units: string[]
+  /** unit codes of the honeycomb pieces on this plate (sent by the server; older fixtures leave it out) */
+  honeycomb_units?: string[]
   assignments?: Assignment[]
   runs?: Run[]
 }
@@ -636,6 +657,8 @@ export interface LithophaneUnit {
   consent_at?: string | null
   approved_at: string | null
   batch: number | null
+  batch_no?: string | null
+  batch_status?: BatchStatus | null
   has_photo?: boolean
   has_preview?: boolean
   /** set when the photo was deleted after the return window (docs/05) */
@@ -955,6 +978,10 @@ export interface HoneycombUnit {
   status: HoneycombStatus
   legacy_number: string | null
   order: { id: number; order_no: string; status: string }
+  order_item?: number
+  product?: number
+  /** the print batch it is (or was last) in */
+  batch?: { id: number; batch_no: string; status: BatchStatus } | null
   frame: { name: string; shape: string | null; orient: string | null; outer_mm: [number, number] | null }
   /** a 5-minute link to the client preview */
   thumb_url: string | null

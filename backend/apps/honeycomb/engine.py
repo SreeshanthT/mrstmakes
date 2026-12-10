@@ -209,6 +209,13 @@ HAIR_LEN = 1 / 12         # a strand runs at most this far each way from its see
 HAIR_STRAND = 1 / 450     # a strand's width in the map (the print grows it to the stroke width anyway)
 HAIR_DARK = 0.3           # dark hair counts this much: the strands draw it, not a black mass
 HAIR_SEED = 7             # strands are placed by a fixed random seed: the same photo always draws the same
+# A skin blob counts as the face only when it is shaped like one; otherwise no strands are drawn at all.
+HEAD_FILL = 0.5           # it fills at least this much of its box (an oval fills about 0.79)
+HEAD_ASPECT = (0.8, 2.2)  # its height over its width (light hair makes the blob the whole head, so taller)
+HEAD_LOW = 0.7            # it ends above this fraction of the person's height (a shirt reaches further down)
+HEAD_WIDE = (0.15, 0.8)   # its width as a fraction of the person's (a hand is narrower, shoulders wider)
+HEAD_MID = 0.25           # its centre is at most this fraction of the person's width from the middle (hands are not)
+INK_MIN_W = 1100          # small photos are drawn at least this wide, then scaled back: the line scales stay >= 1 px
 
 
 def _flow(g: np.ndarray, sigma: float):
@@ -258,11 +265,20 @@ def _head(rgb: np.ndarray, alpha: np.ndarray, g: np.ndarray):
     k = max(3, int(round(rgb.shape[1] / 150)) | 1)
     skin = cv2.morphologyEx(skin.astype(np.uint8), cv2.MORPH_OPEN, np.ones((k, k), np.uint8))
     n, _, st, _ = cv2.connectedComponentsWithStats(skin)
-    blobs = [i for i in range(1, n) if st[i][4] >= 0.005 * alpha.sum()]
+    rows, cols = np.nonzero(alpha.any(axis=1))[0], np.nonzero(alpha.any(axis=0))[0]
+    top, tall, wide = int(rows[0]), int(rows[-1] - rows[0] + 1), int(cols[-1] - cols[0] + 1)
+    mid = (cols[0] + cols[-1]) / 2
+
+    def face_like(i):  # a skin-coloured shirt or bare arms join the face into one big blob: that is no face
+        x, y, fw, fh, area = st[i]
+        return (area >= 0.005 * alpha.sum() and area >= HEAD_FILL * fw * fh and HEAD_ASPECT[0] <= fh / fw <= HEAD_ASPECT[1]
+                and y + fh <= top + HEAD_LOW * tall and HEAD_WIDE[0] * wide <= fw <= HEAD_WIDE[1] * wide
+                and abs(x + fw / 2 - mid) <= HEAD_MID * wide)
+
+    blobs = [i for i in range(1, n) if face_like(i)]
     if not blobs:
-        return None
+        return None  # no face found for sure: no strands, the lines draw the hair
     x, y, fw, fh, _ = st[min(blobs, key=lambda i: st[i][1])]
-    top = int(np.argmax(alpha.any(axis=1)))
     face = np.zeros(alpha.shape, np.uint8)
     cv2.ellipse(face, (int(x + fw / 2), int(y + fh * 0.6)), (int(fw * 0.36), int(fh * 0.42)), 0, 0, 360, 1, -1)
     head = np.zeros_like(alpha)
@@ -321,11 +337,20 @@ def ink_map(gray: np.ndarray, alpha: np.ndarray, rgb: np.ndarray | None = None) 
     flow, scaled to the strongest lines on the person and lifted (PEN_LIFT) so faint features still draw. Very
     dark areas (pupils, deep shadow) count as ink. With the colour photo (`rgb`) and a face found, the hair is drawn
     as flowing strands (_strands) instead of its patchy edges. The silhouette gets an outline. Nothing outside the
-    subject is inked.
+    subject is inked. A photo narrower than INK_MIN_W is drawn larger and scaled back, so its lines stay fine.
     """
     import cv2
     gray = gray.astype(np.float32)
-    w = gray.shape[1]
+    h, w = gray.shape
+    if w < INK_MIN_W:
+        up = INK_MIN_W / w
+        big = (INK_MIN_W, int(round(h * up)))
+        ink = ink_map(cv2.resize(gray, big, interpolation=cv2.INTER_CUBIC),
+                      cv2.resize(alpha.astype(np.uint8), big, interpolation=cv2.INTER_NEAREST) > 0,
+                      None if rgb is None else cv2.resize(rgb, big, interpolation=cv2.INTER_CUBIC))
+        ink = cv2.resize(ink, (w, h), interpolation=cv2.INTER_AREA)
+        ink[~alpha] = 0
+        return ink
     g = cv2.bilateralFilter(gray, 0, 0.08, max(2.0, w / 400))       # flatten skin, keep edges
     lo, hi = np.percentile(g[alpha], [2, 98])
     g = np.clip((g - lo) / max(hi - lo, 1e-3), 0, 1).astype(np.float32)

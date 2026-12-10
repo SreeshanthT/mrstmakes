@@ -33,8 +33,11 @@ def unit_item_cost(order_item):
     Only the batch that printed the unit that passed counts; an earlier failed print of it is carried by its
     own batch (docs/05).
     """
-    units = (order_item.lithophane_units.filter(status=LithophaneUnit.Status.QC_DONE).select_related("batch")
-             .prefetch_related("batch__runs"))  # batch_cost sums the runs
+    units = [
+        *order_item.lithophane_units.filter(status=LithophaneUnit.Status.QC_DONE).select_related("batch")
+        .prefetch_related("batch__runs"),  # batch_cost sums the runs
+        *order_item.honeycomb_units.filter(status="done").select_related("batch").prefetch_related("batch__runs"),
+    ]
     costs = [c for c in (cost_per_good_unit(u.batch) for u in units if u.batch_id) if c is not None]
     if not costs:
         return None
@@ -482,6 +485,9 @@ def approve_unit(*, actor, unit_id) -> LithophaneUnit:
     unit.approved_at = timezone.now()
     unit.save()
     _log_unit(actor, unit, {"status": U.PREVIEW_SENT}, status=unit.status, approved_at=unit.approved_at.isoformat())
+    from apps.production.services import auto_plan_item  # production imports fulfilment's models: import late
+
+    auto_plan_item(unit.order_item, [unit.pk])
     return unit
 
 

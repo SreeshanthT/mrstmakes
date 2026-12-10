@@ -144,7 +144,30 @@ A product can be made of parts, each with how many go into one product. For exam
 
 The rule stays: only pieces that pass QC reach stock, products and parts alike.
 
+Honeycomb pieces go the same way as lithophanes (#372): a batch of a honeycomb product holds `built` pieces of confirmed orders, chosen on the plan screen; its first run starts them printing, and the unit QC marks each `done` or sends it back to `built` for another plate. While a piece is on an open batch it is started and finished there, not on the piece's own page.
+
 Lithophanes print through runs too. Their QC stays per unit: the units QC (each unit `qc_done` or `rejected`) also finishes the runs and closes the batch, and no stock lot is ever created. Rejected units count as waste. When units were printed in several runs, a failed or stopped run is all rejected, and the units judged are kept on the finished runs, newest first, so the per-printer reject rate charges those printers.
+
+### Batches for orders (#373)
+
+A confirmed order's made-to-order units reach the printers through batches, by themselves or by hand, as the Owner sets in Settings → Printing ("Batches for made-to-order items", `production_batch_mode`):
+
+- **Automatic** (the default): as soon as a unit can be printed, it goes on a planned batch of its order line, one batch per line; the line's next units join that batch while nothing is printed on it, otherwise they get a new one. That happens:
+  - when the order is confirmed (all its units that can be printed: on a paid website order its lithophanes are approved and its honeycomb pieces built already);
+  - when a lithophane preview is approved, or a honeycomb piece is built (only that unit, so a unit staff took out stays out);
+  - when the unit QC rejects a unit (the reprint goes on a new plate; the closed batch keeps its QC counts and waste).
+
+  The system plans them (the audit log shows no user). Units of an inactive product are left for a person. If the batch is refused for another reason, the order line's audit log says why (`auto_batch: skipped`) and the units wait for a person; the order is confirmed all the same. A honeycomb piece on a planned batch can still be rebuilt until its plate starts printing.
+- **Manual**: nothing is planned by itself.
+
+Either way staff can plan by hand. On the order page each unit shows its batch or "Not in a batch". With the plan permission there is also:
+- **Plan a batch for N waiting**, which opens New batch with the product chosen and those units ticked.
+- **Add to a batch**, onto a planned batch of the same product with nothing printed yet, or a new one.
+- **Take out**, for a unit on a planned batch. The last unit cannot be taken out: cancel the batch instead.
+
+Cancelling an order takes its units off the planned batches that have printed nothing yet (a batch left empty is cancelled). An order with a unit on a batch that has started printing still cannot be cancelled.
+
+New batch also lists every waiting unit of a product. Changing the setting affects only what happens next; batches already planned stay. The batch is then assigned a printer and printed as above.
 
 ### Cost and waste
 
@@ -177,6 +200,13 @@ When an assigned printer is connected through the printer bridge (docs/02), its 
 6. **No assignment, no run.** A printer that is not assigned to a batch prints without being recorded.
 
 Printers without a connection use the manual start and finish forms.
+
+### Dashboard: orders in production (#374)
+
+The dashboard's **Orders in production** card (for anyone who sees batches) lists the confirmed and in-production orders with a made-to-order item, oldest first (up to 20, with the total):
+- each order shows its number and its customer (a link to the order, for those who see orders; Production sees the number only) and how many days since it was placed;
+- next to it are its print batches, each a link with its product, how many of the order's units are on it and its status. A planned batch with no printer assigned is flagged "no printer", so it is not forgotten;
+- "N not in a batch" counts the units ready for a plate that are on no open batch: never planned, or rejected and waiting for a reprint; it links to the order page, which plans them (see "Batches for orders"). "N being prepared" counts the units not ready yet: a lithophane waiting for its photo or the customer's OK, a honeycomb piece waiting for its build.
 
 ### Dashboard: sales and stock (#354)
 

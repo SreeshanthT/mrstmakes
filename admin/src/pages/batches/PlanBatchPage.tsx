@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import { ApiError, api, fieldErrors, formErrorMessage } from '../../api/client'
-import type { Batch, LithophaneUnit } from '../../api/types'
+import type { Batch } from '../../api/types'
 import { useApiData } from '../../hooks/useApiData'
 import { Button } from '../../ui/Button'
 import { ErrorBanner } from '../../ui/ErrorBanner'
@@ -9,8 +9,9 @@ import { Field } from '../../ui/Field'
 import { Loading } from '../../ui/Loading'
 import { PageHeader } from '../../ui/Panel'
 import { loadLookups } from './lookups'
+import { UNIT_FIELD, UNIT_LABEL, loadUnits, productUnitKind, type UnitKind } from './units'
 
-const FIELDS = ['product', 'qty_planned', 'lithophane_units']
+const FIELDS = ['product', 'qty_planned', 'lithophane_units', 'honeycomb_units']
 
 /**
  * Messages for the unit picker. A validation error carries messages; a service error about the units
@@ -18,8 +19,10 @@ const FIELDS = ['product', 'qty_planned', 'lithophane_units']
  */
 function unitErrors(error: unknown): string[] {
   if (!(error instanceof ApiError)) return []
-  if (error.code === 'validation_error') return fieldErrors(error, 'lithophane_units')
-  return 'lithophane_units' in error.fields || 'unit' in error.fields ? [error.message] : []
+  if (error.code === 'validation_error') return [...fieldErrors(error, 'lithophane_units'), ...fieldErrors(error, 'honeycomb_units')]
+  return 'lithophane_units' in error.fields || 'honeycomb_units' in error.fields || 'unit' in error.fields
+    ? [error.message]
+    : []
 }
 
 /** Service errors about units are shown by the picker, not the banner. */
@@ -29,12 +32,14 @@ function bannerMessage(error: unknown): string | null {
 }
 
 function UnitPicker({
+  kind,
   productId,
   version,
   selected,
   onChange,
   errors,
 }: {
+  kind: UnitKind
   productId: number
   /** bumped after a refused plan, so the list is fetched again */
   version: number
@@ -43,8 +48,8 @@ function UnitPicker({
   errors: string[]
 }) {
   const units = useApiData(
-    (signal) => api.getAll<LithophaneUnit>('/lithophane/', { query: { plannable_for: productId }, signal }),
-    [productId, version],
+    (signal) => loadUnits(kind, { plannable_for: productId }, signal),
+    [kind, productId, version],
   )
   // drop ticks for units that are no longer on the list (planned by someone else meanwhile)
   useEffect(() => {
@@ -56,12 +61,16 @@ function UnitPicker({
 
   return (
     <fieldset className={errors.length ? 'unit-picker field-invalid' : 'unit-picker'}>
-      <legend>Lithophane units on this plate</legend>
+      <legend>{UNIT_LABEL[kind]} on this plate</legend>
       <ErrorBanner message={units.error ? formErrorMessage(units.error) : null} onRetry={units.reload} />
       {units.loading ? (
-        <Loading label="Loading approved units" />
+        <Loading label="Loading units ready to print" />
       ) : units.error ? null : units.data && units.data.length === 0 ? (
-        <p className="muted">No approved units are waiting for this product.</p>
+        <p className="muted">
+          {kind === 'honeycomb'
+            ? 'No built pieces are waiting for this product.'
+            : 'No approved units are waiting for this product.'}
+        </p>
       ) : (
         <ul>
           {(units.data ?? []).map((u) => (
@@ -70,7 +79,7 @@ function UnitPicker({
                 <input type="checkbox" checked={selected.includes(u.id)} onChange={() => toggle(u.id)} />
                 <strong>{u.unit_code}</strong> {u.order_no}
                 {u.size && <span className="muted"> · {u.size}</span>}
-                {u.status === 'rejected' && <span className="badge">reprint</span>}
+                {u.reprint && <span className="badge">reprint</span>}
               </label>
             </li>
           ))}
@@ -91,7 +100,10 @@ export default function PlanBatchPage() {
   const lookups = useApiData(loadLookups)
   const [product, setProduct] = useState(params.get('product') ?? '')
   const [qty, setQty] = useState('')
-  const [units, setUnits] = useState<number[]>([])
+  // ?units=1,2 (from an order's "Plan a batch") ticks those units; the picker drops any it does not list
+  const [units, setUnits] = useState<number[]>(() =>
+    (params.get('units') ?? '').split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0),
+  )
   const [pickerVersion, setPickerVersion] = useState(0)
   const [error, setError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
@@ -114,7 +126,7 @@ export default function PlanBatchPage() {
     setError(null)
     // printed in runs on the printers assigned to it after planning
     const body = madeToOrder
-      ? { product: chosen.id, lithophane_units: units }
+      ? { product: chosen.id, [UNIT_FIELD[productUnitKind(chosen)]]: units }
       : { product: chosen?.id, qty_planned: Number(qty) }
     try {
       const batch = await api.post<Batch>('/batches/', body)
@@ -157,6 +169,7 @@ export default function PlanBatchPage() {
         {chosen && madeToOrder && (
           <UnitPicker
             key={chosen.id}
+            kind={productUnitKind(chosen)}
             productId={chosen.id}
             version={pickerVersion}
             selected={units}

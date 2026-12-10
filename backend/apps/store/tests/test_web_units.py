@@ -22,6 +22,9 @@ class WebUnitFixture(HookFixture):
 
     def setUp(self):
         super().setUp()  # storage in a temporary folder
+        from apps.core.tests.factories import batches_by_hand
+
+        batches_by_hand()  # these tests plan the plates themselves
         folder = f"store/quotes/{self.quote.token}/checked"  # the real layout: the token is in every key
         self.PHOTO, self.PREVIEW = f"{folder}/photo.jpg", f"{folder}/preview.png"
         self.MODEL, self.SLICED = f"{folder}/model.stl", f"{folder}/sliced.gcode.3mf"

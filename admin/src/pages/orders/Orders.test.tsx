@@ -269,6 +269,73 @@ describe('orders', () => {
     expect(within(details).queryByRole('article', { name: 'Print of DSK-001' })).not.toBeInTheDocument()
   })
 
+  it('lists the honeycomb pieces and lithophane units of a confirmed order with their batches', async () => {
+    const piece = {
+      id: 31, unit_code: 'HC-0001', status: 'built' as const, legacy_number: null, product: 12,
+      order: { id: 7, order_no: 'MST-10003', status: 'confirmed' },
+      batch: { id: 9, batch_no: 'MSM-20261210-01', status: 'planned' as const },
+      frame: { name: 'Large', shape: 'rect', orient: 'portrait', outer_mm: null },
+      thumb_url: null, photo_deleted_at: null, created_at: '2026-12-04T10:00:00Z',
+    }
+    const { calls } = mockApi({
+      'GET /me/': { body: OWNER },
+      'GET /orders/7/': { body: { ...DETAIL, status: 'confirmed' } },
+      'GET /lithophane/': { body: page([UNIT]) },
+      'GET /honeycomb/units/': { body: page([piece]) },
+    })
+    renderApp('/orders/7', { token: 't' })
+    const pieces = await screen.findByRole('table', { name: 'Honeycomb pieces' })
+    expect(within(pieces).getByRole('link', { name: 'HC-0001' })).toHaveAttribute('href', '/honeycomb/31')
+    expect(within(pieces).getByRole('link', { name: 'MSM-20261210-01' })).toHaveAttribute('href', '/batches/9')
+    const units = screen.getByRole('table', { name: 'Lithophane units' })
+    expect(within(units).getByText('Not in a batch')).toBeInTheDocument()
+    expect(calls.find((c) => c.path === '/honeycomb/units/')!.query.get('order')).toBe('7')
+  })
+
+  it('maps waiting units onto planned batches, takes one out, and links New batch with them ticked', async () => {
+    const ready = { ...UNIT, id: 22, unit_code: 'LP-0002', status: 'approved' as const }
+    const plate = {
+      id: 9, batch_no: 'MSM-20261210-01', product: 11, qty_planned: 1, qty_good: 0, qty_rejected: 0,
+      status: 'planned' as const, started_at: null, ended_at: null, lithophane_units: ['LP-0003'], runs: [],
+    }
+    const onPlate = { ...UNIT, id: 23, unit_code: 'LP-0003', status: 'approved' as const, batch: 9,
+      batch_no: 'MSM-20261210-01', batch_status: 'planned' as const }
+    const other = { ...plate, id: 10, batch_no: 'MSM-OTHER', product: 99 }
+    const { calls } = mockApi({
+      'GET /me/': { body: OWNER },
+      'GET /orders/7/': { body: { ...DETAIL, status: 'confirmed' } },
+      'GET /lithophane/': { body: page([ready, onPlate]) },
+      'GET /honeycomb/units/': { body: page([]) },
+      'GET /batches/': { body: page([plate, other]) },
+      'POST /batches/9/units/': { body: plate },
+      'DELETE /batches/9/units/23/': { body: plate },
+    })
+    const { user } = renderApp('/orders/7', { token: 't' })
+    const add = await screen.findByRole('combobox', { name: 'Add LP-0002 to a batch' })
+    expect(await within(add).findByRole('option', { name: 'MSM-20261210-01 (1 planned)' })).toBeInTheDocument()
+    expect(within(add).queryByRole('option', { name: /MSM-OTHER/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Plan a batch for 1 waiting' })).toHaveAttribute(
+      'href', '/batches/new?product=11&units=22',
+    )
+    await user.selectOptions(add, '9')
+    await user.click(screen.getByRole('button', { name: 'Take LP-0003 out of MSM-20261210-01' }))
+    expect(calls.find((c) => c.method === 'POST')!.body).toEqual({ units: [22] })
+    expect(calls.some((c) => c.method === 'DELETE' && c.path === '/batches/9/units/23/')).toBe(true)
+    expect(calls.find((c) => c.path === '/batches/')!.query.get('status')).toBe('planned')
+  })
+
+  it('offers no batch actions without the plan permission', async () => {
+    mockApi({
+      'GET /me/': { body: SUPPORT },
+      'GET /orders/7/': { body: { ...DETAIL, status: 'confirmed' } },
+      'GET /lithophane/': { body: page([{ ...UNIT, status: 'approved' }]) },
+    })
+    renderApp('/orders/7', { token: 't' })
+    expect(await screen.findByText('LP-0001')).toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: /to a batch/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /Plan a batch/ })).not.toBeInTheDocument()
+  })
+
   it('shows the print without money to a role without costs', async () => {
     const print = { kind: 'lithophane' as const, size: '15 x 20 cm', style: null, grams: '42.50', minutes: 45, panels: 1,
       profiles: [] }
