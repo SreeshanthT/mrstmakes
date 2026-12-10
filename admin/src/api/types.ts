@@ -459,6 +459,8 @@ export interface DesignSlice {
   sliced_3mf_url: string | null
   failure_reason: string
   updated_at: string
+  /** the design printed ahead at this size (#362), or null until made */
+  stock?: DesignStockRef | null
 }
 
 /** The latest staff test slice of a size (the bundled sample photo through the quote pipeline). */
@@ -1027,6 +1029,16 @@ export interface HoneycombDesignPrice {
   price: string | null
   zip_url: string | null
   failure_reason: string
+  /** the design printed ahead in this frame (#361), or null until made */
+  stock: DesignStockRef | null
+  /** the frame's desk stand for the design's orientation (all-black frames), or null */
+  stand: DesignStockRef | null
+}
+
+export interface DesignStockRef {
+  product: number
+  sku: string
+  available: number
 }
 
 /** GET /store-showcase/: a card in the store home page's "More from the workshop" row (#300). */

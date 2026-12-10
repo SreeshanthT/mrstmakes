@@ -6,6 +6,7 @@ import { formatPrice } from '../../format'
 import { turnstileToken } from '../../turnstile'
 import Link from '../../Link'
 import { useApi } from '../../useApi'
+import AddToCart from '../Cart/AddToCart'
 import QuoteStatus from '../Create/QuoteStatus'
 import { readSavedQuote, saveQuote } from '../Create/quoteSession'
 
@@ -30,6 +31,8 @@ function DesignDetail({ design, options, onBack }: {
   useEffect(() => heading.current?.focus(), []) // a new view: say where we are
   const chosen = design.sizes.find((s) => s.size.id === sizeId) ?? design.sizes[0]
   const sizeOption = options?.sizes.find((s) => s.id === chosen.size.id) ?? null
+  // printed ahead (#362): in stock it goes to the cart and ships from stock; otherwise it is printed to order
+  const inStock = chosen.stock ?? null
 
   async function order() {
     setProblem(null)
@@ -76,7 +79,10 @@ function DesignDetail({ design, options, onBack }: {
                 {design.sizes.map(({ size, price }) => (
                   <label key={size.id}>
                     <input type="radio" name="design-size" value={size.id} checked={size.id === chosen.size.id}
-                      onChange={() => setSizeId(size.id)} />
+                      onChange={() => {
+                        setSizeId(size.id)
+                        setProblem(null)
+                      }} />
                     {size.name}{size.addon_name && `, with ${size.addon_name.toLowerCase()}`}
                     {' '}<strong>{formatPrice(price)}</strong>
                   </label>
@@ -85,14 +91,23 @@ function DesignDetail({ design, options, onBack }: {
               <p className="estimate-price">
                 <span className="estimate-label">Price</span> {formatPrice(chosen.price)}
               </p>
-              <div ref={box} className="turnstile" />
-              <button type="button" className="btn btn-primary" disabled={step !== 'idle'} onClick={() => void order()}>
-                Order this design
-              </button>
-              {step !== 'idle' && (
-                <p role="status">{step === 'checking' ? 'Checking you are not a robot…' : 'Getting your price…'}</p>
+              {inStock ? (
+                <AddToCart key={chosen.size.id} lines={[{ product: inStock.sku, qty: 1 }]} />
+              ) : (
+                <>
+                  <p className="design-stock-note">
+                    Out of stock: printed to order, ships within {design.print_days ?? 7} days.
+                  </p>
+                  <div ref={box} className="turnstile" />
+                  <button type="button" className="btn btn-primary" disabled={step !== 'idle'} onClick={() => void order()}>
+                    Order this design
+                  </button>
+                  {step !== 'idle' && (
+                    <p role="status">{step === 'checking' ? 'Checking you are not a robot…' : 'Getting your price…'}</p>
+                  )}
+                  {problem && <p className="problem" role="alert">{problem}</p>}
+                </>
               )}
-              {problem && <p className="problem" role="alert">{problem}</p>}
             </>
           )}
         </div>

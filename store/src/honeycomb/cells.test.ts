@@ -1,6 +1,6 @@
 import { encode } from 'fast-png'
 import { describe, expect, it } from 'vitest'
-import { cellStats, panBy, type Settings, type Spec } from './cells'
+import { cellStats, panBy, type Settings, type Spec } from '../../../web-shared/honeycomb/cells'
 import { decodePrepared } from './loadPrepared'
 
 const rect = (w: number, h: number, frame: number): Spec => ({

@@ -108,7 +108,7 @@ class FromPriceTests(EstimateFixture):
         return {(f["name"], f["shape"]): f for f in self.client.get("/api/v1/store/honeycomb/options/").data["frames"]}
 
     def test_each_orientation_carries_every_field_the_store_preview_needs(self):
-        # store/src/honeycomb/cells.ts `Spec`: a missing field blanked the store page once
+        # web-shared/honeycomb/cells.ts `Spec`: a missing field blanked the store page once
         needed = {"art", "art_poly", "outer_poly", "origin", "outer", "panels", "split", "orient", "outer_mm"}
         for frame in self.options().values():
             for orientation in frame["orientations"]:

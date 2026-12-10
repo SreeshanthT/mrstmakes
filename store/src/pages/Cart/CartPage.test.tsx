@@ -43,6 +43,15 @@ describe('the cart (#339)', () => {
     expect(body.name).toBe('Anu Thomas')
   })
 
+  it("links a design printed ahead to the design's page, a shop product to the shop (#361)", async () => {
+    setAccount(ME)
+    mockApi({ 'GET /store/cart/': { body: { lines: [LINE, { ...LINE, id: 2, sku: 'HCD-4-1', name: 'Lotus – Small frame',
+      link: '/designs/honeycomb/4' }], total: '1996.00', can_checkout: true } } })
+    render(<CartPage />)
+    expect(await screen.findByRole('link', { name: 'Lotus – Small frame' })).toHaveAttribute('href', '/designs/honeycomb/4')
+    expect(screen.getByRole('link', { name: 'Desk dino' })).toHaveAttribute('href', '/shop/DSK-001')
+  })
+
   it('shows a line that cannot be ordered and offers no checkout', async () => {
     setAccount(ME)
     mockApi({ 'GET /store/cart/': { body: { lines: [{ ...LINE, problem: 'Only 1 left.', price_changed: '449.00' }],

@@ -45,6 +45,12 @@ LINE_T = 1.6         # black strokes, front layers; the white mesh fills around 
 LINE_STEP = 0.25     # mm per grid square when turning the ink map into strokes
 LINE_GROW = 0.4      # every stroke grows by this radius, so strokes are at least 0.8 mm wide
 LINE_MIN_AREA = 1.0  # mm2: specks smaller than this are dropped before growing
+SMOOTH_KERNEL = (1, 4, 6, 4, 1)  # binomial blur of the stroke grid before its outline is traced (/16)
+SMOOTH_PAD = 3       # grid squares of empty border round the field, so every outline closes
+SMOOTH_UP = 4        # the outline is traced at LINE_STEP / 4
+SMOOTH_RUN = 2       # traced points averaged with this many on each side (about 0.3 mm in all)
+BRIDGE_W = 1.0       # white bridge tying a stroke that floats inside a mesh hole to the nearest wall
+BRIDGE_MAX = 12.0    # mm: farther than this it is dropped instead (never happens with an 11 mm mesh)
 
 # Black & white honeycomb ("duo"): the honeycomb is white; it turns black only where the person is
 # dark or on a strong edge (outline, eyes, glasses, mouth). Colour sits on a front cap.
@@ -148,10 +154,10 @@ def spec_problem(spec: dict) -> str | None:
 
 
 DEFAULTS = {"style": "honeycomb", "orient": "portrait", "detail": 4, "brightness": 0.12, "contrast": 1.5,
-            "zoom": 1.0, "panx": 0.0, "pany": -0.2, "lines": 0.7, "weight": 0.1, "mesh": 4.5, "dark": 0.36}
+            "zoom": 1.0, "panx": 0.0, "pany": -0.2, "lines": 0.7, "weight": 0.05, "mesh": 4.5, "dark": 0.36}
 LIMITS = {"detail": (1, 5), "brightness": (-0.4, 0.4), "contrast": (0.8, 2.2),
           "zoom": (1.0, 2.5), "panx": (-1.0, 1.0), "pany": (-1.0, 1.0),
-          "lines": (0.0, 1.0), "weight": (0.0, 0.6), "mesh": (3.5, 6.0), "dark": (0.15, 0.6)}
+          "lines": (0.0, 1.0), "weight": (0.0, 0.6), "mesh": (3.5, 11.0), "dark": (0.15, 0.6)}
 
 
 def clean_settings(raw: dict | None) -> dict:
@@ -191,31 +197,160 @@ def _rembg_session():
     return _SESSION
 
 
-def ink_map(gray: np.ndarray, alpha: np.ndarray) -> np.ndarray:
-    """Line-art strength (uint8, 255 = surely ink) from a grey image (0..1 floats) and subject mask.
+# The ink map is drawn like a pen drawing (#line art): coherent lines along the picture's flow, and the hair as strands.
+# Scales are fractions of the prepared image's width, so they stay the same on the art at any upload size.
+PEN_FLOW = 1 / 300        # smoothing of the flow (edge directions) the lines follow
+PEN_LINE = 1 / 1100       # line width scale (the across-the-edge blur)
+PEN_RUN = 1 / 350         # how far each line is smoothed along its own direction
+PEN_LIFT = 0.45           # lifts the weaker lines, so faint features (nose, lips) still draw
+HAIR_FLOW = 1 / 120       # the hair's flow, smoother, so strands sweep in long curves
+HAIR_SEP = 1 / 55         # strands at least about this far apart (about 2.8 mm on a Medium frame)
+HAIR_LEN = 1 / 12         # a strand runs at most this far each way from its seed
+HAIR_STRAND = 1 / 450     # a strand's width in the map (the print grows it to the stroke width anyway)
+HAIR_DARK = 0.3           # dark hair counts this much: the strands draw it, not a black mass
+HAIR_SEED = 7             # strands are placed by a fixed random seed: the same photo always draws the same
 
-    Difference of two blurs finds the dark side of every edge (hair strands, eyes, lips, folds);
-    very dark areas (pupils, deep hair) count as ink too, and the silhouette gets an outline.
-    Nothing outside the subject is inked.
+
+def _flow(g: np.ndarray, sigma: float):
+    """Edge tangent flow from the smoothed structure tensor: unit (tx, ty) along the edges and strands."""
+    import cv2
+    gx = cv2.Sobel(g, cv2.CV_32F, 1, 0, ksize=3)
+    gy = cv2.Sobel(g, cv2.CV_32F, 0, 1, ksize=3)
+    jxx, jxy, jyy = (cv2.GaussianBlur(a, (0, 0), sigma) for a in (gx * gx, gx * gy, gy * gy))
+    th = 0.5 * np.arctan2(2 * jxy, jxx - jyy)          # the gradient's direction; the tangent is square to it
+    return (-np.sin(th)).astype(np.float32), np.cos(th).astype(np.float32)
+
+
+def _fdog(g: np.ndarray, tx: np.ndarray, ty: np.ndarray, sc: float, sm: float, rho: float = 0.99) -> np.ndarray:
+    """Flow-based difference of Gaussians (Kang, Lee and Chui, "Coherent line drawing", 2007): a DoG across each
+    edge, then averaged along the edge's own curve, so lines come out long, smooth and unbroken. Negative = ink."""
+    import cv2
+    h, w = g.shape
+    X, Y = np.meshgrid(np.arange(w, dtype=np.float32), np.arange(h, dtype=np.float32))
+    read = lambda img, x, y: cv2.remap(img, x, y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    ss = 1.6 * sc
+    across = np.zeros_like(g)
+    for t in range(-int(math.ceil(3 * ss)), int(math.ceil(3 * ss)) + 1):
+        k = math.exp(-t * t / (2 * sc * sc)) / sc - rho * math.exp(-t * t / (2 * ss * ss)) / ss
+        across += k * read(g, X + t * ty, Y - t * tx)
+    out, total = across.copy(), np.ones_like(g)
+    for sign in (1, -1):
+        px, py, dx, dy = X.copy(), Y.copy(), tx * sign, ty * sign
+        for s in range(1, int(3 * sm) + 1):
+            px += dx
+            py += dy
+            k = math.exp(-s * s / (2 * sm * sm))
+            out += k * read(across, px, py)
+            total += k
+            nx, ny = read(tx, px, py), read(ty, px, py)
+            flip = np.where(nx * dx + ny * dy < 0, -1, 1).astype(np.float32)   # keep going the same way
+            dx, dy = nx * flip, ny * flip
+    return out / total
+
+
+def _head(rgb: np.ndarray, alpha: np.ndarray, g: np.ndarray):
+    """(face oval, hair) bool images for a colour portrait, or None. The face is found by skin colour: the
+    topmost fair-sized skin blob on the person (light hair is skin-coloured too, so the blob can be the whole
+    head). The face is an oval in its lower middle; the rest of the head above the chin is hair."""
+    import cv2
+    ycc = cv2.cvtColor(rgb, cv2.COLOR_RGB2YCrCb)
+    skin = (ycc[..., 1] > 135) & (ycc[..., 1] < 180) & (ycc[..., 2] > 85) & (ycc[..., 2] < 135) & alpha
+    k = max(3, int(round(rgb.shape[1] / 150)) | 1)
+    skin = cv2.morphologyEx(skin.astype(np.uint8), cv2.MORPH_OPEN, np.ones((k, k), np.uint8))
+    n, _, st, _ = cv2.connectedComponentsWithStats(skin)
+    blobs = [i for i in range(1, n) if st[i][4] >= 0.005 * alpha.sum()]
+    if not blobs:
+        return None
+    x, y, fw, fh, _ = st[min(blobs, key=lambda i: st[i][1])]
+    top = int(np.argmax(alpha.any(axis=1)))
+    face = np.zeros(alpha.shape, np.uint8)
+    cv2.ellipse(face, (int(x + fw / 2), int(y + fh * 0.6)), (int(fw * 0.36), int(fh * 0.42)), 0, 0, 360, 1, -1)
+    head = np.zeros_like(alpha)
+    head[top:int(y + fh * 0.8), max(0, int(x - 0.1 * fw)):int(x + 1.1 * fw)] = True
+    hair = head & alpha & (face == 0)
+    hair = cv2.morphologyEx(hair.astype(np.uint8), cv2.MORPH_OPEN, np.ones((9, 9), np.uint8)) > 0
+    return face > 0, hair
+
+
+def _strands(hair: np.ndarray, tx: np.ndarray, ty: np.ndarray, dark: np.ndarray, sep: float, length: float):
+    """Evenly spaced streamlines along the hair's flow (after Jobard and Lefer): each strand starts at a random
+    seed (more often where the hair is dark), runs both ways until it leaves the hair or comes near another
+    strand, and turns gently, so it reads as a pen stroke. Returns point arrays (x, y in pixels)."""
+    h, w = hair.shape
+    cs = max(1, int(sep * 0.9))
+    taken = np.zeros((h // cs + 1, w // cs + 1), bool)
+    rng = np.random.default_rng(HAIR_SEED)
+    ys, xs = np.nonzero(hair)
+    lines = []
+    for i in rng.permutation(len(xs))[: max(1, len(xs) // int(sep * sep / 4 + 1))]:
+        x0, y0 = float(xs[i]), float(ys[i])
+        if taken[int(y0) // cs, int(x0) // cs] or rng.random() > 0.35 + 0.65 * dark[int(y0), int(x0)]:
+            continue
+        pts = [(x0, y0)]
+        for sign in (1, -1):
+            x, y = x0, y0
+            dx, dy = tx[int(y), int(x)] * sign, ty[int(y), int(x)] * sign
+            run = []
+            for _ in range(int(length)):
+                x, y = x + dx, y + dy
+                if not (0 <= x < w - 1 and 0 <= y < h - 1) or not hair[int(y), int(x)]:
+                    break
+                if taken[int(y) // cs, int(x) // cs] and len(run) > 2:
+                    break
+                nx, ny = tx[int(y), int(x)], ty[int(y), int(x)]
+                if nx * dx + ny * dy < 0:
+                    nx, ny = -nx, -ny
+                dx, dy = 0.7 * dx + 0.3 * nx, 0.7 * dy + 0.3 * ny
+                norm = math.hypot(dx, dy) or 1.0
+                dx, dy = dx / norm, dy / norm
+                run.append((x, y))
+            pts = run[::-1] + pts if sign == -1 else pts + run
+        if len(pts) < 0.3 * length:
+            continue
+        for x, y in pts:
+            taken[int(y) // cs, int(x) // cs] = True
+        lines.append(np.array(pts))
+    return lines
+
+
+def ink_map(gray: np.ndarray, alpha: np.ndarray, rgb: np.ndarray | None = None) -> np.ndarray:
+    """Line-art strength (uint8, 255 = surely ink) from a grey image (0..1 floats) and subject mask, drawn like a
+    pen drawing on white paper.
+
+    Lines: a flow-based difference of Gaussians (_fdog), so every line is long and smooth along the picture's own
+    flow, scaled to the strongest lines on the person and lifted (PEN_LIFT) so faint features still draw. Very
+    dark areas (pupils, deep shadow) count as ink. With the colour photo (`rgb`) and a face found, the hair is drawn
+    as flowing strands (_strands) instead of its patchy edges. The silhouette gets an outline. Nothing outside the
+    subject is inked.
     """
     import cv2
     gray = gray.astype(np.float32)
     w = gray.shape[1]
-    g = cv2.bilateralFilter(gray, 0, 0.08, max(2.0, w / 300))       # flatten skin, keep edges
+    g = cv2.bilateralFilter(gray, 0, 0.08, max(2.0, w / 400))       # flatten skin, keep edges
     lo, hi = np.percentile(g[alpha], [2, 98])
-    g = np.clip((g - lo) / max(hi - lo, 1e-3), 0, 1)
-    s = max(1.0, w / 700)
-    g1 = cv2.GaussianBlur(g, (0, 0), s)
-    g2 = cv2.GaussianBlur(g, (0, 0), s * 1.6)
-    edge = np.clip(g2 - g1, 0, None)
-    edge = edge / max(float(np.percentile(edge[alpha], 99)), 1e-4)
-    dark = np.clip((0.22 - g1) / 0.22, 0, 1)
-    ink = np.clip(np.maximum(edge, dark * 0.9), 0, 1)
+    g = np.clip((g - lo) / max(hi - lo, 1e-3), 0, 1).astype(np.float32)
+    tx, ty = _flow(g, w * PEN_FLOW)
+    line = -_fdog(g, tx, ty, w * PEN_LINE, w * PEN_RUN)
+    line = np.clip(line / max(float(np.percentile(line[alpha], 99)), 1e-4), 0, 1) ** PEN_LIFT
+    dark = np.clip((0.22 - cv2.GaussianBlur(g, (0, 0), max(1.0, w / 900))) / 0.22, 0, 1)
+    ink = np.maximum(line, dark * 0.9)
+    found = _head(rgb, alpha, g) if rgb is not None else None
+    if found is not None and found[1].any():
+        _, hair = found
+        htx, hty = _flow(g, w * HAIR_FLOW)
+        darkness = 1 - cv2.GaussianBlur(g, (0, 0), w / 200)
+        strands = np.zeros(alpha.shape, np.uint8)
+        width = max(2, int(round(w * HAIR_STRAND)))
+        for pts in _strands(hair, htx, hty, darkness, w * HAIR_SEP, w * HAIR_LEN):
+            cv2.polylines(strands, [np.round(pts * 16).astype(np.int32)[:, None, :]], False, 255, width,
+                          cv2.LINE_AA, shift=4)
+        ink[hair] = dark[hair] * 0.9 * HAIR_DARK
+        ink = np.maximum(ink, strands.astype(np.float32) / 255)
     k = max(1, int(round(w / 400)))
     ring = cv2.morphologyEx(alpha.astype(np.uint8), cv2.MORPH_GRADIENT, np.ones((2 * k + 1, 2 * k + 1), np.uint8)) > 0
     ink[ring & alpha] = 1.0
     ink[~alpha] = 0
-    return np.round(ink * 255).astype(np.uint8)
+    return np.round(np.clip(ink, 0, 1) * 255).astype(np.uint8)
 
 
 def upgrade_prepared(img: Image.Image) -> Image.Image:
@@ -249,7 +384,7 @@ def prepare(photo: Image.Image, max_side: int = 1600, cutout: Image.Image | None
     if alpha.sum() < 0.02 * alpha.size:   # no person found: use the whole photo
         alpha[:] = True
     gray = cv2.cvtColor(np.array(photo), cv2.COLOR_RGB2GRAY)
-    ink = ink_map(gray.astype(np.float32) / 255, alpha)
+    ink = ink_map(gray.astype(np.float32) / 255, alpha, np.array(photo))
     sigma = max(1.0, photo.width / 650)
     blur = cv2.GaussianBlur(gray, (0, 0), sigma)
     gray = cv2.addWeighted(gray, 1.8, blur, -0.8, 0)
@@ -421,6 +556,67 @@ def mask_geometry(mask: np.ndarray, g: float = LINE_STEP):
     return unary_union(polys).buffer(g / 2, join_style=2)
 
 
+def stroke_field(mask: np.ndarray) -> np.ndarray:
+    """The stroke grid blurred by SMOOTH_KERNEL, with SMOOTH_PAD empty squares round it (float32, 0..1). Its 0.5
+    level, read between square centres, is the strokes' smooth outline: the print traces it here, the browser
+    paints it (web-shared/honeycomb/cells.ts strokeField), so curves come out as curves, not grid steps."""
+    import cv2
+    k = np.array(SMOOTH_KERNEL, np.float32) / sum(SMOOTH_KERNEL)
+    f = np.pad(mask.astype(np.float32), SMOOTH_PAD)
+    return cv2.sepFilter2D(f, -1, k, k, borderType=cv2.BORDER_CONSTANT)
+
+
+def smooth_raster(mask: np.ndarray) -> np.ndarray:
+    """stroke_field read at every LINE_STEP / SMOOTH_UP pixel and cut at 0.5 (bool). With an exact scale,
+    OpenCV's bilinear pixel p reads the field at (p + 0.5) / SMOOTH_UP - 0.5, clamped at the edges; the browser
+    reads it the same way (cells.ts smoothCount)."""
+    import cv2
+    f = stroke_field(mask)
+    h, w = f.shape
+    return cv2.resize(f, (w * SMOOTH_UP, h * SMOOTH_UP), interpolation=cv2.INTER_LINEAR) >= 0.5
+
+
+def smooth_mask_geometry(mask: np.ndarray, g: float = LINE_STEP):
+    """Grid mask -> shapely (multi)polygon in mm along the smooth outline of stroke_field (marching squares:
+    the field is interpolated between square centres at g / SMOOTH_UP and cut at 0.5)."""
+    import cv2
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union
+
+    up = SMOOTH_UP
+    big = smooth_raster(mask)
+    contours, hier = cv2.findContours(big.astype(np.uint8), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
+    if hier is None:
+        return Polygon()
+    hier = hier[0]
+    step = g / up
+
+    def mm(c):
+        # the traced pixels still step by a pixel: average each with its neighbours along the outline (a closed
+        # ring), drop the points a straight line covers, then pixels to mm: field square i is grid square
+        # i - SMOOTH_PAD, centred at (i - SMOOTH_PAD + 0.5) g
+        c = c[:, 0, :].astype(np.float64)
+        if len(c) >= 2 * SMOOTH_RUN + 1:
+            c = sum(np.roll(c, s, axis=0) for s in range(-SMOOTH_RUN, SMOOTH_RUN + 1)) / (2 * SMOOTH_RUN + 1)
+        c = cv2.approxPolyDP(c.astype(np.float32)[:, None, :], 0.25, True)[:, 0, :].astype(np.float64)
+        return (c + 0.5) * step - SMOOTH_PAD * g
+
+    polys = []
+    for i, c in enumerate(contours):
+        if hier[i][3] != -1 or len(c) < 3:
+            continue
+        shell = mm(c)
+        if len(shell) < 3:
+            continue
+        holes, j = [], hier[i][2]
+        while j != -1:
+            if len(contours[j]) >= 3 and len(h := mm(contours[j])) >= 3:
+                holes.append(h)
+            j = hier[j][0]
+        polys.append(Polygon(shell, holes).buffer(0))
+    return unary_union(polys)
+
+
 def line_stats(mask: np.ndarray, cells: list[Cell], spec: dict) -> dict:
     """What the line-art estimate needs (docs/honeycomb.md "Line art"), so the browser gets exactly the same numbers
     from its own mask and mesh: black_mm2, the stroke squares (LINE_STEP grid) whose centre is inside the art (front
@@ -522,15 +718,25 @@ def line_geometry(mask: np.ndarray, cells: list[Cell], spec: dict) -> dict:
     """Two-colour line art. Returns shapely parts (mm, art origin top-left, y down):
     lines (black, front LINE_T), frame (black ring), white_front (mesh around the strokes,
     front LINE_T), white_back (mesh + under every stroke, LINE_T to LATTICE_T), dropped."""
-    from shapely.geometry import Polygon
-    from shapely.ops import unary_union
+    from shapely.geometry import LineString, Polygon
+    from shapely.ops import nearest_points, unary_union
 
     art = Polygon(spec["art_poly"])
     frame = Polygon(spec["outer_poly"]).difference(art)
     mesh = unary_union([Polygon(_hex(c.x, c.y, c.ro + 0.01), [_hex(c.x, c.y, c.ri)]) for c in cells]).intersection(art)
-    lines = mask_geometry(mask).intersection(art)
+    lines = smooth_mask_geometry(mask).intersection(art)
     whole = _opening(unary_union([mesh, lines, frame]).buffer(0))
     parts = sorted(getattr(whole, "geoms", [whole]), key=lambda p: -p.area)
+    # a stroke floating inside a big mesh hole (an open mesh): tie it to the nearest wall with a thin white bridge
+    bridges = []
+    for p in parts[1:]:
+        if p.area > 0.5 and p.distance(parts[0]) < BRIDGE_MAX:
+            a, b = nearest_points(p, parts[0])
+            bridges.append(LineString([a, b]).buffer(BRIDGE_W / 2, cap_style=1).intersection(art))
+    if bridges:
+        mesh = unary_union([mesh, *bridges])
+        whole = _opening(unary_union([mesh, lines, frame]).buffer(0))
+        parts = sorted(getattr(whole, "geoms", [whole]), key=lambda p: -p.area)
     dropped = sum(1 for p in parts[1:] if p.area > 0.5)
     keep = parts[0]
     lines = _opening(lines.intersection(keep))
@@ -674,15 +880,21 @@ def render_preview(geom, spec: dict, scale: int = 6, white=None, stand: bool = F
 # 3D: STL package
 # --------------------------------------------------------------------------
 def _cs(geom):
-    """shapely (multi)polygon in image coords (y down) -> manifold CrossSection (y up)."""
-    from manifold3d import CrossSection, FillRule
+    """shapely (multi)polygon in image coords (y down) -> manifold CrossSection (y up).
+
+    Each outline runs counter-clockwise and each hole clockwise (y up), so manifold's positive fill rule (the
+    only one since manifold3d 4.0, which dropped FillRule) cuts the holes, on 3.x as on 4.x."""
+    from manifold3d import CrossSection
+    from shapely.affinity import scale
+    from shapely.geometry.polygon import orient
     contours = []
     for g in getattr(geom, "geoms", [geom]):
         if g.geom_type != "Polygon" or g.area < 0.5:
             continue
-        contours.append([(x, -y) for x, y in g.exterior.coords[:-1]])
-        contours += [[(x, -y) for x, y in h.coords[:-1]] for h in g.interiors]
-    return CrossSection(contours, FillRule.EvenOdd)
+        g = orient(scale(g, 1.0, -1.0, origin=(0, 0)), sign=1.0)
+        contours.append(list(g.exterior.coords)[:-1])
+        contours += [list(h.coords)[:-1] for h in g.interiors]
+    return CrossSection(contours)
 
 
 def _keyhole_cutters(cx, cy):
@@ -869,7 +1081,8 @@ def make_stand(spec: dict):
 
     L, D = stand_size(spec)
     r = 6.0
-    base_cs = CrossSection.square((L - 2 * r, D - 2 * r), True).offset(r, JoinType.Round, circular_segments=48)
+    # 48 segments round each corner: positional, as manifold3d 4.0 renamed circular_segments to quality
+    base_cs = CrossSection.square((L - 2 * r, D - 2 * r), True).offset(r, JoinType.Round, 2.0, 48)
     base = Manifold.extrude(base_cs, STAND_H, scale_top=((L - 2 * STAND_TAPER) / L, (D - 2 * STAND_TAPER) / D))
 
     outer = Polygon([(x, -y) for x, y in spec["outer_poly"]])          # frame outline, y up

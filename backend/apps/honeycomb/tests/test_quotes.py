@@ -75,6 +75,7 @@ class OptionsTests(QuoteFixture):
         self.assertEqual(data["engine"]["detail_cell"]["4"], engine.DETAIL_CELL[4])
         self.assertEqual(data["engine"]["limits"]["zoom"], list(engine.LIMITS["zoom"]))
         self.assertEqual((data["engine"]["min_wall"], data["engine"]["gamma"]), (engine.MIN_WALL, engine.GAMMA))
+        self.assertEqual(data["engine"]["cap_t"], engine.CAP_T)  # the panel's 3D preview of black & white (#368)
         self.assertEqual(data["currency"], "INR")
 
 

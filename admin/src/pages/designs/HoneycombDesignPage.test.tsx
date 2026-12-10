@@ -1,8 +1,36 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { HoneycombDesign, HoneycombDesignPrice } from '../../api/types'
 import { apiError, mockApi, page, type Call } from '../../test/api'
 import { OWNER, renderApp } from '../../test/render'
+import { loadPrepared } from '../../honeycomb/loadPrepared'
+
+// the prepared artwork: a small grey picture with ink, standing in for the PNG the server prepared (#368)
+vi.mock('../../honeycomb/loadPrepared', () => ({
+  loadPrepared: vi.fn(async () => ({
+    w: 20, h: 24, L: new Float32Array(480).fill(0.4), A: new Uint8Array(480).fill(1), I: new Uint8Array(480).fill(200),
+  })),
+}))
+
+const RECT = (w: number, h: number) => ({
+  art: [w, h], art_poly: [[0, 0], [w, 0], [w, h], [0, h]],
+  outer_poly: [[-12, -12], [w + 12, -12], [w + 12, h + 12], [-12, h + 12]], origin: [-12, -12],
+  outer: [w + 24, h + 24], panels: 1, split: 'v',
+})
+const ENGINE = {
+  detail_cell: { 1: 4.5, 2: 4, 3: 3.5, 4: 3, 5: 2.75 },
+  defaults: { style: 'honeycomb', orient: 'portrait', detail: 4, brightness: 0.12, contrast: 1.5, zoom: 1, panx: 0,
+    pany: 0, lines: 0.7, weight: 0.1, mesh: 4.5, dark: 0.36 },
+  limits: { detail: [1, 5], brightness: [-0.4, 0.4], contrast: [0.8, 2.2], zoom: [1, 2.5], panx: [-1, 1], pany: [-1, 1],
+    lines: [0, 1], weight: [0, 0.6], mesh: [3.5, 6], dark: [0.15, 0.6] },
+  min_wall: 0.4, bg_wall: 0.45, gamma: 0.75, dark_exp: 1.5, lattice_t: 2.5, frame_t: 6, line_step: 0.25, line_grow: 0.4,
+  line_min_area: 1, line_t: 1.6, duo_wall: 0.5, duo_bg_wall: 0.5, duo_solid_t: 0.08, duo_ink: 150, cap_t: 0.8,
+}
+const OPTIONS = {
+  frames: [{ id: 1, name: 'Small', shape: 'rect', orientations: [{ orient: 'portrait', ...RECT(60, 80) }] },
+    { id: 2, name: 'Wide', shape: 'rect', orientations: [{ orient: 'landscape', ...RECT(80, 60) }] }],
+  engine: ENGINE,
+}
 
 const LOTUS: HoneycombDesign = {
   id: 4, name: 'Lotus', description: 'A soft lotus.', orient: 'portrait', settings: {}, status: 'ready',
@@ -13,10 +41,12 @@ const LOTUS: HoneycombDesign = {
 const SMALL: HoneycombDesignPrice = {
   frame: { id: 1, name: 'Small', shape: 'rect', offered: true }, status: 'priced', suggested_price: '1899.00',
   price_override: null, price: '1899.00', zip_url: 'https://files.test/parts.zip', failure_reason: '',
+  stock: null, stand: null,
 }
 const LARGE: HoneycombDesignPrice = {
   frame: { id: 3, name: 'Large', shape: 'rect', offered: true }, status: 'failed', suggested_price: null,
   price_override: null, price: null, zip_url: null, failure_reason: 'slice: no profile',
+  stock: null, stand: null,
 }
 
 /** Orders and the honeycomb designs, no lithophane products: a custom role the Owner made for the store's art. */
@@ -33,6 +63,7 @@ function routes(design: HoneycombDesign, prices: HoneycombDesignPrice[], extra =
     'GET /me/': { body: OWNER },
     [`GET /honeycomb/designs/${design.id}/`]: { body: design },
     [`GET /honeycomb/designs/${design.id}/prices/`]: { body: prices },
+    'GET /store/honeycomb/options/': { body: OPTIONS },
     ...extra,
   }
 }
@@ -136,7 +167,7 @@ describe('ready-made honeycomb designs', () => {
     }))
     const { user } = renderApp('/designs/honeycomb/4', { token: 't' })
     await user.click(await screen.findByRole('checkbox', { name: 'On sale in the store' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('not priced at any frame')
+    expect(await screen.findByText(/not priced at any frame/)).toBeInTheDocument()
     expect(screen.getByRole('checkbox', { name: 'Show on the store home page (Trending)' })).toBeDisabled()
   })
 
@@ -213,7 +244,7 @@ describe('ready-made honeycomb designs', () => {
     await waitFor(() => expect(screen.queryByText(/Could not refresh/)).not.toBeInTheDocument())
   }, 20000)
 
-  it('sets a design to line art with its settings, asking first when it is on sale', async () => {
+  it('tunes a design to line art with its sliders, asking first when it is on sale (#368)', async () => {
     let design: HoneycombDesign = { ...LOTUS, published: true, settings: { detail: 4 } }
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     const { calls } = mockApi(routes(LOTUS, [SMALL], {
@@ -225,67 +256,108 @@ describe('ready-made honeycomb designs', () => {
     }))
     try {
       const { user } = renderApp('/designs/honeycomb/4', { token: 't' })
-      await user.selectOptions(await screen.findByLabelText('Style'), 'line')
-      await user.clear(screen.getByLabelText('Mesh (mm)'))
-      await user.type(screen.getByLabelText('Mesh (mm)'), '5')
-      await user.click(screen.getByRole('button', { name: 'Save details' }))
+      const tune = await screen.findByRole('region', { name: 'Tune' })
+      expect(await within(tune).findByRole('img', { name: '2D preview of the piece' })).toBeInTheDocument()
+      // only the frames that offer the design's orientation
+      expect(within(within(tune).getByLabelText('Frame')).getAllByRole('option').map((o) => o.textContent)).toEqual(['Small (rect)'])
+      await user.selectOptions(within(tune).getByLabelText('Product'), 'line')
+      const mesh = await within(tune).findByLabelText('Mesh')
+      expect(within(tune).queryByLabelText('Detail')).not.toBeInTheDocument()
+      expect(mesh).toHaveAttribute('min', '3.5')
+      fireEvent.change(mesh, { target: { value: '5' } })
+      await user.click(within(tune).getByRole('button', { name: 'Save settings' }))
       await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true))
-      expect(confirm).toHaveBeenCalledWith(expect.stringContaining('style'))
-      expect(calls.find((c) => c.method === 'PATCH')!.body).toMatchObject({
-        settings: { detail: 4, style: 'line', lines: 0.7, weight: 0.1, mesh: 5 },
+      expect(confirm).toHaveBeenCalledWith(expect.stringContaining('price the design again'))
+      expect(calls.find((c) => c.method === 'PATCH')!.body).toEqual({
+        settings: { style: 'line', lines: 0.7, weight: 0.1, mesh: 5, zoom: 1, panx: 0, pany: 0 },
       })
     } finally {
       confirm.mockRestore()
     }
   })
 
-  it('sets a design to black & white with its dark areas, refusing one out of range', async () => {
-    let design: HoneycombDesign = { ...LOTUS, settings: { detail: 4 } }
+  it('tunes black & white with its dark areas, and Reset goes back to the defaults', async () => {
     const { calls } = mockApi(routes(LOTUS, [SMALL], {
-      'GET /honeycomb/designs/4/': () => ({ body: design }),
-      'PATCH /honeycomb/designs/4/': (c: Call) => {
-        design = { ...design, ...(c.body as object) }
-        return { body: design }
-      },
+      'PATCH /honeycomb/designs/4/': (c: Call) => ({ body: { ...LOTUS, ...(c.body as object) } }),
     }))
     const { user } = renderApp('/designs/honeycomb/4', { token: 't' })
-    const style = await screen.findByLabelText('Style')
-    expect(within(style).getAllByRole('option').map((o) => o.textContent))
+    const tune = await screen.findByRole('region', { name: 'Tune' })
+    const product = within(tune).getByLabelText('Product')
+    expect(within(product).getAllByRole('option').map((o) => o.textContent))
       .toEqual(['Honeycomb (all black)', 'Black & white', 'Line art'])
-    await user.selectOptions(style, 'duo')
-    expect(screen.queryByLabelText('Mesh (mm)')).not.toBeInTheDocument()
-    const dark = screen.getByLabelText('Dark areas')
-    expect(dark).toHaveValue(0.36)
-    await user.clear(dark)
-    await user.type(dark, '0.9')
-    expect(screen.getByText('From 0.15 to 0.6.')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Save details' })).toBeDisabled()
-    await user.clear(dark)
-    await user.type(dark, '0.5')
-    await user.click(screen.getByRole('button', { name: 'Save details' }))
+    await user.selectOptions(product, 'duo')
+    const dark = await within(tune).findByLabelText('Dark areas')
+    expect(dark).toHaveValue('0.36')
+    expect(within(tune).queryByLabelText('Mesh')).not.toBeInTheDocument()
+    fireEvent.change(dark, { target: { value: '0.5' } })
+    fireEvent.change(within(tune).getByLabelText('Contrast'), { target: { value: '1.8' } })
+    await user.click(within(tune).getByRole('button', { name: 'Reset' }))
+    expect(within(tune).getByLabelText('Contrast')).toHaveValue('1.5')
+    fireEvent.change(within(tune).getByLabelText('Dark areas'), { target: { value: '0.5' } })
+    await user.click(within(tune).getByRole('button', { name: 'Save settings' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true))
-    expect(calls.find((c) => c.method === 'PATCH')!.body).toMatchObject({ settings: { detail: 4, style: 'duo', dark: 0.5 } })
+    expect(calls.find((c) => c.method === 'PATCH')!.body).toMatchObject({ settings: { style: 'duo', dark: 0.5, detail: 4 } })
   })
 
-  it('refuses an empty or out-of-range line setting, and a name-only save sends no settings', async () => {
+  it('offers 3D, and says so where this browser cannot draw it', async () => {
+    mockApi(routes(LOTUS, [SMALL]))
+    const { user } = renderApp('/designs/honeycomb/4', { token: 't' })
+    const tune = await screen.findByRole('region', { name: 'Tune' })
+    await within(tune).findByRole('img', { name: '2D preview of the piece' })
+    await user.click(within(tune).getByRole('button', { name: '3D' }))
+    expect(within(tune).getByText(/cannot draw 3D/)).toBeInTheDocument()  // jsdom has no WebGL
+    expect(within(tune).getByRole('button', { name: 'Save settings' })).toBeDisabled() // nothing changed
+  })
+
+  it('says when no frame of the product offers the orientation, and offers no save', async () => {
+    mockApi(routes(LOTUS, [SMALL], {
+      'GET /store/honeycomb/options/?style=line': { body: { ...OPTIONS, frames: [OPTIONS.frames[1]] } }, // landscape only
+    }))
+    const { user } = renderApp('/designs/honeycomb/4', { token: 't' })
+    const tune = await screen.findByRole('region', { name: 'Tune' })
+    await within(tune).findByRole('img', { name: '2D preview of the piece' })
+    await user.selectOptions(within(tune).getByLabelText('Product'), 'line')
+    expect(await within(tune).findByText(/No frame of this product offers the design/)).toBeInTheDocument()
+    expect(within(tune).queryByRole('status')).not.toBeInTheDocument() // not an endless "Loading"
+    expect(within(tune).getByRole('button', { name: 'Save settings' })).toBeDisabled()
+  })
+
+  it('says when the prepared artwork cannot be loaded', async () => {
+    vi.mocked(loadPrepared).mockRejectedValueOnce(new Error('The prepared artwork could not be loaded. Please try again.'))
+    mockApi(routes(LOTUS, [SMALL]))
+    renderApp('/designs/honeycomb/4', { token: 't' })
+    const tune = await screen.findByRole('region', { name: 'Tune' })
+    expect(await within(tune).findByRole('alert')).toHaveTextContent('could not be loaded')
+  })
+
+  it('a new orientation asks first when the design has stock products', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const stocked = { ...SMALL, stock: { product: 40, sku: 'HCD-4-1', available: 2 } }
+    const { calls } = mockApi(routes(LOTUS, [stocked]))
+    try {
+      const { user } = renderApp('/designs/honeycomb/4', { token: 't' })
+      const details = await screen.findByRole('form', { name: 'Details' })
+      await user.selectOptions(within(details).getByLabelText('Orientation'), 'landscape')
+      await user.click(within(details).getByRole('button', { name: 'Save details' }))
+      expect(confirm).toHaveBeenCalledWith(expect.stringContaining('stock products are unlinked'))
+      expect(calls.some((c) => c.method === 'PATCH')).toBe(false) // said no
+    } finally {
+      confirm.mockRestore()
+    }
+  })
+
+  it('a name-only save sends no settings', async () => {
     const line: HoneycombDesign = { ...LOTUS, settings: { style: 'line', lines: 0.7, weight: 0.1, mesh: 4.5 } }
     const { calls } = mockApi(routes(line, [SMALL], {
       'PATCH /honeycomb/designs/4/': (c: Call) => ({ body: { ...line, ...(c.body as object) } }),
     }))
     const { user } = renderApp('/designs/honeycomb/4', { token: 't' })
-    const mesh = await screen.findByLabelText('Mesh (mm)')
-    await user.clear(mesh)
-    expect(screen.getByRole('button', { name: 'Save details' })).toBeDisabled()
-    await user.type(mesh, '10')
-    expect(screen.getByText('From 3.5 to 6.')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Save details' })).toBeDisabled()
-    await user.clear(mesh)
-    await user.type(mesh, '4.5')
-    await user.clear(screen.getByLabelText('Name'))
-    await user.type(screen.getByLabelText('Name'), 'Lotus bloom')
-    await user.click(screen.getByRole('button', { name: 'Save details' }))
+    const details = await screen.findByRole('form', { name: 'Details' })
+    await user.clear(within(details).getByLabelText('Name'))
+    await user.type(within(details).getByLabelText('Name'), 'Lotus bloom')
+    await user.click(within(details).getByRole('button', { name: 'Save details' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true))
-    expect(calls.find((c) => c.method === 'PATCH')!.body).not.toHaveProperty('settings')
+    expect(calls.find((c) => c.method === 'PATCH')!.body).toEqual({ name: 'Lotus bloom', description: 'A soft lotus.', orient: 'portrait' })
   })
 
   it('keeps an inactive design off sale', async () => {
@@ -303,5 +375,43 @@ describe('ready-made honeycomb designs', () => {
     expect(screen.queryByRole('button', { name: 'Re-price' })).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Own price in Small')).not.toBeInTheDocument()
     expect(screen.getByRole('checkbox', { name: 'On sale in the store' })).toBeDisabled()
+    // the preview, but no sliders and no save (#368)
+    const tune = screen.getByRole('region', { name: 'Tune' })
+    expect(await within(tune).findByRole('img', { name: '2D preview of the piece' })).toBeInTheDocument()
+    expect(within(tune).queryByLabelText('Detail')).not.toBeInTheDocument()
+    expect(within(tune).queryByRole('button', { name: 'Save settings' })).not.toBeInTheDocument()
+  })
+})
+
+describe('ready-made designs in stock (#361)', () => {
+  it('makes a stock product for a priced frame, then shows its stock and Plan a batch', async () => {
+    const made = { ...SMALL, stock: { product: 40, sku: 'HCD-4-1', available: 0 },
+      stand: { product: 41, sku: 'STAND-1-P', available: 3 } }
+    let rows = [SMALL, LARGE]
+    const { calls } = mockApi(routes(LOTUS, [], {
+      'GET /honeycomb/designs/4/prices/': () => ({ body: rows }),
+      'POST /honeycomb/designs/4/stock/': () => {
+        rows = [made, LARGE]
+        return { status: 201, body: rows }
+      },
+    }))
+    const { user } = renderApp('/designs/honeycomb/4', { token: 't' })
+    const table = await screen.findByRole('table', { name: 'Design prices' })
+    const small = within(table).getByText('Small').closest('tr')!
+    const large = within(table).getByText('Large').closest('tr')!
+    expect(within(large).getByText('Printed to order')).toBeInTheDocument() // not priced: nothing to stock
+    await user.click(within(small).getByRole('button', { name: /Make stock product/ }))
+    expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ frame: 1 })
+    expect(await within(small).findByRole('link', { name: /Plan a batch/ })).toHaveAttribute('href', '/batches/new?product=40')
+    expect(within(small).getByRole('link', { name: /of HCD-4-1 in stock/ })).toHaveAttribute('href', '/stock/40')
+    expect(within(small).getByRole('link', { name: /desk stands in stock/ })).toHaveTextContent('3')
+  })
+
+  it('offers no Make stock product without add_product', async () => {
+    mockApi({ ...routes(LOTUS, [SMALL]), 'GET /me/': { body: HONEY_ONLY } })
+    renderApp('/designs/honeycomb/4', { token: 't' })
+    const table = await screen.findByRole('table', { name: 'Design prices' })
+    expect(within(table).queryByRole('button', { name: /Make stock product/ })).not.toBeInTheDocument()
+    expect(within(table).getByText('Printed to order')).toBeInTheDocument()
   })
 })

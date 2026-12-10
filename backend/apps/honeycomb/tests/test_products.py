@@ -25,6 +25,7 @@ class ProductFixture(PriceFixture):
         super().setUp()
         cache.clear()
         self.client.force_authenticate(make_user())
+        FrameSize.objects.filter(style="duo").delete()  # these tests make black & white frames by copying
 
     def copy(self, frame, style, **extra):
         res = self.client.post(f"{URL}{frame.pk}/copy/", {"style": style, **extra}, format="json")
@@ -269,4 +270,76 @@ class ProductMigrationTests(TransactionTestCase):
         apps = executor.loader.project_state(self.BEFORE).apps
         self.assertEqual(apps.get_model("honeycomb", "FrameSize").objects.count(), count)
         self.assertEqual(apps.get_model("honeycomb", "HoneycombQuote").objects.get(pk=line_quote.pk).frame_id,
+                         small.pk)
+
+
+class DuoFramesMigrationTests(TransactionTestCase):
+    """honeycomb/0020: black & white gets a copy of every all-black frame; a duo size already there is used."""
+
+    serialized_rollback = True  # see ProductMigrationTests
+    BEFORE = [("honeycomb", "0019_design_stock_product")]
+    AFTER = [("honeycomb", "0020_duo_frames")]
+
+    def tearDown(self):
+        MigrationExecutor(connection).migrate(MigrationExecutor(connection).loader.graph.leaf_nodes())
+
+    def test_duo_frames_are_copied_and_duo_art_moves(self):
+        import datetime
+
+        from django.utils import timezone
+
+        executor = MigrationExecutor(connection)
+        executor.migrate(self.BEFORE)
+        apps = executor.loader.project_state(self.BEFORE).apps
+        Frame = apps.get_model("honeycomb", "FrameSize")
+        Quote = apps.get_model("honeycomb", "HoneycombQuote")
+        Design = apps.get_model("honeycomb", "HoneycombDesign")
+        Price = apps.get_model("honeycomb", "HoneycombDesignPrice")
+        Component = apps.get_model("catalog", "Component")
+        Line = apps.get_model("catalog", "BomLine")
+        black = Frame.objects.filter(style="honeycomb")
+        small = black.get(name="Small", shape="rect")
+        medium = black.get(name="Medium", shape="rect")
+        Frame.objects.filter(pk=small.pk).update(stand_portrait_id=small.product_id)
+        hook = Component.objects.create(name="Hook", unit="pc", unit_cost=Decimal("20"))
+        Line.objects.create(frame_size=small, kind="component", component=hook, qty=1, sort_order=1)
+        Line.objects.create(frame_size=small, kind="printed", name="Back", source="file", grams=Decimal("5"),
+                            minutes=9, sliced_3mf_key="catalog/bom/1/x.3mf", qty=1, sort_order=2)
+        own = Frame.objects.create(style="duo", name="medium", shape="rect", art_width_mm=Decimal("170"),
+                                   art_height_mm=Decimal("200"), product_id=medium.product_id)
+        later = timezone.now() + datetime.timedelta(days=1)
+        duo_quote = Quote.objects.create(frame=small, settings={"style": "duo"}, expires_at=later)
+        black_quote = Quote.objects.create(frame=small, settings={"style": "honeycomb"}, expires_at=later)
+        duo_design = Design.objects.create(name="Lotus", settings={"style": "duo"})
+        black_design = Design.objects.create(name="Rose", settings={})
+        duo_price = Price.objects.create(design=duo_design, frame=small)
+        black_price = Price.objects.create(design=black_design, frame=small)
+        moved_price = Price.objects.create(design=duo_design, frame=medium)
+        count = black.count()
+
+        executor = MigrationExecutor(connection)
+        executor.migrate(self.AFTER)
+        apps = executor.loader.project_state(self.AFTER).apps
+        Frame = apps.get_model("honeycomb", "FrameSize")
+        Quote = apps.get_model("honeycomb", "HoneycombQuote")
+        Price = apps.get_model("honeycomb", "HoneycombDesignPrice")
+        Line = apps.get_model("catalog", "BomLine")
+        self.assertEqual(Frame.objects.filter(style="duo").count(), count)
+        copy = Frame.objects.get(name="Small", shape="rect", style="duo")
+        self.assertEqual((copy.product_id, copy.art_width_mm, copy.active, copy.stand_portrait_id),
+                         (small.product_id, small.art_width_mm, small.active, small.product_id))
+        self.assertEqual([(l.kind, l.name, l.source, l.sliced_3mf_key) for l in
+                          Line.objects.filter(frame_size=copy).order_by("sort_order")],
+                         [("component", "", "", ""), ("printed", "Back", "typed", "")])
+        self.assertEqual(Frame.objects.get(pk=own.pk).art_width_mm, Decimal("170"))  # the panel's own is untouched
+        self.assertEqual((Quote.objects.get(pk=duo_quote.pk).frame_id, Quote.objects.get(pk=black_quote.pk).frame_id),
+                         (copy.pk, small.pk))
+        self.assertEqual([Price.objects.get(pk=p.pk).frame_id for p in (duo_price, black_price, moved_price)],
+                         [copy.pk, small.pk, own.pk])
+
+        executor = MigrationExecutor(connection)
+        executor.migrate(self.BEFORE)
+        apps = executor.loader.project_state(self.BEFORE).apps
+        self.assertEqual(apps.get_model("honeycomb", "FrameSize").objects.filter(style="duo").count(), 0)
+        self.assertEqual(apps.get_model("honeycomb", "HoneycombQuote").objects.get(pk=duo_quote.pk).frame_id,
                          small.pk)

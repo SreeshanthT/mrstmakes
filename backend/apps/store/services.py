@@ -116,17 +116,22 @@ def _build_options() -> dict:
     return {"sizes": sizes, "turnaround_days": _turnaround_days(), "currency": "INR"}
 
 
-def _turnaround_days() -> int:
-    """The setting, or its default (with a warning) when a stored value breaks its rule: the public
+def _turnaround_days(key: str = "lithophane_turnaround_days") -> int:
+    """A days setting, or its default (with a warning) when a stored value breaks its rule: the public
     list never fails over it."""
     from apps.core.services import DEFAULTS, get_setting, parse_setting
 
-    raw = get_setting("lithophane_turnaround_days")
+    raw = get_setting(key)
     try:
-        return int(parse_setting("lithophane_turnaround_days", raw))
+        return int(parse_setting(key, raw))
     except (ValueError, TypeError):
-        log.warning("Setting lithophane_turnaround_days %r is not valid; showing the default", raw)
-        return int(DEFAULTS["lithophane_turnaround_days"])
+        log.warning("Setting %s %r is not valid; showing the default", key, raw)
+        return int(DEFAULTS[key])
+
+
+def design_print_days() -> int:
+    """A ready-made design out of stock is printed to order and ships within this many days (#361)."""
+    return _turnaround_days("design_print_days")
 
 
 def geometry_params(size):
@@ -1175,19 +1180,31 @@ def order_email(order, kind) -> dict | None:
         logging.getLogger("apps.core.alerts").error(
             "Owner alert: STORE_PUBLIC_URL is not set, so the %s of order %s was not sent", label, order.order_no)
         return None
-    items, photo = [], False
+    from apps.catalog.models import Product
+
+    items, photo, custom, printed = [], False, False, False
+    print_days = design_print_days()
     for item in order.items.select_related("store_quote__size", "product", "honeycomb_quote"):
         size = item.store_quote.size if item.store_quote_id else None
         design = item.store_quote_id and item.store_quote.design_id
         name = (f"{item.product.name}, {size.name}" if design else f"Lithophane {size.name}") if size else item.product.name
-        items.append({"name": name, "qty": item.qty,
-                      "addon": size.addon_name if size else ""})
+        # what each line is (#363): in stock, or a ready-made design printed to order; a piece from the customer's
+        # own photo says nothing. The order ships as one parcel, so `ships` below says when, for the whole order.
+        ready_made = design or (item.honeycomb_quote_id and item.honeycomb_quote.sold_design_id)
+        if item.product.tracking_level == Product.Tracking.BATCH:
+            when = "in stock"
+        elif ready_made:
+            when, printed = "printed to order", True
+        else:
+            when, custom = "", True
+        items.append({"name": name, "qty": item.qty, "addon": size.addon_name if size else "", "when": when})
         # the photo note only when the customer's own photo is in it (a cart may hold only stocked things, #339)
         photo = photo or bool(item.store_quote_id and not design) or bool(
             item.honeycomb_quote_id and not item.honeycomb_quote.sold_design_id)
     context = {
         "name": order.customer.name, "order_no": order.order_no, "items": items, "total": order.total, "photo": photo,
-        "turnaround_days": _turnaround_days(),
+        "turnaround_days": _turnaround_days(), "custom": custom,
+        "ships": _ships_when(custom=custom, printed=printed, print_days=print_days),
         "status_url": f"{settings.STORE_PUBLIC_URL}/orders/{order.public_token}",
     }
     if kind == "received":  # how to pay: only the offline order's email needs it
@@ -1195,6 +1212,23 @@ def order_email(order, kind) -> dict | None:
     return {"to": email, "subject": subject.format(order.order_no),
             "text": render_to_string(f"store/email/{template}.txt", context),
             "html": render_to_string(f"store/email/{template}.html", context)}
+
+
+def _days(n: int, unit="days") -> str:
+    return f"{n} {unit[:-1] if n == 1 else unit}"
+
+
+def _ships_when(*, custom: bool, printed: bool, print_days: int) -> str:
+    """When the order ships, as one parcel (#363). Only pieces from the customer's own photo: the turnaround sentence
+    in the template (empty here). All in stock: soon. Otherwise the longest wait of its lines."""
+    if custom and not printed:
+        return ""
+    if not custom and not printed:
+        return "It ships soon, from stock."
+    if custom:  # a photo piece and a design printed to order: the longer of the two waits
+        return (f"Your order ships together, in about "
+                f"{_days(max(_turnaround_days(), print_days), 'working days')}.")
+    return f"Your order ships together, within {_days(print_days)}."
 
 
 def send_order_confirmation(order_id) -> str:
@@ -1346,18 +1380,29 @@ def _sellable_slices(design_ids):
     from apps.catalog.models import DesignSlice
 
     return (DesignSlice.objects.filter(product_id__in=design_ids, status=DesignSlice.Status.READY, size__active=True)
-            .select_related("size").order_by("size__sort_order", "size_id"))
+            .select_related("size", "stock_product").order_by("size__sort_order", "size_id"))
 
 
 def store_designs() -> list:
     """The designs on sale, each with its price per size it is ready at (override, else suggested). No costs."""
     from apps.catalog.services import store_order
     from apps.core import storage
+    from apps.inventory.services import available_by_product
 
     designs = list(_published_designs().exclude(design_image_key="").order_by(*store_order()))
     by_design = {}
     for row in _sellable_slices([d.pk for d in designs]):
         by_design.setdefault(row.product_id, []).append(row)
+    # printed ahead (#362): read live; a size with none in stock is printed to order
+    sellable_stock = {r.stock_product_id for rows in by_design.values() for r in rows
+                      if r.stock_product_id and r.stock_product.active and r.stock_product.deleted_at is None}
+    on_hand = available_by_product(sellable_stock)
+    print_days = design_print_days()
+
+    def stock(row):
+        left = on_hand.get(row.stock_product_id, 0) if row.stock_product_id in sellable_stock else 0
+        return {"sku": row.stock_product.sku, "available": left} if left > 0 else None
+
     out = []
     for design in designs:
         rows = by_design.get(design.pk)
@@ -1369,7 +1414,8 @@ def store_designs() -> list:
             "sizes": [{"size": {"id": r.size_id, "name": r.size.name, "width_mm": r.size.width_mm,
                                 "height_mm": r.size.height_mm, "orientation": r.size.orientation,
                                 "addon_name": r.size.addon_name},
-                       "price": r.price} for r in rows],
+                       "price": r.price, "stock": stock(r)} for r in rows],
+            "print_days": print_days,
         })
     return out
 

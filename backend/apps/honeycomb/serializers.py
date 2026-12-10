@@ -101,6 +101,10 @@ class HoneycombDesignSerializer(serializers.ModelSerializer):
         return self._link(design.prepared_key)
 
 
+class DesignStockSerializer(serializers.Serializer):
+    frame = serializers.IntegerField(min_value=1)
+
+
 class DesignPriceSerializer(serializers.Serializer):
     frame = serializers.IntegerField(min_value=1)
     price_override = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=1, allow_null=True)

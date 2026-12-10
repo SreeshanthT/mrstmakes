@@ -347,6 +347,10 @@ class DesignSlice(TimeStamped):
     price_steps = models.JSONField(default=dict, blank=True)
     # each request to slice counts up; a worker saves only the result of the latest one (an older run is dropped)
     slice_request = models.PositiveIntegerField(default=0)
+    # the design printed ahead at this size and kept in stock (#362): sold from stock while it has some, at the
+    # design's price; unlinked (keeping its stock) when the artwork or the size's shape changes
+    stock_product = models.OneToOneField(Product, null=True, blank=True, on_delete=models.PROTECT,
+                                         related_name="design_slice_stock")
 
     class Meta:
         constraints = [

@@ -1,4 +1,4 @@
-"""Parity fixtures shared with the store's TypeScript cells (store/src/honeycomb/cells.ts; docs/honeycomb.md).
+"""Parity fixtures shared with the store's TypeScript cells (web-shared/honeycomb/cells.ts; docs/honeycomb.md).
 
 `python manage.py export_honeycomb_fixtures` rewrites apps/honeycomb/tests/fixtures/cells.json from the engine;
 a backend test checks the engine still gives the file, and the store's parity test checks the browser does."""
@@ -30,6 +30,8 @@ LINE_CASES = [
      {"style": "line", "orient": "landscape", "zoom": 1.5, "panx": -0.3, "pany": 0.4, "weight": 0.5, "lines": 0.4}),
     ("line two panels", "rect", 228, 285, 12, {"style": "line", "mesh": 6}),
     ("line circle, few lines", "circle", 200, 200, 12, {"style": "line", "lines": 0.1, "weight": 0.0}),
+    ("line open mesh", "rect", 180, 225, 12, {"style": "line", "mesh": 9}),
+    ("line widest mesh", "rect", 120, 150, 12, {"style": "line", "mesh": 11, "lines": 0.9}),
 ]
 REFERENCE = "apps/honeycomb/reference/prepared.png"  # relative to backend/
 # (name, shape, art width, art height, frame, settings)
@@ -91,9 +93,12 @@ def build_lines() -> dict:
                       "on": int(mask.sum()), "rows": [int(v) for v in mask.sum(axis=1)],
                       "cols": [int(v) for v in mask.sum(axis=0)],
                       "black_mm2": engine.line_stats(mask, cells, spec)["black_mm2"],
+                      # the smooth outline (#strokes as curves): its fine pixels, for the browser's smoothCount
+                      "smooth_px": int(engine.smooth_raster(mask).sum()),
                       "mesh": engine.cell_stats(cells, spec)})
     numbers = {"line_step": engine.LINE_STEP, "line_grow": engine.LINE_GROW, "line_min_area": engine.LINE_MIN_AREA,
-               "bg_wall": engine.BG_WALL}
+               "bg_wall": engine.BG_WALL, "smooth_kernel": list(engine.SMOOTH_KERNEL), "smooth_pad": engine.SMOOTH_PAD,
+               "smooth_up": engine.SMOOTH_UP}
     return {"image": "backend/" + LINE_REFERENCE, "engine": numbers, "cases": cases}
 
 

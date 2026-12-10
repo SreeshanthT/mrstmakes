@@ -76,6 +76,25 @@ describe('shop designs', () => {
     expect(readSavedQuote()).toEqual({ token: TOKEN, sizeId: 3 })
   })
 
+  it('in stock, a size goes to the cart with no wait said; another says the wait (#362)', async () => {
+    const stocked: Design = { ...STAR, print_days: 6,
+      sizes: [{ size: SIZE_A, price: '499.00', stock: { sku: 'LITHO-STAR-2', available: 1 } }, { size: SIZE_B, price: '799.00' }] }
+    const { calls } = mockApi(routes({ 'GET /store/designs/': { body: [stocked] },
+      'POST /store/cart/': { status: 201, body: { lines: [], total: '0', can_checkout: false } } }))
+    const user = userEvent.setup()
+    render(<DesignsPage />)
+    await user.click(await screen.findByRole('button', { name: /Starry night/ }))
+    expect(screen.queryByText(/Out of stock/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Order this design' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Add to cart' }))
+    await screen.findByText(/Added to your cart/)
+    expect(calls.filter((c) => c.path === '/store/cart/' && c.method === 'POST').map((c) => c.body))
+      .toEqual([{ product: 'LITHO-STAR-2', qty: 1 }])
+    await user.click(screen.getByRole('radio', { name: /15 x 20 cm/ }))
+    expect(screen.getByText(/Out of stock: printed to order, ships within 6 days/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Order this design' })).toBeInTheDocument()
+  })
+
   it('says when the design is no longer on sale at that size', async () => {
     mockApi(routes({ 'POST /store/lithophane/quotes/': apiError(404, 'not_found', 'Not found.') }))
     const user = userEvent.setup()

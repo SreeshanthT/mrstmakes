@@ -106,6 +106,30 @@ describe('honeycomb designs', () => {
       .toEqual([{ quote: TOKEN }, { product: 'STAND-3-P', qty: 1 }])
   })
 
+  it('in stock, a frame goes to the cart with no wait said, and the stand with it (#361)', async () => {
+    window.history.pushState(null, '', '/designs/honeycomb/4')
+    const stand = { sku: 'STAND-1-P', name: 'Desk stand – Small', price: '249.00', image_url: null }
+    const { calls } = mockApi({
+      [LIST]: { body: [{ ...LOTUS, print_days: 9, frames: [
+        { ...LOTUS.frames[0], stand, stock: { sku: 'HCD-4-1', available: 2 } }, LOTUS.frames[1]] }] },
+      'POST /store/cart/': { status: 201, body: { lines: [], total: '0', can_checkout: false } },
+    })
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByRole('group', { name: 'Goes well with' })
+    expect(screen.queryByText(/Out of stock/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Order this design' })).not.toBeInTheDocument()
+    await user.click(within(screen.getByRole('group', { name: 'Goes well with' })).getByRole('checkbox'))
+    await user.click(screen.getByRole('button', { name: 'Add the piece and the desk stand to the cart' }))
+    await screen.findByText(/Added to your cart/)
+    expect(calls.filter((c) => c.path === '/store/cart/' && c.method === 'POST').map((c) => c.body))
+      .toEqual([{ product: 'HCD-4-1', qty: 1 }, { product: 'STAND-1-P', qty: 1 }])
+    // the other frame has none: printed to order, the wait said
+    await user.click(screen.getByRole('radio', { name: /Large/ }))
+    expect(screen.getByText(/Out of stock: printed to order, ships within 9 days/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Order this design' })).toBeInTheDocument()
+  })
+
   it('a reload keeps the desk stand chosen, and it can be dropped (#340)', async () => {
     window.sessionStorage.setItem('msm.store.honeycombDesign',
       JSON.stringify({ token: TOKEN, design: 4, name: 'Lotus', frame: 'Large hexagon', stand: 'STAND-3-P' }))

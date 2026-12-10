@@ -2,8 +2,9 @@
  * Honeycomb lattice cells, line art and black & white: the browser's copy of backend/apps/honeycomb/engine.py
  * (make_cells, cell_stats; mesh_cells, line_threshold, line_mask, line_stats for the two-colour line art, #310;
  * the duo cells and colour_map for black & white, #328), so
- * the live preview and the instant estimate match what gets printed. Keep the rules identical: the parity test
- * (cells.parity.test.ts) runs the engine's fixtures through this file (docs/honeycomb.md).
+ * the live preview and the instant estimate match what gets printed. Keep the rules identical: the parity tests
+ * (store/src/honeycomb/*.parity.test.ts) run the engine's fixtures through this file (docs/honeycomb.md). Shared by
+ * the store and the admin panel (#367): no npm imports here (web-shared/eslint.config.mjs refuses them).
  */
 
 const R3 = Math.sqrt(3)
@@ -65,6 +66,8 @@ export interface EngineNumbers {
   stand_h?: number
   stand_sink?: number
   stand_taper?: number
+  /** the black & white front colour layer, mm (#368: the panel's 3D preview) */
+  cap_t?: number
 }
 
 export type Point = [number, number]
@@ -242,23 +245,46 @@ function polyPath(ctx: CanvasRenderingContext2D, pts: Point[], k: number, revers
   ctx.closePath()
 }
 
-/** The strokes as a small image (one pixel per grid square), drawn scaled; null where there is no canvas. */
-function maskCanvas(mask: LineMask, ink: [number, number, number]): HTMLCanvasElement | null {
+/** The strokes painted at the canvas's own resolution along their smooth outline (strokeField), with a soft
+ * one-pixel edge; null where there is no canvas. Cached per mask and scale: redrawing reads it again. */
+const strokeCache = new WeakMap<LineMask, { k: number; canvas: HTMLCanvasElement | null }>()
+
+function strokeCanvas(mask: LineMask, k: number, ink: [number, number, number]): HTMLCanvasElement | null {
+  const hit = strokeCache.get(mask)
+  if (hit && hit.k === k) return hit.canvas
+  const W = Math.max(1, Math.ceil(mask.nx * mask.g * k))
+  const H = Math.max(1, Math.ceil(mask.ny * mask.g * k))
   const c = document.createElement('canvas')
-  c.width = mask.nx
-  c.height = mask.ny
+  c.width = W
+  c.height = H
   const g = c.getContext('2d')
-  if (!g) return null
-  const im = g.createImageData(mask.nx, mask.ny)
+  if (!g) {
+    strokeCache.set(mask, { k, canvas: null })
+    return null
+  }
+  const field = strokeField(mask)
+  const im = g.createImageData(W, H)
   const d = im.data
-  for (let i = 0; i < mask.on.length; i++) {
-    if (!mask.on[i]) continue
-    d[i * 4] = ink[0]
-    d[i * 4 + 1] = ink[1]
-    d[i * 4 + 2] = ink[2]
-    d[i * 4 + 3] = 255
+  // the field rises about 6/16 per grid square across an edge: a one-pixel ramp round the 0.5 level
+  const sharp = (mask.g * k) / 0.375
+  const cols = new Float64Array(W)
+  for (let x = 0; x < W; x++) cols[x] = (x + 0.5) / (k * mask.g) - 0.5 + field.pad
+  for (let y = 0; y < H; y++) {
+    const v = (y + 0.5) / (k * mask.g) - 0.5 + field.pad
+    for (let x = 0; x < W; x++) {
+      const f = fieldAt(field, cols[x], v)
+      if (f <= 0) continue
+      const a = Math.min(1, Math.max(0, (f - 0.5) * sharp + 0.5))
+      if (a <= 0) continue
+      const o = (y * W + x) * 4
+      d[o] = ink[0]
+      d[o + 1] = ink[1]
+      d[o + 2] = ink[2]
+      d[o + 3] = Math.round(a * 255)
+    }
   }
   g.putImageData(im, 0, 0)
+  strokeCache.set(mask, { k, canvas: c })
   return c
 }
 
@@ -312,11 +338,8 @@ export function draw(
     ctx.fill('nonzero')
     ctx.restore()
     const m = piece.mask
-    const strokes = maskCanvas(m, [20, 20, 20])
-    if (strokes) {
-      ctx.imageSmoothingEnabled = true
-      ctx.drawImage(strokes, 0, 0, m.nx * m.g * k, m.ny * m.g * k)
-    }
+    const strokes = strokeCanvas(m, k, [20, 20, 20])
+    if (strokes) ctx.drawImage(strokes, 0, 0)
   } else ctx.fill('nonzero')
   ctx.restore()
   if (spec.panels === 2 && opts.seam) {
@@ -486,6 +509,86 @@ export function lineStats(mask: LineMask, spec: Spec): { black_mm2: number } {
     }
   }
   return { black_mm2: round1(black * mask.g * mask.g) }
+}
+
+/** engine.SMOOTH_*: the stroke grid's blur, its empty border and how finely its outline is traced. */
+export const SMOOTH = { kernel: [1, 4, 6, 4, 1], pad: 3, up: 4 }
+
+/** engine.stroke_field: the grid blurred by SMOOTH.kernel with SMOOTH.pad empty squares round it. */
+export interface StrokeField {
+  w: number
+  h: number
+  pad: number
+  f: Float32Array
+}
+
+export function strokeField(mask: LineMask): StrokeField {
+  const pad = SMOOTH.pad
+  const w = mask.nx + 2 * pad
+  const h = mask.ny + 2 * pad
+  const kern = SMOOTH.kernel.map((v) => v / SMOOTH.kernel.reduce((a, b) => a + b, 0))
+  const r = (kern.length - 1) / 2
+  const rows = new Float32Array(w * h)
+  for (let j = 0; j < mask.ny; j++) {
+    for (let i = 0; i < mask.nx; i++) {
+      if (!mask.on[j * mask.nx + i]) continue
+      const base = (j + pad) * w + i + pad
+      for (let t = -r; t <= r; t++) rows[base + t] += kern[t + r]
+    }
+  }
+  const f = new Float32Array(w * h)
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const v = rows[y * w + x]
+      if (!v) continue
+      for (let t = -r; t <= r; t++) {
+        const yy = y + t
+        if (yy >= 0 && yy < h) f[yy * w + x] += v * kern[t + r]
+      }
+    }
+  }
+  return { w, h, pad, f }
+}
+
+/** The field between square centres (u, v in field squares), as OpenCV's bilinear resize reads it: clamped at
+ * the edges. */
+export function fieldAt(F: StrokeField, u: number, v: number): number {
+  let x0 = Math.floor(u)
+  let fx = u - x0
+  if (x0 < 0) {
+    x0 = 0
+    fx = 0
+  } else if (x0 >= F.w - 1) {
+    x0 = F.w - 1
+    fx = 0
+  }
+  let y0 = Math.floor(v)
+  let fy = v - y0
+  if (y0 < 0) {
+    y0 = 0
+    fy = 0
+  } else if (y0 >= F.h - 1) {
+    y0 = F.h - 1
+    fy = 0
+  }
+  const x1 = Math.min(x0 + 1, F.w - 1)
+  const y1 = Math.min(y0 + 1, F.h - 1)
+  const f = F.f
+  const top = f[y0 * F.w + x0] * (1 - fx) + f[y0 * F.w + x1] * fx
+  const bottom = f[y1 * F.w + x0] * (1 - fx) + f[y1 * F.w + x1] * fx
+  return top * (1 - fy) + bottom * fy
+}
+
+/** engine.smooth_raster's count: the fine pixels (SMOOTH.up per square) inside the smooth outline. */
+export function smoothCount(mask: LineMask): number {
+  const F = strokeField(mask)
+  const up = SMOOTH.up
+  let n = 0
+  for (let y = 0; y < F.h * up; y++) {
+    const v = (y + 0.5) / up - 0.5
+    for (let x = 0; x < F.w * up; x++) if (fieldAt(F, (x + 0.5) / up - 0.5, v) >= 0.5) n++
+  }
+  return n
 }
 
 /** What the preview draws: the honeycomb's cells, or line art's white mesh and black strokes. */

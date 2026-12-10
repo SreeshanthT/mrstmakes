@@ -17,7 +17,7 @@ class LineSettingsTests(SimpleTestCase):
     def test_style_and_line_settings_are_clamped(self):
         self.assertEqual(engine.clean_settings({})["style"], "honeycomb")
         s = engine.clean_settings({"style": "line", "lines": 5, "weight": -1, "mesh": 99})
-        self.assertEqual((s["style"], s["lines"], s["weight"], s["mesh"]), ("line", 1.0, 0.0, 6.0))
+        self.assertEqual((s["style"], s["lines"], s["weight"], s["mesh"]), ("line", 1.0, 0.0, 11.0))
         self.assertEqual(engine.clean_settings({"style": "<script>"})["style"], "honeycomb")
 
     def test_more_lines_lowers_the_threshold(self):
@@ -49,6 +49,58 @@ class LineSettingsTests(SimpleTestCase):
         self.assertLessEqual(min(xs), 0.01)
         self.assertGreaterEqual(max(xs), 120)
         self.assertGreaterEqual(max(ys), 150)
+
+    def test_the_hair_is_drawn_as_strands_like_a_pen_drawing(self):
+        photo = synthetic_photo()
+        rgb = np.array(photo)
+        alpha = np.array(synthetic_cutout(photo))[..., 3] > 127
+        gray = np.array(photo.convert("L")).astype(np.float32) / 255
+        hair = np.zeros(alpha.shape, bool)
+        hair[125:175, 230:370] = True  # well inside the dark cap, above the face
+        grey_only = engine.ink_map(gray, alpha)
+        self.assertGreater((grey_only[hair] >= 88).mean(), 0.9)  # without colour: a black mass
+        pen = engine.ink_map(gray, alpha, rgb)
+        inked = (pen[hair] >= 88).mean()
+        self.assertTrue(0.05 < inked < 0.6, inked)  # with colour: separate strands, white between them
+        self.assertTrue(np.array_equal(pen, engine.ink_map(gray, alpha, rgb)))  # the same photo, the same drawing
+        self.assertGreater((pen[285:295, 235:265] >= 88).mean(), 0.5)  # the eyes still draw
+
+    def test_strokes_are_traced_as_curves_not_grid_steps(self):
+        g = engine.LINE_STEP
+        ys, xs = np.mgrid[0:80, 0:80]
+        r = 6.0  # mm
+        mask = ((((xs + 0.5) * g - 10) ** 2 + ((ys + 0.5) * g - 10) ** 2) <= r * r).astype(np.uint8)
+        steps, smooth = engine.mask_geometry(mask), engine.smooth_mask_geometry(mask)
+
+        def turns(poly):  # (edge directions in 5 degree bins, sharpest turn between two edges)
+            p = np.array(poly.exterior.coords)[:-1]
+            d = np.roll(p, -1, axis=0) - p
+            a = np.degrees(np.arctan2(d[:, 1], d[:, 0]))
+            return len(set(np.round(a / 5).astype(int))), float(np.abs((np.roll(a, -1) - a + 180) % 360 - 180).max())
+
+        # the grid's outline only runs at 0, 45 and 90 degrees, turning 45 degrees at a time
+        self.assertLessEqual(turns(steps)[0], 8)
+        directions, sharpest = turns(smooth)
+        self.assertGreater(directions, 40)
+        self.assertLess(sharpest, 25)
+        self.assertLess(abs(smooth.area - np.pi * r * r), 0.02 * np.pi * r * r)  # same size, same place
+        self.assertLess(smooth.symmetric_difference(steps).area, 0.1 * steps.area)
+
+    def test_an_open_mesh_is_allowed_and_a_stroke_in_a_hole_is_bridged(self):
+        from unittest import mock
+
+        self.assertEqual(engine.clean_settings({"mesh": 9})["mesh"], 9.0)
+        spec = engine.make_spec("rect", 120, 150, 12)
+        cells = engine.mesh_cells(spec, 11)
+        hole = min(cells, key=lambda c: (c.x - 60) ** 2 + (c.y - 75) ** 2)  # a cell in the middle of the art
+        g = engine.LINE_STEP
+        ys, xs = np.mgrid[0:int(150 / g), 0:int(120 / g)]
+        mask = ((((xs + 0.5) * g - hole.x) ** 2 + ((ys + 0.5) * g - hole.y) ** 2) <= 1.5 ** 2).astype(np.uint8)
+        kept = engine.line_geometry(mask, cells, spec)
+        self.assertEqual(kept["dropped"], 0)
+        self.assertGreater(kept["lines"].area, 5)  # the dot (about 7 mm2) is still there, tied to a wall
+        with mock.patch.object(engine, "BRIDGE_MAX", 0):
+            self.assertEqual(engine.line_geometry(mask, cells, spec)["dropped"], 1)
 
 
 class LineArtTests(SimpleTestCase):

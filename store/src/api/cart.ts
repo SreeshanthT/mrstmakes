@@ -15,6 +15,8 @@ export interface CartLine {
   image_url: string | null
   qty: number
   available?: number
+  /** a product line's page: the shop's, or the design's for a design printed ahead (#361) */
+  link?: string
   unit_price: string | null
   line_total: string | null
   problem: string | null

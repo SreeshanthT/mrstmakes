@@ -282,6 +282,15 @@ class DesignSliceSerializer(serializers.Serializer):
     sliced_3mf_url = serializers.SerializerMethodField()
     failure_reason = serializers.CharField()
     updated_at = serializers.DateTimeField()
+    # the design printed ahead at this size (#362): {product, sku, available}, or null until made
+    stock = serializers.SerializerMethodField()
+
+    def get_stock(self, row):
+        """`available` comes from the view's one read of every row (context `available`)."""
+        if not row.stock_product_id:
+            return None
+        return {"product": row.stock_product_id, "sku": row.stock_product.sku,
+                "available": self.context.get("available", {}).get(row.stock_product_id, 0)}
 
     def get_size(self, row):
         return {"id": row.size_id, "name": row.size.name, "active": row.size.active}
@@ -303,6 +312,10 @@ class DesignSliceSerializer(serializers.Serializer):
         if not (user and user.has_perm("catalog.change_product")):  # raw errors only for those who can act on them
             data["failure_reason"] = "Could not be sliced." if row.status == "failed" else ""
         return data
+
+
+class DesignStockSerializer(serializers.Serializer):
+    slice = serializers.IntegerField(min_value=1)
 
 
 class DesignPriceSerializer(serializers.Serializer):

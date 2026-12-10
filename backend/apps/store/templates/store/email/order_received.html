@@ -6,10 +6,10 @@
       <p style="margin:0 0 16px;font-size:16px;">Hello {{ name }},</p>
       <p style="margin:0 0 16px;font-size:16px;">Thank you! We have your order <strong>{{ order_no }}</strong>.</p>
       <ul style="margin:0 0 16px;padding-left:20px;font-size:15px;">
-        {% for item in items %}<li>{{ item.name }}{% if item.qty > 1 %} × {{ item.qty }}{% endif %}{% if item.addon %} with {{ item.addon }}{% endif %}</li>{% endfor %}
+        {% for item in items %}<li>{{ item.name }}{% if item.qty > 1 %} × {{ item.qty }}{% endif %}{% if item.addon %} with {{ item.addon }}{% endif %}{% if item.when %} <span style="color:#555555;">({{ item.when }})</span>{% endif %}</li>{% endfor %}
       </ul>
       <p style="margin:0 0 8px;font-size:15px;">Amount to pay: <strong>Rs {{ total }}</strong></p>
-      <p style="margin:0 0 16px;font-size:15px;">We will message you on WhatsApp shortly with the payment details (UPI or bank transfer). We start making it once the payment is in, and dispatch it in about {{ turnaround_days }} working days after that.</p>
+      <p style="margin:0 0 16px;font-size:15px;">We will message you on WhatsApp shortly with the payment details (UPI or bank transfer). {% if ships %}Once the payment is in: {{ ships }}{% else %}We start making it once the payment is in, and dispatch it in about {{ turnaround_days }} working days after that.{% endif %}</p>
       {% if whatsapp or instagram %}<p style="margin:0 0 16px;">
         {% if whatsapp %}<a href="https://wa.me/{{ whatsapp }}" style="display:inline-block;margin:0 8px 8px 0;padding:12px 20px;background:#1f1f1f;color:#ffffff;text-decoration:none;border-radius:6px;font-size:15px;">Message us on WhatsApp</a>{% endif %}
         {% if instagram %}<a href="https://instagram.com/{{ instagram }}" style="display:inline-block;margin:0 8px 8px 0;padding:12px 20px;border:1px solid #1f1f1f;color:#1f1f1f;text-decoration:none;border-radius:6px;font-size:15px;">Instagram</a>{% endif %}
