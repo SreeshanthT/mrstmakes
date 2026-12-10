@@ -52,6 +52,7 @@ class RunSerializer(serializers.ModelSerializer):
 
 class BatchSerializer(serializers.ModelSerializer):
     lithophane_units = serializers.SlugRelatedField(many=True, read_only=True, slug_field="unit_code")
+    honeycomb_units = serializers.SlugRelatedField(many=True, read_only=True, slug_field="unit_code")
     runs = serializers.SerializerMethodField()
     assignments = serializers.SerializerMethodField()
     print_config = serializers.SerializerMethodField()
@@ -60,7 +61,7 @@ class BatchSerializer(serializers.ModelSerializer):
         model = PrintBatch
         fields = [
             "id", "batch_no", "product", "qty_planned", "qty_good", "qty_rejected", "status", "started_at",
-            "ended_at", "lithophane_units", "runs", "assignments", "print_config",
+            "ended_at", "lithophane_units", "honeycomb_units", "runs", "assignments", "print_config",
         ]
         read_only_fields = [f for f in fields if f not in ("product", "qty_planned")]
 
@@ -99,6 +100,9 @@ class BatchCreateSerializer(serializers.Serializer):
     lithophane_units = serializers.ListField(
         child=serializers.IntegerField(min_value=1), required=False, allow_empty=False, max_length=200
     )
+    honeycomb_units = serializers.ListField(
+        child=serializers.IntegerField(min_value=1), required=False, allow_empty=False, max_length=200
+    )
 
 
 class SlotSpoolSerializer(serializers.Serializer):
@@ -118,7 +122,7 @@ class SpoolUsageSerializer(serializers.Serializer):
 
 
 class QcSerializer(serializers.Serializer):
-    # a lithophane batch, unit by unit: the units that failed; the rest passed
+    # a made-to-order batch (lithophane or honeycomb), unit by unit: the units that failed; the rest passed
     rejected_units = serializers.ListField(child=serializers.IntegerField(min_value=1), required=False,
                                            max_length=200)
 

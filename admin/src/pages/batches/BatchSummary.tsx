@@ -8,6 +8,7 @@ import { Button } from '../../ui/Button'
 import { ErrorBanner } from '../../ui/ErrorBanner'
 import { Field } from '../../ui/Field'
 import { Loading } from '../../ui/Loading'
+import { batchUnitKind } from './units'
 
 interface CloseAnswer {
   batch: Batch
@@ -39,7 +40,7 @@ export function BatchSummary({
   const [error, setError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
   const s = summary.data
-  const lithophane = batch.lithophane_units.length > 0
+  const lithophane = batchUnitKind(batch) !== null // checked unit by unit
   const runs = batch.runs ?? []
   // close_batch refuses while a run prints, waits for a person or waits for QC, and before any run is QC'd
   const runsOpen = runs.some((r) => r.status === 'printing' || r.status === 'needs_review' || r.status === 'printed')

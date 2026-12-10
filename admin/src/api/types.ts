@@ -380,6 +380,8 @@ export interface Batch {
   ended_at: string | null
   /** unit codes of the lithophanes on this plate */
   lithophane_units: string[]
+  /** unit codes of the honeycomb pieces on this plate (sent by the server; older fixtures leave it out) */
+  honeycomb_units?: string[]
   assignments?: Assignment[]
   runs?: Run[]
 }
@@ -955,6 +957,10 @@ export interface HoneycombUnit {
   status: HoneycombStatus
   legacy_number: string | null
   order: { id: number; order_no: string; status: string }
+  order_item?: number
+  product?: number
+  /** the print batch it is (or was last) in */
+  batch?: { id: number; batch_no: string; status: BatchStatus } | null
   frame: { name: string; shape: string | null; orient: string | null; outer_mm: [number, number] | null }
   /** a 5-minute link to the client preview */
   thumb_url: string | null

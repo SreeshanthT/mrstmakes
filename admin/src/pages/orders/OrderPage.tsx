@@ -3,7 +3,7 @@ import PrintDetails from './PrintDetails'
 import { Link, useNavigate, useParams } from 'react-router'
 import { ApiError, api, formErrorMessage } from '../../api/client'
 import { newIdempotencyKey } from '../../api/idempotency'
-import type { LithophaneUnit, OrderDetail, Shortfall } from '../../api/types'
+import type { HoneycombUnit, LithophaneUnit, OrderDetail, Shortfall } from '../../api/types'
 import { useUser } from '../../auth/AuthContext'
 import { can, PERM } from '../../auth/permissions'
 import { formatDateTime, formatMoney } from '../../format'
@@ -80,6 +80,23 @@ export default function OrderPage() {
         : Promise.resolve([] as LithophaneUnit[]),
     [canViewUnits, id, o?.status],
   )
+  const canViewHoneycomb = can(user, PERM.viewHoneycomb)
+  const honeycomb = useApiData(
+    (signal) =>
+      canViewHoneycomb && o && o.status !== 'new' && o.items.some((i) => !i.from_stock)
+        ? api.getAll<HoneycombUnit>('/honeycomb/units/', { query: { order: id }, signal })
+        : Promise.resolve([] as HoneycombUnit[]),
+    [canViewHoneycomb, id, o?.status, o?.items.some((i) => !i.from_stock)],
+  )
+  const canViewBatches = can(user, PERM.viewBatches)
+  const batchLink = (batchId: number | null | undefined, label: string) =>
+    batchId == null ? (
+      <span className="muted">Not in a batch</span>
+    ) : canViewBatches ? (
+      <Link to={`/batches/${batchId}`}>{label}</Link>
+    ) : (
+      label
+    )
   const [confirmingCancel, setConfirmingCancel] = useState(false)
   const [notConfirmed, setNotConfirmed] = useState(false)
   const done = (next: OrderDetail) => {
@@ -128,6 +145,21 @@ export default function OrderPage() {
     },
     { key: 'size', header: 'Size', render: (u) => u.size || '—' },
     { key: 'status', header: 'Status', render: (u) => <StatusBadge status={u.status} /> },
+    { key: 'batch', header: 'Batch', render: (u) => batchLink(u.batch, `Batch #${u.batch}`) },
+  ]
+  const honeycombColumns: Column<HoneycombUnit>[] = [
+    {
+      key: 'code',
+      header: 'Piece',
+      render: (u) => (
+        <Link to={`/honeycomb/${u.id}`}>
+          <strong>{u.unit_code}</strong>
+        </Link>
+      ),
+    },
+    { key: 'frame', header: 'Frame', render: (u) => u.frame.name || '—' },
+    { key: 'status', header: 'Status', render: (u) => <StatusBadge status={u.status} /> },
+    { key: 'batch', header: 'Batch', render: (u) => batchLink(u.batch?.id, u.batch?.batch_no ?? '') },
   ]
 
   return (
@@ -286,6 +318,26 @@ export default function OrderPage() {
             <Loading label="Loading lithophane units" />
           ) : units.error ? null : (
             <Table caption="Lithophane units" columns={unitColumns} rows={units.data ?? []} rowKey={(u) => u.id} />
+          )}
+        </section>
+      )}
+
+      {canViewHoneycomb && (honeycomb.loading || honeycomb.error || (honeycomb.data ?? []).length > 0) && (
+        <section className="panel" aria-label="Honeycomb pieces">
+          <h2>Honeycomb pieces</h2>
+          <ErrorBanner
+            message={honeycomb.error ? formErrorMessage(honeycomb.error) : null}
+            onRetry={honeycomb.reload}
+          />
+          {honeycomb.loading && !honeycomb.data ? (
+            <Loading label="Loading honeycomb pieces" />
+          ) : honeycomb.error ? null : (
+            <Table
+              caption="Honeycomb pieces"
+              columns={honeycombColumns}
+              rows={honeycomb.data ?? []}
+              rowKey={(u) => u.id}
+            />
           )}
         </section>
       )}

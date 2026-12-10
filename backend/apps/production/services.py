@@ -1,4 +1,5 @@
 """All production rules. Views call these; Celery tasks and webhooks can too."""
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -56,14 +57,48 @@ PLANNABLE_UNIT = ("approved", "rejected")  # rejected units go onto a new plate 
 ACTIVE_ORDER = ("confirmed", "in_production")
 
 
-def plannable_units(product_id):
-    """Lithophane units that plan_batch would accept for this product (the same rules as _check_units),
-    for the plan screen's picker. Read-only; plan_batch still checks each unit under a lock."""
-    from apps.fulfilment.models import LithophaneUnit
+@dataclass(frozen=True)
+class UnitKind:
+    """How the units of a made-to-order product go through a batch: lithophane units (fulfilment) or honeycomb
+    units (honeycomb). Production picks the kind from the product's category (docs/04 "Plan, assign, print")."""
 
+    field: str  # the batch's related name, and the field the API takes the unit ids in
+    label: str
+    plannable: tuple  # the statuses a new batch takes
+    queued: str  # back in the queue: a cancelled batch or run
+    good: str  # passed unit QC
+    rejected: str  # failed unit QC: to be printed again
+
+    def model(self):
+        if self.field == "honeycomb_units":
+            from apps.honeycomb.models import HoneycombUnit
+            return HoneycombUnit
+        from apps.fulfilment.models import LithophaneUnit
+        return LithophaneUnit
+
+    def units(self, batch):
+        return getattr(batch, self.field)
+
+
+LITHOPHANE = UnitKind("lithophane_units", "lithophane", PLANNABLE_UNIT, "approved", "qc_done", "rejected")
+HONEYCOMB = UnitKind("honeycomb_units", "honeycomb", ("built",), "built", "done", "built")
+
+
+def unit_kind(product) -> UnitKind:
+    return HONEYCOMB if product.category == "honeycomb" else LITHOPHANE
+
+
+def batch_units(batch):
+    """The batch's units of either kind (an empty queryset for a stock product)."""
+    return unit_kind(batch.product).units(batch)
+
+
+def plannable_units(product_id, kind: UnitKind = LITHOPHANE):
+    """Units that plan_batch would accept for this product (the same rules as _check_units), for the plan
+    screen's picker. Read-only; plan_batch still checks each unit under a lock."""
     return (
-        LithophaneUnit.objects.filter(
-            status__in=PLANNABLE_UNIT,
+        kind.model().objects.filter(
+            status__in=kind.plannable,
             order_item__product_id=product_id,
             order_item__product__active=True,  # plan_batch refuses an inactive product
             order_item__order__status__in=ACTIVE_ORDER,
@@ -72,21 +107,22 @@ def plannable_units(product_id):
     )
 
 
-def _check_units(product, unit_ids):
-    """Lock and check the lithophane units for a new batch. Returns them in id order."""
-    from apps.fulfilment.models import LithophaneUnit
-
+def _check_units(product, unit_ids, kind: UnitKind = LITHOPHANE):
+    """Lock and check the units for a new batch. Returns them in id order."""
     units = list(
-        LithophaneUnit.objects.select_for_update(of=("self",))  # batch is nullable: lock only the units
+        kind.model().objects.select_for_update(of=("self",))  # batch is nullable: lock only the units
         .select_related("order_item__order", "batch")
         .filter(pk__in=unit_ids)
         .order_by("id")
     )
     missing = sorted(set(unit_ids) - {u.pk for u in units})
     if missing:
-        raise DomainError("unit_not_found", "Unknown lithophane unit", {"lithophane_units": missing}, status_code=400)
+        raise DomainError("unit_not_found", f"Unknown {kind.label} unit", {kind.field: missing}, status_code=400)
     for unit in units:
-        if unit.status not in PLANNABLE_UNIT:
+        if unit.status not in kind.plannable and kind is HONEYCOMB:
+            raise DomainError("unit_not_ready", f"{unit.unit_code} is {unit.status}; only built units can be "
+                              "planned", {"unit": unit.unit_code, "status": unit.status})
+        if unit.status not in kind.plannable:
             raise DomainError(
                 "lithophane_not_approved", f"{unit.unit_code} is {unit.status}; only approved (or rejected, to "
                 "reprint) units can be planned", {"unit": unit.unit_code, "status": unit.status},
@@ -104,27 +140,33 @@ def _check_units(product, unit_ids):
 
 
 @transaction.atomic
-def plan_batch(*, actor, product, qty_planned=None, lithophane_units=None) -> PrintBatch:
+def plan_batch(*, actor, product, qty_planned=None, lithophane_units=None, honeycomb_units=None) -> PrintBatch:
     """Plan a batch: a product and its target quantity, printed in runs on the printers assigned to it
-    (docs/04). For a made-to-order product the batch holds the given approved lithophane units, and
-    qty_planned is their number."""
+    (docs/04). For a made-to-order product the batch holds the given units (approved lithophanes, or built
+    honeycomb pieces), and qty_planned is their number."""
     if not product.active:
         raise DomainError("product_inactive", "This product is not active")
     units = []
     if product.tracking_level == product.Tracking.UNIT:
-        if not lithophane_units:
-            raise DomainError("units_required", "List the lithophane units on this plate",
-                              {"lithophane_units": ["This field is required."]}, status_code=400)
-        if len(set(lithophane_units)) != len(lithophane_units):
+        kind = unit_kind(product)
+        given, other = ((honeycomb_units, lithophane_units) if kind is HONEYCOMB
+                        else (lithophane_units, honeycomb_units))
+        if other:
+            raise DomainError("units_not_allowed", f"{product.sku} is printed from {kind.label} units: list "
+                              f"them in {kind.field}", status_code=400)
+        if not given:
+            raise DomainError("units_required", f"List the {kind.label} units on this plate",
+                              {kind.field: ["This field is required."]}, status_code=400)
+        if len(set(given)) != len(given):
             raise DomainError("duplicate_unit", "A unit is listed twice", status_code=400)
-        units = _check_units(product, lithophane_units)
+        units = _check_units(product, given, kind)
         if qty_planned is not None and qty_planned != len(units):
             raise DomainError("qty_mismatch", f"qty_planned must equal the {len(units)} units listed",
                               {"qty_planned": qty_planned})
         qty_planned = len(units)
     else:
-        if lithophane_units:
-            raise DomainError("units_not_allowed", f"{product.sku} is made in batches; it has no lithophane units",
+        if lithophane_units or honeycomb_units:
+            raise DomainError("units_not_allowed", f"{product.sku} is made in batches; it has no units",
                               status_code=400)
         if not qty_planned:
             raise DomainError("qty_required", "qty_planned is required",
@@ -171,8 +213,9 @@ def cost_per_good_unit(batch) -> Decimal | None:
 
 @transaction.atomic
 def qc_batch(*, actor, batch_id, rejected_units=None) -> PrintBatch:
-    """A lithophane batch is checked unit by unit, and that closes it (docs/05): only units judged good
-    count as made; no stock lot (each unit belongs to its order). Any other batch closes with close_batch."""
+    """A made-to-order batch (lithophane or honeycomb) is checked unit by unit, and that closes it (docs/05):
+    only units judged good count as made; no stock lot (each unit belongs to its order). Any other batch closes
+    with close_batch."""
     # its assigned printers first, then the batch, as everywhere
     list(Printer.objects.select_for_update(of=("self",)).filter(assignment__batch_id=batch_id).order_by("pk"))
     batch = _lock(batch_id)
@@ -204,16 +247,17 @@ def _qc_units(actor, batch, rejected_ids) -> PrintBatch:
     from apps.sales import services as sales
 
     # Orders first (in id order), then units: the same lock order as cancel_order, so they cannot deadlock.
-    order_ids = sorted(set(batch.lithophane_units.values_list("order_item__order_id", flat=True)))
+    kind = unit_kind(batch.product)
+    order_ids = sorted(set(kind.units(batch).values_list("order_item__order_id", flat=True)))
     orders = {oid: sales._lock_order(oid) for oid in order_ids}
-    units = list(batch.lithophane_units.select_for_update(of=("self",)).select_related("order_item").order_by("id"))
+    units = list(kind.units(batch).select_for_update(of=("self",)).select_related("order_item").order_by("id"))
     unknown = sorted(set(rejected_ids) - {u.pk for u in units})
     if unknown:
         raise DomainError("unit_not_in_batch", "These units are not on this batch",
                           {"rejected_units": unknown}, status_code=400)
     rejected = set(rejected_ids)
     for unit in units:
-        unit.status = unit.Status.REJECTED if unit.pk in rejected else unit.Status.QC_DONE
+        unit.status = kind.rejected if unit.pk in rejected else kind.good
         unit.save(update_fields=["status", "updated_at"])
     batch.qty_rejected = len(rejected)
     batch.qty_good = len(units) - batch.qty_rejected
@@ -244,8 +288,9 @@ def cancel_batch(*, actor, batch_id) -> PrintBatch:
     freed = list(batch.assignments.values_list("printer__code", flat=True))
     batch.assignments.all().delete()  # a cancelled batch has no printers
     released = []
-    for unit in batch.lithophane_units.select_for_update():  # back to the queue, ready for another plate
-        unit.status, unit.batch = unit.Status.APPROVED, None
+    kind = unit_kind(batch.product)
+    for unit in kind.units(batch).select_for_update():  # back to the queue, ready for another plate
+        unit.status, unit.batch = kind.queued, None
         unit.save(update_fields=["status", "batch", "updated_at"])
         released.append(unit.unit_code)
     audit.log(actor, "update", "production_printbatch", batch.pk, {"status": before},
@@ -432,10 +477,14 @@ def _open_run(*, actor, batch, printer, started_at=None, via="panel", job_name="
     in_force = tariff.tariff_at(started_at)
     if in_force is None:
         raise DomainError("no_tariff", "No electricity tariff is in force; add one in Settings")
-    units = list(batch.lithophane_units.select_for_update(of=("self",)).select_related("order_item__order")
+    kind = unit_kind(batch.product)
+    units = list(kind.units(batch).select_for_update(of=("self",)).select_related("order_item__order")
                  .order_by("id"))
     for unit in units:
-        if unit.approved_at is None:
+        if kind is HONEYCOMB and unit.status not in ("built", "printing"):
+            raise DomainError("unit_not_ready", f"{unit.unit_code} is {unit.status}; it cannot be printed",
+                              {"unit": unit.unit_code})
+        if kind is LITHOPHANE and unit.approved_at is None:
             raise DomainError("lithophane_not_approved", "Customer has not approved every lithophane in this batch",
                               {"unit": unit.unit_code})
         if unit.order_item.order.status not in ACTIVE_ORDER:
@@ -450,8 +499,8 @@ def _open_run(*, actor, batch, printer, started_at=None, via="panel", job_name="
         batch.status = PrintBatch.Status.IN_PROGRESS
         batch.save(update_fields=["status", "updated_at"])
     for unit in units:
-        if unit.status != unit.Status.PRINTING:
-            unit.status = unit.Status.PRINTING
+        if unit.status != "printing":
+            unit.status = "printing"
             unit.save(update_fields=["status", "updated_at"])
     audit.log(actor, "create", "production_printrun", run.pk, None,
               {"batch": batch.batch_no, "printer": printer.code, "started_at": started_at.isoformat(),
@@ -605,7 +654,7 @@ def _run_lines(product, batch, lines, qty, failed) -> list[dict]:
     if lines:
         raise DomainError("lines_not_allowed", f"{product.sku} has no parts: send qty", status_code=400)
     if qty is None:
-        qty = batch.lithophane_units.count() or None
+        qty = batch_units(batch).count() or None
     if qty is None:
         if failed:
             return []
@@ -628,8 +677,9 @@ def cancel_run(*, actor, run_id) -> PrintRun:
             and not batch.runs.filter(status__in=LIVE_RUN).exists()):
         batch.status = PrintBatch.Status.PLANNED  # nothing printed yet: it can still be cancelled
         batch.save(update_fields=["status", "updated_at"])
-        for unit in batch.lithophane_units.select_for_update(of=("self",)).filter(status="printing"):
-            unit.status = unit.Status.APPROVED
+        kind = unit_kind(batch.product)
+        for unit in kind.units(batch).select_for_update(of=("self",)).filter(status="printing"):
+            unit.status = kind.queued
             unit.save(update_fields=["status", "updated_at"])
     audit.log(actor, "update", "production_printrun", run.pk, {"status": "printing"}, {"status": "cancelled"})
     return run
@@ -844,9 +894,10 @@ def _lines_from_plate(run) -> tuple[list[str], str | None]:
     run.lines.all().delete()
     matcher = PartMatcher(product)
     known = (run.printer_report or {}).get("objects_known")
-    if matcher.implicit and (not known or not objects) and batch.lithophane_units.exists():
-        # the plate is unknown (or the bridge could not tell which one): a lithophane plate holds its units
-        PrintRunLine.objects.create(run=run, implicit=True, qty_printed=batch.lithophane_units.count())
+    units = batch_units(batch)
+    if matcher.implicit and (not known or not objects) and units.exists():
+        # the plate is unknown (or the bridge could not tell which one): a made-to-order plate holds its units
+        PrintRunLine.objects.create(run=run, implicit=True, qty_printed=units.count())
         return [], None
     if not known:
         return [], "no_objects"  # the plate is unknown: the pieces come from the finish form
@@ -1000,8 +1051,9 @@ def batch_summary(batch) -> dict:
     lines = list(PrintRunLine.objects.filter(run__batch=batch, run__status__in=COUNTED_RUN)
                  .values("part_id", "implicit", "qty_printed", "qty_skipped", "qty_good", "qty_rejected",
                          "run__status", "run__outcome"))
-    lithophane = batch.product.tracking_level == batch.product.Tracking.UNIT
-    units = list(batch.lithophane_units.values_list("status", flat=True)) if lithophane else []
+    lithophane = batch.product.tracking_level == batch.product.Tracking.UNIT  # any made-to-order kind
+    kind = unit_kind(batch.product)
+    units = list(kind.units(batch).values_list("status", flat=True)) if lithophane else []
     for key, name, per, part in _summary_parts(batch):
         mine = [ln for ln in lines if (ln["part_id"] == key if part else ln["implicit"])]
         printed = sum(ln["qty_printed"] - ln["qty_skipped"] for ln in mine)
@@ -1012,7 +1064,9 @@ def batch_summary(batch) -> dict:
         rejected += sum(ln["qty_printed"] - ln["qty_skipped"] for ln in bad)
         awaiting = printed - sum(ln["qty_printed"] - ln["qty_skipped"] for ln in done + bad)
         if lithophane:  # checked per unit: printed units not yet checked are the ones awaiting
-            good, rejected = units.count("qc_done"), units.count("rejected")
+            good, rejected = units.count(kind.good), units.count(kind.rejected)
+            if kind is HONEYCOMB and batch.status != PrintBatch.Status.CLOSED:
+                rejected = 0  # a built piece is a reject only once the batch's QC is done
             awaiting = units.count("printing") if printed else 0
         stock = inventory.parts_available(part) if part is not None else 0
         needed = per * batch.qty_planned

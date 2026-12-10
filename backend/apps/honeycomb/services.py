@@ -1479,7 +1479,7 @@ def _locked_unit(unit_id):
     if order_id is None:
         raise NotFound("Honeycomb unit not found.")
     order = sales._lock_order(order_id)
-    unit = HoneycombUnit.objects.select_for_update(of=("self",)).select_related("order_item").get(pk=unit_id)
+    unit = HoneycombUnit.objects.select_for_update(of=("self",)).select_related("order_item", "batch").get(pk=unit_id)
     unit.order_item.order = order
     return unit
 
@@ -1491,6 +1491,9 @@ def set_unit_status(*, actor, unit_id, status: str):
     from apps.sales import services as sales
 
     unit = _locked_unit(unit_id)
+    if unit.batch_id and unit.batch.status in ("planned", "in_progress"):
+        raise DomainError("unit_in_batch", f"{unit.unit_code} is in batch {unit.batch.batch_no}; it moves with "
+                          "the batch", {"unit": unit.unit_code, "batch": unit.batch.batch_no})
     if status not in UNIT_STEPS.get(unit.status, set()):
         raise DomainError("wrong_status", f"A {unit.status} unit cannot become {status}",
                           {"status": unit.status, "to": status})

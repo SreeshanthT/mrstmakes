@@ -120,6 +120,18 @@ describe('honeycomb units', () => {
     expect(screen.queryByRole('button', { name: 'Mark done' })).not.toBeInTheDocument()
   })
 
+  it('sends a piece on a planned plate to its batch instead of moving it by hand', async () => {
+    mockApi(
+      routes(PRODUCTION, {
+        'GET /honeycomb/units/1/': { body: { ...DETAIL, batch: { id: 5, batch_no: 'MSM-20261210-01', status: 'planned' } } },
+      }),
+    )
+    renderApp('/honeycomb/1', { token: 't' })
+    expect(await screen.findByRole('link', { name: 'MSM-20261210-01' })).toHaveAttribute('href', '/batches/5')
+    expect(screen.getByText('This piece moves with its batch: start and finish it there.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Start printing' })).not.toBeInTheDocument()
+  })
+
   it('rebuilds and waits for the new parts', async () => {
     let unit: HoneycombUnitDetail = DETAIL
     mockApi(

@@ -379,11 +379,13 @@ def cancel_order(*, actor, order_id) -> SalesOrder:
     from apps.honeycomb.models import HoneycombUnit
 
     HU = HoneycombUnit.Status
-    honeycomb = list(HoneycombUnit.objects.select_for_update().filter(order_item__order=order).exclude(
+    honeycomb = list(HoneycombUnit.objects.select_for_update(of=("self",)).filter(order_item__order=order).exclude(
         status=HU.CANCELLED))
-    printing = [u.unit_code for u in honeycomb if u.status in (HU.PRINTING, HU.DONE)]
+    planned = set(HoneycombUnit.objects.filter(order_item__order=order).filter(on_plate).values_list("pk", flat=True))
+    printing = [u.unit_code for u in honeycomb if u.status in (HU.PRINTING, HU.DONE) or u.pk in planned]
     if printing:
-        raise DomainError("units_in_production", "A honeycomb piece of this order is printing or printed",
+        raise DomainError("units_in_production", "A honeycomb piece of this order is on a print plate, printing or printed; "
+                          "cancel that batch first",
                           {"units": len(printing)})
     for unit in honeycomb:
         before = unit.status
