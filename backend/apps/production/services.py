@@ -210,6 +210,95 @@ def plan_batch(*, actor, product, qty_planned=None, lithophane_units=None, honey
     return batch
 
 
+def _expect_open_plate(batch):
+    """Units are added or taken out only while the batch is planned and nothing was printed on it."""
+    _expect_status(batch, PrintBatch.Status.PLANNED)
+    if batch.runs.exists():
+        raise DomainError("has_runs", "Something was printed on this batch: its units cannot change",
+                          {"batch": batch.batch_no})
+    if batch.product.tracking_level != batch.product.Tracking.UNIT:
+        raise DomainError("units_not_allowed", f"{batch.product.sku} is made in batches; it has no units",
+                          status_code=400)
+
+
+@transaction.atomic
+def add_units_to_batch(*, actor, batch_id, unit_ids) -> PrintBatch:
+    """Put more units of the batch's product on a planned plate (docs/04 "Batches for orders"). The same
+    rules as planning; qty_planned follows the units."""
+    batch = _lock(batch_id)
+    _expect_open_plate(batch)
+    kind = unit_kind(batch.product)
+    if not unit_ids:
+        raise DomainError("units_required", f"List the {kind.label} units to add",
+                          {"units": ["This field is required."]}, status_code=400)
+    if len(set(unit_ids)) != len(unit_ids):
+        raise DomainError("duplicate_unit", "A unit is listed twice", status_code=400)
+    units = _check_units(batch.product, unit_ids, kind)
+    for unit in units:
+        unit.batch = batch
+        unit.save(update_fields=["batch", "updated_at"])
+    before = batch.qty_planned
+    batch.qty_planned = kind.units(batch).count()
+    batch.save(update_fields=["qty_planned", "updated_at"])
+    audit.log(actor, "update", "production_printbatch", batch.pk, {"qty_planned": before},
+              {"qty_planned": batch.qty_planned, "units_added": [u.unit_code for u in units]})
+    return batch
+
+
+@transaction.atomic
+def remove_unit_from_batch(*, actor, batch_id, unit_id) -> PrintBatch:
+    """Take a unit off a planned plate; it waits for another batch. The last unit out cancels the batch."""
+    # its assigned printers first, then the batch, as cancel_batch does
+    list(Printer.objects.select_for_update(of=("self",)).filter(assignment__batch_id=batch_id).order_by("pk"))
+    batch = _lock(batch_id)
+    _expect_open_plate(batch)
+    kind = unit_kind(batch.product)
+    unit = kind.units(batch).select_for_update(of=("self",)).filter(pk=unit_id).first()
+    if unit is None:
+        raise DomainError("unit_not_in_batch", "This unit is not on this batch", {"unit": unit_id}, status_code=400)
+    unit.batch = None
+    unit.save(update_fields=["batch", "updated_at"])
+    left = kind.units(batch).count()
+    audit.log(actor, "update", "production_printbatch", batch.pk, {"qty_planned": batch.qty_planned},
+              {"qty_planned": left, "unit_removed": unit.unit_code})
+    if not left:
+        return cancel_batch(actor=actor, batch_id=batch.pk)
+    batch.qty_planned = left
+    batch.save(update_fields=["qty_planned", "updated_at"])
+    return batch
+
+
+def auto_plan_item(order_item) -> PrintBatch | None:
+    """With the `production_batch_mode` setting on `auto` (the default), the units of a made-to-order item that a
+    batch may take go on the item's own planned plate, or on a new one: at order confirm, when a honeycomb piece
+    is built, a lithophane approved or a unit rejected at QC (docs/04 "Batches for orders"). A refusal (an
+    inactive product, say) is written to the audit log and never stops the caller; staff plan it by hand."""
+    from apps.core.services import get_setting
+
+    if get_setting("production_batch_mode") != "auto":
+        return None
+    product = order_item.product
+    if product.tracking_level != product.Tracking.UNIT:
+        return None
+    kind = unit_kind(product)
+    ids = list(plannable_units(product.pk, kind).filter(order_item=order_item).order_by("id")
+               .values_list("pk", flat=True))
+    if not ids:
+        return None
+    mine = (PrintBatch.objects.filter(status=PrintBatch.Status.PLANNED, product=product, runs__isnull=True,
+                                      **{f"{kind.field}__order_item": order_item})
+            .order_by("id").values_list("pk", flat=True).first())
+    try:
+        with transaction.atomic():  # savepoint: a refusal rolls back only this
+            if mine is not None:
+                return add_units_to_batch(actor=None, batch_id=mine, unit_ids=ids)
+            return plan_batch(actor=None, product=product, **{kind.field: ids})
+    except DomainError as exc:
+        audit.log(None, "update", "sales_orderitem", order_item.pk, None,
+                  {"auto_batch": "skipped", "code": exc.code, "reason": exc.message})
+        return None
+
+
 def batch_cost(batch) -> Decimal:
     """The sum of the batch's runs, cancelled ones left out."""
     runs = [r for r in batch.runs.all() if r.status != PrintRun.Status.CANCELLED]
@@ -256,6 +345,10 @@ def qc_batch(*, actor, batch_id, rejected_units=None) -> PrintBatch:
         line.save(update_fields=["qty_good", "qty_rejected"])
     batch.runs.filter(status=PrintRun.Status.PRINTED).update(status=PrintRun.Status.QC_DONE, updated_at=timezone.now())
     _close(batch, actor=actor, cost_per_good_unit=None)  # batch cost / good, so a late reject moves it
+    kind = unit_kind(batch.product)
+    rejected = kind.units(batch).filter(status=kind.rejected).select_related("order_item__product")
+    for item in {u.order_item_id: u.order_item for u in rejected}.values():
+        auto_plan_item(item)  # the reprint goes on a new plate (once this batch is closed)
     return batch
 
 def _qc_units(actor, batch, rejected_ids) -> PrintBatch:

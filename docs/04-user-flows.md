@@ -148,6 +148,20 @@ Honeycomb pieces go the same way as lithophanes (#372): a batch of a honeycomb p
 
 Lithophanes print through runs too. Their QC stays per unit: the units QC (each unit `qc_done` or `rejected`) also finishes the runs and closes the batch, and no stock lot is ever created. Rejected units count as waste. When units were printed in several runs, a failed or stopped run is all rejected, and the units judged are kept on the finished runs, newest first, so the per-printer reject rate charges those printers.
 
+### Batches for orders (#373)
+
+A confirmed order's made-to-order units reach the printers through batches, by themselves or by hand, as the Owner sets in Settings → Printing ("Batches for made-to-order items", `production_batch_mode`):
+
+- **Automatic** (the default): as soon as a unit can be printed, it goes on a planned batch of its order line, one batch per line; the line's next units join that batch while nothing is printed on it, otherwise they get a new one. That happens when the order is confirmed (a paid website order: its lithophanes are approved and its honeycomb pieces built already), when a lithophane preview is approved, when a honeycomb piece is built, and when the unit QC rejects a unit (the reprint goes on a new plate). The system plans them (the audit log shows no user). If a batch cannot be made (for example the product was made inactive), the order line's audit log says why and the units wait for a person; the order is confirmed all the same.
+- **Manual**: nothing is planned by itself.
+
+Either way staff can plan by hand. On the order page each unit shows its batch or "Not in a batch". With the plan permission there is also:
+- **Plan a batch for N waiting**, which opens New batch with the product chosen and those units ticked.
+- **Add to a batch**, onto a planned batch of the same product with nothing printed yet, or a new one.
+- **Take out**, for a unit on a planned batch. The last unit taken out cancels that batch.
+
+New batch also lists every waiting unit of a product. Changing the setting affects only what happens next; batches already planned stay. The batch is then assigned a printer and printed as above.
+
 ### Cost and waste
 
 - Each run is priced when it ends: filament from the spools, electricity from the time-of-day tariff, and printer wear per hour.

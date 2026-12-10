@@ -291,6 +291,19 @@ describe('plan batch', () => {
     expect(screen.queryByLabelText(/Quantity on the plate|Target quantity/)).not.toBeInTheDocument()
   })
 
+  it('ticks the units from an order link', async () => {
+    const unit = (id: number, code: string): LithophaneUnit => ({
+      id, unit_code: code, order: 5, order_no: 'MST-10003', product: 11, status: 'approved', size: 'A5',
+      approved_at: '2026-11-24T10:00:00Z', batch: null,
+    })
+    mockApi({ 'GET /me/': { body: OWNER }, ...LOOKUPS, 'GET /lithophane/': { body: page([unit(21, 'LP-0001'), unit(22, 'LP-0002')]) } })
+    renderApp('/batches/new?product=11&units=22,999', { token: 't' })
+    const picker = await screen.findByRole('group', { name: 'Lithophane units on this plate' })
+    await waitFor(() => expect(within(picker).getByRole('checkbox', { name: /LP-0002/ })).toBeChecked())
+    expect(within(picker).getByRole('checkbox', { name: /LP-0001/ })).not.toBeChecked()
+    expect(screen.getByRole('button', { name: 'Plan batch of 1' })).toBeEnabled() // 999 is not listed: dropped
+  })
+
   it('preselects the product from the link', async () => {
     mockApi({ 'GET /me/': { body: OWNER }, ...LOOKUPS })
     renderApp('/batches/new?product=10', { token: 't' })

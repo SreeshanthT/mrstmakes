@@ -639,6 +639,7 @@ export interface LithophaneUnit {
   approved_at: string | null
   batch: number | null
   batch_no?: string | null
+  batch_status?: BatchStatus | null
   has_photo?: boolean
   has_preview?: boolean
   /** set when the photo was deleted after the return window (docs/05) */

@@ -1590,6 +1590,9 @@ def run_build_unit(unit_id) -> str:
         locked.sliced_keys, locked.slice_profiles, locked.status = {}, {}, "built"
         locked.save(update_fields=["stl_zip_key", "final_preview_key", "build_stats", "sliced_keys",
                                    "slice_profiles", "status", "updated_at"])
+        from apps.production.services import auto_plan_item
+
+        auto_plan_item(locked.order_item)  # a built piece is ready for a plate
     return "built"
 
 

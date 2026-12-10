@@ -795,6 +795,8 @@ Line-art settings (#309): `honeycomb_ams_minutes` (20) and `honeycomb_ams_purge_
 
 Other store settings: `lithophane_cost_per_kg` (filament price for quotes), `store_pricing_printer` (below), and `lithophane_turnaround_days` (default 7, 1–90: days from payment to dispatch, shown in the store; it does not change the price). `design_print_days` (default 7, 1–90, #361): a ready-made design out of stock in the chosen frame is printed to order, and the store says it ships within this many days.
 
+Production setting (#373): `production_batch_mode`, `auto` (the default: made-to-order units go on a planned batch of their order line as soon as they can be printed; docs/04 "Batches for orders") or `manual` (staff plan every batch).
+
 Store payment settings: `store_payment_mode` (`offline`, the default: website orders are placed without payment and the money is collected outside the app, on WhatsApp or Instagram; `razorpay`: customers pay online at checkout), `store_contact_whatsapp` and `store_contact_instagram` (shown to customers to arrange payment; may be empty), and `store_offline_unpaid_days` (default 7, 0–90; 0 never cancels: how long an offline order may stay unpaid).
 
 A quote is priced with `sales.services.quote_price(grams, minutes, parts)`:

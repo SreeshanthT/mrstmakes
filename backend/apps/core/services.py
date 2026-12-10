@@ -46,9 +46,12 @@ DEFAULTS = {
     "store_contact_whatsapp": "",  # digits with the country code, e.g. 919876543210
     "store_contact_instagram": "",  # handle without the @
     "store_offline_unpaid_days": "7",  # an offline order unpaid this long is cancelled; 0 = never
+    # made-to-order units go into print batches by themselves (auto) or only by hand (manual) (#373)
+    "production_batch_mode": "auto",
 }
 
 PAYMENT_MODES = ("offline", "razorpay")
+BATCH_MODES = ("auto", "manual")
 
 
 def get_setting(key: str, default=None) -> str:
@@ -99,6 +102,7 @@ SETTING_RULES = {
     "store_contact_whatsapp": ("text", r"[0-9]{10,15}", 15),
     "store_contact_instagram": ("text", r"[A-Za-z0-9._]{1,30}", 30),
     "store_offline_unpaid_days": ("integer", 0, 90),
+    "production_batch_mode": ("choice", BATCH_MODES, None),
 }
 NUMBER_KINDS = ("decimal", "integer", "precise")
 TEXT_HINTS = {"store_contact_whatsapp": "digits only, 10 to 15, with the country code",

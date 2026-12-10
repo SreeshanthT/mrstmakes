@@ -4,7 +4,7 @@ from rest_framework.test import APITestCase
 
 from apps.catalog.models import Product
 from apps.core.exceptions import DomainError
-from apps.core.tests.factories import make_printer, make_product, make_spool, make_user, print_run
+from apps.core.tests.factories import batches_by_hand, make_printer, make_product, make_spool, make_user, print_run
 from apps.honeycomb import services as honeycomb
 from apps.honeycomb.models import HoneycombUnit
 from apps.production import services
@@ -16,6 +16,7 @@ from apps.sales.models import Channel, Customer, SalesOrder
 class HoneycombBatchFixture:
     def setUp(self):
         super().setUp()
+        batches_by_hand()  # these tests plan the plates themselves
         self.owner = make_user("owner", "Owner")
         self.printer, self.spool = make_printer(), make_spool()
         self.hc = Product.objects.create(sku="HC-TEST", name="Honeycomb test", category="honeycomb",

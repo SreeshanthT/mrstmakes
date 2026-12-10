@@ -100,7 +100,10 @@ export default function PlanBatchPage() {
   const lookups = useApiData(loadLookups)
   const [product, setProduct] = useState(params.get('product') ?? '')
   const [qty, setQty] = useState('')
-  const [units, setUnits] = useState<number[]>([])
+  // ?units=1,2 (from an order's "Plan a batch") ticks those units; the picker drops any it does not list
+  const [units, setUnits] = useState<number[]>(() =>
+    (params.get('units') ?? '').split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0),
+  )
   const [pickerVersion, setPickerVersion] = useState(0)
   const [error, setError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)

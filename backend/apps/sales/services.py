@@ -353,6 +353,10 @@ def confirm_order(*, actor, order_id) -> SalesOrder:
         else:
             create_lithophane_units(actor=actor, order_item=item)
     _set_status(actor, order, SalesOrder.Status.CONFIRMED)
+    from apps.production.services import auto_plan_item
+
+    for item in order.items.select_related("product"):
+        auto_plan_item(item)  # print batches for the units, unless batches are planned by hand
     return refresh_order_status(order, actor)
 
 
