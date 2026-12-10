@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { cellStats, lineMask, lineStats, meshCells, type LineNumbers, type Settings, type Spec } from '../../../web-shared/honeycomb/cells'
+import { SMOOTH, cellStats, lineMask, lineStats, meshCells, smoothCount, type LineNumbers, type Settings, type Spec } from '../../../web-shared/honeycomb/cells'
 import { decodePrepared } from './loadPrepared'
 
 const REPO = resolve(__dirname, '../../..')
@@ -21,12 +21,17 @@ interface Case {
   rows: number[]
   cols: number[]
   black_mm2: number
+  smooth_px: number
   mesh: { cells: number; lattice_mm2: number; frame_mm2: number; wall_mm: number }
 }
 
 const fixture = JSON.parse(
   readFileSync(resolve(REPO, 'backend/apps/honeycomb/tests/fixtures/lines.json'), 'utf-8'),
-) as { image: string; engine: LineNumbers & { bg_wall: number }; cases: Case[] }
+) as {
+  image: string
+  engine: LineNumbers & { bg_wall: number; smooth_kernel: number[]; smooth_pad: number; smooth_up: number }
+  cases: Case[]
+}
 
 const prepared = decodePrepared(readFileSync(resolve(REPO, fixture.image)))
 
@@ -34,6 +39,11 @@ describe('line art parity with the server', () => {
   it('reads the ink from the prepared image', () => {
     expect(prepared.I).toBeDefined()
     expect(fixture.cases.length).toBeGreaterThanOrEqual(4)
+  })
+
+  it('smooths the strokes with the engine numbers', () => {
+    const { smooth_kernel: kernel, smooth_pad: pad, smooth_up: up } = fixture.engine
+    expect(SMOOTH).toEqual({ kernel, pad, up })
   })
 
   for (const c of fixture.cases) {
@@ -54,6 +64,8 @@ describe('line art parity with the server', () => {
       expect(rows).toEqual(c.rows)
       expect(cols).toEqual(c.cols)
       expect(lineStats(mask, c.spec).black_mm2).toBeCloseTo(c.black_mm2, 1)
+      // the smooth outline: the same fine pixels as the engine's, but for float rounding right on the 0.5 level
+      expect(Math.abs(smoothCount(mask) - c.smooth_px)).toBeLessThanOrEqual(Math.max(4, c.smooth_px * 1e-4))
       const mesh = cellStats(meshCells(c.spec, c.settings.mesh ?? 4.5, fixture.engine), c.spec)
       expect(mesh.cells).toBe(c.mesh.cells)
       expect(Math.abs(mesh.lattice_mm2 - c.mesh.lattice_mm2)).toBeLessThanOrEqual(0.11)
