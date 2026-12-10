@@ -1847,3 +1847,12 @@ input[type='search']:focus {
 .tune-controls > label { display: grid; gap: var(--space-1); }
 .tune-row { display: grid; grid-template-columns: 7rem 1fr 5.5rem; gap: var(--space-2); align-items: center; }
 .tune-row input[type="range"] { width: 100%; }
+
+/* dashboard: an order's print batches (#374) */
+.batch-chips {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.25rem;
+}

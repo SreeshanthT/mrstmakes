@@ -201,6 +201,13 @@ When an assigned printer is connected through the printer bridge (docs/02), its 
 
 Printers without a connection use the manual start and finish forms.
 
+### Dashboard: orders in production (#374)
+
+The dashboard's **Orders in production** card (for anyone who sees batches) lists the confirmed and in-production orders with a made-to-order item, oldest first (up to 20, with the total):
+- each order shows its number and its customer (a link to the order, for those who see orders; Production sees the number only) and how many days since it was placed;
+- next to it are its print batches, each a link with its product, how many of the order's units are on it and its status. A planned batch with no printer assigned is flagged "no printer", so it is not forgotten;
+- "N not in a batch" counts the units ready for a plate that are on no open batch: never planned, or rejected and waiting for a reprint; it links to the order page, which plans them (see "Batches for orders"). "N being prepared" counts the units not ready yet: a lithophane waiting for its photo or the customer's OK, a honeycomb piece waiting for its build.
+
 ### Dashboard: sales and stock (#354)
 
 The dashboard opens with **Sales and stock** for the last 7, 30 or 90 days (a picker; kept in the link). Tiles give today's sales, the period's revenue and orders with the change against the period before, how many stocked products are out, and for the Owner the gross margin. A column chart shows revenue per day (hover a day for its orders; "Show as a table" lists every day), bars show sales by channel and by kind, and lists name the top products, what is out of stock or was never stocked (each with **Plan a batch**), what is in stock but not selling, and what waits: online payments, offline payments to collect, orders to confirm and made-to-order units. Only orders that went ahead count as sales: not new, cancelled or returned. Each role sees the parts its permissions allow.
