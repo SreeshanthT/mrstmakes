@@ -3,6 +3,7 @@ import { api, formErrorMessage } from '../../../api/client'
 import type { Batch } from '../../../api/types'
 import { Button } from '../../../ui/Button'
 import { ErrorBanner } from '../../../ui/ErrorBanner'
+import { batchUnitKind } from '../units'
 
 /** Cancel a batch with nothing printed yet, after a confirmation step. */
 export function CancelAction({ batch, onDone }: { batch: Batch; onDone: (b: Batch) => void }) {
@@ -34,7 +35,7 @@ export function CancelAction({ batch, onDone }: { batch: Batch; onDone: (b: Batc
       <p>
         Cancel {batch.batch_no}?
         {(batch.assignments ?? []).length > 0 && ' Its printers are unassigned.'}
-        {batch.lithophane_units.length > 0 && ' Its lithophane units go back to the queue.'} This cannot be undone.
+        {batchUnitKind(batch) !== null && ' Its units go back to the queue.'} This cannot be undone.
       </p>
       <div className="form-actions">
         <Button variant="danger" onClick={() => void cancel()} busy={busy}>

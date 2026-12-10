@@ -11,6 +11,7 @@ import { LiveProgress } from '../printers/live'
 import { RunFinishForm } from './RunFinishForm'
 import { RunQcForm } from './RunQcForm'
 import { RunReview } from './RunReview'
+import { batchUnitKind } from './units'
 
 const OUTCOME: Record<string, string> = { finished: 'Finished', failed: 'Failed', stopped: 'Stopped' }
 
@@ -37,7 +38,7 @@ export function RunsPanel({
   const user = useUser()
   const canRun = can(user, PERM.runBatch)
   const canQc = can(user, PERM.qcBatch)
-  const lithophane = batch.lithophane_units.length > 0
+  const lithophane = batchUnitKind(batch) !== null // checked unit by unit
   const showCost = can(user, PERM.viewCosts)
   const [finishing, setFinishing] = useState<number | null>(null)
   const [error, setError] = useState<unknown>(null)

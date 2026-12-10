@@ -240,6 +240,9 @@ class HoneycombUnit(TimeStamped):
     unit_code = models.CharField(max_length=20, unique=True)
     quote = models.ForeignKey(HoneycombQuote, null=True, blank=True, on_delete=models.SET_NULL, related_name="units")
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.AWAITING_BUILD)
+    # the print batch it is (or was last) printed in (docs/05); a rejected piece keeps it until it is planned again
+    batch = models.ForeignKey("production.PrintBatch", null=True, blank=True, on_delete=models.SET_NULL,
+                              related_name="honeycomb_units")
     frame_spec = models.JSONField(default=dict, blank=True)
     settings = models.JSONField(default=dict, blank=True)
     build_stats = models.JSONField(default=dict, blank=True)

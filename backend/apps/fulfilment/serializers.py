@@ -105,6 +105,7 @@ class LithophaneUnitSerializer(serializers.ModelSerializer):
     order = serializers.IntegerField(source="order_item.order_id", read_only=True)
     order_no = serializers.CharField(source="order_item.order.order_no", read_only=True)
     product = serializers.IntegerField(source="order_item.product_id", read_only=True)
+    batch_no = serializers.CharField(source="batch.batch_no", read_only=True, default=None)
     has_photo = serializers.SerializerMethodField()
     has_preview = serializers.SerializerMethodField()
     source = serializers.SerializerMethodField()
@@ -113,7 +114,7 @@ class LithophaneUnitSerializer(serializers.ModelSerializer):
         model = LithophaneUnit
         fields = [
             "id", "unit_code", "order", "order_no", "order_item", "product", "status", "size", "consent_at", "approved_at",
-            "batch", "has_photo", "has_preview", "photo_deleted_at", "source", "quote", "params", "created_at",
+            "batch", "batch_no", "has_photo", "has_preview", "photo_deleted_at", "source", "quote", "params", "created_at",
             "updated_at",
         ]
         read_only_fields = fields

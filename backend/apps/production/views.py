@@ -22,7 +22,7 @@ class BatchViewSet(
     mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.CreateModelMixin, viewsets.GenericViewSet
 ):
     queryset = (PrintBatch.objects.select_related("product", "product__process_profile", "product__filament_profile")
-                .prefetch_related("lithophane_units", "runs__lines__part", "runs__usages", "assignments__printer")
+                .prefetch_related("lithophane_units", "honeycomb_units", "runs__lines__part", "runs__usages", "assignments__printer")
                 .order_by("-id"))
     serializer_class = BatchSerializer
     search_fields = ["batch_no", "product__sku"]

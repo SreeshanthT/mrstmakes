@@ -33,8 +33,11 @@ def unit_item_cost(order_item):
     Only the batch that printed the unit that passed counts; an earlier failed print of it is carried by its
     own batch (docs/05).
     """
-    units = (order_item.lithophane_units.filter(status=LithophaneUnit.Status.QC_DONE).select_related("batch")
-             .prefetch_related("batch__runs"))  # batch_cost sums the runs
+    units = [
+        *order_item.lithophane_units.filter(status=LithophaneUnit.Status.QC_DONE).select_related("batch")
+        .prefetch_related("batch__runs"),  # batch_cost sums the runs
+        *order_item.honeycomb_units.filter(status="done").select_related("batch").prefetch_related("batch__runs"),
+    ]
     costs = [c for c in (cost_per_good_unit(u.batch) for u in units if u.batch_id) if c is not None]
     if not costs:
         return None

@@ -144,6 +144,8 @@ A product can be made of parts, each with how many go into one product. For exam
 
 The rule stays: only pieces that pass QC reach stock, products and parts alike.
 
+Honeycomb pieces go the same way as lithophanes (#372): a batch of a honeycomb product holds `built` pieces of confirmed orders, chosen on the plan screen; its first run starts them printing, and the unit QC marks each `done` or sends it back to `built` for another plate. While a piece is on an open batch it is started and finished there, not on the piece's own page.
+
 Lithophanes print through runs too. Their QC stays per unit: the units QC (each unit `qc_done` or `rejected`) also finishes the runs and closes the batch, and no stock lot is ever created. Rejected units count as waste. When units were printed in several runs, a failed or stopped run is all rejected, and the units judged are kept on the finished runs, newest first, so the per-printer reject rate charges those printers.
 
 ### Cost and waste
