@@ -64,7 +64,7 @@ class ShipmentViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets
 
 
 class LithophaneViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
-    queryset = LithophaneUnit.objects.select_related("order_item__order").order_by("-id")
+    queryset = LithophaneUnit.objects.select_related("order_item__order", "batch").order_by("-id")
     search_fields = ["unit_code", "order_item__order__order_no"]
     ordering_fields = ["created_at", "status", "unit_code", "approved_at"]
     perms_by_action = {

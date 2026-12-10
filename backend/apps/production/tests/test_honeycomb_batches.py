@@ -140,6 +140,43 @@ class PrintHoneycombBatchTests(HoneycombBatchFixture, TestCase):
         again = self.plan([units[1]])
         self.assertEqual(again.qty_planned, 1)
 
+    def test_a_piece_on_several_plates_counts_once(self):
+        _, units = self.units(2)
+        batch = self.printed(units)  # top panels
+        print_run(self.owner, batch, self.printer, self.spool, hours=1, grams="30")  # bottom panels
+        lines = list(batch.runs.order_by("id").values_list("lines__qty_printed", flat=True))
+        self.assertEqual(lines, [2, 0])
+        self.assertEqual(services.batch_summary(batch)["parts"][0]["printed"], 2)
+        services.qc_batch(actor=self.owner, batch_id=batch.pk, rejected_units=[units[0].pk])
+        batch.refresh_from_db()
+        self.assertEqual((batch.qty_good, batch.qty_rejected), (1, 1))
+        from apps.fulfilment.services import unit_item_cost
+        from apps.production.services import batch_cost
+
+        self.assertEqual(unit_item_cost(units[1].order_item), batch_cost(batch))  # both plates on the one good piece
+
+    def test_failed_plate_does_not_use_up_the_count(self):
+        _, units = self.units(1)
+        batch = self.plan(units)
+        print_run(self.owner, batch, self.printer, self.spool, hours=1, grams="10", outcome="failed")
+        print_run(self.owner, batch, self.printer, self.spool, hours=1, grams="30")
+        self.assertEqual(list(batch.runs.order_by("id").values_list("lines__qty_printed", flat=True)), [1, 1])
+
+    def test_rebuild_refused_on_a_planned_plate(self):
+        _, units = self.units(1)
+        self.plan(units)
+        with self.assertRaises(DomainError) as ctx:
+            honeycomb.start_rebuild(actor=self.owner, unit_id=units[0].pk)
+        self.assertEqual(ctx.exception.code, "unit_in_batch")
+
+    def test_a_rejected_piece_waits_for_a_new_plate(self):
+        _, units = self.units(1)
+        batch = self.printed(units)
+        services.qc_batch(actor=self.owner, batch_id=batch.pk, rejected_units=[units[0].pk])
+        with self.assertRaises(DomainError) as ctx:
+            honeycomb.set_unit_status(actor=self.owner, unit_id=units[0].pk, status="printing")
+        self.assertEqual(ctx.exception.code, "unit_in_batch")
+
     def test_summary_while_printing(self):
         _, units = self.units(2)
         batch = self.printed(units)

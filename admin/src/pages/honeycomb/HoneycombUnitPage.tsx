@@ -158,9 +158,11 @@ export default function HoneycombUnitPage() {
 
   const mayChange = can(user, PERM.changeHoneycomb)
   const photoGone = !!unit.photo_deleted_at
-  // a piece on an open plate is printed and checked from its batch
-  const inBatch = unit.batch?.status === 'planned' || unit.batch?.status === 'in_progress'
-  const canRebuild = mayChange && !photoGone && (unit.status === 'awaiting_build' || unit.status === 'built')
+  // a piece that went on a plate is printed and checked through batches from then on
+  const inBatch = !!unit.batch
+  const onPlate = unit.batch?.status === 'planned' || unit.batch?.status === 'in_progress'
+  const canRebuild =
+    mayChange && !photoGone && !onPlate && (unit.status === 'awaiting_build' || unit.status === 'built')
   const stats = unit.build_stats ?? {}
   const parts = Object.entries(stats.parts ?? {})
   const settings = Object.entries(unit.settings ?? {})
@@ -221,7 +223,7 @@ export default function HoneycombUnitPage() {
           <dt>Added</dt>
           <dd>{formatDateTime(unit.created_at)}</dd>
         </dl>
-        {inBatch && <p className="muted">This piece moves with its batch: start and finish it there.</p>}
+        {inBatch && <p className="muted">This piece moves with its batches: start and finish it there.</p>}
         {mayChange && !inBatch && (STEPS[unit.status] ?? []).length > 0 && (
           <div className="action-row">
             {(STEPS[unit.status] ?? []).map((step) => (

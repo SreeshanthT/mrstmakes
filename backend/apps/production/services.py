@@ -93,6 +93,21 @@ def batch_units(batch):
     return unit_kind(batch.product).units(batch)
 
 
+def _plate_units(batch, run) -> int:
+    """How many units a finished plate of a made-to-order batch counts. A lithophane is one plate: every plate
+    holds the batch's units. A honeycomb piece spans several plates (one per part), so each piece counts once:
+    on the first plate that did not fail; later plates of the same pieces count none (their cost still counts)."""
+    from django.db.models import F, Sum
+
+    units = batch_units(batch).count()
+    if unit_kind(batch.product) is not HONEYCOMB:
+        return units
+    counted = (PrintRunLine.objects.filter(run__batch=batch, run__status__in=COUNTED_RUN, implicit=True)
+               .exclude(run=run).exclude(run__outcome__in=BAD_END)
+               .aggregate(n=Sum(F("qty_printed") - F("qty_skipped")))["n"] or 0)
+    return max(0, units - counted)
+
+
 def plannable_units(product_id, kind: UnitKind = LITHOPHANE):
     """Units that plan_batch would accept for this product (the same rules as _check_units), for the plan
     screen's picker. Read-only; plan_batch still checks each unit under a lock."""
@@ -563,7 +578,7 @@ def finish_run(*, actor, run_id, ended_at, outcome, spools, lines=None, qty=None
             and run.lines.filter(part__isnull=False).exists()):
         keep = True  # a failed plate: its known pieces stay (all rejected at QC); unknown names are dropped
         unresolved.delete()
-    rows = [] if keep else _run_lines(product, batch, lines, qty, failed=outcome == PrintRun.Outcome.FAILED)
+    rows = [] if keep else _run_lines(product, batch, lines, qty, failed=outcome == PrintRun.Outcome.FAILED, run=run)
     skipped = {ln.part_id: ln.qty_skipped for ln in run.lines.filter(part__isnull=False)}
     for row in rows:  # the printer's skipped pieces stay with their part when the form gives the lines
         part = row.get("part")
@@ -628,7 +643,7 @@ def _close_run(run, *, ended_at, outcome, spools, finished_by):
     _free_printer(run)
 
 
-def _run_lines(product, batch, lines, qty, failed) -> list[dict]:
+def _run_lines(product, batch, lines, qty, failed, run=None) -> list[dict]:
     has_parts = ProductPart.objects.filter(product=product).exists()
     if has_parts and not ProductPart.objects.filter(product=product, active=True).exists():
         raise DomainError("no_active_parts", f"Every part of {product.sku} is inactive: activate one first",
@@ -653,8 +668,8 @@ def _run_lines(product, batch, lines, qty, failed) -> list[dict]:
         return rows
     if lines:
         raise DomainError("lines_not_allowed", f"{product.sku} has no parts: send qty", status_code=400)
-    if qty is None:
-        qty = batch_units(batch).count() or None
+    if qty is None and batch_units(batch).exists():
+        qty = _plate_units(batch, run)
     if qty is None:
         if failed:
             return []
@@ -897,7 +912,7 @@ def _lines_from_plate(run) -> tuple[list[str], str | None]:
     units = batch_units(batch)
     if matcher.implicit and (not known or not objects) and units.exists():
         # the plate is unknown (or the bridge could not tell which one): a made-to-order plate holds its units
-        PrintRunLine.objects.create(run=run, implicit=True, qty_printed=units.count())
+        PrintRunLine.objects.create(run=run, implicit=True, qty_printed=_plate_units(batch, run))
         return [], None
     if not known:
         return [], "no_objects"  # the plate is unknown: the pieces come from the finish form

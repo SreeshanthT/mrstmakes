@@ -145,7 +145,7 @@ export default function OrderPage() {
     },
     { key: 'size', header: 'Size', render: (u) => u.size || '—' },
     { key: 'status', header: 'Status', render: (u) => <StatusBadge status={u.status} /> },
-    { key: 'batch', header: 'Batch', render: (u) => batchLink(u.batch, `Batch #${u.batch}`) },
+    { key: 'batch', header: 'Batch', render: (u) => batchLink(u.batch, u.batch_no ?? `#${u.batch}`) },
   ]
   const honeycombColumns: Column<HoneycombUnit>[] = [
     {
