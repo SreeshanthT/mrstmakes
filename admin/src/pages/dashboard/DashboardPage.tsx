@@ -2,7 +2,17 @@ import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import Insights from './Insights'
 import { api, formErrorMessage } from '../../api/client'
-import type { Dashboard, LowSpool, LowStock, Printer, PrintingNow, Product, RejectRate, Run } from '../../api/types'
+import type {
+  Dashboard,
+  LowSpool,
+  LowStock,
+  OrderInProduction,
+  Printer,
+  PrintingNow,
+  Product,
+  RejectRate,
+  Run,
+} from '../../api/types'
 import { useUser } from '../../auth/AuthContext'
 import { can, PERM } from '../../auth/permissions'
 import { formatDateTime, formatDuration, formatGrams, formatMoney } from '../../format'
@@ -32,7 +42,9 @@ const ORDER_LABELS: Record<string, string> = {
 
 /** The production home page: what is printing, what to print next, what is running low. */
 export default function DashboardPage() {
-  const canPlan = can(useUser(), PERM.planBatch)
+  const user = useUser()
+  const canPlan = can(user, PERM.planBatch)
+  const canSeeOrders = can(user, PERM.viewOrders)
   const [params, setParams] = useSearchParams()
   const days = [7, 30, 90].includes(Number(params.get('days'))) ? Number(params.get('days')) : 30
   const full = useApiData((signal) => api.get<Dashboard>('/dashboard/', { query: { days }, signal }), [days])
@@ -121,6 +133,62 @@ export default function DashboardPage() {
                   },
                 ]}
               />
+            </Card>
+          )}
+
+          {d.orders_in_production && (
+            <Card title="Orders in production" wide>
+              <Table<OrderInProduction>
+                caption="Orders in production"
+                rows={d.orders_in_production.orders}
+                rowKey={(o) => o.id}
+                empty="No made-to-order order is being made."
+                columns={[
+                  {
+                    key: 'order',
+                    header: 'Order',
+                    render: (o) => (
+                      <>
+                        {canSeeOrders ? <Link to={`/orders/${o.id}`}>{o.order_no}</Link> : o.order_no}{' '}
+                        <span className="muted">{o.customer}</span>
+                      </>
+                    ),
+                  },
+                  {
+                    key: 'days',
+                    header: 'Waiting',
+                    align: 'right',
+                    render: (o) => <span title={formatDateTime(o.placed_at)}>{o.days === 1 ? '1 day' : `${o.days} days`}</span>,
+                  },
+                  {
+                    key: 'batches',
+                    header: 'Batches',
+                    render: (o) => (
+                      <ul className="batch-chips">
+                        {o.batches.map((b) => (
+                          <li key={b.id}>
+                            <Link to={`/batches/${b.id}`}>{b.batch_no}</Link> <span className="muted">{b.product} × {b.units}</span>{' '}
+                            <StatusBadge status={b.status} />
+                            {b.status === 'planned' && !b.has_printer && <span className="badge badge-low">no printer</span>}
+                          </li>
+                        ))}
+                        {o.not_in_batch > 0 && (
+                          <li>
+                            <span className="badge badge-low">{o.not_in_batch} not in a batch</span>
+                          </li>
+                        )}
+                        {o.batches.length === 0 && o.not_in_batch === 0 && <li className="muted">—</li>}
+                      </ul>
+                    ),
+                  },
+                ]}
+              />
+              {d.orders_in_production.count > d.orders_in_production.orders.length && (
+                <p className="muted">
+                  The {d.orders_in_production.orders.length} oldest of {d.orders_in_production.count}.{' '}
+                  {canSeeOrders && <Link to="/orders?status=in_production">All orders in production</Link>}
+                </p>
+              )}
             </Card>
           )}
 

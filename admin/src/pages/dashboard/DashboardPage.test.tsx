@@ -98,6 +98,42 @@ describe('dashboard', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument() // a standing state does not interrupt
   })
 
+  it('lists the orders in production with their batches, flagging plates without a printer', async () => {
+    const dash: Dashboard = {
+      ...PRODUCTION_DASH,
+      orders_in_production: {
+        count: 25,
+        orders: [
+          {
+            id: 7, order_no: 'MST-10003', customer: 'Anu', status: 'in_production', placed_at: '2026-12-05T05:00:00Z',
+            days: 5, not_in_batch: 1,
+            batches: [
+              { id: 9, batch_no: 'MSM-20261210-01', product: 'LTH-A5', units: 2, status: 'planned', has_printer: false },
+              { id: 10, batch_no: 'MSM-20261210-02', product: 'LTH-A5', units: 1, status: 'in_progress', has_printer: true },
+            ],
+          },
+        ],
+      },
+    }
+    mockApi(routes(OWNER, dash))
+    renderApp('/', { token: 't' })
+    const card = await screen.findByRole('region', { name: 'Orders in production' })
+    const row = within(card).getByRole('link', { name: 'MST-10003' }).closest('tr')!
+    expect(within(row).getByRole('link', { name: 'MST-10003' })).toHaveAttribute('href', '/orders/7')
+    expect(within(row).getByRole('link', { name: 'MSM-20261210-01' })).toHaveAttribute('href', '/batches/9')
+    expect(within(row).getAllByText('no printer')).toHaveLength(1)
+    expect(within(row).getByText('1 not in a batch')).toBeInTheDocument()
+    expect(within(row).getByText('5 days')).toBeInTheDocument()
+    expect(within(card).getByText(/The 1 oldest of 25\./)).toBeInTheDocument()
+  })
+
+  it('says when no order is being made, and Production sees no order links', async () => {
+    mockApi(routes(PRODUCTION, { ...PRODUCTION_DASH, orders_in_production: { count: 0, orders: [] } }))
+    renderApp('/', { token: 't' })
+    const card = await screen.findByRole('region', { name: 'Orders in production' })
+    expect(within(card).getByText('No made-to-order order is being made.')).toBeInTheDocument()
+  })
+
   it('says when sections are empty', async () => {
     mockApi(
       routes(PRODUCTION, { ...PRODUCTION_DASH, printing_now: [], printers: [], low_stock: [], low_spools: [], reject_rate: [] }),

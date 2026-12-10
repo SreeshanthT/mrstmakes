@@ -112,6 +112,20 @@ export interface LedgerCheck {
   mismatch: boolean
 }
 
+/** A made-to-order order being made, with the print batches of its units (#374). */
+export interface OrderInProduction {
+  id: number
+  order_no: string
+  customer: string
+  status: string
+  placed_at: string
+  /** days since the order was placed */
+  days: number
+  batches: { id: number; batch_no: string; product: string; units: number; status: BatchStatus; has_printer: boolean }[]
+  /** units still to be made that are on no open batch */
+  not_in_batch: number
+}
+
 /** GET /dashboard/: each section is present only for the roles that see it. */
 export interface Dashboard {
   role: string
@@ -141,6 +155,8 @@ export interface Dashboard {
     lithophane_units?: Record<string, number>
     honeycomb_units?: Record<string, number>
   }
+  /** #374: made-to-order orders being made, oldest first (production.view_printbatch) */
+  orders_in_production?: { count: number; orders: OrderInProduction[] }
 }
 
 export interface SalesTotals {
