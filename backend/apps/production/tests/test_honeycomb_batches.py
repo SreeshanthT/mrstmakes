@@ -163,9 +163,12 @@ class PrintHoneycombBatchTests(HoneycombBatchFixture, TestCase):
         print_run(self.owner, batch, self.printer, self.spool, hours=1, grams="30")
         self.assertEqual(list(batch.runs.order_by("id").values_list("lines__qty_printed", flat=True)), [1, 1])
 
-    def test_rebuild_refused_on_a_planned_plate(self):
+    def test_rebuild_refused_once_the_plate_prints(self):
         _, units = self.units(1)
-        self.plan(units)
+        batch = self.plan(units)
+        services.assign_printer(actor=self.owner, printer_id=self.printer.pk, batch_id=batch.pk)
+        run = services.start_run(actor=self.owner, batch_id=batch.pk, printer_id=self.printer.pk)
+        services.cancel_run(actor=self.owner, run_id=run.pk)  # planned again, but a run was on it
         with self.assertRaises(DomainError) as ctx:
             honeycomb.start_rebuild(actor=self.owner, unit_id=units[0].pk)
         self.assertEqual(ctx.exception.code, "unit_in_batch")
@@ -191,13 +194,23 @@ class PrintHoneycombBatchTests(HoneycombBatchFixture, TestCase):
             honeycomb.set_unit_status(actor=self.owner, unit_id=units[0].pk, status="printing")
         self.assertEqual(ctx.exception.code, "unit_in_batch")
 
-    def test_order_with_a_planned_unit_cannot_be_cancelled(self):
+    def test_order_on_a_plate_that_printed_cannot_be_cancelled(self):
         order, units = self.units(1)
-        self.plan(units)
+        batch = self.plan(units)
+        services.assign_printer(actor=self.owner, printer_id=self.printer.pk, batch_id=batch.pk)
+        run = services.start_run(actor=self.owner, batch_id=batch.pk, printer_id=self.printer.pk)
+        services.cancel_run(actor=self.owner, run_id=run.pk)  # planned again, with a run on it
         with self.assertRaises(DomainError) as ctx:
             sales.cancel_order(actor=self.owner, order_id=order.pk)
         self.assertEqual(ctx.exception.code, "units_in_production")
         self.assertEqual(self.status(units[0]), "built")
+
+    def test_cancelling_the_order_frees_a_plate_that_printed_nothing(self):
+        order, units = self.units(1)
+        batch = self.plan(units)
+        sales.cancel_order(actor=self.owner, order_id=order.pk)
+        batch.refresh_from_db()
+        self.assertEqual((batch.status, self.status(units[0])), ("cancelled", "cancelled"))
 
 
 class HoneycombBatchApiTests(HoneycombBatchFixture, APITestCase):

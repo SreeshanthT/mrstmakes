@@ -301,7 +301,7 @@ describe('plan batch', () => {
     const picker = await screen.findByRole('group', { name: 'Lithophane units on this plate' })
     await waitFor(() => expect(within(picker).getByRole('checkbox', { name: /LP-0002/ })).toBeChecked())
     expect(within(picker).getByRole('checkbox', { name: /LP-0001/ })).not.toBeChecked()
-    expect(screen.getByRole('button', { name: 'Plan batch of 1' })).toBeEnabled() // 999 is not listed: dropped
+    expect(await screen.findByRole('button', { name: 'Plan batch of 1' })).toBeEnabled() // 999 is not listed: dropped
   })
 
   it('preselects the product from the link', async () => {

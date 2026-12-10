@@ -152,13 +152,20 @@ Lithophanes print through runs too. Their QC stays per unit: the units QC (each 
 
 A confirmed order's made-to-order units reach the printers through batches, by themselves or by hand, as the Owner sets in Settings → Printing ("Batches for made-to-order items", `production_batch_mode`):
 
-- **Automatic** (the default): as soon as a unit can be printed, it goes on a planned batch of its order line, one batch per line; the line's next units join that batch while nothing is printed on it, otherwise they get a new one. That happens when the order is confirmed (a paid website order: its lithophanes are approved and its honeycomb pieces built already), when a lithophane preview is approved, when a honeycomb piece is built, and when the unit QC rejects a unit (the reprint goes on a new plate). The system plans them (the audit log shows no user). If a batch cannot be made (for example the product was made inactive), the order line's audit log says why and the units wait for a person; the order is confirmed all the same.
+- **Automatic** (the default): as soon as a unit can be printed, it goes on a planned batch of its order line, one batch per line; the line's next units join that batch while nothing is printed on it, otherwise they get a new one. That happens:
+  - when the order is confirmed (all its units that can be printed: on a paid website order its lithophanes are approved and its honeycomb pieces built already);
+  - when a lithophane preview is approved, or a honeycomb piece is built (only that unit, so a unit staff took out stays out);
+  - when the unit QC rejects a unit (the reprint goes on a new plate; the closed batch keeps its QC counts and waste).
+
+  The system plans them (the audit log shows no user). Units of an inactive product are left for a person. If the batch is refused for another reason, the order line's audit log says why (`auto_batch: skipped`) and the units wait for a person; the order is confirmed all the same. A honeycomb piece on a planned batch can still be rebuilt until its plate starts printing.
 - **Manual**: nothing is planned by itself.
 
 Either way staff can plan by hand. On the order page each unit shows its batch or "Not in a batch". With the plan permission there is also:
 - **Plan a batch for N waiting**, which opens New batch with the product chosen and those units ticked.
 - **Add to a batch**, onto a planned batch of the same product with nothing printed yet, or a new one.
-- **Take out**, for a unit on a planned batch. The last unit taken out cancels that batch.
+- **Take out**, for a unit on a planned batch. The last unit cannot be taken out: cancel the batch instead.
+
+Cancelling an order takes its units off the planned batches that have printed nothing yet (a batch left empty is cancelled). An order with a unit on a batch that has started printing still cannot be cancelled.
 
 New batch also lists every waiting unit of a product. Changing the setting affects only what happens next; batches already planned stay. The batch is then assigned a printer and printed as above.
 

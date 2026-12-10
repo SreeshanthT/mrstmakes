@@ -366,6 +366,9 @@ def cancel_order(*, actor, order_id) -> SalesOrder:
     order = _lock_order(order_id)
     _expect_status(order, *CANCELLABLE)
     from apps.fulfilment.models import LithophaneUnit
+    from apps.production.services import release_order_units
+
+    release_order_units(actor=actor, order=order)  # off the plates that printed nothing yet (#373)
 
     on_plate = Q(batch__status__in=("planned", "in_progress"))  # already on a print plate
     # lock only the unit rows (PostgreSQL refuses FOR UPDATE with COUNT or on the nullable side of a join)

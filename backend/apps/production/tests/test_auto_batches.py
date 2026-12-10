@@ -1,4 +1,5 @@
 """Batches for confirmed orders, automatic or by hand (#373)."""
+from decimal import Decimal
 from unittest import mock
 
 from django.test import TestCase
@@ -110,6 +111,61 @@ class AutoBatchTests(OrderFixture, TestCase):
         self.assertEqual(second.status, "rejected")
         again = PrintBatch.objects.exclude(pk=batch.pk).get()
         self.assertEqual((again.status, again.qty_planned, second.batch_id), ("planned", 1, again.pk))
+        # the closed batch keeps its QC: the reject is still its waste
+        batch.refresh_from_db()
+        part = services.batch_summary(batch)["parts"][0]
+        self.assertEqual((part["good"], part["rejected"]), (1, 1))
+        self.assertGreater(Decimal(services.batch_costing(batch)["waste"]), 0)
+
+    def test_a_unit_taken_out_stays_out(self):
+        order = self.order((self.litho, 3))
+        a, b, c = self.litho_units(order)
+        self.approve(a)
+        self.approve(b)
+        batch = PrintBatch.objects.get()
+        services.remove_unit_from_batch(actor=self.owner, batch_id=batch.pk, unit_id=a.pk)
+        self.approve(c)
+        a.refresh_from_db()
+        batch.refresh_from_db()
+        self.assertIsNone(a.batch_id)
+        self.assertEqual(batch.qty_planned, 2)
+
+    def test_cancelling_the_order_takes_its_units_off_planned_plates(self):
+        order = self.order((self.litho, 2))
+        first, second = self.litho_units(order)
+        self.approve(first)
+        self.approve(second)
+        batch = PrintBatch.objects.get()
+        sales.cancel_order(actor=self.owner, order_id=order.pk)
+        batch.refresh_from_db()
+        first.refresh_from_db()
+        self.assertEqual((batch.status, first.batch_id), ("cancelled", None))
+
+    def test_an_order_on_a_printing_plate_still_cannot_be_cancelled(self):
+        order = self.order((self.litho, 1))
+        self.approve(self.litho_units(order)[0])
+        batch = PrintBatch.objects.get()
+        services.assign_printer(actor=self.owner, printer_id=self.printer.pk, batch_id=batch.pk)
+        services.start_run(actor=self.owner, batch_id=batch.pk, printer_id=self.printer.pk)
+        with self.assertRaises(DomainError) as ctx:
+            sales.cancel_order(actor=self.owner, order_id=order.pk)
+        self.assertEqual(ctx.exception.code, "units_in_production")
+
+    def test_a_refusal_after_writing_rolls_back_and_the_confirm_goes_on(self):
+        real = services.plan_batch
+
+        def plan_then_refuse(**kw):
+            real(**kw)  # the batch and the unit links are written, then refused
+            raise DomainError("boom", "Refused late")
+
+        with mock.patch.object(honeycomb, "create_units", side_effect=self._built_units), \
+                mock.patch.object(services, "plan_batch", side_effect=plan_then_refuse):
+            order = self.order((self.hc, 2))
+        order.refresh_from_db()
+        self.assertIn(order.status, ("confirmed", "in_production"))  # confirmed all the same
+        self.assertFalse(PrintBatch.objects.exists())
+        self.assertFalse(HoneycombUnit.objects.filter(order_item__order=order, batch__isnull=False).exists())
+        self.assertTrue(AuditLog.objects.filter(table_name="sales_orderitem", after_json__code="boom").exists())
 
     def test_a_refusal_is_audited_and_never_breaks_the_confirm(self):
         order = self.order((self.litho, 1))
@@ -154,6 +210,8 @@ class WebOrderAutoBatchTests(CheckoutFixture):
         self.assertEqual(unit.status, "built")
         self.assertIsNotNone(unit.batch_id)
         self.assertEqual((unit.batch.status, unit.batch.qty_planned), ("planned", 1))
+        # nothing printed yet: the piece can still be rebuilt (the plate takes the new files)
+        self.assertEqual(honeycomb.start_rebuild(actor=make_user("o2"), unit_id=unit.pk).pk, unit.pk)
 
     def test_a_built_piece_goes_on_a_plate(self, *_):
         batches_by_hand()
@@ -187,8 +245,13 @@ class AddRemoveUnitsTests(OrderFixture, TestCase):
         batch = services.remove_unit_from_batch(actor=self.owner, batch_id=batch.pk, unit_id=a.pk)
         a.refresh_from_db()
         self.assertEqual((batch.qty_planned, a.batch_id, a.status), (1, None, "approved"))
-        batch = services.remove_unit_from_batch(actor=self.owner, batch_id=batch.pk, unit_id=b.pk)
-        self.assertEqual(batch.status, "cancelled")  # the last unit out
+        self.refused("last_unit", services.remove_unit_from_batch, batch_id=batch.pk, unit_id=b.pk)  # cancel it
+
+    def test_no_units_onto_an_inactive_product(self):
+        a, b = self.ready(2)
+        batch = services.plan_batch(actor=self.owner, product=self.litho, lithophane_units=[a.pk])
+        Product.objects.filter(pk=self.litho.pk).update(active=False)
+        self.refused("product_inactive", services.add_units_to_batch, batch_id=batch.pk, unit_ids=[b.pk])
 
     def refused(self, code, fn, **kw):
         with self.assertRaises(DomainError) as ctx:

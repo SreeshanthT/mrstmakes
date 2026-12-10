@@ -160,9 +160,10 @@ export default function HoneycombUnitPage() {
   const photoGone = !!unit.photo_deleted_at
   // a piece that went on a plate is printed and checked through batches from then on
   const inBatch = !!unit.batch
-  const onPlate = unit.batch?.status === 'planned' || unit.batch?.status === 'in_progress'
+  // a plate that is printing keeps its files; a planned one takes the rebuilt ones (the server checks for runs)
+  const printing = unit.batch?.status === 'in_progress'
   const canRebuild =
-    mayChange && !photoGone && !onPlate && (unit.status === 'awaiting_build' || unit.status === 'built')
+    mayChange && !photoGone && !printing && (unit.status === 'awaiting_build' || unit.status === 'built')
   const stats = unit.build_stats ?? {}
   const parts = Object.entries(stats.parts ?? {})
   const settings = Object.entries(unit.settings ?? {})

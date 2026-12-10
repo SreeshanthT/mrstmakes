@@ -487,7 +487,7 @@ def approve_unit(*, actor, unit_id) -> LithophaneUnit:
     _log_unit(actor, unit, {"status": U.PREVIEW_SENT}, status=unit.status, approved_at=unit.approved_at.isoformat())
     from apps.production.services import auto_plan_item  # production imports fulfilment's models: import late
 
-    auto_plan_item(unit.order_item)
+    auto_plan_item(unit.order_item, [unit.pk])
     return unit
 
 

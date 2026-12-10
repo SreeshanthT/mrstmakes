@@ -129,6 +129,7 @@ class StartCancelLithophaneBatchTests(LithophaneBatchFixture, TestCase):
     def test_order_on_a_plate_cannot_be_cancelled_and_start_rechecks(self):
         order, units = self.units(1)
         batch = self.plan(units)
+        services.cancel_run(actor=self.owner, run_id=self.start(batch).pk)  # a plate that began printing
         with self.assertRaises(DomainError) as ctx:
             sales.cancel_order(actor=self.owner, order_id=order.pk)
         self.assertEqual(ctx.exception.code, "units_in_production")
