@@ -85,9 +85,10 @@ class WasteFollowUps(SummaryFixture, TestCase):
 
     def test_a_lithophane_reject_is_waste(self):
         from apps.production.tests.test_lithophane_batches import LithophaneBatchFixture
-        from apps.core.tests.factories import make_printer
+        from apps.core.tests.factories import batches_by_hand, make_printer
         from apps.sales.models import Channel, Customer
 
+        batches_by_hand()
         helper = LithophaneBatchFixture()
         helper.owner, helper.whatsapp = self.owner, Channel.objects.get(code="whatsapp")
         helper.customer = Customer.objects.create(name="Anu")

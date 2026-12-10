@@ -82,6 +82,26 @@ describe('settings', () => {
     })
   })
 
+  it('switches made-to-order batches between automatic and manual', async () => {
+    const mode: Settings = {
+      ...SETTINGS,
+      production_batch_mode: { value: 'auto', default: 'auto', kind: 'choice', choices: ['auto', 'manual'],
+        updated_at: null, updated_by: null },
+    }
+    const { calls } = mockApi({
+      'GET /me/': { body: OWNER }, 'GET /settings/': { body: mode }, 'GET /settings/tariffs/': { body: [] },
+      'PATCH /settings/': { body: mode },
+    })
+    const { user } = renderApp('/settings', { token: 't' })
+    const group = await screen.findByRole('group', { name: 'Printing' })
+    const select = within(group).getByLabelText('Batches for made-to-order items')
+    expect(select).toHaveValue('auto')
+    expect(within(group).getByText(/Default Automatic\./)).toBeInTheDocument()
+    await user.selectOptions(select, 'manual')
+    await user.click(screen.getByRole('button', { name: 'Save 1 change' }))
+    expect(calls.find((c) => c.method === 'PATCH')!.body).toEqual({ production_batch_mode: 'manual' })
+  })
+
   it('treats phone numbers as text and shows a broken stored choice', async () => {
     const odd: Settings = {
       ...SETTINGS,

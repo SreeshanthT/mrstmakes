@@ -121,6 +121,11 @@ class SpoolUsageSerializer(serializers.Serializer):
     grams_used = serializers.DecimalField(max_digits=8, decimal_places=2, min_value=Decimal("0.01"))
 
 
+class BatchUnitsSerializer(serializers.Serializer):
+    # units of the batch's product to add to a planned plate (#373)
+    units = serializers.ListField(child=serializers.IntegerField(min_value=1), allow_empty=False, max_length=200)
+
+
 class QcSerializer(serializers.Serializer):
     # a made-to-order batch (lithophane or honeycomb), unit by unit: the units that failed; the rest passed
     rejected_units = serializers.ListField(child=serializers.IntegerField(min_value=1), required=False,

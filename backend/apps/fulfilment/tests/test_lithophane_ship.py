@@ -6,7 +6,7 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from apps.core import storage
-from apps.core.tests.factories import finished_batch_lot, make_printer, make_product, make_spool, make_user
+from apps.core.tests.factories import batches_by_hand, finished_batch_lot, make_printer, make_product, make_spool, make_user
 from apps.fulfilment import services as fulfilment
 from apps.fulfilment.models import LithophaneUnit
 from apps.inventory.models import StockMovement
@@ -18,6 +18,7 @@ from apps.sales.models import Channel, Customer
 
 class ShipLithophaneTests(TestCase):
     def setUp(self):
+        batches_by_hand()  # these tests plan the plates themselves
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         override = override_settings(MEDIA_ROOT=tmp.name, AWS_STORAGE_BUCKET="")

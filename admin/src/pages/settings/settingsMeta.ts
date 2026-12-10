@@ -94,6 +94,11 @@ export const SETTING_META: Record<string, SettingMeta> = {
     unit: 'units',
     hint: 'Units held back from the stock figures sent to marketplaces.',
   },
+  production_batch_mode: {
+    label: 'Batches for made-to-order items',
+    group: 'Printing',
+    hint: 'Automatic: when an order is confirmed, its lithophanes (once approved) and honeycomb pieces (once built) go into a planned print batch by themselves, one per order line. Manual: you plan them from the order or the New batch page. Changing this affects only what comes next.',
+  },
   spool_low_grams: {
     label: 'Low spool warning',
     group: 'Printing',
@@ -146,6 +151,8 @@ export const SETTING_META: Record<string, SettingMeta> = {
 export const CHOICE_LABELS: Record<string, string> = {
   offline: 'Offline (WhatsApp / Instagram)',
   razorpay: 'Online (Razorpay)',
+  auto: 'Automatic',
+  manual: 'Manual',
 }
 
 export function metaFor(key: string): SettingMeta {

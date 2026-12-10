@@ -129,7 +129,7 @@ describe('honeycomb units', () => {
     renderApp('/honeycomb/1', { token: 't' })
     expect(await screen.findByRole('link', { name: 'MSM-20261210-01' })).toHaveAttribute('href', '/batches/5')
     expect(screen.getByText('This piece moves with its batches: start and finish it there.')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Rebuild STL' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Rebuild STL' })).toBeInTheDocument() // nothing printed yet
     expect(screen.queryByRole('button', { name: 'Start printing' })).not.toBeInTheDocument()
   })
 

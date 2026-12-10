@@ -1506,9 +1506,14 @@ def set_unit_status(*, actor, unit_id, status: str):
     return unit
 
 
-def _refuse_batched(unit, open_only=False):
+def _printing_plate(batch) -> bool:
+    """A plate whose printing has begun: in progress, or planned with a run (one cancelled, say) on it."""
+    return batch is not None and (batch.status == "in_progress" or (batch.status == "planned" and batch.runs.exists()))
+
+
+def _refuse_batched(unit, printing_only=False):
     batch = unit.batch
-    if batch is None or (open_only and batch.status not in ("planned", "in_progress")):
+    if batch is None or (printing_only and not _printing_plate(batch)):
         return
     raise DomainError("unit_in_batch", f"{unit.unit_code} is printed through batch {batch.batch_no}; it moves "
                       "with its batch", {"unit": unit.unit_code, "batch": batch.batch_no})
@@ -1522,7 +1527,7 @@ def start_rebuild(*, actor, unit_id):
         unit = _locked_unit(unit_id)
         if unit.status not in ("awaiting_build", "built"):
             raise DomainError("wrong_status", f"A {unit.status} unit is not rebuilt", {"status": unit.status})
-        _refuse_batched(unit, open_only=True)  # its print files must not change under a planned plate
+        _refuse_batched(unit, printing_only=True)  # a plate not yet printing takes the new files
         if unit.photo_deleted_at:
             raise DomainError("photo_deleted", "This unit's photo is no longer kept; it cannot be rebuilt",
                               {"unit": unit.unit_code})
@@ -1577,8 +1582,7 @@ def run_build_unit(unit_id) -> str:
         return "failed"
     with transaction.atomic():
         locked = _locked_unit(unit_id)
-        on_plate = locked.batch_id is not None and locked.batch.status in ("planned", "in_progress")
-        if locked.status not in ("awaiting_build", "built") or locked.photo_deleted_at or on_plate:
+        if locked.status not in ("awaiting_build", "built") or locked.photo_deleted_at or _printing_plate(locked.batch):
             transaction.on_commit(lambda: _drop(written))
             return "skipped"  # printing, cancelled, purged or planned meanwhile: leave it be
         old = [k for k in (locked.stl_zip_key, locked.final_preview_key, *(locked.sliced_keys or {}).values())
@@ -1590,6 +1594,9 @@ def run_build_unit(unit_id) -> str:
         locked.sliced_keys, locked.slice_profiles, locked.status = {}, {}, "built"
         locked.save(update_fields=["stl_zip_key", "final_preview_key", "build_stats", "sliced_keys",
                                    "slice_profiles", "status", "updated_at"])
+        from apps.production.services import auto_plan_item
+
+        auto_plan_item(locked.order_item, [locked.pk])  # a built piece is ready for a plate
     return "built"
 
 
