@@ -880,15 +880,21 @@ def render_preview(geom, spec: dict, scale: int = 6, white=None, stand: bool = F
 # 3D: STL package
 # --------------------------------------------------------------------------
 def _cs(geom):
-    """shapely (multi)polygon in image coords (y down) -> manifold CrossSection (y up)."""
-    from manifold3d import CrossSection, FillRule
+    """shapely (multi)polygon in image coords (y down) -> manifold CrossSection (y up).
+
+    Each outline runs counter-clockwise and each hole clockwise (y up), so manifold's positive fill rule (the
+    only one since manifold3d 4.0, which dropped FillRule) cuts the holes, on 3.x as on 4.x."""
+    from manifold3d import CrossSection
+    from shapely.affinity import scale
+    from shapely.geometry.polygon import orient
     contours = []
     for g in getattr(geom, "geoms", [geom]):
         if g.geom_type != "Polygon" or g.area < 0.5:
             continue
-        contours.append([(x, -y) for x, y in g.exterior.coords[:-1]])
-        contours += [[(x, -y) for x, y in h.coords[:-1]] for h in g.interiors]
-    return CrossSection(contours, FillRule.EvenOdd)
+        g = orient(scale(g, 1.0, -1.0, origin=(0, 0)), sign=1.0)
+        contours.append(list(g.exterior.coords)[:-1])
+        contours += [list(h.coords)[:-1] for h in g.interiors]
+    return CrossSection(contours)
 
 
 def _keyhole_cutters(cx, cy):
@@ -1075,7 +1081,8 @@ def make_stand(spec: dict):
 
     L, D = stand_size(spec)
     r = 6.0
-    base_cs = CrossSection.square((L - 2 * r, D - 2 * r), True).offset(r, JoinType.Round, circular_segments=48)
+    # 48 segments round each corner: positional, as manifold3d 4.0 renamed circular_segments to quality
+    base_cs = CrossSection.square((L - 2 * r, D - 2 * r), True).offset(r, JoinType.Round, 2.0, 48)
     base = Manifold.extrude(base_cs, STAND_H, scale_top=((L - 2 * STAND_TAPER) / L, (D - 2 * STAND_TAPER) / D))
 
     outer = Polygon([(x, -y) for x, y in spec["outer_poly"]])          # frame outline, y up
