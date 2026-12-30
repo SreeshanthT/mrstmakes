@@ -12,7 +12,7 @@ from PIL import Image
 
 from apps.core import storage
 from apps.core.models import AuditLog
-from apps.core.tests.factories import make_user
+from apps.core.tests.factories import default_photo_products, make_user
 from apps.honeycomb import engine, services
 from apps.honeycomb.models import FrameSize, HoneycombDesign, HoneycombDesignPrice, HoneycombQuote
 from apps.honeycomb.tests.test_exact_price import SLICER, PriceFixture, answer
@@ -45,6 +45,7 @@ def stand_in_package(parts, preview, stats, spec):
 class DesignFixture(PriceFixture):
     def setUp(self):
         super().setUp()
+        default_photo_products()  # designs are priced and sold while their product is researched (#385)
         for target, fake in ((engine, ("prepare", stand_in_prepare)), (engine, ("build_parts", stand_in_build)),
                              (engine, ("package", stand_in_package))):
             patcher = mock.patch.object(target, fake[0], side_effect=fake[1])

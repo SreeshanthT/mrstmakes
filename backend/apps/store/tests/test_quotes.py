@@ -14,7 +14,7 @@ from apps.catalog import services as catalog
 from apps.catalog.models import Product
 from apps.core import storage
 from apps.core.models import Setting
-from apps.core.tests.factories import make_printer, put_on_sale
+from apps.core.tests.factories import default_photo_products, make_printer, put_on_sale
 from apps.sales.models import Channel
 from apps.store import services
 from apps.store.models import LithophaneQuote
@@ -122,6 +122,15 @@ class SubmitQuoteTests(QuoteFixture):
             res = self.client.post(self.submit_url)
         self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "wrong_status"))
         delay.assert_not_called()
+
+    def test_a_quote_left_open_is_not_sliced_once_the_lithophane_is_researching(self):
+        self.put(self.photo_url, PNG, "image/jpeg")
+        default_photo_products()
+        with mock.patch("apps.store.tasks.slice_quote.delay") as delay, self.captureOnCommitCallbacks(execute=True):
+            res = self.client.post(self.submit_url)
+        self.assertEqual((res.status_code, res.data["error"]["code"]), (409, "not_on_sale"))
+        delay.assert_not_called()
+        self.assertEqual(LithophaneQuote.objects.get(token=self.token).status, "awaiting_upload")
 
     def test_photo_missing(self):
         res = self.client.post(self.submit_url)

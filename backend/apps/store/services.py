@@ -284,7 +284,8 @@ def create_quote(*, size_id, params: dict, volume_mm3: Decimal, detail_mm: Decim
 
 def submit_quote(token):
     """The photo is uploaded: check it and start the exact slice. 409 wrong_status unless the quote waits
-    for its upload and has not expired; 409 photo_missing; 400 file_too_large / file_empty."""
+    for its upload and has not expired; 409 not_on_sale (#385); 409 photo_missing;
+    400 file_too_large / file_empty."""
     from django.db import transaction
     from django.utils import timezone
     from rest_framework.exceptions import NotFound
@@ -302,6 +303,7 @@ def submit_quote(token):
             state = "expired" if quote.status == LithophaneQuote.Status.AWAITING_UPLOAD else quote.status
             raise DomainError("wrong_status", f"This quote is {state}; start a new one if needed",
                               {"status": state})
+        require_photo_product("lithophane")  # the exact price comes from here, as from honeycomb request_price
         if not storage.exists(quote.photo_key):
             raise DomainError("photo_missing", "The photo has not arrived; upload it again (ask for new links)", {})
         # The upload links still work for a while: what is checked is exactly what is copied to keys the

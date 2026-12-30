@@ -35,6 +35,15 @@ def put_on_sale(*names):
         Setting.objects.update_or_create(key=f"store_{name}_status", defaults={"value": "on_sale"})
 
 
+def default_photo_products():
+    """Back to the default statuses: only line art on sale. For fixtures that build on one which sells everything, so
+    what must work for a researching product is tested on one."""
+    from apps.core.models import Setting
+    from apps.core.services import PHOTO_PRODUCTS
+
+    Setting.objects.filter(key__in=[f"store_{name}_status" for name in PHOTO_PRODUCTS]).delete()
+
+
 def make_product(sku="DSK-001", **kw):
     return Product.objects.create(sku=sku, name=kw.pop("name", "Desk dino"), category="decor", **kw)
 
