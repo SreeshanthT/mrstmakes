@@ -6,6 +6,10 @@ A portrait turned into a black honeycomb lattice that hangs on a white wall. It 
 
 **Price.** Unlike the old app there is no fixed price per size: an instant estimate from the cells, then the exact price from slicing the real parts with the honeycomb print profile (P2.10 "Instant estimate" and "Exact price").
 
+## What is on sale (#385)
+
+Only line art has passed its print tests, so it is the only product sold from a customer's photo. All black, black & white and the lithophane are **researching**: the store refuses a new photo piece (409 `not_on_sale`), while staff can still test-slice their frames, tune designs and finish orders already placed. The Owner switches each one in Settings → Store products. Ready-made designs stay on sale in every style.
+
 ## Customer flow (store)
 
 1. `GET /store/honeycomb/options/?style=`: one product's frames on offer and the engine numbers (#327). The store's `/photo/honeycomb` lists the three products; each opens its own studio (#328).

@@ -9,7 +9,7 @@ export interface SettingMeta {
   hint?: string
 }
 
-export const GROUPS = ['Store payments', 'Costs', 'Pricing', 'Stock', 'Printing', 'Lithophane', 'Honeycomb', 'Other'] as const
+export const GROUPS = ['Store products', 'Store payments', 'Costs', 'Pricing', 'Stock', 'Printing', 'Lithophane', 'Honeycomb', 'Other'] as const
 
 export const SETTING_META: Record<string, SettingMeta> = {
   honeycomb_grams_lattice: {
@@ -37,6 +37,14 @@ export const SETTING_META: Record<string, SettingMeta> = {
     unit: 'g',
     hint: 'Filament flushed and the prime tower of a two-colour piece.',
   },
+  store_line_status: {
+    label: 'Line art from a photo',
+    group: 'Store products',
+    hint: 'Researching: customers cannot order it from their photo. Its ready-made designs, orders already placed and your test slices carry on. The same for each product here.',
+  },
+  store_honeycomb_status: { label: 'Honeycomb (all black) from a photo', group: 'Store products' },
+  store_duo_status: { label: 'Black & white from a photo', group: 'Store products' },
+  store_lithophane_status: { label: 'Lithophane from a photo', group: 'Store products' },
   store_payment_mode: {
     label: 'How customers pay',
     group: 'Store payments',
@@ -153,6 +161,8 @@ export const CHOICE_LABELS: Record<string, string> = {
   razorpay: 'Online (Razorpay)',
   auto: 'Automatic',
   manual: 'Manual',
+  on_sale: 'On sale',
+  researching: 'Researching (hidden)',
 }
 
 export function metaFor(key: string): SettingMeta {

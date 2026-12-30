@@ -51,6 +51,16 @@ function routes(me: object, extra = {}) {
 }
 
 describe('frame sizes page', () => {
+  it('marks the frames of a product the store does not sell as researching', async () => {
+    mockApi(routes(OWNER, {
+      'GET /honeycomb/frame-sizes/': { body: page([{ ...MEDIUM, on_sale: false }, { ...LARGE, style: 'line', on_sale: true }]) },
+    }))
+    renderApp('/frame-sizes', { token: 't' })
+    const table = await screen.findByRole('table', { name: 'Frame sizes' })
+    expect(within(table).getAllByText('Researching')).toHaveLength(1)
+    expect(within(table).getByText('Researching').closest('tr')).toHaveTextContent('Medium')
+  })
+
   it('lists the frames with a drawing per orientation, the two-panel ones and the unprintable ones', async () => {
     mockApi(routes(OWNER))
     renderApp('/frame-sizes', { token: 't' })

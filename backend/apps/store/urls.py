@@ -6,6 +6,7 @@ from . import hooks, views
 urlpatterns = [
     path("store/health/", views.HealthView.as_view(), name="store-health"),
     path("store/payment/", views.PaymentOptionsView.as_view(), name="store-payment"),
+    path("store/photo-products/", views.PhotoProductsView.as_view(), name="store-photo-products"),
     path("store/lithophane/options/", views.LithophaneOptionsView.as_view(), name="store-lithophane-options"),
     path("store/lithophane/estimate/", views.LithophaneEstimateView.as_view(), name="store-lithophane-estimate"),
     path("store/lithophane/quotes/", views.QuoteCreateView.as_view(), name="store-quote-create"),

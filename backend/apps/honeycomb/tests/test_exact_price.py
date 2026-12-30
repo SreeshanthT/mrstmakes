@@ -14,7 +14,7 @@ from django.utils import timezone
 
 from apps.core import storage
 from apps.core.models import Setting
-from apps.core.tests.factories import make_printer, make_user
+from apps.core.tests.factories import default_photo_products, make_printer, make_user, put_on_sale
 from apps.honeycomb import services
 from apps.honeycomb.models import FrameSize, HoneycombQuote
 from apps.honeycomb.tests.test_quotes import BASE, QuoteFixture
@@ -32,6 +32,7 @@ def answer(minutes=100, grams=40.0):
 class PriceFixture(QuoteFixture):
     def setUp(self):
         super().setUp()
+        put_on_sale()
         printer = make_printer("A1-03", purchase_cost=Decimal("30000"), parts_budget=Decimal("6000"),
                                resale_value=Decimal("6000"), life_hours=5000)
         Channel.objects.update_or_create(code="website", defaults={"kind": Channel.Kind.STORE,
@@ -197,6 +198,10 @@ class PriceTests(PriceFixture):
         self.assertEqual((res.status_code, res.data["error"]["fields"]["status"]), (409, "pricing"))
 
 class TestSliceTests(PriceFixture):
+    def setUp(self):
+        super().setUp()
+        default_photo_products()  # staff test a product while it is researched (#385)
+
     def test_staff_test_slice_of_a_frame_with_its_versions_and_files(self):
         self.client.force_authenticate(make_user())
         with mock.patch(SLICER, return_value=answer(minutes=300, grams=90.0)), \

@@ -11,7 +11,7 @@ from apps.catalog.tests.test_bom import add_kit
 from apps.catalog import services as catalog
 from apps.catalog.models import Product
 from apps.core.models import Setting
-from apps.core.tests.factories import make_printer
+from apps.core.tests.factories import make_printer, put_on_sale
 from apps.production import lithophane_geometry as geo
 from apps.production.services import estimate_lithophane
 from apps.sales import services as sales
@@ -35,6 +35,7 @@ def photo_stats(size, luma_rows):
 
 class EstimateTests(APITestCase):
     def setUp(self):
+        put_on_sale()
         cache.clear()
         product = Product.objects.create(sku="LITHO-A5", name="Lithophane", category="lithophane",
                                          tracking_level="unit")

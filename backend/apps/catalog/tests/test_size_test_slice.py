@@ -1,7 +1,7 @@
 """Staff test slice of a lithophane size (docs/06 "POST /lithophane-sizes/{id}/test-slice/"; #167)."""
 from unittest import mock
 
-from apps.core.tests.factories import make_user
+from apps.core.tests.factories import default_photo_products, make_user
 from apps.production.profiles import lithophane_profiles
 from apps.production.slicer import SliceResult
 from apps.store.models import LithophaneQuote
@@ -10,6 +10,10 @@ from apps.store.tests.test_slice_quote import FAKE_3MF
 
 
 class TestSliceTests(QuoteFixture):
+    def setUp(self):
+        super().setUp()
+        default_photo_products()  # staff test a product while it is researched (#385)
+
     def url(self):
         return f"/api/v1/lithophane-sizes/{self.size.pk}/"
 

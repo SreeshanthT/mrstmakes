@@ -797,6 +797,8 @@ Other store settings: `lithophane_cost_per_kg` (filament price for quotes), `sto
 
 Production setting (#373): `production_batch_mode`, `auto` (the default: made-to-order units go on a planned batch of their order line as soon as they can be printed; docs/04 "Batches for orders") or `manual` (staff plan every batch).
 
+Store product settings (#385): `store_line_status` (default `on_sale`), `store_honeycomb_status`, `store_duo_status` and `store_lithophane_status` (default `researching`): whether customers can order that product from their photo. `researching` hides it from the store while staff test it; its frames or sizes stay active, because ready-made designs are sold at them.
+
 Store payment settings: `store_payment_mode` (`offline`, the default: website orders are placed without payment and the money is collected outside the app, on WhatsApp or Instagram; `razorpay`: customers pay online at checkout), `store_contact_whatsapp` and `store_contact_instagram` (shown to customers to arrange payment; may be empty), and `store_offline_unpaid_days` (default 7, 0–90; 0 never cancels: how long an offline order may stay unpaid).
 
 A quote is priced with `sales.services.quote_price(grams, minutes, parts)`:

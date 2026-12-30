@@ -5,6 +5,7 @@ from rest_framework import serializers
 
 from apps.core.exceptions import DomainError
 from apps.core.permissions import can_see_costs
+from apps.core.serializers import photo_on_sale
 
 from .models import Component, DesignSlice, FilamentSpool, LithophaneSize, PartAlias, Printer, Product, ProductPart
 from .secrets import encrypt_code
@@ -237,6 +238,11 @@ class LithophaneSizeSerializer(serializers.ModelSerializer):
     last_test = serializers.SerializerMethodField()
     # the bill of materials' bought parts (#318), only with core.view_costs
     components_cost = serializers.SerializerMethodField()
+    # sold from a customer's photo now (#385); false = researching
+    on_sale = serializers.SerializerMethodField()
+
+    def get_on_sale(self, size):
+        return photo_on_sale(self.context, "lithophane")
 
     def get_components_cost(self, size):
         from .bom_views import components_cost_field
@@ -252,7 +258,8 @@ class LithophaneSizeSerializer(serializers.ModelSerializer):
         model = LithophaneSize
         fields = ["id", "name", "width_mm", "height_mm", "orientation", "min_thickness_mm", "max_thickness_mm",
                   "border_mm", "addon_name", "product", "product_sku", "active", "sort_order",
-                  "process_profile", "filament_profile", "last_test", "components_cost", "created_at", "updated_at"]
+                  "process_profile", "filament_profile", "last_test", "components_cost", "on_sale",
+                  "created_at", "updated_at"]
         read_only_fields = ["orientation", "created_at", "updated_at"]
         validators = []  # the name check (any case) and the rules are in services.create_size / update_size
 

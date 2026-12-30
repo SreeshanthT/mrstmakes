@@ -16,6 +16,7 @@ from django.db import transaction
 from django.db.models import Count, Max
 
 from apps.core.exceptions import DomainError
+from apps.core.services import photo_product_on_sale, require_photo_product
 
 SITEVERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
 FAKE_TOKEN = "test-pass"  # accepted only when TURNSTILE_ALLOW_FAKE (on by default with DEBUG)
@@ -78,7 +79,7 @@ def lithophane_options() -> dict:
     if answer is None:
         answer = _build_options()
         cache.set(key, answer, OPTIONS_CACHE_SECONDS)
-    return answer
+    return {**answer, "on_sale": photo_product_on_sale("lithophane")}
 
 
 def _fingerprint() -> str:
@@ -202,6 +203,7 @@ def offered_size(size_id):
 
 def estimate_price(*, size_id, volume_mm3: Decimal, detail_mm: Decimal) -> dict:
     """The instant price of a photo on this size from the browser's geometry stats."""
+    require_photo_product("lithophane")
     size = offered_size(size_id)
     return {"price": checked_estimate(size, volume_mm3=volume_mm3, detail_mm=detail_mm)["price"],
             "eta_days": _turnaround_days(), "currency": "INR"}
@@ -264,6 +266,7 @@ def create_quote(*, size_id, params: dict, volume_mm3: Decimal, detail_mm: Decim
 
     from .models import LithophaneQuote
 
+    require_photo_product("lithophane")
     size = offered_size(size_id)
     estimate = checked_estimate(size, volume_mm3=volume_mm3, detail_mm=detail_mm)
     now = timezone.now()
@@ -281,7 +284,8 @@ def create_quote(*, size_id, params: dict, volume_mm3: Decimal, detail_mm: Decim
 
 def submit_quote(token):
     """The photo is uploaded: check it and start the exact slice. 409 wrong_status unless the quote waits
-    for its upload and has not expired; 409 photo_missing; 400 file_too_large / file_empty."""
+    for its upload and has not expired; 409 not_on_sale (#385); 409 photo_missing;
+    400 file_too_large / file_empty."""
     from django.db import transaction
     from django.utils import timezone
     from rest_framework.exceptions import NotFound
@@ -299,6 +303,7 @@ def submit_quote(token):
             state = "expired" if quote.status == LithophaneQuote.Status.AWAITING_UPLOAD else quote.status
             raise DomainError("wrong_status", f"This quote is {state}; start a new one if needed",
                               {"status": state})
+        require_photo_product("lithophane")  # the exact price comes from here, as from honeycomb request_price
         if not storage.exists(quote.photo_key):
             raise DomainError("photo_missing", "The photo has not arrived; upload it again (ask for new links)", {})
         # The upload links still work for a while: what is checked is exactly what is copied to keys the

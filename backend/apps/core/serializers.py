@@ -5,6 +5,15 @@ from .models import AuditLog
 from .roles import role_of
 
 
+def photo_on_sale(context: dict, product: str) -> bool:
+    """Whether the store sells this photo product (#385), read once per answer: a list has a row per size."""
+    from .services import photo_products_on_sale
+
+    if "_photo_on_sale" not in context:
+        context["_photo_on_sale"] = photo_products_on_sale()
+    return product in context["_photo_on_sale"]
+
+
 class AuditLogSerializer(serializers.ModelSerializer):
     actor = serializers.CharField(source="actor.username", default=None, read_only=True)  # empty for system jobs
     table = serializers.CharField(source="table_name", read_only=True)

@@ -19,6 +19,7 @@ class LithophaneOptionsSerializer(serializers.Serializer):
     sizes = LithophaneSizeOptionSerializer(many=True)
     turnaround_days = serializers.IntegerField()
     currency = serializers.CharField()
+    on_sale = serializers.BooleanField()
 
 
 class EstimateRequestSerializer(serializers.Serializer):

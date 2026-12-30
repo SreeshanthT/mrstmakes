@@ -48,10 +48,17 @@ DEFAULTS = {
     "store_offline_unpaid_days": "7",  # an offline order unpaid this long is cancelled; 0 = never
     # made-to-order units go into print batches by themselves (auto) or only by hand (manual) (#373)
     "production_batch_mode": "auto",
+    # what the store makes from a customer's photo (#385): on sale, or researching (tested by staff, not sold)
+    "store_line_status": "on_sale",
+    "store_honeycomb_status": "researching",
+    "store_duo_status": "researching",
+    "store_lithophane_status": "researching",
 }
 
 PAYMENT_MODES = ("offline", "razorpay")
 BATCH_MODES = ("auto", "manual")
+PHOTO_STATUSES = ("on_sale", "researching")
+PHOTO_PRODUCTS = ("line", "honeycomb", "duo", "lithophane")  # in store order; setting store_<name>_status
 
 
 def get_setting(key: str, default=None) -> str:
@@ -103,6 +110,7 @@ SETTING_RULES = {
     "store_contact_instagram": ("text", r"[A-Za-z0-9._]{1,30}", 30),
     "store_offline_unpaid_days": ("integer", 0, 90),
     "production_batch_mode": ("choice", BATCH_MODES, None),
+    **{f"store_{name}_status": ("choice", PHOTO_STATUSES, None) for name in PHOTO_PRODUCTS},
 }
 NUMBER_KINDS = ("decimal", "integer", "precise")
 TEXT_HINTS = {"store_contact_whatsapp": "digits only, 10 to 15, with the country code",
@@ -208,6 +216,22 @@ def update_settings(*, actor, changes: dict) -> dict:
         row.save()
         audit.log(actor, "update", "core_setting", key, {"value": before}, {"value": value})
     return all_settings()
+
+
+def photo_product_on_sale(name: str) -> bool:
+    """Whether the store sells this product from a customer's photo now (#385). A bad stored value is not on sale."""
+    return get_setting(f"store_{name}_status") == "on_sale"
+
+
+def photo_products_on_sale() -> list[str]:
+    return [name for name in PHOTO_PRODUCTS if photo_product_on_sale(name)]
+
+
+def require_photo_product(*names: str) -> None:
+    """409 not_on_sale unless at least one of these photo products is on sale. Only a customer's new photo piece is
+    refused: ready-made designs, placed orders and staff test slices do not ask."""
+    if not any(photo_product_on_sale(name) for name in names):
+        raise DomainError("not_on_sale", "This is not available right now.", {"products": list(names)})
 
 
 def store_payment_mode() -> str:

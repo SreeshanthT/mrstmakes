@@ -44,6 +44,15 @@ describe('lithophane sizes page', () => {
     expect(rows.map((r) => within(r).getAllByRole('cell')[0].textContent)).toEqual(['10 x 10 cmInactive', '15 x 20 cm'])
   })
 
+  it('marks an active size as researching while the store does not sell it', async () => {
+    mockApi(routes(OWNER, { 'GET /lithophane-sizes/': { body: page([{ ...SMALL, on_sale: false }, { ...A5, on_sale: false }]) } }))
+    renderApp('/lithophane-sizes', { token: 't' })
+    const a5 = (await screen.findByText('15 x 20 cm')).closest('tr')!
+    expect(within(a5).getByText('Researching')).toBeInTheDocument()
+    const small = screen.getByText('10 x 10 cm').closest('tr')!
+    expect(within(small).queryByText('Researching')).not.toBeInTheDocument() // inactive says enough
+  })
+
   it('adds a size, offering only active unit-tracked lithophane products', async () => {
     let sizes = [A5]
     const { calls } = mockApi(
