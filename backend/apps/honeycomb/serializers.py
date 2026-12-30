@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from apps.catalog.models import Product
+from apps.core.serializers import photo_on_sale
 from apps.production.models import SlicerProfile
 
 from . import services
@@ -29,6 +30,12 @@ class FrameSizeSerializer(serializers.ModelSerializer):
     # the bill of materials' bought parts (#318), only with core.view_costs
     components_cost = serializers.SerializerMethodField()
 
+    # its product is sold from a customer's photo now (#385); false = researching
+    on_sale = serializers.SerializerMethodField()
+
+    def get_on_sale(self, size):
+        return photo_on_sale(self.context, size.style)
+
     def get_components_cost(self, size):
         from apps.catalog.bom_views import components_cost_field
 
@@ -45,7 +52,7 @@ class FrameSizeSerializer(serializers.ModelSerializer):
                   "allow_landscape", "addon_name", "product", "product_sku", "process_profile",
                   "filament_profile", "white_filament_profile", "stand_portrait", "stand_landscape", "stands", "active",
                   "sort_order",
-                  "orientations", "problem", "offer_problem", "last_test", "components_cost",
+                  "orientations", "problem", "offer_problem", "last_test", "components_cost", "on_sale",
                   "created_at", "updated_at"]
         read_only_fields = ["created_at", "updated_at"]
         validators = []  # the name check (any case, per shape) and the rules are in services

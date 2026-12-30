@@ -11,6 +11,7 @@ from rest_framework.exceptions import NotFound
 
 from apps.core import audit
 from apps.core.exceptions import DomainError
+from apps.core.services import photo_product_on_sale, require_photo_product
 
 from . import engine
 from .models import FrameSize
@@ -403,7 +404,7 @@ def _with_stands(answer: dict) -> dict:
     offers = stand_offers(FrameSize.objects.filter(pk__in=ids))
     frames = [{**f, "stands": {o: offers.get((f["id"], o)) for o in ("portrait", "landscape")}}
               for f in answer["frames"]]
-    return {**answer, "frames": frames}
+    return {**answer, "frames": frames, "on_sale": photo_product_on_sale(answer["style"])}
 
 
 def _build_options(fingerprint: str, style: str) -> dict:
@@ -482,7 +483,8 @@ def _delete_quiet(*keys) -> None:
 
 
 def create_quote(*, photo_content_type: str):
-    """A new quote and a link to PUT the photo to. The caller has checked Turnstile and consent."""
+    """A new quote and a link to PUT the photo to. The caller has checked Turnstile and consent. The photo
+    comes before the product is chosen, so any honeycomb product on sale will do (409 not_on_sale)."""
     import datetime
 
     from django.utils import timezone
@@ -491,6 +493,7 @@ def create_quote(*, photo_content_type: str):
 
     from .models import HoneycombQuote
 
+    require_photo_product(*STORE_STYLES)
     now = timezone.now()
     with transaction.atomic():
         quote = HoneycombQuote.objects.create(consent_at=now,
@@ -932,6 +935,7 @@ def estimate_price(*, frame_id, orient, lattice_mm2: Decimal | None = None, wall
     from apps.store.services import _turnaround_days
 
     size = offered_frame(frame_id, orient)
+    require_photo_product(size.style)
     estimate = checked_estimate(size, orient, lattice_mm2=lattice_mm2, wall_mm=wall_mm, style=style,
                                 black_mm2=black_mm2, mesh=mesh)
     return {"price": estimate["price"], "eta_days": _turnaround_days(), "currency": "INR"}
@@ -1050,6 +1054,7 @@ def request_price(token, *, frame_id, settings: dict, lattice_mm2: Decimal | Non
         size = FrameSize.objects.filter(pk=frame_id, active=True).first()
         if size is None or offer_problem(size):
             raise NotFound("This frame is not offered.")
+        require_photo_product(size.style)
         _start_pricing(quote, size, settings, lattice_mm2=lattice_mm2, wall_mm=wall_mm, black_mm2=black_mm2)
     return quote, storage.upload_url(quote.client_preview_key, "image/png")
 

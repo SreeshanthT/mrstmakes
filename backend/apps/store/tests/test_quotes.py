@@ -14,7 +14,7 @@ from apps.catalog import services as catalog
 from apps.catalog.models import Product
 from apps.core import storage
 from apps.core.models import Setting
-from apps.core.tests.factories import make_printer
+from apps.core.tests.factories import make_printer, put_on_sale
 from apps.sales.models import Channel
 from apps.store import services
 from apps.store.models import LithophaneQuote
@@ -25,6 +25,7 @@ PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 200
 
 class QuoteFixture(APITestCase):
     def setUp(self):
+        put_on_sale()
         cache.clear()
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

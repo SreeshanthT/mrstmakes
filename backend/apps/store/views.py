@@ -65,6 +65,15 @@ class PaymentOptionsView(PublicStoreView):
         return Response(store_payment_options())
 
 
+class PhotoProductsView(PublicStoreView):
+    """GET /store/photo-products/: what the store makes from a customer's photo now, in store order (docs/06; #385)."""
+
+    def get(self, request):
+        from apps.core.services import photo_products_on_sale
+
+        return Response({"on_sale": photo_products_on_sale()})
+
+
 class LithophaneOptionsView(PublicStoreView):
     """GET /store/lithophane/options/: the sizes the store offers, with a "from" price each (docs/06)."""
 

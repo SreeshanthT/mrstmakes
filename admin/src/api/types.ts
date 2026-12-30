@@ -602,6 +602,8 @@ export interface LithophaneSize {
   product_sku: string
   active: boolean
   sort_order: number
+  /** sold from a customer's photo now (#385); false while it is researched */
+  on_sale?: boolean
   /** a slicer profile for this size instead of the lithophane default */
   process_profile?: number | null
   filament_profile?: number | null
@@ -966,6 +968,8 @@ export interface FrameSize {
   problem: string | null
   /** why the store does not offer it (the printer, or a two-colour frame without a white filament), or null */
   offer_problem: string | null
+  /** its product is sold from a customer's photo now (#385); false while it is researched */
+  on_sale?: boolean
   last_test?: FrameSizeTest | null
 }
 

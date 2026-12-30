@@ -26,6 +26,15 @@ def make_user(username="owner", role="Owner", perms=None):
     return user
 
 
+def put_on_sale(*names):
+    """Sell these photo products in the store (#385), every one of them without names: only line art is by default."""
+    from apps.core.models import Setting
+    from apps.core.services import PHOTO_PRODUCTS
+
+    for name in names or PHOTO_PRODUCTS:
+        Setting.objects.update_or_create(key=f"store_{name}_status", defaults={"value": "on_sale"})
+
+
 def make_product(sku="DSK-001", **kw):
     return Product.objects.create(sku=sku, name=kw.pop("name", "Desk dino"), category="decor", **kw)
 

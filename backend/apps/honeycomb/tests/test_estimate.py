@@ -7,7 +7,7 @@ from rest_framework.test import APITestCase
 
 from apps.catalog.tests.test_bom import add_kit
 from apps.core.models import Setting
-from apps.core.tests.factories import make_printer
+from apps.core.tests.factories import make_printer, put_on_sale
 from apps.honeycomb import engine, services
 from apps.honeycomb.models import FrameSize
 from apps.sales import services as sales
@@ -18,6 +18,7 @@ URL = "/api/v1/store/honeycomb/estimate/"
 
 class EstimateFixture(APITestCase):
     def setUp(self):
+        put_on_sale()
         cache.clear()
         printer = make_printer("A1-03", purchase_cost=Decimal("30000"), parts_budget=Decimal("6000"),
                                resale_value=Decimal("6000"), life_hours=5000)

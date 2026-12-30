@@ -16,6 +16,7 @@ from django.db import transaction
 from django.db.models import Count, Max
 
 from apps.core.exceptions import DomainError
+from apps.core.services import photo_product_on_sale, require_photo_product
 
 SITEVERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
 FAKE_TOKEN = "test-pass"  # accepted only when TURNSTILE_ALLOW_FAKE (on by default with DEBUG)
@@ -78,7 +79,7 @@ def lithophane_options() -> dict:
     if answer is None:
         answer = _build_options()
         cache.set(key, answer, OPTIONS_CACHE_SECONDS)
-    return answer
+    return {**answer, "on_sale": photo_product_on_sale("lithophane")}
 
 
 def _fingerprint() -> str:
@@ -202,6 +203,7 @@ def offered_size(size_id):
 
 def estimate_price(*, size_id, volume_mm3: Decimal, detail_mm: Decimal) -> dict:
     """The instant price of a photo on this size from the browser's geometry stats."""
+    require_photo_product("lithophane")
     size = offered_size(size_id)
     return {"price": checked_estimate(size, volume_mm3=volume_mm3, detail_mm=detail_mm)["price"],
             "eta_days": _turnaround_days(), "currency": "INR"}
@@ -264,6 +266,7 @@ def create_quote(*, size_id, params: dict, volume_mm3: Decimal, detail_mm: Decim
 
     from .models import LithophaneQuote
 
+    require_photo_product("lithophane")
     size = offered_size(size_id)
     estimate = checked_estimate(size, volume_mm3=volume_mm3, detail_mm=detail_mm)
     now = timezone.now()

@@ -58,6 +58,7 @@ export default function LithophaneSizesPage() {
         <>
           {s.name}
           {!s.active && <span className="badge">Inactive</span>}
+          {s.active && s.on_sale === false && <span className="badge">Researching</span>}
         </>
       ),
     },
